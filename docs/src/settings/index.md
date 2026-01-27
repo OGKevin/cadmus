@@ -864,6 +864,44 @@ allowed-kinds = ["djvu", "xps", "fb2", "txt", "pdf", "oxps", "cbz", "epub"]
 
 <!-- i18n:skip-end -->
 
+## Terminal
+
+Settings for the Terminal application, when the build includes it.
+
+### `terminal.font-size`
+
+The font size in points for the Terminal application.
+
+<!-- i18n:skip-start -->
+
+```toml
+[terminal]
+font-size = 12.0
+```
+
+<!-- i18n:skip-end -->
+
+### `terminal.dither-intensity`
+
+How densely colored terminal text renders. The monochrome screen encodes
+colors like green and red as dotted ink patterns, and this scales how many
+dots of each pattern stay on: higher values make colored text darker and
+easier to tell apart from regular text, lower values make it lighter.
+
+While the Terminal is open, a two-finger swipe toward the bottom-left corner
+steps this value down and toward the bottom-right corner steps it up.
+
+Possible values range from 0.1 (sparsest) to 1.5 (densest); 1.0 is the default.
+
+<!-- i18n:skip-start -->
+
+```toml
+[terminal]
+dither-intensity = 1.0
+```
+
+<!-- i18n:skip-end -->
+
 ## OTA
 
 The OTA feature downloads builds from GitHub.
