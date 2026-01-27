@@ -313,6 +313,20 @@ impl View for ToggleableKeyboard {
     fn id(&self) -> Id {
         self.id
     }
+
+    fn resize(
+        &mut self,
+        rect: Rectangle,
+        _hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
+        self.parent_rect = rect;
+        if self.visible {
+            self.children.clear();
+            self.show(rq, context);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -587,6 +601,49 @@ mod tests {
         keyboard.set_visible(false, &hub, &mut rq, &mut context);
 
         assert!(!keyboard.is_visible());
+        assert!(rq.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_resize_while_visible_rebuilds_children_at_new_parent_rect() {
+        let mut keyboard = create_test_keyboard();
+        let (hub, mut receiver) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context_with_keyboard_data().await;
+        keyboard.set_number_mode(true);
+        keyboard.toggle(&hub, &mut rq, &mut context);
+        let previous_rect = keyboard.rect;
+        rq = RenderQueue::new();
+
+        let parent_rect = rect![0, 0, 400, 600];
+        keyboard.resize(parent_rect, &hub, &mut rq, &mut context);
+
+        assert!(keyboard.is_visible());
+        assert!(keyboard.number_mode);
+        assert!(keyboard.layout.is_none());
+        assert!(keyboard.has_bottom_bar);
+        assert_eq!(keyboard.parent_rect, parent_rect);
+        assert_eq!(keyboard.children.len(), 2);
+        assert_ne!(keyboard.rect, previous_rect);
+        assert_eq!(keyboard.rect.max.x, parent_rect.max.x);
+        assert!(keyboard.rect.max.y < parent_rect.max.y);
+        assert_eq!(rq.len(), 1);
+        assert!(receiver.try_recv().is_err(), "resize must not hide");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_resize_while_hidden_only_updates_parent_rect() {
+        let mut keyboard = create_test_keyboard();
+        let (hub, _receiver) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context_with_keyboard_data().await;
+
+        let parent_rect = rect![0, 0, 400, 600];
+        keyboard.resize(parent_rect, &hub, &mut rq, &mut context);
+
+        assert!(!keyboard.is_visible());
+        assert_eq!(keyboard.parent_rect, parent_rect);
+        assert!(keyboard.children.is_empty());
         assert!(rq.is_empty());
     }
 }
