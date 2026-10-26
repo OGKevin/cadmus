@@ -426,6 +426,7 @@ mod suspend_tests;
 #[cfg(all(test, feature = "kobo"))]
 mod tests {
     use super::*;
+    use crate::device::ExitStatus;
     use crate::device::inhibitor::Kind;
     use crate::device::rtc::{AlarmType, shutdown_rtc, shutdown_rtc_with_deadline};
     use crate::device::test_harness::DeviceRuntimeHarness;
