@@ -18,7 +18,9 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
-use secrecy::{ExposeSecret, SecretString};
+#[cfg(any(not(debug_assertions), test))]
+use secrecy::ExposeSecret;
+use secrecy::SecretString;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io::ErrorKind;
@@ -694,6 +696,9 @@ fn is_loopback_name(name: &str, port: u16) -> bool {
         || name.eq_ignore_ascii_case(&format!("localhost:{port}"))
 }
 
+/// Future an [`Auth`] request answers with.
+type AuthFuture = Pin<Box<dyn Future<Output = Result<Response<LeasedBody>, Infallible>> + Send>>;
+
 #[derive(Clone)]
 struct Auth {
     inner: ConnectRpcService,
@@ -709,7 +714,7 @@ struct Auth {
 impl Service<Request<Incoming>> for Auth {
     type Response = Response<LeasedBody>;
     type Error = Infallible;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+    type Future = AuthFuture;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Service::<Request<Incoming>>::poll_ready(&mut self.inner, cx)
@@ -724,34 +729,35 @@ impl Service<Request<Incoming>> for Auth {
                 .local_port
                 .is_some_and(|port| loopback_request_allowed(&req, port))
         {
-            let response =
-                ConnectError::permission_denied("the loopback api accepts only local requests")
-                    .into_http_response(req.headers());
-            log_access(scope, &method, &path, response.status(), Duration::ZERO);
-            return Box::pin(async { Ok(leased_response(response, None)) });
+            return Self::rejection(
+                scope,
+                &method,
+                &path,
+                req.headers(),
+                ConnectError::permission_denied("the loopback api accepts only local requests"),
+            );
         }
         if let Some(token) = self.token.as_ref()
             && !open_status(&path)
         {
             if self.failures.load(Ordering::Relaxed) >= super::MAX_AUTH_FAILURES {
                 report_auth_failure(&self.tx, &self.hub);
-                let response =
-                    ConnectError::unavailable("api stopped").into_http_response(req.headers());
-                log_access(scope, &method, &path, response.status(), Duration::ZERO);
-                return Box::pin(async { Ok(leased_response(response, None)) });
+                return Self::rejection(
+                    scope,
+                    &method,
+                    &path,
+                    req.headers(),
+                    ConnectError::unavailable("api stopped"),
+                );
             }
-            match presented_bearer(req.headers()) {
-                Some(presented) if bearer_matches(token.expose_secret(), presented) => {}
-                presented => {
-                    if presented.is_some() {
-                        self.failures.fetch_add(1, Ordering::Relaxed);
-                        report_auth_failure(&self.tx, &self.hub);
-                    }
-                    let response = ConnectError::unauthenticated("unauthorized")
-                        .into_http_response(req.headers());
-                    log_access(scope, &method, &path, response.status(), Duration::ZERO);
-                    return Box::pin(async { Ok(leased_response(response, None)) });
-                }
+            if !self.accept_credential(token, req.headers()) {
+                return Self::rejection(
+                    scope,
+                    &method,
+                    &path,
+                    req.headers(),
+                    ConnectError::unauthenticated("unauthorized"),
+                );
             }
         }
         let inhibitor = Arc::clone(&self.inhibitor);
@@ -786,6 +792,37 @@ impl Service<Request<Incoming>> for Auth {
     }
 }
 
+impl Auth {
+    /// Rejects a request before dispatch: answers with `error`, logs the access
+    /// without taking a soft-suspend lease.
+    fn rejection(
+        scope: Scope,
+        method: &http::Method,
+        path: &str,
+        headers: &HeaderMap,
+        error: ConnectError,
+    ) -> AuthFuture {
+        let response = error.into_http_response(headers);
+        log_access(scope, method, path, response.status(), Duration::ZERO);
+        Box::pin(async { Ok(leased_response(response, None)) })
+    }
+
+    /// Checks the credential a request presents. A match clears the failure
+    /// count; a wrong credential counts a strike, and a missing one does not.
+    fn accept_credential(&self, token: &SecretString, headers: &HeaderMap) -> bool {
+        let presented = presented_bearer(headers);
+        if bearer_ok(token, presented) {
+            self.failures.store(0, Ordering::Relaxed);
+            return true;
+        }
+        if presented.is_some() {
+            self.failures.fetch_add(1, Ordering::Relaxed);
+            report_auth_failure(&self.tx, &self.hub);
+        }
+        false
+    }
+}
+
 /// Trace-level access log for one RPC, tagged with the listener it reached.
 pub(super) fn log_access(
     scope: Scope,
@@ -813,8 +850,10 @@ fn open_status(path: &str) -> bool {
 
 /// Tells the main loop that a request presented a bad credential.
 ///
-/// The loop shuts the listener down once the shared count reaches
-/// [`super::MAX_AUTH_FAILURES`], while [`Auth`] already rejects requests.
+/// The loop shuts the listener down once the shared count of consecutive
+/// bad credentials reaches [`super::MAX_AUTH_FAILURES`], while [`Auth`]
+/// already rejects requests. A matching credential clears the count, so a
+/// client that proves it knows the token starts over.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 fn report_auth_failure(tx: &mpsc::UnboundedSender<Command>, hub: &Hub) {
     if tx.send(Command::AuthFailed).is_ok() {
@@ -835,8 +874,24 @@ fn presented_bearer(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("Bearer") && !credential.is_empty()).then_some(credential)
 }
 
-/// Constant-time Bearer compare. Every build authenticates.
+/// Whether the presented credential authorizes the request.
+///
+/// Debug builds accept anything, including a missing header, so a browser
+/// replaying a stale token keeps working across emulator relaunches. Tests
+/// and release builds require a matching Bearer.
+#[cfg(all(debug_assertions, not(test)))]
+fn bearer_ok(_token: &SecretString, _presented: Option<&str>) -> bool {
+    true
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn bearer_ok(token: &SecretString, presented: Option<&str>) -> bool {
+    matches!(presented, Some(presented) if bearer_matches(token.expose_secret(), presented))
+}
+
+/// Constant-time Bearer compare.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+#[cfg(any(not(debug_assertions), test))]
 fn bearer_matches(expected: &str, presented: &str) -> bool {
     let expected = expected.as_bytes();
     let presented = presented.as_bytes();

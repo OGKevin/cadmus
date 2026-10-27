@@ -19,9 +19,10 @@ mod status;
 mod tests;
 
 use crate::device::{AppContext, DeviceRuntime, EventOutcome};
+use crate::framebuffer::UpdateMode;
 use crate::runtime::Job;
-use crate::view::{Bus, Event, Hub};
-use secrecy::SecretString;
+use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View, ViewId};
+use secrecy::{ExposeSecret, SecretString};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -37,8 +38,12 @@ pub(crate) const LEASE_NAME: &str = "public-api";
 
 /// Bad-token requests the public listener tolerates before it shuts down.
 ///
-/// Three strikes are enough to cover a mistyped six-digit token, and few
-/// enough that guessing the whole space is hopeless.
+/// Three consecutive bad credentials are enough to cover a mistyped
+/// six-digit token, and few enough that guessing the whole space is
+/// hopeless. A matching credential clears the count, so re-entering the
+/// code starts over instead of compounding earlier mistakes. Debug builds
+/// skip the bearer check entirely, so this only guards devices an attacker
+/// can reach.
 const MAX_AUTH_FAILURES: u32 = 3;
 
 /// Commands one [`Event::Api`] drains before yielding to the event loop.
@@ -74,6 +79,17 @@ pub(crate) struct ApiSession {
     auth_failures: Arc<AtomicU32>,
     /// Job that is taking the Wi-Fi lease and binding the port, if any.
     pending_start: Option<public::PendingStart>,
+    /// True while a QR panel is owed to a Companion start the user requested
+    /// from the main-menu switch.
+    ///
+    /// The listener binds asynchronously, so the panel can only show the real
+    /// URL (including a non-80 emulator port) after `Command::ListenerReady`
+    /// arrives. The menu toggle sets this flag. The matching bind result
+    /// consumes it and pushes the panel if the listener came up. Stop, suspend
+    /// and a second toggle clear it with the pending start. The emulator's
+    /// automatic startup session and suspend/resume never set it, so they
+    /// never open the panel.
+    qr_panel_pending: bool,
     /// Bumped per start attempt so a superseded result is ignored.
     start_generation: u64,
     /// Address the last public start asked for, so a resume rebinds it.
@@ -98,6 +114,7 @@ impl ApiSession {
             token: None,
             auth_failures: Arc::new(AtomicU32::new(0)),
             pending_start: None,
+            qr_panel_pending: false,
             start_generation: 0,
             public_bind: None,
             tx,
@@ -110,6 +127,13 @@ impl ApiSession {
     /// True while the companion token is held, including during suspend.
     pub(crate) fn is_on(&self) -> bool {
         self.token.is_some()
+    }
+
+    /// The bearer token, shown once in the on-device QR panel. Never log it.
+    pub(crate) fn token(&self) -> Option<String> {
+        self.token
+            .as_ref()
+            .map(|token| token.expose_secret().to_string())
     }
 
     #[cfg(test)]
@@ -126,6 +150,7 @@ impl ApiSession {
     /// Abandon a pending start and return it so the caller can join it.
     fn take_pending_start(&mut self) -> Option<public::PendingStart> {
         self.start_generation = self.start_generation.wrapping_add(1);
+        self.qr_panel_pending = false;
         self.pending_start.take()
     }
 
@@ -144,7 +169,7 @@ impl ApiSession {
 #[cfg_attr(
     feature = "tracing",
     tracing::instrument(
-        skip(hub, bus, context, runtime),
+        skip(hub, bus, rq, context, runtime),
         fields(event = ?event),
         ret(level = tracing::Level::TRACE)
     )
@@ -153,13 +178,20 @@ pub async fn handle_event(
     event: &Event,
     hub: &Hub,
     bus: &mut Bus,
+    rq: &mut RenderQueue,
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) -> EventOutcome {
     match event {
-        Event::Select(crate::view::EntryId::ToggleCompanion) => public::toggle(hub, context).await,
+        Event::Select(crate::view::EntryId::ToggleCompanion) => {
+            let outcome = public::toggle(hub, context).await;
+            if context.api.is_on() {
+                context.api.qr_panel_pending = true;
+            }
+            outcome
+        }
         Event::Api => {
-            drain(hub, bus, context, runtime).await;
+            drain(hub, bus, rq, context, runtime).await;
             EventOutcome::Handled
         }
         Event::ApiResume => public::resume(hub, context).await,
@@ -174,6 +206,41 @@ pub async fn handle_event(
         }
         _ => EventOutcome::Continue,
     }
+}
+
+/// Shows the full-screen Companion QR panel after the menu switch turned the
+/// listener on.
+///
+/// The dialog is pushed at the root view level, like `AboutDialog`, so
+/// `Event::Close` reaches it: `locate_by_id` only searches direct children.
+/// The debug emulator's automatic startup session and suspend/resume must not
+/// open the panel; only this menu path does.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+async fn push_companion_panel(
+    rq: &mut RenderQueue,
+    context: &mut AppContext,
+    view: &mut Box<dyn View>,
+) {
+    let Some(pin) = context.api.token() else {
+        return;
+    };
+    if crate::view::common::locate_by_id(view.as_ref(), ViewId::CompanionDialog).is_some() {
+        return;
+    }
+    let Some(url) = public::companion_url(context) else {
+        tracing::warn!("companion panel url could not be resolved");
+        return;
+    };
+    let Some(dialog) = crate::view::companion::CompanionDialog::new(context, &url, &pin) else {
+        tracing::warn!("companion panel could not be built");
+        return;
+    };
+    rq.add(RenderData::new(
+        dialog.id(),
+        *dialog.rect(),
+        UpdateMode::Full,
+    ));
+    view.children_mut().push(Box::new(dialog) as Box<dyn View>);
 }
 
 /// Start the public listener on loopback with a fresh token.
@@ -249,6 +316,7 @@ pub async fn shutdown(context: &mut AppContext) {
 async fn drain(
     hub: &Hub,
     bus: &mut Bus,
+    rq: &mut RenderQueue,
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) {
@@ -265,13 +333,20 @@ async fn drain(
                 settings::handle(command, hub, bus, context, runtime).await;
             }
             Command::ListenerReady { generation } => {
+                let show_panel = generation == context.api.start_generation
+                    && std::mem::take(&mut context.api.qr_panel_pending);
                 public::finish_start(hub, context, generation).await;
+                if show_panel && context.api.is_on() {
+                    push_companion_panel(rq, context, runtime.view).await;
+                }
             }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
                 if failures >= MAX_AUTH_FAILURES {
                     tracing::warn!(failures, "public api disabled after repeated bad tokens");
                     public::turn_off(context).await;
+                    hub.send((Event::Close(ViewId::CompanionDialog)).into())
+                        .ok();
                 }
             }
         }

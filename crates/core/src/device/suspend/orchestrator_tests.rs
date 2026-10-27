@@ -4473,11 +4473,12 @@ async fn finish_cycle_emits_api_resume_only_while_the_companion_is_on() {
         .wifi_session
         .set_mode(crate::settings::WifiMode::AlwaysOn)
         .await;
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
         crate::api::handle_event(
             &Event::Select(EntryId::ToggleCompanion),
             hub,
             bus,
+            rq,
             context,
             runtime,
         )

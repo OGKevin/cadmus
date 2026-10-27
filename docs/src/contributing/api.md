@@ -14,6 +14,8 @@ the loopback listener has no PIN, and answers only requests whose `Host` is its
 own loopback address and that carry no `Origin`. A request for a service a
 listener does not register is an unknown route.
 
+Debug builds skip the bearer check, so any token works against the emulator.
+
 Good to know:
 
 - The PIN is the six-digit code shown on the device. It lives in memory only
