@@ -15,7 +15,7 @@ export function NotFoundPage() {
         404
       </Text>
       <Text variant="secondary">{t("message")}</Text>
-      <LinkButton href={homeHref(locale)} variant="secondary" size="base">
+      <LinkButton href={homeHref(locale)} variant="primary" size="base">
         {t("backHome")}
       </LinkButton>
     </main>

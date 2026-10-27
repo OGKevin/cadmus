@@ -1,5 +1,5 @@
-//! `cadmuscli kobo deploy` — build the test feature set, assemble `dist/`,
-//! and sync it to the device.
+//! `cadmuscli kobo deploy` — build the docs site and the test feature set,
+//! assemble `dist/`, and sync it to the device.
 //!
 //! With `--restart` the same authenticated connection then restarts Cadmus,
 //! so a deploy and the relaunch it needs stay one command.
@@ -9,16 +9,20 @@ use anyhow::Result;
 use crate::blocking;
 use crate::tasks::build_kobo::{self, BuildKoboArgs};
 use crate::tasks::dist::{self, DistArgs};
+use crate::tasks::docs::{self, DocsArgs};
 use crate::tasks::util::workspace;
 
 use super::ssh;
 use super::{DeployArgs, INSTALL_DIR, deploy_features, restart, rsync};
 
-/// Builds, assembles, syncs, and optionally restarts.
+/// Builds the docs and the binary, assembles, syncs, and optionally restarts.
 pub(crate) async fn run(args: DeployArgs) -> Result<()> {
     let settings = ssh::resolve(&args.ssh).await?;
     let features = deploy_features(args.features.as_deref())?;
     let root = blocking(workspace::root).await?;
+
+    println!("Building the docs site…");
+    blocking(|| docs::run(DocsArgs { mdbook_only: false })).await?;
 
     println!("Building {features} for ARM…");
     blocking(move || {
