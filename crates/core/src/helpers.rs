@@ -150,7 +150,7 @@ where
         "writing TOML to file"
     );
 
-    match tokio::fs::write(path_ref, &s).await {
+    match tokio::fs::write(path_ref, &serialized).await {
         Ok(()) => {
             let file_size = tokio::fs::metadata(path_ref).await.ok().map(|m| m.len());
 

@@ -222,7 +222,7 @@ impl DeviceLifecycle for Device {
             .apply_settings(
                 context.settings.autosleep_mode,
                 context.settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(context.settings.autosleep_grace.max(0.0)),
+                context.settings.autosleep_grace_duration(),
             )
             .await
         {
