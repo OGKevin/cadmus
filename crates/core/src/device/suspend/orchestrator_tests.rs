@@ -11,6 +11,7 @@ use crate::device::suspend::{cancel_suspend_if_pending, has_task};
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::frontlight::{Frontlight, LightLevel};
 use crate::settings::IntermissionDisplay;
+use crate::view::EntryId;
 use chrono::TimeZone;
 use std::path::Path;
 use std::time::Duration;
@@ -4446,5 +4447,51 @@ fn rtc_interrupt_before_requested_time_is_classified_early() {
         WakeClassification::RtcFiredEarly {
             requested: DateTime::from_timestamp(1_100, 0).unwrap()
         }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_cycle_emits_api_resume_only_while_the_companion_is_on() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    crate::poll_parts!(harness, |hub, _bus, rq, context, runtime| {
+        finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq)
+    });
+    let events = harness.drain_hub();
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, Event::ApiResume)),
+        "no companion, no resume"
+    );
+
+    harness.context.settings.wifi = crate::settings::WifiMode::AlwaysOn;
+    harness
+        .context
+        .wifi_session
+        .set_mode(crate::settings::WifiMode::AlwaysOn)
+        .await;
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        crate::api::handle_event(
+            &Event::Select(EntryId::ToggleCompanion),
+            hub,
+            bus,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.is_on());
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    crate::poll_parts!(harness, |hub, _bus, rq, context, runtime| {
+        finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq)
+    });
+    let events = harness.drain_hub();
+    assert!(
+        events.iter().any(|event| matches!(event, Event::ApiResume)),
+        "the companion resumes after the cycle"
     );
 }

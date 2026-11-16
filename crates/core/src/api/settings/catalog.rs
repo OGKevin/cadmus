@@ -75,24 +75,36 @@ pub(super) async fn remove_library(
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) -> Result<(), ConnectError> {
+    if id.kind.as_known() != Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO) {
+        return Err(ConnectError::invalid_argument("setting is not a library"));
+    }
     let index = library_index(context, id)
         .ok_or_else(|| ConnectError::failed_precondition("stale library id"))?;
     libraries::remove_library(index, hub, context, runtime).await
 }
 
-/// Resolve a LibraryInfo row id. Path keys survive removals; the positional
-/// index is a legacy fallback and only counts while it still points inside
-/// the list.
+/// Resolve a LibraryInfo row id.
+///
+/// A row id that carries an index must still name a library whose path equals
+/// `key`. A stale pair fails instead of resolving to another library with the
+/// same path, so an edit cannot land on a duplicate. A key alone resolves by
+/// path, and an index alone resolves by position.
 fn library_index(context: &AppContext, id: &proto::SettingId) -> Option<usize> {
-    if let Some(key) = id.key.as_deref() {
-        return context
-            .settings
-            .libraries
+    let libraries = &context.settings.libraries;
+    match (id.key.as_deref(), id.index) {
+        (Some(key), Some(index)) => {
+            let index = usize::try_from(index).ok()?;
+            let library = libraries.get(index)?;
+            (absolute_path_text(&library.path) == key).then_some(index)
+        }
+        (Some(key), None) => libraries
             .iter()
-            .position(|library| absolute_path_text(&library.path) == key);
+            .position(|library| absolute_path_text(&library.path) == key),
+        (None, index) => {
+            let index = usize::try_from(index?).ok()?;
+            (index < libraries.len()).then_some(index)
+        }
     }
-    let index = usize::try_from(id.index?).ok()?;
-    (index < context.settings.libraries.len()).then_some(index)
 }
 
 /// Dispatch by identity, then by value kind.
@@ -135,7 +147,7 @@ async fn apply_value(
             settings: &context.settings,
             install_dir: Some(&install),
         });
-        apply_checks(kind.as_ref(), &data.widget, value, context, bus)?;
+        apply_checks(kind.as_ref(), &data.widget, value, context, bus).await?;
         return commit(kind.as_ref(), hub, context, runtime).await;
     }
     if let Some(proto::setting_value::Kind::Text(text)) = value.kind.as_ref() {
@@ -149,11 +161,13 @@ async fn apply_value(
             .validate_text(&text.text)
             .map_err(ConnectError::invalid_argument)?;
         let display = {
-            let (display, _) = kind.handle(
-                &Event::Submit(input.submit_view_id(), text.text.clone()),
-                context,
-                bus,
-            );
+            let (display, _) = kind
+                .handle(
+                    &Event::Submit(input.submit_view_id(), text.text.clone()),
+                    context,
+                    bus,
+                )
+                .await;
             display.unwrap_or_else(|| input.apply_text(&text.text, &mut context.settings))
         };
         notify_optional(kind.as_ref(), Some(display), hub);
@@ -163,7 +177,9 @@ async fn apply_value(
     }
     if let Some(path) = custom_intermission_image_path(kind.identity(), value) {
         require_still_image(&path).await?;
-        let (display, _) = kind.handle(&Event::FileChooserClosed(Some(path)), context, bus);
+        let (display, _) = kind
+            .handle(&Event::FileChooserClosed(Some(path)), context, bus)
+            .await;
         notify_optional(kind.as_ref(), display, hub);
         save(context, runtime).await;
         let install = context.device.install_dir();
@@ -175,7 +191,7 @@ async fn apply_value(
         install_dir: Some(&install),
     });
     if let Some(event) = event_for(&data.widget, value)? {
-        let (display, _) = kind.handle(&event, context, bus);
+        let (display, _) = kind.handle(&event, context, bus).await;
         notify_optional(kind.as_ref(), display, hub);
     }
     save(context, runtime).await;
@@ -351,7 +367,7 @@ fn check_option_id(id: &EntryId, label: &str) -> String {
 
 /// Toggle each checkbox whose on-state differs from the request.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-fn apply_checks(
+async fn apply_checks(
     kind: &dyn SettingKind,
     widget: &WidgetKind,
     value: &proto::SettingValue,
@@ -388,7 +404,8 @@ fn apply_checks(
         if *current_on == on {
             continue;
         }
-        kind.handle(&Event::Select(entry_id.clone()), context, bus);
+        kind.handle(&Event::Select(entry_id.clone()), context, bus)
+            .await;
     }
     Ok(())
 }

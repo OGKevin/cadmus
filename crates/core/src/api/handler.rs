@@ -30,7 +30,7 @@ pub(super) struct PublicRpc {
     pub inhibitor: Arc<Inhibitor>,
     /// Uppermost directory `FileOps` may read. `None` is unrestricted.
     pub file_root: Option<Arc<PathBuf>>,
-    /// Caps how many file payloads are buffered at once.
+    /// Caps how many `GetFile` streams may be open at once.
     pub file_limit: Arc<Semaphore>,
 }
 
@@ -48,7 +48,10 @@ pub(super) async fn ask<T, F>(
 where
     F: FnOnce(tokio::sync::oneshot::Sender<Result<T, ConnectError>>) -> Command,
 {
-    let _soft_suspend = match inhibitor.acquire(Kind::SoftSuspend, SoftSuspendName::Api) {
+    let _soft_suspend = match inhibitor
+        .acquire(Kind::SoftSuspend, SoftSuspendName::Api)
+        .await
+    {
         Ok(guard) => guard,
         Err(error) => {
             tracing::error!(
@@ -62,7 +65,8 @@ where
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     tx.send(make(reply_tx))
         .map_err(|_| ConnectError::unavailable("api stopped"))?;
-    let message = HubMessage::try_with_soft_suspend(inhibitor, SoftSuspendName::Api, Event::Api);
+    let message =
+        HubMessage::try_with_soft_suspend(inhibitor, SoftSuspendName::Api, Event::Api).await;
     if hub.send(message).is_err() {
         return Err(ConnectError::unavailable("api stopped"));
     }

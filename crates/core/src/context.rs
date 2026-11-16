@@ -162,7 +162,7 @@ impl<D: Device> Context<D> {
             .apply_settings(
                 settings.autosleep_mode,
                 settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(settings.autosleep_grace.max(0.0)),
+                settings.autosleep_grace_duration(),
             )
             .await
         {
@@ -573,7 +573,7 @@ pub mod test_helpers {
             .apply_settings(
                 context.settings.autosleep_mode,
                 context.settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(context.settings.autosleep_grace.max(0.0)),
+                context.settings.autosleep_grace_duration(),
             )
             .await
             .expect("apply soft-suspend settings");
