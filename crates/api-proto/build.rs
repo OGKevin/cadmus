@@ -1,5 +1,5 @@
-use build_deps::api_codegen::{locale_impls_rust, locale_proto_source};
-use std::fs;
+use build_deps::api_codegen::locale_impls_rust;
+use build_deps::utils::write_if_changed;
 use std::path::{Path, PathBuf};
 
 fn main() {
@@ -7,39 +7,14 @@ fn main() {
     let root = manifest.join("../..");
     let proto = root.join("proto");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    let locale_dir = out.join("cadmus/api/shared/v1");
-    fs::create_dir_all(&locale_dir).expect("locale proto dir");
 
-    if !proto.join("gnostic/openapiv3/annotations.proto").is_file() {
-        build_deps::ensure_submodules(&manifest.join("../.."))
-            .expect("initialize proto submodules");
-    }
-
-    let locale_proto = locale_dir.join("locale.proto");
-    fs::write(
-        &locale_proto,
-        locale_proto_source(&manifest.join("../../docs/po")),
-    )
-    .expect("write locale.proto");
-
-    let locale_impls = out.join("locale_impls.rs");
-    fs::write(
-        &locale_impls,
-        locale_impls_rust(&manifest.join("../../docs/po")),
+    let files =
+        build_deps::openapi::write_generated_protos(&root, &out).expect("write generated protos");
+    write_if_changed(
+        &out.join("locale_impls.rs"),
+        locale_impls_rust(&root.join("docs/po")).as_bytes(),
     )
     .expect("write locale_impls.rs");
-
-    println!("cargo:rerun-if-changed=../../docs/po");
-    println!("cargo:rerun-if-changed=../../proto");
-    println!("cargo:rerun-if-changed=../../Cargo.lock");
-
-    for input in build_deps::git::version_inputs(&manifest.join("../..")) {
-        println!("cargo:rerun-if-changed={}", input.display());
-    }
-
-    let mut files = cadmus_proto_files(&proto);
-    files.push(locale_proto);
-    files.sort();
 
     connectrpc_build::Config::new()
         .files(&files)
@@ -54,76 +29,14 @@ fn main() {
         .compile()
         .expect("compile api proto");
 
-    let document = out.join("openapi.json");
-    write_openapi(&proto, &out, &files);
-    set_info_version(
-        &document,
-        &build_deps::git::git_version(&manifest.join("../..")),
-    );
+    build_deps::openapi::write_openapi(&root, &out, &files).expect("generate openapi document");
 
     println!("cargo:rerun-if-changed=../../docs/po");
     println!("cargo:rerun-if-changed=../../proto");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
     println!("cargo:rerun-if-changed=../../devenv.nix");
-}
-
-/// Generate the OpenAPI document from every Cadmus proto, then stamp the
-/// version.
-///
-/// The document covers both surfaces: `cadmus.api.shared.v1` is served by both
-/// listeners, and `cadmus.api.internal.v1` is documented for plugin authors. The
-/// gnostic annotations are only visible to `protoc-gen-connect-openapi`, so this
-/// runs `protoc` a second time instead of reusing the Rust codegen.
-fn write_openapi(proto: &Path, out: &Path, files: &[PathBuf]) {
-    let status = std::process::Command::new("protoc")
-        .arg(format!("-I{}", proto.display()))
-        .arg(format!("-I{}", proto.join("gnostic").display()))
-        .arg(format!("-I{}", out.display()))
-        .arg(format!("--connect-openapi_out={}", out.display()))
-        .arg("--connect-openapi_opt=format=json")
-        .arg("--connect-openapi_opt=path=openapi.json")
-        .arg("--connect-openapi_opt=features=connectrpc;gnostic")
-        .arg("--connect-openapi_opt=trim-unused-types")
-        .args(files)
-        .status()
-        .unwrap_or_else(|error| {
-            panic!(
-                "protoc or protoc-gen-connect-openapi is missing from PATH \
-                 (run the build inside `devenv shell`): {error}"
-            )
-        });
-    assert!(
-        status.success(),
-        "protoc-gen-connect-openapi failed: {status}"
-    );
-}
-
-/// Replace `info.version` in the generated document.
-fn set_info_version(document: &Path, version: &str) {
-    let text = fs::read_to_string(document).expect("read openapi.json");
-    let mut spec: serde_json::Value = serde_json::from_str(&text).expect("parse openapi.json");
-    spec["info"]["version"] = serde_json::Value::String(version.to_string());
-    let rendered = serde_json::to_string_pretty(&spec).expect("render openapi.json");
-    fs::write(document, rendered).expect("write openapi.json");
-}
-
-fn cadmus_proto_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    collect_protos(&root.join("cadmus"), &mut files);
-    files
-}
-
-fn collect_protos(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.expect("proto entry").path();
-        if path.is_dir() {
-            collect_protos(&path, files);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("proto") {
-            files.push(path);
-        }
+    for path in build_deps::git::version_inputs(&root) {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
 }
 

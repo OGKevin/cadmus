@@ -600,6 +600,7 @@ dependencies = [
  "cc",
  "gix",
  "rust-embed",
+ "serde_json",
  "tempfile",
  "uuid",
 ]
