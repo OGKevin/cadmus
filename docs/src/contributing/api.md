@@ -37,10 +37,11 @@ Good to know:
 
 ## Exploring the API
 
-`GET /openapi.json` on either listener returns the OpenAPI document, generated
-at build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
+Browse the API in the [API explorer](https://cadmus.ogkevin.nl/en/api-explorer/),
+or fetch `GET /openapi.json` from either listener. The document is generated at
+build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
 with the [gnostic](https://github.com/google/gnostic) annotations. It needs no
-PIN. Methods require the PIN unless their proto sets
+PIN; a method needs the PIN unless its proto sets
 `option (openapi.v3.operation) = { security: [{}] };`.
 
 Clients can use Connect over HTTP/1.1 (JSON or binary), gRPC-Web, or cleartext

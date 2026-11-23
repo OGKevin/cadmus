@@ -35,8 +35,7 @@ import {
   type CompanionStatus,
   type SettingInput,
 } from "@/lib/companion";
-
-const TOKEN_KEY = "cadmus-companion-token";
+import { TOKEN_KEY } from "@/lib/companion-token";
 
 type CompanionView = "home" | "settings";
 
@@ -75,7 +74,6 @@ export function CompanionPage({
     <div className="flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
       <CompanionTopBar
         settingsCurrent={view === "settings"}
-        showSettings={Boolean(token || categories)}
         version={version}
         onHome={() => navigate("home")}
         onSettings={() => navigate("settings")}
@@ -172,13 +170,11 @@ function useCompanionProbe(enabled: boolean): CompanionProbe | null {
 
 function CompanionTopBar({
   settingsCurrent,
-  showSettings,
   version,
   onHome,
   onSettings,
 }: {
   settingsCurrent: boolean;
-  showSettings: boolean;
   version: string;
   onHome: () => void;
   onSettings: () => void;
@@ -194,11 +190,7 @@ function CompanionTopBar({
       >
         {version ? `Cadmus ${version}` : t("home")}
       </button>
-      <DocsMenu
-        settingsCurrent={settingsCurrent}
-        showSettings={showSettings}
-        onSettings={onSettings}
-      />
+      <DocsMenu settingsCurrent={settingsCurrent} onSettings={onSettings} />
       <div className="ml-auto">
         <LanguageSwitcher />
       </div>
