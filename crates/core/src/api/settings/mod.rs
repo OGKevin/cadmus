@@ -11,7 +11,7 @@ mod update;
 #[cfg(test)]
 pub(crate) use rows::kinds as editor_rows;
 
-use super::handler::{PublicRpc, ask};
+use super::shared_rpc::{SharedRpc, ask};
 use crate::device::{AppContext, DeviceRuntime};
 use crate::view::{Bus, Hub};
 use cadmus_api_proto::cadmus::api::shared::v1::{
@@ -175,7 +175,7 @@ pub(super) async fn handle(
     }
 }
 
-impl Settings for PublicRpc {
+impl Settings for SharedRpc {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_settings<'a>(
         &'a self,

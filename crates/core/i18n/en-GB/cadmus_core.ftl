@@ -71,8 +71,11 @@ top-menu-wifi = WiFi
 
 # Companion View
 
+companion-view-awake = Companion keeps this device awake
 companion-view-code = Code: { $code }
 companion-view-hint = Scan to open Companion
+companion-view-low-battery = Low battery: this device may sleep
+companion-view-starting = Companion starting up…
 companion-view-stop = Stop Companion
 
 # OTA
