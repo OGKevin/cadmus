@@ -7,6 +7,7 @@
 //! `Event::Close(ViewId::Companion)`, which also stops the listener; other
 //! taps do nothing.
 
+use super::{address_line, stop_metrics};
 use crate::color::{BLACK, WHITE};
 use crate::device::{AppContext, DeviceIdentity as _};
 use crate::fl;
@@ -17,10 +18,7 @@ use crate::view::button::Button;
 use crate::view::image::Image;
 use crate::view::label::Label;
 use crate::view::{Align, Bus, Event, Hub, ID_FEEDER, Id, RenderQueue, View, ViewId};
-use cadmus_api_proto::cadmus::api::shared::v1::Locale;
-use cadmus_api_proto::locale_dir;
 use qrcode::{EcLevel, QrCode};
-use std::net::{IpAddr, SocketAddr};
 
 /// Quiet zone around the QR modules, in modules (QR specification).
 const QUIET_ZONE: u32 = 4;
@@ -38,35 +36,6 @@ const PIN_SMALL_SIZE: u32 = FONT_SIZES[2];
 /// does not fit the screen width.
 const URL_LARGE_SIZE: u32 = FONT_SIZES[1];
 const URL_SMALL_SIZE: u32 = FONT_SIZES[0];
-
-/// URL the QR code encodes: this device's companion page.
-///
-/// `port` is the port the listener bound. The default HTTP port is left out of
-/// the URL. Uses the same locale-dir helper as the public listener, so the
-/// view always advertises a page the listener can serve.
-pub(crate) fn companion_url(hostname: &str, port: u16, locale: Locale) -> String {
-    let authority = if port == 80 {
-        format!("{hostname}.local")
-    } else {
-        format!("{hostname}.local:{port}")
-    };
-    format!("http://{authority}/{}/companion/", locale_dir(locale))
-}
-
-/// Number-based companion page URL for `ip` and the bound `port`, shown next
-/// to the name URL. The default HTTP port is left out, and IPv6 hosts are
-/// bracketed.
-pub(crate) fn companion_ip_url(ip: IpAddr, port: u16, locale: Locale) -> String {
-    let authority = if port == 80 {
-        match ip {
-            IpAddr::V4(_) => ip.to_string(),
-            IpAddr::V6(_) => format!("[{ip}]"),
-        }
-    } else {
-        SocketAddr::new(ip, port).to_string()
-    };
-    format!("http://{authority}/{}/companion/", locale_dir(locale))
-}
 
 /// Renders the QR code for `url` as a grayscale pixmap plus its pixel scale.
 ///
@@ -95,40 +64,14 @@ fn qr_pixmap(url: &str, budget: u32) -> Option<(Pixmap, u32)> {
     Some((pixmap, scale))
 }
 
-/// Size of the Stop Companion button, taken from the normal font: padding is
-/// one em and height four x-heights, as the dialog buttons.
-struct StopMetrics {
-    padding: i32,
-    height: i32,
-    width: i32,
-}
-
-impl StopMetrics {
-    /// Vertical space reserved at the bottom: the button plus padding above and below.
-    fn zone(&self) -> i32 {
-        self.height + 2 * self.padding
-    }
-}
-
-fn stop_metrics(context: &mut AppContext) -> StopMetrics {
-    let dpi = context.device.dpi();
-    let label = fl!("companion-view-stop").to_string();
-    let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
-    let padding = font.em() as i32;
-    StopMetrics {
-        padding,
-        height: 4 * font.x_heights.0 as i32,
-        width: font.plan(&label, None, None).width + 2 * padding,
-    }
-}
-
-/// Companion view: the QR code, the PIN line, the hint, the Stop Companion
-/// button, and the name and number addresses.
+/// Companion view: the QR code, the PIN line, the hint, the name and number
+/// addresses, the line saying whether Companion keeps the device awake, and
+/// the Stop Companion button.
 ///
-/// `children` holds the QR image (0), the hint label (1), and the Stop
-/// Companion button (2). The address lines are not children: `Label` draws at
-/// a fixed size and the addresses may need a smaller one, so `render` draws
-/// them from `url_texts` into `url_rects`.
+/// `children` holds the QR image (0), the hint label (1), the awake label (2),
+/// and the Stop Companion button (3). The address lines are not children:
+/// `Label` draws at a fixed size and the addresses may need a smaller one, so
+/// `render` draws them from `url_texts` into `url_rects`.
 pub(crate) struct CompanionView {
     id: Id,
     rect: Rectangle,
@@ -146,20 +89,28 @@ impl CompanionView {
     /// Builds the view for the current PIN and display.
     ///
     /// `url` is the name address the QR code encodes; `ip_url`, when present,
-    /// is the number address shown below it. Returns `None` when the QR code
-    /// cannot be generated; the caller then simply skips the view instead of
-    /// failing the start.
+    /// is the number address shown below it. `awake` tells the view whether
+    /// Companion holds the Sleep lease: when it does, the awake label says the
+    /// device stays awake, and otherwise that a low battery may let it sleep.
+    /// Returns `None` when the QR code cannot be generated; the caller then
+    /// simply skips the view instead of failing the start.
     pub(crate) fn new(
         context: &mut AppContext,
         url: &str,
         ip_url: Option<&str>,
         pin: &str,
+        awake: bool,
     ) -> Option<CompanionView> {
         let (width, height) = context.display.dims;
         let code_text = fl!("companion-view-code", code = pin).to_string();
         let hint_text = fl!("companion-view-hint").to_string();
-        let mut url_texts = vec![url.to_string()];
-        url_texts.extend(ip_url.map(str::to_string));
+        let awake_text = if awake {
+            fl!("companion-view-awake").to_string()
+        } else {
+            fl!("companion-view-low-battery").to_string()
+        };
+        let mut url_texts = vec![address_line(url).to_string()];
+        url_texts.extend(ip_url.map(|ip_url| address_line(ip_url).to_string()));
         let mut dialog = CompanionView {
             id: ID_FEEDER.next(),
             rect: rect![0, 0, width as i32, height as i32],
@@ -181,6 +132,9 @@ impl CompanionView {
             .push(Box::new(Image::new(Rectangle::default(), pixmap)) as Box<dyn View>);
         dialog.children.push(
             Box::new(Label::new(Rectangle::default(), hint_text, Align::Center)) as Box<dyn View>,
+        );
+        dialog.children.push(
+            Box::new(Label::new(Rectangle::default(), awake_text, Align::Center)) as Box<dyn View>,
         );
         dialog.children.push(Box::new(Button::new(
             Rectangle::default(),
@@ -229,8 +183,9 @@ impl CompanionView {
         self.url_size = if fits { URL_LARGE_SIZE } else { URL_SMALL_SIZE };
     }
 
-    /// Largest QR pixel size that keeps the code, the PIN, the address lines,
-    /// and the Stop Companion button zone on the screen.
+    /// Largest QR pixel size that keeps the code, the PIN, the hint, the
+    /// address lines, the awake line, and the Stop Companion button zone on
+    /// the screen.
     ///
     /// Depends on the PIN and address sizes, so it runs after
     /// [`Self::pick_pin_size`] and [`Self::pick_url_size`].
@@ -261,14 +216,14 @@ impl CompanionView {
                 );
                 font.line_height().max(0) as u32
             };
-            gap + code_line + hint_line + self.url_texts.len() as u32 * url_line
+            gap + code_line + 2 * hint_line + self.url_texts.len() as u32 * url_line
         };
         let zone = stop_metrics(context).zone() as u32;
         (width / 2).min(height.saturating_sub(zone + 2 * below))
     }
 
-    /// Places the QR image, PIN line, hint label, address lines, and the Stop
-    /// Companion button from the display dimensions.
+    /// Places the QR image, PIN line, hint label, awake label, address lines,
+    /// and the Stop Companion button from the display dimensions.
     ///
     /// The QR block is centered in the area above the button zone; the PIN,
     /// the hint, and the address lines sit directly below it, and the button
@@ -322,9 +277,10 @@ impl CompanionView {
                 .push(rect![0, line_top, width as i32, line_top + url_line]);
             line_top += url_line;
         }
+        *self.children[2].rect_mut() = rect![0, line_top, width as i32, line_top + hint_line];
         let button_left = (width as i32 - stop.width) / 2;
         let button_bottom = height as i32 - stop.padding;
-        *self.children[2].rect_mut() = rect![
+        *self.children[3].rect_mut() = rect![
             button_left,
             button_bottom - stop.height,
             button_left + stop.width,
@@ -421,8 +377,10 @@ mod tests {
     use crate::context::test_helpers::create_test_context;
     use crate::geom::Point;
     use crate::gesture::GestureEvent;
+    use crate::view::companion::{address_line, companion_ip_url, companion_url};
+    use cadmus_api_proto::cadmus::api::shared::v1::Locale;
     use std::collections::VecDeque;
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn companion_url_uses_mdns_hostname_and_listener_locale_path() {
@@ -483,6 +441,73 @@ mod tests {
     }
 
     #[test]
+    fn address_line_drops_the_page_path_and_the_default_port() {
+        let ip = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().expect("valid address"));
+        assert_eq!(
+            address_line(&companion_url("cadmus", 80, Locale::LOCALE_EN)),
+            "http://cadmus.local"
+        );
+        assert_eq!(
+            address_line(&companion_ip_url(
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 128)),
+                80,
+                Locale::LOCALE_EN
+            )),
+            "http://192.168.1.128"
+        );
+        assert_eq!(
+            address_line(&companion_ip_url(ip, 80, Locale::LOCALE_EN)),
+            "http://[2001:db8::1]"
+        );
+    }
+
+    #[test]
+    fn address_line_keeps_a_non_default_port() {
+        let ip = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().expect("valid address"));
+        assert_eq!(
+            address_line(&companion_url("cadmus", 40123, Locale::LOCALE_EN)),
+            "http://cadmus.local:40123"
+        );
+        assert_eq!(
+            address_line(&companion_ip_url(
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 128)),
+                40123,
+                Locale::LOCALE_EN
+            )),
+            "http://192.168.1.128:40123"
+        );
+        assert_eq!(
+            address_line(&companion_ip_url(ip, 40123, Locale::LOCALE_EN)),
+            "http://[2001:db8::1]:40123"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn address_lines_drop_the_page_path_while_the_qr_keeps_it() {
+        let mut context = create_test_context().await;
+        let (width, height) = context.display.dims;
+        let name_url = companion_url("cadmus", 40123, Locale::LOCALE_EN);
+        let ip = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().expect("valid address"));
+        let ip_url = companion_ip_url(ip, 40123, Locale::LOCALE_EN);
+        let view = CompanionView::new(&mut context, &name_url, Some(&ip_url), "123456", true)
+            .expect("view builds");
+        assert_eq!(
+            view.url_texts,
+            ["http://cadmus.local:40123", "http://[2001:db8::1]:40123"]
+        );
+
+        let budget = view.qr_budget(width, height, &mut context);
+        let (full, _) = qr_pixmap(&name_url, budget).expect("url encodes");
+        let (short, _) = qr_pixmap("http://cadmus.local:40123", budget).expect("address encodes");
+        assert_eq!(view.qr_side, full.width as i32);
+        assert_ne!(
+            full.data(),
+            short.data(),
+            "the QR code encodes the page path too"
+        );
+    }
+
+    #[test]
     fn qr_pixmap_is_square_with_quiet_zone_and_integer_scale() {
         let (pixmap, scale) =
             qr_pixmap("http://cadmus.local/en/companion/", 232).expect("url encodes");
@@ -533,6 +558,7 @@ mod tests {
             "http://cadmus.local/en/companion/",
             None,
             "123456",
+            true,
         )
         .expect("view builds");
 
@@ -558,10 +584,11 @@ mod tests {
             "http://cadmus.local/en/companion/",
             None,
             "123456",
+            true,
         )
         .expect("view builds");
 
-        let button = view.children[2].rect().center();
+        let button = view.children[3].rect().center();
         let event = Event::Gesture(GestureEvent::Tap(button));
         assert!(
             crate::view::handle_event(&mut view, &event, &hub, &mut bus, &mut rq, &mut context)
@@ -583,6 +610,7 @@ mod tests {
             "http://cadmus.local/en/companion/",
             None,
             "123456",
+            true,
         )
         .expect("view builds");
         assert_eq!(view.url_texts.len(), 1);
@@ -600,11 +628,11 @@ mod tests {
             65535,
             Locale::LOCALE_EN,
         );
-        let view = CompanionView::new(&mut context, &name_url, Some(&ip_url), "123456")
+        let view = CompanionView::new(&mut context, &name_url, Some(&ip_url), "123456", true)
             .expect("view builds");
         assert_eq!(view.url_rects.len(), 2);
 
-        let button_top = view.children[2].rect().min.y;
+        let button_top = view.children[3].rect().min.y;
         let padding = {
             let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
             font.em() as i32
@@ -622,6 +650,54 @@ mod tests {
             );
             assert!(rect.max.x <= width as i32, "line stays on the display");
             assert!(rect.max.y <= button_top, "line clears the Stop button");
+        }
+    }
+
+    fn assert_awake_line(context: &mut AppContext, view: &CompanionView, expected: &str) {
+        let dpi = context.device.dpi();
+        let awake = view.children[2]
+            .downcast_ref::<Label>()
+            .expect("the awake line is a label");
+        assert_eq!(awake.text(), expected);
+        let padding = {
+            let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
+            font.em() as i32
+        };
+        let text_width = {
+            let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
+            font.plan(awake.text(), None, None).width
+        };
+        assert!(
+            text_width <= awake.rect().width() as i32 - padding,
+            "a Label truncates beyond its width less one em: {text_width}"
+        );
+        let last_url = view.url_rects.last().expect("address lines");
+        assert!(awake.rect().min.y >= last_url.max.y, "below the addresses");
+        assert!(
+            awake.rect().max.y <= view.children[3].rect().min.y,
+            "clears the Stop button"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn awake_line_fits_the_narrowest_display_between_the_addresses_and_the_button() {
+        let mut context = create_test_context().await;
+        let (width, _) = context.display.dims;
+        assert_eq!(width, 600, "600 px is the narrowest Kobo display");
+        let name_url = companion_url("cadmus-2", 65535, Locale::LOCALE_EN);
+        let ip_url = companion_ip_url(
+            IpAddr::V4(Ipv4Addr::new(192, 168, 100, 200)),
+            65535,
+            Locale::LOCALE_EN,
+        );
+
+        for (awake, expected) in [
+            (true, fl!("companion-view-awake").to_string()),
+            (false, fl!("companion-view-low-battery").to_string()),
+        ] {
+            let view = CompanionView::new(&mut context, &name_url, Some(&ip_url), "123456", awake)
+                .expect("view builds");
+            assert_awake_line(&mut context, &view, &expected);
         }
     }
 }

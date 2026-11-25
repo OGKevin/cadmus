@@ -13,6 +13,7 @@ import { Text } from "@cloudflare/kumo/components/text";
 import { useLocale, useTranslations } from "next-intl";
 import { SettingsSections } from "@/components/companion-categories/index";
 import { CompanionInstructions } from "@/components/companion-instructions/index";
+import { CompanionLogs } from "@/components/companion-logs/index";
 import { LanguageSwitcher } from "@/components/language-switcher/index";
 import { apiHref, guideHref, rustApiHref } from "@/lib/doc-hrefs";
 import { DocsMenu } from "@/components/docs-menu/index";
@@ -31,15 +32,29 @@ import {
 } from "@/lib/companion";
 import { TOKEN_KEY } from "@/lib/companion-token";
 
-type CompanionView = "home" | "settings";
+type CompanionView = "home" | "settings" | "logs";
+
+/** The shown view and, inside it, the open sub-page (a log file in Logs). */
+type Route = { view: CompanionView; sub: string | null };
 
 const HASH_VIEWS: Record<string, CompanionView> = {
-  "#settings": "settings",
+  settings: "settings",
+  logs: "logs",
 };
 
-function hashView(): CompanionView | null {
-  const hash = window.location.hash;
-  return Object.hasOwn(HASH_VIEWS, hash) ? HASH_VIEWS[hash] : null;
+function hashRoute(): Route | null {
+  const [view, ...rest] = window.location.hash.slice(1).split("/");
+  if (!Object.hasOwn(HASH_VIEWS, view)) return null;
+  const sub = rest.join("/");
+  return { view: HASH_VIEWS[view], sub: sub ? decodeURIComponent(sub) : null };
+}
+
+function routeUrl(route: Route): string {
+  if (route.view === "home") {
+    return `${window.location.pathname}${window.location.search}`;
+  }
+  const sub = route.sub === null ? "" : `/${encodeURIComponent(route.sub)}`;
+  return `#${route.view}${sub}`;
 }
 
 export function CompanionPage({
@@ -61,16 +76,19 @@ export function CompanionPage({
 }) {
   const probe = useCompanionProbe(status === undefined);
   const shown = status ? { state: "up" as const, ...status } : probe;
-  const [view, navigate] = useViewHistory(initialView);
+  const { route, navigate, up } = useRouteHistory(initialView);
+  const view = route.view;
   const version = shown?.state === "up" ? shown.version : "";
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
       <CompanionTopBar
         settingsCurrent={view === "settings"}
+        logsCurrent={view === "logs"}
         version={version}
-        onHome={() => navigate("home")}
-        onSettings={() => navigate("settings")}
+        onHome={() => navigate({ view: "home", sub: null })}
+        onSettings={() => navigate({ view: "settings", sub: null })}
+        onLogs={() => navigate({ view: "logs", sub: null })}
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
         <CompanionBody
@@ -78,7 +96,11 @@ export function CompanionPage({
           probe={shown}
           token={token}
           view={view}
-          onSettings={() => navigate("settings")}
+          sub={route.sub}
+          onSettings={() => navigate({ view: "settings", sub: null })}
+          onLogs={() => navigate({ view: "logs", sub: null })}
+          onOpenSub={(sub) => navigate({ view, sub })}
+          onCloseSub={up}
           onToken={onToken}
           onTokenRejected={onTokenRejected}
           tokenRejected={tokenRejected}
@@ -89,42 +111,60 @@ export function CompanionPage({
 }
 
 /**
- * Keeps the shown view in the URL hash so the browser's Back and Forward move
- * between views. Each view change pushes one history entry; Home has no hash.
+ * Keeps the shown view and sub-page in the URL hash so the browser's Back and
+ * Forward move between them. Each move pushes one history entry; Home has no
+ * hash. `up` leaves a sub-page: it goes back in history when that entry was
+ * pushed from the parent, so the in-app and browser Back buttons agree.
  */
-function useViewHistory(
-  initialView: CompanionView,
-): [CompanionView, (next: CompanionView) => void] {
-  const [view, setView] = useState(initialView);
+function useRouteHistory(initialView: CompanionView): {
+  route: Route;
+  navigate: (next: Route) => void;
+  up: () => void;
+} {
+  const [route, setRoute] = useState<Route>({ view: initialView, sub: null });
 
   useEffect(() => {
-    function showUrlView() {
-      setView(hashView() ?? "home");
+    function showUrlRoute() {
+      setRoute(hashRoute() ?? { view: "home", sub: null });
     }
-    if (hashView()) showUrlView();
-    window.addEventListener("popstate", showUrlView);
-    window.addEventListener("hashchange", showUrlView);
+    if (hashRoute()) showUrlRoute();
+    window.addEventListener("popstate", showUrlRoute);
+    window.addEventListener("hashchange", showUrlRoute);
     return () => {
-      window.removeEventListener("popstate", showUrlView);
-      window.removeEventListener("hashchange", showUrlView);
+      window.removeEventListener("popstate", showUrlRoute);
+      window.removeEventListener("hashchange", showUrlRoute);
     };
   }, []);
 
   const navigate = useCallback(
-    (next: CompanionView) => {
-      if (next === view) return;
-      const { pathname, search } = window.location;
-      window.history.pushState(
-        null,
-        "",
-        next === "home" ? `${pathname}${search}` : `#${next}`,
-      );
-      setView(next);
+    (next: Route) => {
+      if (next.view === route.view && next.sub === route.sub) return;
+      const fromParent =
+        next.view === route.view && route.sub === null && next.sub !== null;
+      window.history.pushState({ fromParent }, "", routeUrl(next));
+      setRoute(next);
     },
-    [view],
+    [route],
   );
 
-  return [view, navigate];
+  const up = useCallback(() => {
+    if (route.sub === null) return;
+    const state: unknown = window.history.state;
+    if (
+      typeof state === "object" &&
+      state !== null &&
+      "fromParent" in state &&
+      state.fromParent === true
+    ) {
+      window.history.back();
+      return;
+    }
+    const parent = { view: route.view, sub: null };
+    window.history.replaceState(null, "", routeUrl(parent));
+    setRoute(parent);
+  }, [route]);
+
+  return { route, navigate, up };
 }
 
 function useCompanionProbe(enabled: boolean): CompanionProbe | null {
@@ -164,14 +204,18 @@ function useCompanionProbe(enabled: boolean): CompanionProbe | null {
 
 function CompanionTopBar({
   settingsCurrent,
+  logsCurrent,
   version,
   onHome,
   onSettings,
+  onLogs,
 }: {
   settingsCurrent: boolean;
+  logsCurrent: boolean;
   version: string;
   onHome: () => void;
   onSettings: () => void;
+  onLogs: () => void;
 }) {
   const t = useTranslations("companion");
 
@@ -184,7 +228,12 @@ function CompanionTopBar({
       >
         {version ? `Cadmus ${version}` : t("home")}
       </button>
-      <DocsMenu settingsCurrent={settingsCurrent} onSettings={onSettings} />
+      <DocsMenu
+        settingsCurrent={settingsCurrent}
+        onSettings={onSettings}
+        logsCurrent={logsCurrent}
+        onLogs={onLogs}
+      />
       <div className="ml-auto">
         <LanguageSwitcher />
       </div>
@@ -197,7 +246,11 @@ function CompanionBody({
   settings,
   probe,
   view,
+  sub,
   onSettings,
+  onLogs,
+  onOpenSub,
+  onCloseSub,
   onToken,
   onTokenRejected,
   tokenRejected,
@@ -205,8 +258,12 @@ function CompanionBody({
   token?: string;
   settings?: SettingsDocument;
   probe: CompanionProbe | null;
-  view: "home" | "settings";
+  view: CompanionView;
+  sub: string | null;
   onSettings: () => void;
+  onLogs: () => void;
+  onOpenSub: (sub: string) => void;
+  onCloseSub: () => void;
   onToken?: (token: string) => void;
   onTokenRejected?: () => void;
   tokenRejected?: boolean;
@@ -229,8 +286,20 @@ function CompanionBody({
     );
   } else if (view === "settings") {
     body = <CompanionEditor token={token} onTokenRejected={onTokenRejected} />;
+  } else if (view === "logs") {
+    body = (
+      <CompanionLogs
+        token={token}
+        openedId={sub}
+        onOpen={onOpenSub}
+        onClose={onCloseSub}
+        onTokenRejected={onTokenRejected}
+      />
+    );
   } else {
-    body = <CompanionHome status={probe} onSettings={onSettings} />;
+    body = (
+      <CompanionHome status={probe} onSettings={onSettings} onLogs={onLogs} />
+    );
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
@@ -240,9 +309,11 @@ function CompanionBody({
 function CompanionHome({
   status,
   onSettings,
+  onLogs,
 }: {
   status: CompanionStatus;
   onSettings: () => void;
+  onLogs: () => void;
 }) {
   const t = useTranslations("companion");
   const docs = useTranslations("docs");
@@ -267,6 +338,9 @@ function CompanionHome({
         </LinkButton>
         <Button type="button" onClick={onSettings}>
           {t("settings")}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onLogs}>
+          {t("logs")}
         </Button>
       </div>
     </div>
