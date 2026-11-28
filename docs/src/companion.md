@@ -73,3 +73,47 @@ encrypted, so share it only with people you trust.
 Making the file takes time for a large log. The page shows how much of it is
 ready and offers **Cancel**. Leaving the page cancels a download that is in
 progress, and so does stopping Companion.
+
+## OTA update
+
+Open **OTA update** in Companion to install an update on the e-reader.
+
+The page shows the version installed on the e-reader, the Stable release, the Main
+branch, and the 10 most recently updated open Pull requests. Each shows where
+its Build stands:
+
+| Status               | Meaning                                                    |
+| -------------------- | ---------------------------------------------------------- |
+| **Ready**            | The Build is finished and can be installed                 |
+| **Building**         | The Build is running, with the steps done out of the total |
+| **Waiting to build** | The Kobo build has not started yet                         |
+| **Failed**           | The Build failed; open the Pull request to see why         |
+| **No Build**         | Nothing builds this commit, for example a docs-only change |
+| **Expired**          | The Build is more than 7 days old                          |
+
+Tap **Load more** for older Pull requests, or look one up by its number. A
+Pull request that was closed without merging can still be installed while its
+Build is ready. Once a Pull request is merged, install the Main branch Build
+instead: it contains the merged change.
+
+The Stable release installs without signing in. The Main branch and Pull
+requests need a GitHub sign-in. The page shows a code and opens GitHub; sign in
+and approve the request. The e-reader waits for the approval, so you can leave the
+page while you are on GitHub and come back to it.
+
+![The OTA update page listing Builds](screenshots/companion-ota-list.png)
+
+Tap **Install** next to the Build you want, then confirm. A Pull request from
+someone else's fork gets a warning, because its Build runs code that fork's
+author wrote.
+
+![The confirmation box naming the Build](screenshots/companion-ota-confirm.png)
+
+Installing hands the Build to the e-reader. Companion closes, the Kobo's own update
+screen takes over and downloads that Build, and the e-reader reboots when it is
+done. Follow the progress on the e-reader; the Companion page shows **Continue on
+your device**. The rest works as described in
+[OTA updates](installation/ota.md).
+
+Builds stay on GitHub for 7 days. An older Pull request shows **Expired** until
+someone pushes to it again.

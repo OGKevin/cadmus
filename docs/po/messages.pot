@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-02T10:59:15+01:00\n"
+"POT-Creation-Date: 2026-12-02T10:59:34+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -98,7 +98,7 @@ msgstr ""
 msgid "WiFi"
 msgstr ""
 
-#: src/SUMMARY.md:26 src/companion.md:1
+#: src/SUMMARY.md:26 src/SUMMARY.md:54 src/companion.md:1
 msgid "Companion"
 msgstr ""
 
@@ -194,111 +194,116 @@ msgstr ""
 msgid "API"
 msgstr ""
 
-#: src/SUMMARY.md:54
-msgid "Companion logs"
+#: src/SUMMARY.md:55 src/installation/migration.md:117 src/companion.md:40
+#: src/troubleshooting/index.md:3
+msgid "Logs"
 msgstr ""
 
-#: src/SUMMARY.md:55
-msgid "Device"
-msgstr ""
-
-#: src/SUMMARY.md:56
-msgid "Time and RTC"
+#: src/SUMMARY.md:56 src/settings/index.md:1156
+msgid "OTA"
 msgstr ""
 
 #: src/SUMMARY.md:57
-msgid "Suspend"
+msgid "Device"
 msgstr ""
 
 #: src/SUMMARY.md:58
-msgid "Suspend orchestrator"
+msgid "Time and RTC"
 msgstr ""
 
 #: src/SUMMARY.md:59
-msgid "Soft suspend"
+msgid "Suspend"
 msgstr ""
 
 #: src/SUMMARY.md:60
-msgid "Inhibitor"
+msgid "Suspend orchestrator"
 msgstr ""
 
 #: src/SUMMARY.md:61
-msgid "Kobo suspend"
+msgid "Soft suspend"
 msgstr ""
 
-#: src/SUMMARY.md:62 src/settings/index.md:1172
-msgid "Telemetry"
+#: src/SUMMARY.md:62
+msgid "Inhibitor"
 msgstr ""
 
 #: src/SUMMARY.md:63
-msgid "Logging"
+msgid "Kobo suspend"
 msgstr ""
 
-#: src/SUMMARY.md:64
-msgid "Tracing"
+#: src/SUMMARY.md:64 src/settings/index.md:1172
+msgid "Telemetry"
 msgstr ""
 
 #: src/SUMMARY.md:65
-msgid "Profiling"
+msgid "Logging"
 msgstr ""
 
 #: src/SUMMARY.md:66
-msgid "Website"
+msgid "Tracing"
 msgstr ""
 
 #: src/SUMMARY.md:67
-msgid "User guide"
+msgid "Profiling"
 msgstr ""
 
 #: src/SUMMARY.md:68
-msgid "Translations"
+msgid "Website"
 msgstr ""
 
 #: src/SUMMARY.md:69
-msgid "For developers"
+msgid "User guide"
 msgstr ""
 
 #: src/SUMMARY.md:70
-msgid "SQLite & SQLx"
+msgid "Translations"
 msgstr ""
 
 #: src/SUMMARY.md:71
-msgid "Library Database"
+msgid "For developers"
 msgstr ""
 
 #: src/SUMMARY.md:72
-msgid "Runtime Migrations"
+msgid "SQLite & SQLx"
+msgstr ""
+
+#: src/SUMMARY.md:73
+msgid "Library Database"
 msgstr ""
 
 #: src/SUMMARY.md:74
-msgid "Architecture Decisions"
+msgid "Runtime Migrations"
 msgstr ""
 
 #: src/SUMMARY.md:76
+msgid "Architecture Decisions"
+msgstr ""
+
+#: src/SUMMARY.md:78
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:77
+#: src/SUMMARY.md:79
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:81
+#: src/SUMMARY.md:83
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:83
+#: src/SUMMARY.md:85
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:84
+#: src/SUMMARY.md:86
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:85
+#: src/SUMMARY.md:87
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:86
+#: src/SUMMARY.md:88
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
@@ -423,7 +428,7 @@ msgid ""
 "out changes that haven't been released yet"
 msgstr ""
 
-#: src/installation/index.md:25 src/installation/ota.md:90
+#: src/installation/index.md:25 src/installation/ota.md:97
 msgid "First-time setup"
 msgstr ""
 
@@ -727,39 +732,51 @@ msgid "The _Stable Release_ option is not shown in test builds."
 msgstr ""
 
 #: src/installation/ota.md:53
-msgid "Updating from the main branch"
+msgid "From Companion"
 msgstr ""
 
 #: src/installation/ota.md:55
+msgid ""
+"With Companion on, open **OTA update** instead. It lists the recent Pull "
+"requests with their Build status and hands the Build you pick to the "
+"e-reader, which then downloads and installs it as described below. See "
+"[Companion → OTA update](../companion.md#ota-update)."
+msgstr ""
+
+#: src/installation/ota.md:60
+msgid "Updating from the main branch"
+msgstr ""
+
+#: src/installation/ota.md:62
 msgid ""
 "Select **Main Branch** to get the most recent development build. This "
 "includes changes that have been merged but not yet released officially."
 msgstr ""
 
-#: src/installation/ota.md:58
+#: src/installation/ota.md:65
 msgid ""
 "If you haven't authenticated before, Cadmus will guide you through the "
 "GitHub sign-in process. See [Authentication](#authentication) for details."
 msgstr ""
 
-#: src/installation/ota.md:61
+#: src/installation/ota.md:68
 msgid ""
 "The update downloads from GitHub, installs automatically, and reboots the "
 "device to finish."
 msgstr ""
 
-#: src/installation/ota.md:64
+#: src/installation/ota.md:71
 msgid ""
 "Before that reboot, Cadmus removes the files it previously installed so the "
 "new package can replace them cleanly. Your custom fonts, icons, and other "
 "user-added files will be preserved."
 msgstr ""
 
-#: src/installation/ota.md:68
+#: src/installation/ota.md:75
 msgid "Testing a pull request"
 msgstr ""
 
-#: src/installation/ota.md:70
+#: src/installation/ota.md:77
 msgid ""
 "Select **PR Build** to try out a specific change before it's released. Enter "
 "the PR number when prompted. If you haven't authenticated before, Cadmus "
@@ -767,39 +784,39 @@ msgid ""
 "[Authentication](#authentication) for details."
 msgstr ""
 
-#: src/installation/ota.md:76
+#: src/installation/ota.md:83
 msgid ""
 "Find the PR number in the GitHub URL. For example, in "
 "`github.com/OGKevin/cadmus/pull/42` the PR number is **42**."
 msgstr ""
 
-#: src/installation/ota.md:79
+#: src/installation/ota.md:86
 msgid "Normal vs test builds"
 msgstr ""
 
-#: src/installation/ota.md:81
+#: src/installation/ota.md:88
 msgid ""
 "OTA works for both types of builds. The type you're currently using "
 "determines what gets installed:"
 msgstr ""
 
-#: src/installation/ota.md:84
+#: src/installation/ota.md:91
 msgid "**Normal builds** install `KoboRoot.tgz` into `/mnt/onboard/.adds/cadmus`"
 msgstr ""
 
-#: src/installation/ota.md:85
+#: src/installation/ota.md:92
 msgid ""
 "**Test builds** install `KoboRoot-test.tgz` into "
 "`/mnt/onboard/.adds/cadmus-tst`"
 msgstr ""
 
-#: src/installation/ota.md:87
+#: src/installation/ota.md:94
 msgid ""
 "See the [available packages](./index.md#available-packages) table for all "
 "options."
 msgstr ""
 
-#: src/installation/ota.md:92
+#: src/installation/ota.md:99
 msgid ""
 "OTA only works for updating an existing installation. To install Cadmus for "
 "the first time, follow the [installation guide](./index.md) or the [test "
@@ -1043,11 +1060,6 @@ msgstr ""
 
 #: src/installation/migration.md:116
 msgid "`/mnt/sd/.cadmus/Settings.toml`"
-msgstr ""
-
-#: src/installation/migration.md:117 src/companion.md:40
-#: src/troubleshooting/index.md:3
-msgid "Logs"
 msgstr ""
 
 #: src/installation/migration.md:117
@@ -2023,10 +2035,6 @@ msgstr ""
 
 #: src/settings/index.md:1145
 msgid "File extensions of documents considered during the import process."
-msgstr ""
-
-#: src/settings/index.md:1156
-msgid "OTA"
 msgstr ""
 
 #: src/settings/index.md:1158
@@ -3043,7 +3051,7 @@ msgstr ""
 msgid "Statuses"
 msgstr ""
 
-#: src/ui/settings/dictionaries.md:30
+#: src/ui/settings/dictionaries.md:30 src/companion.md:85
 msgid "Status"
 msgstr ""
 
@@ -3885,6 +3893,121 @@ msgid ""
 "progress, and so does stopping Companion."
 msgstr ""
 
+#: src/companion.md:77
+msgid "OTA update"
+msgstr ""
+
+#: src/companion.md:79
+msgid "Open **OTA update** in Companion to install an update on the e-reader."
+msgstr ""
+
+#: src/companion.md:81
+msgid ""
+"The page shows the version installed on the e-reader, the Stable release, "
+"the Main branch, and the 10 most recently updated open Pull requests. Each "
+"shows where its Build stands:"
+msgstr ""
+
+#: src/companion.md:85 src/soft-suspend.md:30
+msgid "Meaning"
+msgstr ""
+
+#: src/companion.md:87
+msgid "**Ready**"
+msgstr ""
+
+#: src/companion.md:87
+msgid "The Build is finished and can be installed"
+msgstr ""
+
+#: src/companion.md:88
+msgid "**Building**"
+msgstr ""
+
+#: src/companion.md:88
+msgid "The Build is running, with the steps done out of the total"
+msgstr ""
+
+#: src/companion.md:89
+msgid "**Waiting to build**"
+msgstr ""
+
+#: src/companion.md:89
+msgid "The Kobo build has not started yet"
+msgstr ""
+
+#: src/companion.md:90
+msgid "**Failed**"
+msgstr ""
+
+#: src/companion.md:90
+msgid "The Build failed; open the Pull request to see why"
+msgstr ""
+
+#: src/companion.md:91
+msgid "**No Build**"
+msgstr ""
+
+#: src/companion.md:91
+msgid "Nothing builds this commit, for example a docs-only change"
+msgstr ""
+
+#: src/companion.md:92
+msgid "**Expired**"
+msgstr ""
+
+#: src/companion.md:92
+msgid "The Build is more than 7 days old"
+msgstr ""
+
+#: src/companion.md:94
+msgid ""
+"Tap **Load more** for older Pull requests, or look one up by its number. A "
+"Pull request that was closed without merging can still be installed while "
+"its Build is ready. Once a Pull request is merged, install the Main branch "
+"Build instead: it contains the merged change."
+msgstr ""
+
+#: src/companion.md:99
+msgid ""
+"The Stable release installs without signing in. The Main branch and Pull "
+"requests need a GitHub sign-in. The page shows a code and opens GitHub; sign "
+"in and approve the request. The e-reader waits for the approval, so you can "
+"leave the page while you are on GitHub and come back to it."
+msgstr ""
+
+#: src/companion.md:104
+msgid "![The OTA update page listing Builds](screenshots/companion-ota-list.png)"
+msgstr ""
+
+#: src/companion.md:106
+msgid ""
+"Tap **Install** next to the Build you want, then confirm. A Pull request "
+"from someone else's fork gets a warning, because its Build runs code that "
+"fork's author wrote."
+msgstr ""
+
+#: src/companion.md:110
+msgid ""
+"![The confirmation box naming the "
+"Build](screenshots/companion-ota-confirm.png)"
+msgstr ""
+
+#: src/companion.md:112
+msgid ""
+"Installing hands the Build to the e-reader. Companion closes, the Kobo's own "
+"update screen takes over and downloads that Build, and the e-reader reboots "
+"when it is done. Follow the progress on the e-reader; the Companion page "
+"shows **Continue on your device**. The rest works as described in [OTA "
+"updates](installation/ota.md)."
+msgstr ""
+
+#: src/companion.md:118
+msgid ""
+"Builds stay on GitHub for 7 days. An older Pull request shows **Expired** "
+"until someone pushes to it again."
+msgstr ""
+
 #: src/time-sync.md:3
 msgid ""
 "Cadmus can keep your Kobo's clock accurate by syncing it automatically "
@@ -4150,10 +4273,6 @@ msgstr ""
 
 #: src/soft-suspend.md:30
 msgid "Option"
-msgstr ""
-
-#: src/soft-suspend.md:30
-msgid "Meaning"
 msgstr ""
 
 #: src/soft-suspend.md:32 src/soft-suspend.md:87
