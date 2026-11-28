@@ -2391,3 +2391,396 @@ async fn logging_toggle_switches_logging_off() {
     let doc = get_settings(&mut harness).await.expect("read");
     assert!(!telemetry_of(&doc).logging_enabled);
 }
+
+/// One `cadmus.api.public.v1.Ota` unary call.
+async fn ota_call(
+    addr: SocketAddr,
+    authorization: Option<&str>,
+    method: &str,
+    payload: &str,
+) -> String {
+    let port = addr.port();
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Ota/{method} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    )
+    .await
+}
+
+fn ota_json<T: serde::de::DeserializeOwned>(response: &str) -> T {
+    let (_, body) = http_parts(response.as_bytes());
+    serde_json::from_slice(&body).expect("ota response json")
+}
+
+fn ota_state(
+    harness: &DeviceRuntimeHarness,
+    base: Option<http::Uri>,
+) -> super::public_rpc::ota::OtaRpc {
+    super::public_rpc::ota::OtaRpc::test(
+        harness.context.device.install_dir(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        base,
+        None,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ota_is_only_routed_on_the_companion_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let (with_pin, without_pin, on_loopback) = tokio::join!(
+        ota_call(public, Some(&authorization), "GetSignIn", "{}"),
+        ota_call(public, None, "GetSignIn", "{}"),
+        ota_call(private, None, "GetSignIn", "{}")
+    );
+    assert!(with_pin.starts_with("HTTP/1.1 200"), "{with_pin}");
+    assert!(without_pin.starts_with("HTTP/1.1 401"), "{without_pin}");
+    assert!(on_loopback.starts_with("HTTP/1.1 404"), "{on_loopback}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_lists_the_ota_service() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let response = http_get(addr, "/openapi.json").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .expect("headers end");
+    assert!(
+        body.contains("/cadmus.api.public.v1.Ota/GetOverview"),
+        "Ota missing from the document: {body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signed_out_overview_returns_only_the_stable_release() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let harness = DeviceRuntimeHarness::new().await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let server = MockGithub::start(|target| {
+        if target.ends_with("/releases/latest") {
+            MockResponse::json(r#"{"tag_name":"v99.0.0","assets":[]}"#)
+        } else {
+            MockResponse::not_found()
+        }
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+    let overview = state.overview().await.expect("overview");
+    assert!(!overview.signed_in);
+    assert_eq!(
+        overview.installed_version,
+        crate::version::get_current_version().to_string()
+    );
+    assert_eq!(overview.stable.tag, "v99.0.0");
+    assert!(!overview.main_branch.is_set());
+    assert_eq!(server.requests().len(), 1);
+
+    let error = state
+        .pull_requests(1)
+        .await
+        .expect_err("signed out listing");
+    assert_eq!(error.code, connectrpc::ErrorCode::Unauthenticated);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("test-token".to_owned()),
+        &install_dir,
+    )
+    .unwrap();
+    let pulls = r#"[{"number":7,"title":"Fix","user":{"login":"octo"},"draft":false,"head":{"sha":"abc1234","repo":{"full_name":"ogkevin/cadmus"}},"base":{"repo":{"full_name":"ogkevin/cadmus"}},"updated_at":"2026-01-01T00:00:00Z","body":"Body","html_url":"https://github.com/ogkevin/cadmus/pull/7","state":"open"}]"#.to_owned();
+    let job_name = crate::github::builds::kobo_job_name().to_owned();
+    let artifact = cfg_select! {
+        feature = "test" => { format!("{}7", crate::github::builds::ARTIFACT_XZ_TEST_PREFIX) }
+        _ => { format!("{}7", crate::github::builds::ARTIFACT_XZ_PREFIX) }
+    };
+    let server = MockGithub::start(move |target| {
+        if target.starts_with("/repos/ogkevin/cadmus/pulls?") {
+            return MockResponse::json(pulls.clone());
+        }
+        if target.starts_with("/repos/ogkevin/cadmus/actions/runs?head_sha=") {
+            return MockResponse::json(
+                r#"{"workflow_runs":[{"name":"Cargo","id":42,"status":"completed","head_sha":"abc1234","updated_at":"2026-01-01T00:00:00Z","head_commit":{"message":"m"}}]}"#,
+            );
+        }
+        if target.ends_with("/jobs?per_page=100") {
+            return MockResponse::json(format!(
+                r#"{{"jobs":[{{"name":"{job_name}","status":"completed","conclusion":"success","completed_at":"2026-01-01T00:01:00Z","steps":[]}}]}}"#
+            ));
+        }
+        if target.ends_with("/artifacts?per_page=50") {
+            return MockResponse::json(format!(
+                r#"{{"artifacts":[{{"name":"{artifact}","id":1,"size_in_bytes":10,"expired":false}}]}}"#
+            ));
+        }
+        MockResponse::not_found()
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+
+    let page = state.pull_requests(1).await.expect("page");
+    assert_eq!(page.pull_requests.len(), 1);
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "listing must not resolve Build statuses: {:?}",
+        server.requests()
+    );
+
+    let first = state
+        .build_status(7, "abc1234")
+        .await
+        .expect("first status");
+    assert_eq!(first.state.to_i32(), public_proto::BuildState::Ready as i32);
+    assert_eq!(first.run_id, 42);
+    let after_first = server.requests().len();
+
+    let second = state
+        .build_status(7, "abc1234")
+        .await
+        .expect("second status");
+    assert_eq!(second, first);
+    assert_eq!(
+        server.requests().len(),
+        after_first,
+        "a completed status must come from the cache: {:?}",
+        server.requests()
+    );
+
+    let error = state
+        .build_status(7, "abc&event=push")
+        .await
+        .expect_err("non-hex commit");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_sign_in_is_deleted_and_answered_as_unauthenticated() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("revoked-token".to_owned()),
+        &install_dir,
+    )
+    .unwrap();
+    let server = MockGithub::start(|_| MockResponse {
+        status: 401,
+        body: r#"{"message":"Bad credentials"}"#.to_owned(),
+        headers: Vec::new(),
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+    let error = state.pull_requests(1).await.expect_err("revoked token");
+    assert_eq!(error.code, connectrpc::ErrorCode::Unauthenticated);
+    assert!(
+        crate::github::device_flow::load_token(&install_dir)
+            .unwrap()
+            .is_none(),
+        "the rejected sign-in must be deleted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_start_sign_in_returns_the_running_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let harness = DeviceRuntimeHarness::new().await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let flow = Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+            let flag = Arc::clone(&flag);
+            Job::spawn(move |cancel| async move {
+                sink(DeviceFlowReport::Started {
+                    user_code: "ABCD-1234".to_owned(),
+                    verification_uri: "https://github.com/login/device".to_owned(),
+                    expires_at: std::time::SystemTime::now() + Duration::from_secs(900),
+                });
+                cancel.cancelled().await;
+                flag.store(true, Ordering::SeqCst);
+            })
+        },
+    );
+    let state = super::public_rpc::ota::OtaRpc::test(
+        harness.context.device.install_dir(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+    let first = state.start_sign_in();
+    assert_eq!(
+        first.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    for _ in 0..100 {
+        if !state.sign_in().user_code.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let second = state.start_sign_in();
+    assert_eq!(
+        second.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    assert_eq!(second.user_code, "ABCD-1234");
+    assert_eq!(second.verification_uri, "https://github.com/login/device");
+    assert!(second.expires_at.is_set());
+
+    drop(state);
+    for _ in 0..100 {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "the flow job must be cancelled"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_is_visible_through_get_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::delete_token(&install_dir).unwrap();
+    let flow = Arc::new(
+        move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+            crate::github::device_flow::save_token(
+                &secrecy::SecretString::from("approved-token".to_owned()),
+                &dir,
+            )
+            .unwrap();
+            sink(DeviceFlowReport::Approved);
+            Job::spawn(|_| async {})
+        },
+    );
+    let state = super::public_rpc::ota::OtaRpc::test(
+        install_dir.clone(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+    let started = state.start_sign_in();
+    assert_eq!(
+        started.state.to_i32(),
+        public_proto::SignInState::SignedIn as i32
+    );
+    let sign_in = state.sign_in();
+    assert_eq!(
+        sign_in.state.to_i32(),
+        public_proto::SignInState::SignedIn as i32
+    );
+    assert!(
+        crate::github::device_flow::load_token(&install_dir)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_companion_abandons_a_pending_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    super::public_rpc::ota::set_flow_override(Some(Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+            let flag = Arc::clone(&flag);
+            Job::spawn(move |cancel| async move {
+                sink(DeviceFlowReport::Started {
+                    user_code: "WXYZ-9876".to_owned(),
+                    verification_uri: "https://github.com/login/device".to_owned(),
+                    expires_at: std::time::SystemTime::now() + Duration::from_secs(900),
+                });
+                cancel.cancelled().await;
+                flag.store(true, Ordering::SeqCst);
+            })
+        },
+    )));
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let response = ota_call(addr, Some(&authorization), "StartSignIn", "{}").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    for _ in 0..100 {
+        let polled = ota_call(addr, Some(&authorization), "GetSignIn", "{}").await;
+        let sign_in: public_proto::SignIn = ota_json(&polled);
+        if !sign_in.user_code.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| turn_off(
+        context
+    ));
+    for _ in 0..100 {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    super::public_rpc::ota::set_flow_override(None);
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "stopping the listener must cancel the flow job"
+    );
+}

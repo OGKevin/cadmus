@@ -1,0 +1,694 @@
+//! Companion-only Ota service: listing Update sources and the GitHub sign-in.
+//!
+//! Registered by [`super::register`] on the Companion listener only. The
+//! handlers call GitHub directly and resolve the sign-in from the install
+//! directory, so the state is created per listener start.
+
+use crate::device::wifi::WifiSession;
+use crate::github::builds::{
+    Build, BuildStatus as GithubBuildStatus, MainBranchStatus, NoBuildReason,
+};
+use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport, resolve_auth_token};
+use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState, Repository};
+use crate::github::{GithubClient, REPOSITORY};
+use crate::ota::OtaClient;
+use crate::runtime::Job;
+use crate::version::{VersionComparison, get_current_version};
+use buffa_types::google::protobuf::Timestamp;
+use cadmus_api_proto::cadmus::api::public::v1::{
+    Build as ProtoBuild, BuildState, BuildStatus as ProtoBuildStatus, Comparison,
+    GetBuildStatusRequest, GetOverviewRequest, GetPullRequestRequest, GetSignInRequest,
+    InstallRequest, InstallResponse, ListPullRequestsRequest, MainBranch,
+    NoBuildReason as ProtoNoBuildReason, Ota, Overview, PullRequest as ProtoPullRequest,
+    PullRequestList, PullRequestState as ProtoPullRequestState, SignIn, SignInState, StableRelease,
+    StartSignInRequest,
+};
+use chrono::{DateTime, Utc};
+use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
+use http::StatusCode;
+use secrecy::SecretString;
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio_util::sync::CancellationToken;
+
+/// GitHub's REST base, mirroring the client's own constant.
+const GITHUB_API: &str = "https://api.github.com";
+
+/// Reports one device-flow state to the Companion sign-in slot.
+pub(crate) type FlowSink = Arc<dyn Fn(DeviceFlowReport) + Send + Sync>;
+
+/// Starts one device-flow job for a Companion sign-in.
+pub(crate) type FlowSpawner =
+    Arc<dyn Fn(PathBuf, Arc<WifiSession>, FlowSink) -> Job<()> + Send + Sync>;
+
+/// Current state of the one sign-in a Companion session may run.
+#[derive(Clone)]
+enum SignInStatus {
+    Idle,
+    Pending {
+        user_code: String,
+        verification_uri: String,
+        expires_at: SystemTime,
+    },
+    Approved,
+    Expired,
+    Failed(String),
+}
+
+/// Companion Ota handler state.
+///
+/// The completed-status cache and the sign-in slot live for the Companion
+/// session: dropping the listener drops them, which cancels a pending sign-in.
+pub(crate) struct OtaRpc {
+    install_dir: PathBuf,
+    tmp_dir: PathBuf,
+    wifi_session: Arc<WifiSession>,
+    flow: FlowSpawner,
+    /// A completed run's Build status cannot change for a Pull request's head
+    /// commit, so a refresh reuses it instead of calling GitHub again.
+    completed: Mutex<HashMap<(u32, String), GithubBuildStatus>>,
+    /// Shared with the flow job so its reports reach the handlers. It never
+    /// holds the job, which would keep the job alive from inside its own task.
+    sign_in: Arc<Mutex<SignInStatus>>,
+    sign_in_job: Mutex<Option<Job<()>>>,
+    #[cfg(test)]
+    api_base: Option<http::Uri>,
+}
+
+impl OtaRpc {
+    pub(crate) fn new(
+        install_dir: PathBuf,
+        tmp_dir: PathBuf,
+        wifi_session: Arc<WifiSession>,
+    ) -> Self {
+        #[cfg(test)]
+        let flow = test_flow_override().unwrap_or_else(default_flow);
+        #[cfg(not(test))]
+        let flow = default_flow();
+        Self::from_parts(install_dir, tmp_dir, wifi_session, flow)
+    }
+
+    fn from_parts(
+        install_dir: PathBuf,
+        tmp_dir: PathBuf,
+        wifi_session: Arc<WifiSession>,
+        flow: FlowSpawner,
+    ) -> Self {
+        Self {
+            install_dir,
+            tmp_dir,
+            wifi_session,
+            flow,
+            completed: Mutex::new(HashMap::new()),
+            sign_in: Arc::new(Mutex::new(SignInStatus::Idle)),
+            sign_in_job: Mutex::new(None),
+            #[cfg(test)]
+            api_base: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test(
+        install_dir: PathBuf,
+        tmp_dir: PathBuf,
+        wifi_session: Arc<WifiSession>,
+        api_base: Option<http::Uri>,
+        flow: Option<FlowSpawner>,
+    ) -> Self {
+        let mut state = Self::from_parts(
+            install_dir,
+            tmp_dir,
+            wifi_session,
+            flow.unwrap_or_else(default_flow),
+        );
+        state.api_base = api_base;
+        state
+    }
+
+    fn client(&self, token: Option<SecretString>) -> Result<GithubClient, ConnectError> {
+        let client = GithubClient::new(token)
+            .map_err(|_| ConnectError::unavailable("GitHub client unavailable"))?;
+        #[cfg(test)]
+        let client = match &self.api_base {
+            Some(base) => client.with_api_base(base.clone()),
+            None => client,
+        };
+        Ok(client)
+    }
+
+    fn require_token(&self) -> Result<SecretString, ConnectError> {
+        resolve_auth_token(&self.install_dir)
+            .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?
+            .ok_or_else(|| ConnectError::unauthenticated("GitHub sign-in required"))
+    }
+
+    /// Maps a failed GitHub call, deleting the sign-in when GitHub rejects it.
+    fn map_github<T, E>(
+        &self,
+        result: Result<T, E>,
+        status: impl FnOnce(&E) -> Option<StatusCode>,
+        detail: impl FnOnce(&E) -> String,
+        not_found: Option<&'static str>,
+    ) -> Result<T, ConnectError> {
+        result.map_err(|error| match status(&error) {
+            Some(StatusCode::UNAUTHORIZED) => {
+                self.reject_sign_in();
+                ConnectError::unauthenticated("GitHub sign-in is no longer valid")
+            }
+            Some(StatusCode::NOT_FOUND) => {
+                ConnectError::not_found(not_found.unwrap_or("not found"))
+            }
+            _ => {
+                tracing::warn!(error = %detail(&error), "GitHub request failed");
+                ConnectError::unavailable("GitHub request failed")
+            }
+        })
+    }
+
+    fn reject_sign_in(&self) {
+        if let Err(error) = device_flow::delete_token(&self.install_dir) {
+            tracing::warn!(error = %error, "Failed to delete the GitHub sign-in");
+        }
+        *lock(&self.sign_in_job) = None;
+        *lock(&self.sign_in) = SignInStatus::Idle;
+    }
+
+    pub(crate) async fn overview(&self) -> Result<Overview, ConnectError> {
+        let token = resolve_auth_token(&self.install_dir)
+            .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
+        let signed_in = token.is_some();
+        let (stable, main_branch) = tokio::join!(self.stable_release(), async {
+            match token {
+                Some(token) => self.main_branch(token).await.map(Some),
+                None => Ok(None),
+            }
+        });
+        let mut overview = Overview {
+            installed_version: get_current_version().to_string(),
+            signed_in,
+            ..Default::default()
+        };
+        overview.stable = stable.into();
+        overview.main_branch = main_branch?.into();
+        Ok(overview)
+    }
+
+    async fn main_branch(&self, token: SecretString) -> Result<MainBranch, ConnectError> {
+        let client = self.client(Some(token))?;
+        let branch = self.default_branch(&client).await?;
+        let status = self.map_github(
+            client.main_branch_status(&branch).await,
+            |error| error.status_code(),
+            |error| error.to_string(),
+            None,
+        )?;
+        Ok(main_branch_proto(status))
+    }
+
+    async fn stable_release(&self) -> Option<StableRelease> {
+        let client = match self.client(None) {
+            Ok(client) => client,
+            Err(_) => return None,
+        };
+        let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
+        let (remote, tag) = match ota.fetch_latest_release_version_and_tag().await {
+            Ok(release) => release,
+            Err(error) => {
+                tracing::warn!(error = %error, "Stable release lookup failed");
+                return None;
+            }
+        };
+        let comparison = match get_current_version().compare(&remote).await {
+            Ok(comparison) => comparison,
+            Err(error) => {
+                tracing::warn!(error = %error, "Version comparison failed");
+                VersionComparison::Incomparable
+            }
+        };
+        Some(StableRelease {
+            tag,
+            comparison: comparison_proto(comparison).into(),
+            ..Default::default()
+        })
+    }
+
+    async fn default_branch(&self, client: &GithubClient) -> Result<String, ConnectError> {
+        let url = format!("{GITHUB_API}/repos/{REPOSITORY}");
+        let response = self.map_github(
+            client.api_get(&url).send().await,
+            |_| None,
+            |error| error.to_string(),
+            None,
+        )?;
+        let response = self.map_github(
+            response.error_for_status(),
+            |error| Some(error.status_code()),
+            |error| error.to_string(),
+            None,
+        )?;
+        let repo = self.map_github(
+            response.json::<Repository>(),
+            |_| None,
+            |error| error.to_string(),
+            None,
+        )?;
+        Ok(repo.default_branch)
+    }
+
+    /// One page of Pull requests without their Build status, so the page can
+    /// show it after a single GitHub call.
+    pub(crate) async fn pull_requests(&self, page: u32) -> Result<PullRequestList, ConnectError> {
+        let token = self.require_token()?;
+        let client = self.client(Some(token))?;
+        let page = page.max(1);
+        let listed = self.map_github(
+            client.list_pull_requests(page).await,
+            |error| error.status_code(),
+            |error| error.to_string(),
+            None,
+        )?;
+        Ok(PullRequestList {
+            pull_requests: listed
+                .pull_requests
+                .into_iter()
+                .map(pull_request_proto)
+                .collect(),
+            has_more: listed.has_more,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) async fn pull_request(&self, number: u32) -> Result<ProtoPullRequest, ConnectError> {
+        let token = self.require_token()?;
+        let client = self.client(Some(token))?;
+        let pull_request = self.map_github(
+            client.pull_request(number).await,
+            |error| error.status_code(),
+            |error| error.to_string(),
+            Some("pull request not found"),
+        )?;
+        Ok(pull_request_proto(pull_request))
+    }
+
+    pub(crate) async fn build_status(
+        &self,
+        number: u32,
+        head_sha: &str,
+    ) -> Result<ProtoBuildStatus, ConnectError> {
+        if head_sha.is_empty() || !head_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ConnectError::invalid_argument(
+                "head_sha must be a hexadecimal commit",
+            ));
+        }
+        let token = self.require_token()?;
+        let client = self.client(Some(token))?;
+        let status = self.pull_request_status(&client, number, head_sha).await?;
+        Ok(build_status_proto(&status))
+    }
+
+    async fn pull_request_status(
+        &self,
+        client: &GithubClient,
+        number: u32,
+        head_sha: &str,
+    ) -> Result<GithubBuildStatus, ConnectError> {
+        let key = (number, head_sha.to_owned());
+        if let Some(status) = lock(&self.completed).get(&key) {
+            return Ok(status.clone());
+        }
+        let status = self.map_github(
+            client.pull_request_build_status(number, head_sha).await,
+            |error| error.status_code(),
+            |error| error.to_string(),
+            None,
+        )?;
+        if status_is_completed(&status) {
+            lock(&self.completed).insert(key, status.clone());
+        }
+        Ok(status)
+    }
+
+    pub(crate) fn sign_in(&self) -> SignIn {
+        let saved = resolve_auth_token(&self.install_dir).ok().flatten();
+        if saved.is_some() {
+            return signed_in_proto();
+        }
+        let status = lock(&self.sign_in).clone();
+        match status {
+            SignInStatus::Idle | SignInStatus::Approved => signed_out_proto(),
+            SignInStatus::Pending {
+                user_code,
+                verification_uri,
+                expires_at,
+            } => pending_proto(&user_code, &verification_uri, expires_at),
+            SignInStatus::Expired => SignIn {
+                state: SignInState::Expired.into(),
+                ..Default::default()
+            },
+            SignInStatus::Failed(message) => SignIn {
+                state: SignInState::Failed.into(),
+                message,
+                ..Default::default()
+            },
+        }
+    }
+
+    pub(crate) fn start_sign_in(&self) -> SignIn {
+        if resolve_auth_token(&self.install_dir)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return signed_in_proto();
+        }
+        {
+            let mut status = lock(&self.sign_in);
+            if let SignInStatus::Pending {
+                user_code,
+                verification_uri,
+                expires_at,
+            } = status.clone()
+            {
+                return pending_proto(&user_code, &verification_uri, expires_at);
+            }
+            *status = SignInStatus::Pending {
+                user_code: String::new(),
+                verification_uri: String::new(),
+                expires_at: UNIX_EPOCH,
+            };
+        }
+        let sink = flow_sink(Arc::clone(&self.sign_in));
+        let job = (self.flow)(
+            self.install_dir.clone(),
+            Arc::clone(&self.wifi_session),
+            sink,
+        );
+        let mut job_slot = lock(&self.sign_in_job);
+        if matches!(*lock(&self.sign_in), SignInStatus::Pending { .. }) {
+            *job_slot = Some(job);
+        }
+        drop(job_slot);
+        self.sign_in()
+    }
+}
+
+fn signed_in_proto() -> SignIn {
+    SignIn {
+        state: SignInState::SignedIn.into(),
+        ..Default::default()
+    }
+}
+
+fn signed_out_proto() -> SignIn {
+    SignIn {
+        state: SignInState::SignedOut.into(),
+        ..Default::default()
+    }
+}
+
+fn pending_proto(user_code: &str, verification_uri: &str, expires_at: SystemTime) -> SignIn {
+    SignIn {
+        state: SignInState::Pending.into(),
+        user_code: user_code.to_owned(),
+        verification_uri: verification_uri.to_owned(),
+        expires_at: system_time_timestamp(expires_at).into(),
+        ..Default::default()
+    }
+}
+
+fn flow_sink(slot: Arc<Mutex<SignInStatus>>) -> FlowSink {
+    Arc::new(move |report| {
+        let status = match report {
+            DeviceFlowReport::Started {
+                user_code,
+                verification_uri,
+                expires_at,
+            } => SignInStatus::Pending {
+                user_code,
+                verification_uri,
+                expires_at,
+            },
+            DeviceFlowReport::Approved => SignInStatus::Approved,
+            DeviceFlowReport::Expired => SignInStatus::Expired,
+            DeviceFlowReport::Failed(message) => SignInStatus::Failed(message),
+        };
+        *lock(&slot) = status;
+    })
+}
+
+fn default_flow() -> FlowSpawner {
+    Arc::new(
+        |install_dir, wifi_session, sink| match GithubClient::new(None) {
+            Ok(client) => DeviceFlowJob::spawn(
+                client,
+                install_dir,
+                wifi_session,
+                CancellationToken::new(),
+                move |report| sink(report),
+            ),
+            Err(error) => Job::spawn(move |_| async move {
+                sink(DeviceFlowReport::Failed(error.to_string()));
+            }),
+        },
+    )
+}
+
+#[cfg(test)]
+static FLOW_OVERRIDE: Mutex<Option<FlowSpawner>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_flow_override(flow: Option<FlowSpawner>) {
+    *lock(&FLOW_OVERRIDE) = flow;
+}
+
+#[cfg(test)]
+fn test_flow_override() -> Option<FlowSpawner> {
+    lock(&FLOW_OVERRIDE).clone()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn status_is_completed(status: &GithubBuildStatus) -> bool {
+    match status {
+        GithubBuildStatus::Ready { .. } | GithubBuildStatus::Failed { .. } => true,
+        GithubBuildStatus::None(reason) => !matches!(reason, NoBuildReason::Waiting),
+        GithubBuildStatus::Building { .. } => false,
+    }
+}
+
+fn pull_request_proto(pull_request: GithubPullRequest) -> ProtoPullRequest {
+    let author = pull_request.author().to_owned();
+    let fork = pull_request.is_fork();
+    let state = pull_request.state();
+    ProtoPullRequest {
+        number: pull_request.number,
+        title: pull_request.title,
+        author,
+        fork,
+        draft: pull_request.draft,
+        state: pull_request_state_proto(state).into(),
+        updated: timestamp(pull_request.updated_at).into(),
+        head_sha: pull_request.head.sha,
+        description: pull_request.body.unwrap_or_default(),
+        url: pull_request.html_url,
+        ..Default::default()
+    }
+}
+
+fn pull_request_state_proto(state: PullRequestState) -> ProtoPullRequestState {
+    match state {
+        PullRequestState::Open => ProtoPullRequestState::Open,
+        PullRequestState::Closed => ProtoPullRequestState::Closed,
+        PullRequestState::Merged => ProtoPullRequestState::Merged,
+    }
+}
+
+fn main_branch_proto(status: MainBranchStatus) -> MainBranch {
+    let mut main_branch = MainBranch {
+        head_sha: status.head_sha.unwrap_or_default(),
+        commit: status.commit.unwrap_or_default(),
+        ..Default::default()
+    };
+    main_branch.status = build_status_proto(&status.status).into();
+    if let Some(build) = status.latest_ready {
+        main_branch.latest_ready = build_proto(build).into();
+    }
+    main_branch
+}
+
+fn build_proto(build: Build) -> ProtoBuild {
+    ProtoBuild {
+        run_id: build.run_id,
+        head_sha: build.head_sha,
+        finished: timestamp(build.finished).into(),
+        ..Default::default()
+    }
+}
+
+fn build_status_proto(status: &GithubBuildStatus) -> ProtoBuildStatus {
+    let mut status_proto = ProtoBuildStatus::default();
+    match status {
+        GithubBuildStatus::Ready { run_id, finished } => {
+            status_proto.state = BuildState::Ready.into();
+            status_proto.run_id = *run_id;
+            status_proto.finished = timestamp(*finished).into();
+        }
+        GithubBuildStatus::Building {
+            steps_done,
+            steps_total,
+            started,
+            ..
+        } => {
+            status_proto.state = BuildState::Building.into();
+            status_proto.steps_done = *steps_done;
+            status_proto.steps_total = *steps_total;
+            status_proto.started = timestamp(*started).into();
+        }
+        GithubBuildStatus::Failed { finished } => {
+            status_proto.state = BuildState::Failed.into();
+            status_proto.finished = timestamp(*finished).into();
+        }
+        GithubBuildStatus::None(reason) => {
+            status_proto.state = BuildState::None.into();
+            status_proto.reason = no_build_reason_proto(*reason).into();
+        }
+    }
+    status_proto
+}
+
+fn no_build_reason_proto(reason: NoBuildReason) -> ProtoNoBuildReason {
+    match reason {
+        NoBuildReason::Skipped => ProtoNoBuildReason::Skipped,
+        NoBuildReason::Expired => ProtoNoBuildReason::Expired,
+        NoBuildReason::Waiting => ProtoNoBuildReason::Waiting,
+    }
+}
+
+fn comparison_proto(comparison: VersionComparison) -> Comparison {
+    match comparison {
+        VersionComparison::Newer => Comparison::Older,
+        VersionComparison::Older => Comparison::Newer,
+        VersionComparison::Equal => Comparison::Equal,
+        VersionComparison::Incomparable => Comparison::Incomparable,
+    }
+}
+
+fn timestamp(value: Option<DateTime<Utc>>) -> Option<Timestamp> {
+    let value = value?;
+    Some(Timestamp {
+        seconds: value.timestamp(),
+        nanos: value.timestamp_subsec_nanos() as i32,
+        ..Default::default()
+    })
+}
+
+fn system_time_timestamp(time: SystemTime) -> Option<Timestamp> {
+    let elapsed = time.duration_since(UNIX_EPOCH).ok()?;
+    if elapsed.is_zero() {
+        return None;
+    }
+    Some(Timestamp {
+        seconds: elapsed.as_secs() as i64,
+        nanos: elapsed.subsec_nanos() as i32,
+        ..Default::default()
+    })
+}
+
+impl Ota for OtaRpc {
+    #[cfg_attr(
+        not(feature = "tracing"),
+        expect(
+            clippy::manual_async_fn,
+            reason = "an async fn cannot satisfy the generated trait's capture set"
+        )
+    )]
+    fn get_overview<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, GetOverviewRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<Overview> + Send + use<'a>>> + Send {
+        async move { self.overview().await.and_then(connectrpc::Response::ok) }
+    }
+
+    fn list_pull_requests<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, ListPullRequestsRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<PullRequestList> + Send + use<'a>>> + Send
+    {
+        let page = request.page;
+        async move {
+            self.pull_requests(page)
+                .await
+                .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    fn get_build_status<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, GetBuildStatusRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<ProtoBuildStatus> + Send + use<'a>>> + Send
+    {
+        let number = request.number;
+        let head_sha = request.head_sha.to_owned();
+        async move {
+            self.build_status(number, &head_sha)
+                .await
+                .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    fn get_pull_request<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, GetPullRequestRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<ProtoPullRequest> + Send + use<'a>>> + Send
+    {
+        let number = request.number;
+        async move {
+            self.pull_request(number)
+                .await
+                .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    fn start_sign_in<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, StartSignInRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SignIn> + Send + use<'a>>> + Send {
+        let sign_in = self.start_sign_in();
+        async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
+    }
+
+    fn get_sign_in<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, GetSignInRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SignIn> + Send + use<'a>>> + Send {
+        let sign_in = self.sign_in();
+        async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
+    }
+
+    fn install<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, InstallRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<InstallResponse> + Send + use<'a>>> + Send
+    {
+        async move {
+            Err::<InstallResponse, ConnectError>(ConnectError::unimplemented(
+                "install is not available yet",
+            ))
+            .and_then(connectrpc::Response::ok)
+        }
+    }
+}
