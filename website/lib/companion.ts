@@ -221,6 +221,13 @@ const logsListUrl = "/cadmus.api.public.v1.Logs/List";
 const logsReadUrl = "/cadmus.api.public.v1.Logs/Read";
 const logsSummarizeUrl = "/cadmus.api.public.v1.Logs/Summarize";
 const logsDownloadUrl = "/cadmus.api.public.v1.Logs/Download";
+const otaOverviewUrl = "/cadmus.api.public.v1.Ota/GetOverview";
+const otaListPullRequestsUrl = "/cadmus.api.public.v1.Ota/ListPullRequests";
+const otaGetBuildStatusUrl = "/cadmus.api.public.v1.Ota/GetBuildStatus";
+const otaGetPullRequestUrl = "/cadmus.api.public.v1.Ota/GetPullRequest";
+const otaStartSignInUrl = "/cadmus.api.public.v1.Ota/StartSignIn";
+const otaGetSignInUrl = "/cadmus.api.public.v1.Ota/GetSignIn";
+const otaInstallUrl = "/cadmus.api.public.v1.Ota/Install";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1266,5 +1273,348 @@ export async function downloadLogs(
     { logIds },
     (message) => onEvent(parseDownloadEvent(message)),
     signal,
+  );
+}
+
+export type OtaBuildState =
+  "ready" | "building" | "failed" | "none" | "unspecified";
+export type OtaNoBuildReason =
+  "skipped" | "expired" | "waiting" | "unspecified";
+export type OtaComparison =
+  "newer" | "equal" | "older" | "incomparable" | "unspecified";
+export type OtaPullRequestState = "open" | "closed" | "merged" | "unspecified";
+export type OtaSignInState =
+  "signedOut" | "pending" | "signedIn" | "expired" | "failed" | "unspecified";
+export type OtaInstallResult =
+  | "ok"
+  | "batteryTooLow"
+  | "otaRunning"
+  | "buildUnavailable"
+  | "insufficientSpace"
+  | "unspecified";
+
+export type OtaBuildStatus = {
+  state: OtaBuildState;
+  runId: number;
+  stepsDone: number;
+  stepsTotal: number;
+  /** RFC 3339 start of the Kobo build; empty when it has not started. */
+  started: string;
+  /** RFC 3339 end of the Kobo build; empty while it runs. */
+  finished: string;
+  reason: OtaNoBuildReason;
+};
+
+export type OtaBuild = {
+  runId: number;
+  headSha: string;
+  finished: string;
+};
+
+export type OtaStableRelease = {
+  tag: string;
+  comparison: OtaComparison;
+};
+
+export type OtaMainBranch = {
+  headSha: string;
+  commit: string;
+  status: OtaBuildStatus;
+  latestReady: OtaBuild | null;
+};
+
+export type OtaOverview = {
+  installedVersion: string;
+  signedIn: boolean;
+  stable: OtaStableRelease | null;
+  mainBranch: OtaMainBranch | null;
+};
+
+export type OtaPullRequest = {
+  number: number;
+  title: string;
+  author: string;
+  fork: boolean;
+  draft: boolean;
+  state: OtaPullRequestState;
+  updated: string;
+  headSha: string;
+  description: string;
+  url: string;
+  /** `unspecified` from `getOtaPullRequest`; the page sets it from `getOtaBuildStatus`. */
+  status: OtaBuildStatus;
+};
+
+export type OtaPullRequestList = {
+  pullRequests: OtaPullRequest[];
+  hasMore: boolean;
+};
+
+export type OtaSignIn = {
+  state: OtaSignInState;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: string;
+  message: string;
+};
+
+export type OtaInstallTarget =
+  | { kind: "stable"; tag: string }
+  | { kind: "pullRequest"; number: number; runId: number; headSha: string }
+  | { kind: "mainBranch"; runId: number; headSha: string };
+
+export type OtaInstallResponse = {
+  result: OtaInstallResult;
+  requiredBytes: number;
+  availableBytes: number;
+};
+
+const OTA_BUILD_STATES: Record<string, OtaBuildState> = {
+  BUILD_STATE_READY: "ready",
+  BUILD_STATE_BUILDING: "building",
+  BUILD_STATE_FAILED: "failed",
+  BUILD_STATE_NONE: "none",
+};
+
+const OTA_NO_BUILD_REASONS: Record<string, OtaNoBuildReason> = {
+  NO_BUILD_REASON_SKIPPED: "skipped",
+  NO_BUILD_REASON_EXPIRED: "expired",
+  NO_BUILD_REASON_WAITING: "waiting",
+};
+
+const OTA_COMPARISONS: Record<string, OtaComparison> = {
+  COMPARISON_NEWER: "newer",
+  COMPARISON_EQUAL: "equal",
+  COMPARISON_OLDER: "older",
+  COMPARISON_INCOMPARABLE: "incomparable",
+};
+
+const OTA_PULL_REQUEST_STATES: Record<string, OtaPullRequestState> = {
+  PULL_REQUEST_STATE_OPEN: "open",
+  PULL_REQUEST_STATE_CLOSED: "closed",
+  PULL_REQUEST_STATE_MERGED: "merged",
+};
+
+const OTA_SIGN_IN_STATES: Record<string, OtaSignInState> = {
+  SIGN_IN_STATE_SIGNED_OUT: "signedOut",
+  SIGN_IN_STATE_PENDING: "pending",
+  SIGN_IN_STATE_SIGNED_IN: "signedIn",
+  SIGN_IN_STATE_EXPIRED: "expired",
+  SIGN_IN_STATE_FAILED: "failed",
+};
+
+const OTA_INSTALL_RESULTS: Record<string, OtaInstallResult> = {
+  INSTALL_RESULT_OK: "ok",
+  INSTALL_RESULT_BATTERY_TOO_LOW: "batteryTooLow",
+  INSTALL_RESULT_OTA_RUNNING: "otaRunning",
+  INSTALL_RESULT_BUILD_UNAVAILABLE: "buildUnavailable",
+  INSTALL_RESULT_INSUFFICIENT_SPACE: "insufficientSpace",
+};
+
+function otaRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function otaRecordField(
+  record: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  return isRecord(record[key]) ? record[key] : null;
+}
+
+function otaString(record: Record<string, unknown>, key: string): string {
+  return typeof record[key] === "string" ? record[key] : "";
+}
+
+function otaBool(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === true;
+}
+
+function otaNumber(record: Record<string, unknown>, key: string): number {
+  const value = record[key];
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function otaList(record: Record<string, unknown>, key: string): unknown[] {
+  const value = record[key];
+  return Array.isArray(value) ? value : [];
+}
+
+function otaEnum<T>(value: unknown, names: Record<string, T>): T | null {
+  return typeof value === "string" && Object.hasOwn(names, value)
+    ? names[value]
+    : null;
+}
+
+export function parseOtaBuildStatus(value: unknown): OtaBuildStatus {
+  const record = otaRecord(value);
+  return {
+    state: otaEnum(record.state, OTA_BUILD_STATES) ?? "unspecified",
+    runId: otaNumber(record, "runId"),
+    stepsDone: otaNumber(record, "stepsDone"),
+    stepsTotal: otaNumber(record, "stepsTotal"),
+    started: otaString(record, "started"),
+    finished: otaString(record, "finished"),
+    reason: otaEnum(record.reason, OTA_NO_BUILD_REASONS) ?? "unspecified",
+  };
+}
+
+export function parseOtaBuild(value: unknown): OtaBuild {
+  const record = otaRecord(value);
+  return {
+    runId: otaNumber(record, "runId"),
+    headSha: otaString(record, "headSha"),
+    finished: otaString(record, "finished"),
+  };
+}
+
+export function parseOtaStableRelease(value: unknown): OtaStableRelease {
+  const record = otaRecord(value);
+  return {
+    tag: otaString(record, "tag"),
+    comparison: otaEnum(record.comparison, OTA_COMPARISONS) ?? "unspecified",
+  };
+}
+
+export function parseOtaMainBranch(value: unknown): OtaMainBranch {
+  const record = otaRecord(value);
+  const latestReady = otaRecordField(record, "latestReady");
+  return {
+    headSha: otaString(record, "headSha"),
+    commit: otaString(record, "commit"),
+    status: parseOtaBuildStatus(record.status),
+    latestReady: latestReady ? parseOtaBuild(latestReady) : null,
+  };
+}
+
+export function parseOtaOverview(value: unknown): OtaOverview {
+  const record = otaRecord(value);
+  const stable = otaRecordField(record, "stable");
+  const mainBranch = otaRecordField(record, "mainBranch");
+  return {
+    installedVersion: otaString(record, "installedVersion"),
+    signedIn: otaBool(record, "signedIn"),
+    stable: stable ? parseOtaStableRelease(stable) : null,
+    mainBranch: mainBranch ? parseOtaMainBranch(mainBranch) : null,
+  };
+}
+
+export function parseOtaPullRequest(value: unknown): OtaPullRequest {
+  const record = otaRecord(value);
+  return {
+    number: otaNumber(record, "number"),
+    title: otaString(record, "title"),
+    author: otaString(record, "author"),
+    fork: otaBool(record, "fork"),
+    draft: otaBool(record, "draft"),
+    state: otaEnum(record.state, OTA_PULL_REQUEST_STATES) ?? "unspecified",
+    updated: otaString(record, "updated"),
+    headSha: otaString(record, "headSha"),
+    description: otaString(record, "description"),
+    url: otaString(record, "url"),
+    status: parseOtaBuildStatus(undefined),
+  };
+}
+
+export function parseOtaPullRequestList(value: unknown): OtaPullRequestList {
+  const record = otaRecord(value);
+  return {
+    pullRequests: otaList(record, "pullRequests").map(parseOtaPullRequest),
+    hasMore: otaBool(record, "hasMore"),
+  };
+}
+
+export function parseOtaSignIn(value: unknown): OtaSignIn {
+  const record = otaRecord(value);
+  return {
+    state: otaEnum(record.state, OTA_SIGN_IN_STATES) ?? "unspecified",
+    userCode: otaString(record, "userCode"),
+    verificationUri: otaString(record, "verificationUri"),
+    expiresAt: otaString(record, "expiresAt"),
+    message: otaString(record, "message"),
+  };
+}
+
+export function parseOtaInstallResponse(value: unknown): OtaInstallResponse {
+  const record = otaRecord(value);
+  return {
+    result: otaEnum(record.result, OTA_INSTALL_RESULTS) ?? "unspecified",
+    requiredBytes: otaNumber(record, "requiredBytes"),
+    availableBytes: otaNumber(record, "availableBytes"),
+  };
+}
+
+function otaInstallBody(target: OtaInstallTarget): Record<string, unknown> {
+  switch (target.kind) {
+    case "stable":
+      return { stable: { tag: target.tag } };
+    case "pullRequest":
+      return {
+        pullRequest: {
+          number: target.number,
+          runId: target.runId,
+          headSha: target.headSha,
+        },
+      };
+    case "mainBranch":
+      return {
+        mainBranch: { runId: target.runId, headSha: target.headSha },
+      };
+  }
+}
+
+export async function getOtaOverview(token: string): Promise<OtaOverview> {
+  return parseOtaOverview(await postJson(token, otaOverviewUrl, {}));
+}
+
+export async function listOtaPullRequests(
+  token: string,
+  page: number,
+): Promise<OtaPullRequestList> {
+  return parseOtaPullRequestList(
+    await postJson(token, otaListPullRequestsUrl, { page }),
+  );
+}
+
+export async function getOtaBuildStatus(
+  token: string,
+  number: number,
+  headSha: string,
+): Promise<OtaBuildStatus> {
+  return parseOtaBuildStatus(
+    await postJson(token, otaGetBuildStatusUrl, { number, headSha }),
+  );
+}
+
+export async function getOtaPullRequest(
+  token: string,
+  number: number,
+): Promise<OtaPullRequest> {
+  return parseOtaPullRequest(
+    await postJson(token, otaGetPullRequestUrl, { number }),
+  );
+}
+
+export async function startOtaSignIn(token: string): Promise<OtaSignIn> {
+  return parseOtaSignIn(await postJson(token, otaStartSignInUrl, {}));
+}
+
+export async function getOtaSignIn(token: string): Promise<OtaSignIn> {
+  return parseOtaSignIn(await postJson(token, otaGetSignInUrl, {}));
+}
+
+export async function installOta(
+  token: string,
+  target: OtaInstallTarget,
+): Promise<OtaInstallResponse> {
+  return parseOtaInstallResponse(
+    await postJson(token, otaInstallUrl, otaInstallBody(target)),
   );
 }

@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   apiHref,
   companionLogsHref,
+  companionOtaHref,
   companionSettingsHref,
   guideHref,
   rustApiHref,
@@ -23,6 +24,10 @@ export type DocsMenuProps = {
   logsCurrent?: boolean;
   /** Open Logs in place. Without it, Logs links to the companion page. */
   onLogs?: () => void;
+  /** Highlight the OTA entry as the current page. */
+  otaCurrent?: boolean;
+  /** Open OTA in place. Without it, OTA links to the companion page. */
+  onOta?: () => void;
 };
 
 /** Hamburger menu shared by the companion and explorer pages. */
@@ -31,8 +36,11 @@ export function DocsMenu({
   onSettings,
   logsCurrent = false,
   onLogs,
+  otaCurrent = false,
+  onOta,
 }: DocsMenuProps) {
   const t = useTranslations("companion");
+  const ota = useTranslations("companion.ota");
   const docs = useTranslations("docs");
   const locale = useLocale();
   const [open, setOpen] = useState(false);
@@ -151,6 +159,31 @@ export function DocsMenu({
                 aria-current={logsCurrent ? "page" : undefined}
               >
                 {t("logs")}
+              </a>
+            )}
+          </li>
+          <li role="none">
+            {onOta ? (
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                aria-current={otaCurrent ? "page" : undefined}
+                onClick={() => {
+                  onOta();
+                  setOpen(false);
+                }}
+              >
+                {ota("title")}
+              </button>
+            ) : (
+              <a
+                href={companionOtaHref(locale)}
+                role="menuitem"
+                className={menuItemClass}
+                aria-current={otaCurrent ? "page" : undefined}
+              >
+                {ota("title")}
               </a>
             )}
           </li>

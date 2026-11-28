@@ -14,6 +14,10 @@ import { useLocale, useTranslations } from "next-intl";
 import { SettingsSections } from "@/components/companion-categories/index";
 import { CompanionInstructions } from "@/components/companion-instructions/index";
 import { CompanionLogs } from "@/components/companion-logs/index";
+import {
+  CompanionOta,
+  type CompanionOtaApi,
+} from "@/components/companion-ota/index";
 import { LanguageSwitcher } from "@/components/language-switcher/index";
 import { apiHref, guideHref, rustApiHref } from "@/lib/doc-hrefs";
 import { DocsMenu } from "@/components/docs-menu/index";
@@ -32,7 +36,7 @@ import {
 } from "@/lib/companion";
 import { TOKEN_KEY } from "@/lib/companion-token";
 
-type CompanionView = "home" | "settings" | "logs";
+type CompanionView = "home" | "settings" | "logs" | "ota";
 
 /** The shown view and, inside it, the open sub-page (a log file in Logs). */
 type Route = { view: CompanionView; sub: string | null };
@@ -40,6 +44,7 @@ type Route = { view: CompanionView; sub: string | null };
 const HASH_VIEWS: Record<string, CompanionView> = {
   settings: "settings",
   logs: "logs",
+  ota: "ota",
 };
 
 function hashRoute(): Route | null {
@@ -67,6 +72,7 @@ export function CompanionPage({
   settings,
   status,
   view: initialView = "home",
+  otaApi,
   onToken,
   onTokenRejected,
   tokenRejected,
@@ -75,6 +81,7 @@ export function CompanionPage({
   settings?: SettingsDocument;
   status?: CompanionStatus;
   view?: CompanionView;
+  otaApi?: CompanionOtaApi;
   onToken?: (token: string) => void;
   onTokenRejected?: () => void;
   tokenRejected?: boolean;
@@ -90,10 +97,12 @@ export function CompanionPage({
       <CompanionTopBar
         settingsCurrent={view === "settings"}
         logsCurrent={view === "logs"}
+        otaCurrent={view === "ota"}
         version={version}
         onHome={() => navigate({ view: "home", sub: null })}
         onSettings={() => navigate({ view: "settings", sub: null })}
         onLogs={() => navigate({ view: "logs", sub: null })}
+        onOta={() => navigate({ view: "ota", sub: null })}
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
         <CompanionBody
@@ -102,10 +111,12 @@ export function CompanionPage({
           token={token}
           view={view}
           sub={route.sub}
+          otaApi={otaApi}
           onSettings={() => navigate({ view: "settings", sub: null })}
           onLogs={() => navigate({ view: "logs", sub: null })}
           onOpenSub={(sub) => navigate({ view, sub })}
           onCloseSub={up}
+          onOta={() => navigate({ view: "ota", sub: null })}
           onToken={onToken}
           onTokenRejected={onTokenRejected}
           tokenRejected={tokenRejected}
@@ -210,17 +221,21 @@ function useCompanionProbe(enabled: boolean): CompanionProbe | null {
 function CompanionTopBar({
   settingsCurrent,
   logsCurrent,
+  otaCurrent,
   version,
   onHome,
   onSettings,
   onLogs,
+  onOta,
 }: {
   settingsCurrent: boolean;
   logsCurrent: boolean;
+  otaCurrent: boolean;
   version: string;
   onHome: () => void;
   onSettings: () => void;
   onLogs: () => void;
+  onOta: () => void;
 }) {
   const t = useTranslations("companion");
 
@@ -238,6 +253,8 @@ function CompanionTopBar({
         onSettings={onSettings}
         logsCurrent={logsCurrent}
         onLogs={onLogs}
+        otaCurrent={otaCurrent}
+        onOta={onOta}
       />
       <div className="ml-auto">
         <LanguageSwitcher />
@@ -252,10 +269,12 @@ function CompanionBody({
   probe,
   view,
   sub,
+  otaApi,
   onSettings,
   onLogs,
   onOpenSub,
   onCloseSub,
+  onOta,
   onToken,
   onTokenRejected,
   tokenRejected,
@@ -265,10 +284,12 @@ function CompanionBody({
   probe: CompanionProbe | null;
   view: CompanionView;
   sub: string | null;
+  otaApi?: CompanionOtaApi;
   onSettings: () => void;
   onLogs: () => void;
   onOpenSub: (sub: string) => void;
   onCloseSub: () => void;
+  onOta: () => void;
   onToken?: (token: string) => void;
   onTokenRejected?: () => void;
   tokenRejected?: boolean;
@@ -301,9 +322,16 @@ function CompanionBody({
         onTokenRejected={onTokenRejected}
       />
     );
+  } else if (view === "ota") {
+    body = <CompanionOta token={token} api={otaApi} />;
   } else {
     body = (
-      <CompanionHome status={probe} onSettings={onSettings} onLogs={onLogs} />
+      <CompanionHome
+        status={probe}
+        onSettings={onSettings}
+        onLogs={onLogs}
+        onOta={onOta}
+      />
     );
   }
   return (
@@ -315,12 +343,15 @@ function CompanionHome({
   status,
   onSettings,
   onLogs,
+  onOta,
 }: {
   status: CompanionStatus;
   onSettings: () => void;
   onLogs: () => void;
+  onOta: () => void;
 }) {
   const t = useTranslations("companion");
+  const ota = useTranslations("companion.ota");
   const docs = useTranslations("docs");
   const locale = useLocale();
 
@@ -346,6 +377,9 @@ function CompanionHome({
         </Button>
         <Button type="button" variant="secondary" onClick={onLogs}>
           {t("logs")}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onOta}>
+          {ota("title")}
         </Button>
       </div>
     </div>
