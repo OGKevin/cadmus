@@ -40,6 +40,18 @@ const procedures = new Map([
       ["Download", STREAM_TYPE],
     ]),
   ],
+  [
+    "/cadmus.api.public.v1.Ota/",
+    new Map([
+      ["GetOverview", UNARY_TYPE],
+      ["ListPullRequests", UNARY_TYPE],
+      ["GetBuildStatus", UNARY_TYPE],
+      ["GetPullRequest", UNARY_TYPE],
+      ["StartSignIn", UNARY_TYPE],
+      ["GetSignIn", UNARY_TYPE],
+      ["Install", UNARY_TYPE],
+    ]),
+  ],
 ]);
 
 const OPENAPI_PATH = "/openapi.json";

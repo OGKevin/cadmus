@@ -20,6 +20,10 @@ export function companionLogsHref(locale: string) {
   return `${basePath}/${locale}/companion/#logs`;
 }
 
+export function companionOtaHref(locale: string) {
+  return `${basePath}/${locale}/companion/#ota`;
+}
+
 export function rustApiHref(locale: string) {
   return `${basePath}/${locale}/api/cadmus_core/`;
 }

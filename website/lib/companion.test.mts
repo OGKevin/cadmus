@@ -7,8 +7,18 @@ import {
   fillColorChoice,
   getFile,
   isUnauthorized,
+  installOta,
   listLogs,
   listSettings,
+  parseOtaBuild,
+  parseOtaBuildStatus,
+  parseOtaInstallResponse,
+  parseOtaMainBranch,
+  parseOtaOverview,
+  parseOtaPullRequest,
+  parseOtaPullRequestList,
+  parseOtaSignIn,
+  parseOtaStableRelease,
   readLogPage,
   shouldReloadAfterLibraryChange,
   summarizeLog,
@@ -898,6 +908,328 @@ test("unary errors keep the Connect code and message", async () => {
           companionErrorCode(error) === "resource_exhausted" &&
           error instanceof Error &&
           error.message === "busy",
+      );
+    },
+  );
+});
+
+test("build status parses every state and tolerates bad fields", () => {
+  assert.deepEqual(
+    parseOtaBuildStatus({
+      state: "BUILD_STATE_BUILDING",
+      runId: "42",
+      stepsDone: 11,
+      stepsTotal: 18,
+      started: "2026-11-28T10:00:00Z",
+    }),
+    {
+      state: "building",
+      runId: 42,
+      stepsDone: 11,
+      stepsTotal: 18,
+      started: "2026-11-28T10:00:00Z",
+      finished: "",
+      reason: "unspecified",
+    },
+  );
+  assert.deepEqual(parseOtaBuildStatus({ state: "BUILD_STATE_NONE" }), {
+    state: "none",
+    runId: 0,
+    stepsDone: 0,
+    stepsTotal: 0,
+    started: "",
+    finished: "",
+    reason: "unspecified",
+  });
+  assert.deepEqual(
+    parseOtaBuildStatus({
+      state: "BUILD_STATE_BROKEN",
+      runId: -1,
+      stepsDone: "eleven",
+      stepsTotal: {},
+      started: 5,
+      finished: [],
+      reason: 3,
+    }),
+    {
+      state: "unspecified",
+      runId: 0,
+      stepsDone: 0,
+      stepsTotal: 0,
+      started: "",
+      finished: "",
+      reason: "unspecified",
+    },
+  );
+  assert.equal(parseOtaBuildStatus(null).state, "unspecified");
+});
+
+test("build parses a run and tolerates a wrong type", () => {
+  assert.deepEqual(
+    parseOtaBuild({
+      runId: "7",
+      headSha: "bead123",
+      finished: "2026-11-28T09:00:00Z",
+    }),
+    { runId: 7, headSha: "bead123", finished: "2026-11-28T09:00:00Z" },
+  );
+  assert.deepEqual(parseOtaBuild(undefined), {
+    runId: 0,
+    headSha: "",
+    finished: "",
+  });
+  assert.deepEqual(parseOtaBuild("bead123"), {
+    runId: 0,
+    headSha: "",
+    finished: "",
+  });
+});
+
+test("stable release and main branch parse their status and fallback", () => {
+  assert.deepEqual(
+    parseOtaStableRelease({ tag: "v0.13.0", comparison: "COMPARISON_NEWER" }),
+    { tag: "v0.13.0", comparison: "newer" },
+  );
+  assert.deepEqual(parseOtaStableRelease({}), {
+    tag: "",
+    comparison: "unspecified",
+  });
+  assert.deepEqual(parseOtaStableRelease({ tag: 13 }), {
+    tag: "",
+    comparison: "unspecified",
+  });
+
+  const branch = parseOtaMainBranch({
+    headSha: "c0ffee1",
+    commit: "Merge #427",
+    status: { state: "BUILD_STATE_BUILDING", stepsDone: 6, stepsTotal: 18 },
+    latestReady: { runId: "9", headSha: "bead123" },
+  });
+  assert.equal(branch.headSha, "c0ffee1");
+  assert.equal(branch.status.state, "building");
+  assert.deepEqual(branch.latestReady, {
+    runId: 9,
+    headSha: "bead123",
+    finished: "",
+  });
+  assert.deepEqual(parseOtaMainBranch({ latestReady: "bead123" }), {
+    headSha: "",
+    commit: "",
+    status: {
+      state: "unspecified",
+      runId: 0,
+      stepsDone: 0,
+      stepsTotal: 0,
+      started: "",
+      finished: "",
+      reason: "unspecified",
+    },
+    latestReady: null,
+  });
+});
+
+test("overview parses signed-in data and defaults when fields are missing", () => {
+  const overview = parseOtaOverview({
+    installedVersion: "v0.12.0-31-gbead123",
+    signedIn: true,
+    stable: { tag: "v0.13.0", comparison: "COMPARISON_NEWER" },
+    mainBranch: {
+      headSha: "c0ffee1",
+      commit: "Merge #427",
+      status: { state: "BUILD_STATE_READY", runId: "12", finished: "now" },
+    },
+  });
+  assert.equal(overview.installedVersion, "v0.12.0-31-gbead123");
+  assert.equal(overview.signedIn, true);
+  assert.equal(overview.stable?.comparison, "newer");
+  assert.equal(overview.mainBranch?.status.state, "ready");
+  assert.equal(overview.mainBranch?.latestReady, null);
+
+  assert.deepEqual(parseOtaOverview({ signedIn: false }), {
+    installedVersion: "",
+    signedIn: false,
+    stable: null,
+    mainBranch: null,
+  });
+  assert.deepEqual(
+    parseOtaOverview({
+      installedVersion: 12,
+      signedIn: "yes",
+      stable: [],
+      mainBranch: 4,
+    }),
+    {
+      installedVersion: "",
+      signedIn: false,
+      stable: null,
+      mainBranch: null,
+    },
+  );
+});
+
+test("pull requests parse badges, state and build status", () => {
+  const pr = parseOtaPullRequest({
+    number: "412",
+    title: "Add Dutch hyphenation",
+    author: "reader-nl",
+    fork: true,
+    draft: true,
+    state: "PULL_REQUEST_STATE_CLOSED",
+    updated: "2026-11-28T09:00:00Z",
+    headSha: "77c0de1",
+    description: "From a fork.",
+    url: "https://github.com/OGKevin/cadmus/pull/412",
+  });
+  assert.equal(pr.number, 412);
+  assert.equal(pr.fork, true);
+  assert.equal(pr.draft, true);
+  assert.equal(pr.state, "closed");
+  assert.equal(pr.status.state, "unspecified");
+
+  assert.deepEqual(parseOtaPullRequest({ title: 412 }), {
+    number: 0,
+    title: "",
+    author: "",
+    fork: false,
+    draft: false,
+    state: "unspecified",
+    updated: "",
+    headSha: "",
+    description: "",
+    url: "",
+    status: {
+      state: "unspecified",
+      runId: 0,
+      stepsDone: 0,
+      stepsTotal: 0,
+      started: "",
+      finished: "",
+      reason: "unspecified",
+    },
+  });
+});
+
+test("pull request list parses pages and tolerates a bad body", () => {
+  const list = parseOtaPullRequestList({
+    pullRequests: [{ number: 1, title: "One" }],
+    hasMore: true,
+  });
+  assert.equal(list.pullRequests.length, 1);
+  assert.equal(list.pullRequests[0]?.title, "One");
+  assert.equal(list.hasMore, true);
+
+  assert.deepEqual(parseOtaPullRequestList({ pullRequests: [{}] }), {
+    pullRequests: [parseOtaPullRequest({})],
+    hasMore: false,
+  });
+  assert.deepEqual(parseOtaPullRequestList("nope"), {
+    pullRequests: [],
+    hasMore: false,
+  });
+});
+
+test("sign-in parses pending and tolerates bad fields", () => {
+  assert.deepEqual(
+    parseOtaSignIn({
+      state: "SIGN_IN_STATE_PENDING",
+      userCode: "WDJB-MJHT",
+      verificationUri: "https://github.com/login/device",
+      expiresAt: "2026-11-28T10:15:00Z",
+    }),
+    {
+      state: "pending",
+      userCode: "WDJB-MJHT",
+      verificationUri: "https://github.com/login/device",
+      expiresAt: "2026-11-28T10:15:00Z",
+      message: "",
+    },
+  );
+  assert.deepEqual(parseOtaSignIn({}), {
+    state: "unspecified",
+    userCode: "",
+    verificationUri: "",
+    expiresAt: "",
+    message: "",
+  });
+  assert.deepEqual(
+    parseOtaSignIn({ state: "SIGN_IN_STATE_PENDING", userCode: 123 }),
+    {
+      state: "pending",
+      userCode: "",
+      verificationUri: "",
+      expiresAt: "",
+      message: "",
+    },
+  );
+  assert.deepEqual(
+    parseOtaSignIn({ state: "SIGN_IN_STATE_WAT", userCode: 42 }),
+    {
+      state: "unspecified",
+      userCode: "",
+      verificationUri: "",
+      expiresAt: "",
+      message: "",
+    },
+  );
+});
+
+test("install response parses the failed checks and tolerates bad fields", () => {
+  assert.deepEqual(
+    parseOtaInstallResponse({
+      result: "INSTALL_RESULT_INSUFFICIENT_SPACE",
+      requiredBytes: "1048576",
+      availableBytes: 1024,
+    }),
+    {
+      result: "insufficientSpace",
+      requiredBytes: 1_048_576,
+      availableBytes: 1024,
+    },
+  );
+  assert.deepEqual(parseOtaInstallResponse({}), {
+    result: "unspecified",
+    requiredBytes: 0,
+    availableBytes: 0,
+  });
+  assert.deepEqual(
+    parseOtaInstallResponse({
+      result: "INSTALL_RESULT_MAYBE",
+      requiredBytes: -1,
+    }),
+    { result: "unspecified", requiredBytes: 0, availableBytes: 0 },
+  );
+});
+
+test("install posts the confirmed exact Build", async () => {
+  await withStubbedFetch(
+    () => jsonResponse({ result: "INSTALL_RESULT_OK" }),
+    async (calls) => {
+      const response = await installOta("1234", {
+        kind: "pullRequest",
+        number: 412,
+        runId: 99,
+        headSha: "77c0de1",
+      });
+      assert.equal(response.result, "ok");
+      await installOta("1234", { kind: "stable", tag: "v0.13.0" });
+      assert.deepEqual(
+        calls.map((call) => [call.url, call.init.body]),
+        [
+          [
+            "/cadmus.api.public.v1.Ota/Install",
+            JSON.stringify({
+              pullRequest: {
+                number: 412,
+                runId: 99,
+                headSha: "77c0de1",
+              },
+            }),
+          ],
+          [
+            "/cadmus.api.public.v1.Ota/Install",
+            JSON.stringify({ stable: { tag: "v0.13.0" } }),
+          ],
+        ],
       );
     },
   );
