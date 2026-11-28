@@ -4,10 +4,10 @@
 
 Cadmus serves two cleartext [Connect](https://connectrpc.com/) listeners.
 
-| Listener           | Bind                            | Starts          | Serves                                      |
-| ------------------ | ------------------------------- | --------------- | ------------------------------------------- |
-| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       | Status, Settings, FileOps, Logs, site files |
-| Private (loopback) | `127.0.0.1:8474`                | Process startup | `cadmus.api.internal.v1`                    |
+| Listener           | Bind                            | Starts          | Serves                                           |
+| ------------------ | ------------------------------- | --------------- | ------------------------------------------------ |
+| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       | Status, Settings, FileOps, Logs, Ota, site files |
+| Private (loopback) | `127.0.0.1:8474`                | Process startup | `cadmus.api.internal.v1`                         |
 
 Status, Settings and FileOps are Companion-only until an on-device caller needs them;
 the loopback listener has no PIN, and answers only requests whose `Host` is its
@@ -34,7 +34,8 @@ Good to know:
   in between.
 - While Companion runs it holds a `Kind::Sleep` inhibitor lease, so autosleep
   and Auto Suspend wait until it stops.
-- The Logs contract is described in [Companion logs](companion/logs.md).
+- The Logs contract is described in [Companion logs](companion/logs.md), and
+  the Ota contract in [Companion OTA](companion/ota.md).
 - Set `RUST_LOG=cadmus_core::api::serve=trace` to log every RPC with its
   listener, method, status, and duration.
 

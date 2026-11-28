@@ -69,6 +69,17 @@ impl std::fmt::Display for ArtifactSource {
     }
 }
 
+/// The exact Build or release an install request names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum InstallTarget<'a> {
+    /// The confirmed workflow run of a pull request.
+    PullRequestBuild { number: u32, run_id: u64 },
+    /// The confirmed workflow run of the default branch.
+    MainBranchBuild { run_id: u64, head_sha: &'a str },
+    /// A release tag.
+    StableRelease { tag: &'a str },
+}
+
 /// Error types that can occur during OTA operations.
 #[derive(thiserror::Error, Debug)]
 pub enum OtaError {
@@ -572,6 +583,43 @@ impl OtaClient {
 
         tracing::info!(run_id, short_sha, "Main branch build download completed");
         Ok(artifact)
+    }
+
+    /// Confirms an install target exists and its payload fits both filesystems.
+    ///
+    /// Uses the same artifact selection and space rule as the download, but
+    /// touches no file: [`Self::find_ota_artifact_in_run`] filters expired
+    /// artifacts and a missing release asset fails the same way.
+    pub(crate) async fn check_install_target(
+        &self,
+        target: InstallTarget<'_>,
+    ) -> Result<(), OtaError> {
+        let (size, format) = match target {
+            InstallTarget::PullRequestBuild { number, run_id } => {
+                let prefixes = ArtifactPrefixes::for_pr(number);
+                let (artifact, format) = self.find_ota_artifact_in_run(run_id, &prefixes).await?;
+                (artifact.size_in_bytes, format)
+            }
+            InstallTarget::MainBranchBuild { run_id, head_sha } => {
+                let short_sha = &head_sha[..7.min(head_sha.len())];
+                let prefixes = ArtifactPrefixes::for_commit(short_sha);
+                let (artifact, format) = self.find_ota_artifact_in_run(run_id, &prefixes).await?;
+                (artifact.size_in_bytes, format)
+            }
+            InstallTarget::StableRelease { tag } => {
+                let release = self.fetch_release_by_tag(tag).await?;
+                let (asset, format) = select_release_asset(&release.assets).ok_or_else(|| {
+                    OtaError::ArtifactsNotFound(ArtifactSource::ReleaseAsset(tag.to_owned()))
+                })?;
+                (asset.size, format)
+            }
+        };
+        let tmp_bytes = if payload_fits_in_memory(format, size) {
+            0
+        } else {
+            size
+        };
+        self.ensure_space_for_download(tmp_bytes, size).await
     }
 
     async fn download_artifact_from_run<F>(

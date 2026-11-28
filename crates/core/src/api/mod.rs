@@ -65,6 +65,8 @@ enum Command {
     Settings(settings::Command),
     /// A request presented a bearer credential the listener rejected.
     AuthFailed,
+    /// Checks and hand-off requested by the Companion `Ota` service.
+    Ota(public_rpc::ota::Command),
     /// The public start job finished; its result waits in [`public::PendingStart`].
     ListenerReady { generation: u64 },
 }
@@ -355,6 +357,23 @@ async fn drain(
                 if show_view && context.api.is_on() {
                     push_companion_view(rq, context, runtime.view).await;
                 }
+            }
+            Command::Ota(public_rpc::ota::Command::CheckInstall { target, reply }) => {
+                use public_rpc::ota::CheckOutcome;
+
+                tracing::debug!(?target, "checking companion install hand-off");
+                let outcome = if !context.inhibitor.battery_allows_lease().await {
+                    CheckOutcome::BatteryTooLow
+                } else if crate::view::common::locate::<crate::view::ota::OtaView>(
+                    runtime.view.as_ref(),
+                )
+                .is_some()
+                {
+                    CheckOutcome::OtaRunning
+                } else {
+                    CheckOutcome::Allowed
+                };
+                let _ = reply.send(Ok(outcome));
             }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
