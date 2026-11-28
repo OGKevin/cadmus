@@ -9,7 +9,7 @@
 //! ancestry relationships. The API client is created internally with no
 //! authentication for public repository access.
 
-use crate::github::GithubClient;
+use crate::github::{GithubClient, REPOSITORY};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 use sqlx::encode::IsNull;
@@ -833,7 +833,7 @@ async fn check_ancestry(
     remote_hash: &str,
 ) -> Result<VersionComparison, VersionError> {
     let url = format!(
-        "https://api.github.com/repos/ogkevin/cadmus/compare/{}...{}",
+        "https://api.github.com/repos/{REPOSITORY}/compare/{}...{}",
         remote_hash, local_hash
     );
 

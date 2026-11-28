@@ -1,6 +1,8 @@
+use super::REPOSITORY;
 use super::transport::{CadmusHttpService, TransportError};
 use super::types::{
-    AccessTokenResponse, DeviceCodeResponse, ScopeError, TokenPollResult, VerifyScopesError,
+    AccessTokenResponse, DeviceCodeResponse, PullRequest, PullRequestPage, ScopeError,
+    TokenPollResult, VerifyScopesError,
 };
 use crate::github::GithubError;
 use crate::http::{ChunkedDownloadError, Client, USER_AGENT};
@@ -24,9 +26,12 @@ use std::sync::{Arc, OnceLock};
 /// Kept private so callers never need to know or pass it; [`GithubClient`] uses it internally.
 const GITHUB_OAUTH_CLIENT_ID: &str = env!("GH_OAUTH_CLIENT_ID");
 
-const API_URI: &str = "https://api.github.com";
+pub(crate) const API_URI: &str = "https://api.github.com";
 const UPLOAD_URI: &str = "https://uploads.github.com";
 const DEVICE_URI: &str = "https://github.com";
+
+/// Open Pull requests per Companion page.
+const PULL_REQUEST_PAGE_SIZE: u32 = 10;
 
 /// OAuth scopes that the saved token must have for OTA operations to succeed.
 ///
@@ -127,6 +132,33 @@ fn github_error_message(body: &Bytes) -> Option<String> {
 }
 
 impl std::error::Error for ApiStatusError {}
+
+/// Whether a `Link` header advertises a `rel="next"` page.
+fn next_page_from_link(headers: &HeaderMap) -> Option<bool> {
+    let link = headers.get("link")?.to_str().ok()?;
+    Some(link.split(',').any(|part| part.contains("rel=\"next\"")))
+}
+
+/// Failure of one GitHub JSON request, keeping the HTTP status reachable.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ApiCallError {
+    #[error(transparent)]
+    Status(#[from] ApiStatusError),
+    #[error(transparent)]
+    Request(#[from] GithubRequestError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+impl ApiCallError {
+    /// HTTP status when GitHub answered with a non-success code.
+    pub(crate) fn status_code(&self) -> Option<StatusCode> {
+        match self {
+            Self::Status(error) => Some(error.status_code()),
+            Self::Request(_) | Self::Json(_) => None,
+        }
+    }
+}
 
 /// JSON response from an `octocrab` GitHub call.
 pub(crate) struct ApiResponse {
@@ -263,6 +295,9 @@ pub struct GithubClient {
     api: OnceLock<Octocrab>,
     public_api: OnceLock<Octocrab>,
     device: OnceLock<Octocrab>,
+    /// Loopback stand-in for `API_URI` in tests, so requests never leave the machine.
+    #[cfg(test)]
+    api_base: Option<Uri>,
 }
 
 impl GithubClient {
@@ -297,7 +332,16 @@ impl GithubClient {
             api: OnceLock::new(),
             public_api: OnceLock::new(),
             device: OnceLock::new(),
+            #[cfg(test)]
+            api_base: None,
         })
+    }
+
+    /// Points JSON requests at a loopback server instead of GitHub.
+    #[cfg(test)]
+    pub(crate) fn with_api_base(mut self, base: Uri) -> Self {
+        self.api_base = Some(base);
+        self
     }
 
     /// Returns a GET request builder with the `Authorization` header set if a
@@ -340,13 +384,65 @@ impl GithubClient {
     }
 
     fn api_request<'a>(&'a self, auth: ApiAuth, url: &str) -> ApiRequest<'a> {
+        #[cfg(test)]
+        let url = match &self.api_base {
+            Some(base) => {
+                let base = base.to_string();
+                format!(
+                    "{}{}",
+                    base.trim_end_matches('/'),
+                    url.strip_prefix(API_URI).unwrap_or(url)
+                )
+            }
+            None => url.to_owned(),
+        };
+        #[cfg(not(test))]
+        let url = url.to_owned();
         ApiRequest {
             client: self,
             auth,
-            url: url.to_owned(),
+            url,
             headers: HeaderMap::new(),
             error: None,
         }
+    }
+
+    /// Lists one page of open Pull requests, most recently updated first.
+    ///
+    /// `has_more` comes from GitHub's `Link` header. When the header is absent
+    /// (a proxy may strip it), a full page is taken as "there may be more".
+    pub(crate) async fn list_pull_requests(
+        &self,
+        page: u32,
+    ) -> Result<PullRequestPage, ApiCallError> {
+        let url = format!(
+            "{API_URI}/repos/{REPOSITORY}/pulls?state=open&sort=updated&direction=desc&per_page={PULL_REQUEST_PAGE_SIZE}&page={page}"
+        );
+        let response = self
+            .api_get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await?
+            .error_for_status()?;
+        let has_more = next_page_from_link(response.headers());
+        let pull_requests: Vec<PullRequest> = response.json()?;
+        let has_more = has_more.unwrap_or(pull_requests.len() as u32 == PULL_REQUEST_PAGE_SIZE);
+        Ok(PullRequestPage {
+            pull_requests,
+            has_more,
+        })
+    }
+
+    /// Fetches one Pull request by number, in any state.
+    pub(crate) async fn pull_request(&self, number: u32) -> Result<PullRequest, ApiCallError> {
+        let url = format!("{API_URI}/repos/{REPOSITORY}/pulls/{number}");
+        let response = self
+            .api_get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(response.json()?)
     }
 
     /// Downloads a file to `dest` using HTTP Range requests.
@@ -901,5 +997,165 @@ mod tests {
             .api_get_unauthenticated("https://api.github.com/user")
             .header("Not A Header", "application/json");
         assert!(request.error.is_some());
+    }
+
+    fn pull_request_json(
+        number: u32,
+        login: &str,
+        head_repo: &str,
+        draft: bool,
+        state: &str,
+        merged: bool,
+    ) -> String {
+        let merged_at = if merged {
+            r#""2026-01-02T00:00:00Z""#
+        } else {
+            "null"
+        };
+        format!(
+            r#"{{"number":{number},"title":"Title {number}","user":{{"login":"{login}"}},"draft":{draft},"head":{{"sha":"sha{number}","repo":{{"full_name":"{head_repo}"}}}},"base":{{"repo":{{"full_name":"ogkevin/cadmus"}}}},"updated_at":"2026-01-01T00:00:00Z","body":"Body {number}","html_url":"https://github.com/ogkevin/cadmus/pull/{number}","state":"{state}","merged_at":{merged_at}}}"#
+        )
+    }
+
+    fn test_client(server: &crate::github::test_support::MockGithub) -> GithubClient {
+        crate::crypto::init_crypto_provider();
+        GithubClient::new(Some(secret("ghp_example")))
+            .expect("client build")
+            .with_api_base(server.base_uri())
+    }
+
+    #[tokio::test]
+    async fn listing_pull_requests_asks_for_the_updated_page() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let body = format!(
+            "[{}]",
+            pull_request_json(7, "octocat", "octocat/cadmus", false, "open", false)
+        );
+        let server = MockGithub::start(move |_| MockResponse::json(body.clone())).await;
+        let page = test_client(&server)
+            .list_pull_requests(2)
+            .await
+            .expect("page");
+
+        assert_eq!(page.pull_requests.len(), 1);
+        assert_eq!(page.pull_requests[0].number, 7);
+        assert_eq!(page.pull_requests[0].author(), "octocat");
+        assert_eq!(page.pull_requests[0].head.sha, "sha7");
+        assert_eq!(page.pull_requests[0].body.as_deref(), Some("Body 7"));
+        assert_eq!(
+            page.pull_requests[0].html_url,
+            "https://github.com/ogkevin/cadmus/pull/7"
+        );
+        assert!(!page.has_more, "a short page has no next page");
+
+        assert_eq!(
+            server.requests(),
+            vec![
+                "/repos/ogkevin/cadmus/pulls?state=open&sort=updated&direction=desc&per_page=10&page=2"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_header_reports_another_page() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let body = format!(
+            "[{}]",
+            pull_request_json(1, "a", "ogkevin/cadmus", false, "open", false)
+        );
+        let server = MockGithub::start(move |_| {
+            MockResponse::json(body.clone()).with_header(
+                "Link",
+                "<https://api.github.com/repositories/1/pulls?page=2>; rel=\"next\"",
+            )
+        })
+        .await;
+        let page = test_client(&server)
+            .list_pull_requests(1)
+            .await
+            .expect("page");
+        assert!(page.has_more);
+    }
+
+    #[tokio::test]
+    async fn a_full_page_without_link_headers_may_have_more() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let items: Vec<String> = (0..PULL_REQUEST_PAGE_SIZE)
+            .map(|number| pull_request_json(number, "a", "ogkevin/cadmus", false, "open", false))
+            .collect();
+        let body = format!("[{}]", items.join(","));
+        let server = MockGithub::start(move |_| MockResponse::json(body.clone())).await;
+        let page = test_client(&server)
+            .list_pull_requests(1)
+            .await
+            .expect("page");
+        assert!(page.has_more);
+    }
+
+    #[tokio::test]
+    async fn a_fork_and_a_draft_are_reported() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let body = format!(
+            "[{},{}]",
+            pull_request_json(2, "forker", "forker/cadmus", false, "open", false),
+            pull_request_json(3, "drafter", "ogkevin/cadmus", true, "open", false)
+        );
+        let server = MockGithub::start(move |_| MockResponse::json(body.clone())).await;
+        let page = test_client(&server)
+            .list_pull_requests(1)
+            .await
+            .expect("page");
+
+        assert!(page.pull_requests[0].is_fork(), "different head repository");
+        assert!(!page.pull_requests[1].is_fork(), "same repository");
+        assert!(page.pull_requests[1].draft);
+    }
+
+    #[tokio::test]
+    async fn a_closed_pull_request_is_closed_and_a_merged_one_is_merged() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let closed = pull_request_json(4, "a", "ogkevin/cadmus", false, "closed", false);
+        let merged = pull_request_json(5, "a", "ogkevin/cadmus", false, "closed", true);
+        let server = MockGithub::start(move |_| MockResponse::json(closed.clone())).await;
+        let closed = test_client(&server)
+            .pull_request(4)
+            .await
+            .expect("closed pull request");
+        assert_eq!(
+            closed.state(),
+            crate::github::types::PullRequestState::Closed
+        );
+
+        let server = MockGithub::start(move |_| MockResponse::json(merged.clone())).await;
+        let merged = test_client(&server)
+            .pull_request(5)
+            .await
+            .expect("merged pull request");
+        assert_eq!(
+            merged.state(),
+            crate::github::types::PullRequestState::Merged
+        );
+        assert_eq!(
+            server.requests(),
+            vec!["/repos/ogkevin/cadmus/pulls/5".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_pull_request_keeps_the_404() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let server = MockGithub::start(|_| MockResponse::not_found()).await;
+        let error = test_client(&server)
+            .pull_request(404)
+            .await
+            .expect_err("missing pull request");
+        assert_eq!(error.status_code(), Some(StatusCode::NOT_FOUND));
     }
 }
