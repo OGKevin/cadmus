@@ -15,19 +15,19 @@ use super::{Align, Bus, Event, Hub, ID_FEEDER, Id, RenderQueue, View, ViewId};
 use crate::color::WHITE;
 use crate::device::AppContext;
 use crate::device::DeviceIdentity as _;
+use crate::device::DevicePaths as _;
 use crate::fl;
 use crate::font::{NORMAL_STYLE, font_from_style};
 use crate::geom::Rectangle;
 use crate::gesture::GestureEvent;
-use crate::github::{GithubClient, TokenPollResult};
+use crate::github::GithubClient;
+use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport};
 use crate::http::CancelFlag;
 use crate::unit::scale_by_dpi;
 use crate::view::github::GithubEvent;
 use crate::view::ota::OtaViewId;
-use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio_util::sync::CancellationToken;
 
 /// Displays the GitHub device auth flow user code and polls for authorization.
 ///
@@ -58,157 +58,28 @@ pub struct DeviceAuthView {
     code_label_index: usize,
 }
 
-/// Runs the whole device flow — initiate, report the code, then poll — as one
-/// view-owned job.
-///
-/// Initiation is a GitHub request that can sit in the retry middleware for the
-/// client timeout, so the view constructor cannot await it: that would park the
-/// caller's runtime worker and freeze input while the user watches a blank
-/// overlay. Both halves hold a Wi-Fi lease, for the same reason: without one they
-/// can race a radio teardown.
-async fn unless_cancelled<T>(
-    cancel: &CancellationToken,
-    future: impl Future<Output = T>,
-) -> Option<T> {
-    tokio::select! {
-        () = cancel.cancelled() => None,
-        value = future => Some(value),
-    }
-}
-
-/// Waits for `duration` unless the device-flow job is cancelled first.
-///
-/// The token is the view's shared [`CancelFlag`], so [`View::stop_jobs`] and
-/// dropping the view-owned [`crate::runtime::Job`] both end the poll loop
-/// without sleeping through a full interval.
-async fn sleep_until_cancelled(cancel: &CancellationToken, duration: Duration) {
-    tokio::select! {
-        () = tokio::time::sleep(duration) => {}
-        () = cancel.cancelled() => {}
-    }
-}
-
-fn spawn_device_flow_job(
-    hub: &Hub,
-    cancelled: Arc<CancelFlag>,
-    wifi_session: Arc<crate::device::wifi::WifiSession>,
-) -> crate::runtime::Job {
-    let hub2 = hub.clone();
-    let job_token = cancelled.cancellation_token();
-    crate::runtime::Job::with_token(job_token, move |job_cancel| async move {
-        let client = match GithubClient::new(None) {
-            Ok(client) => client,
-            Err(e) => {
-                tracing::error!(error = %e, "Failed to create device-flow client");
-                hub2.send((Event::Github(GithubEvent::DeviceAuthError(e.to_string()))).into())
-                    .ok();
-                return;
-            }
-        };
-
-        let _wifi = match wifi_session.acquire("device-auth").await {
-            Ok(lease) => lease,
-            Err(e) => {
-                tracing::warn!(error = %e, "device flow could not acquire Wi-Fi");
-                hub2.send((Event::Github(GithubEvent::DeviceAuthError(e.to_string()))).into())
-                    .ok();
-                return;
-            }
-        };
-
-        let response = match unless_cancelled(&job_cancel, client.initiate_device_flow()).await {
-            Some(Ok(response)) => response,
-            Some(Err(e)) => {
-                tracing::error!(error = %e, "Device flow initiation failed");
-                hub2.send((Event::Github(GithubEvent::DeviceAuthError(e.to_string()))).into())
-                    .ok();
-                return;
-            }
-            None => {
-                tracing::info!("Device flow initiation cancelled");
-                return;
-            }
-        };
-
-        let device_code = response.device_code;
-        let mut interval = Duration::from_secs(response.interval);
-        let mut poll_errors = 0u32;
-        const MAX_CONSECUTIVE_POLL_ERRORS: u32 = 8;
-
-        hub2.send(
-            (Event::Github(GithubEvent::DeviceAuthStarted {
-                verification_uri: response.verification_uri,
-                user_code: response.user_code,
-            }))
-            .into(),
-        )
-        .ok();
-
-        loop {
-            sleep_until_cancelled(&job_cancel, interval).await;
-            if job_cancel.is_cancelled() {
-                tracing::info!("Device flow polling cancelled");
-                return;
-            }
-
-            let poll = unless_cancelled(&job_cancel, client.poll_device_token(&device_code)).await;
-            match poll {
-                None => {
-                    tracing::info!("Device flow polling cancelled");
-                    return;
-                }
-                Some(Ok(TokenPollResult::Pending)) => {
-                    poll_errors = 0;
-                    tracing::debug!("Authorization pending, continuing to poll");
-                }
-                Some(Ok(TokenPollResult::SlowDown)) => {
-                    poll_errors = 0;
-                    interval += Duration::from_secs(5);
-                    tracing::debug!(interval_secs = interval.as_secs(), "Slowing down poll");
-                }
-                Some(Ok(TokenPollResult::Complete(token))) => {
-                    tracing::info!("Device flow authorization complete");
-                    hub2.send((Event::Github(GithubEvent::DeviceAuthComplete(token))).into())
-                        .ok();
-                    return;
-                }
-                Some(Ok(TokenPollResult::Expired)) => {
-                    tracing::warn!("Device flow code expired");
-                    hub2.send((Event::Github(GithubEvent::DeviceAuthExpired)).into())
-                        .ok();
-                    return;
-                }
-                Some(Ok(TokenPollResult::Cancelled)) => {
-                    tracing::info!("Device flow cancelled by user on GitHub");
-                    hub2.send(
-                        (Event::Github(GithubEvent::DeviceAuthError(fl!(
-                            "device-auth-cancelled-on-github"
-                        ))))
-                        .into(),
-                    )
-                    .ok();
-                    return;
-                }
-                Some(Err(e)) => {
-                    poll_errors += 1;
-                    if poll_errors > MAX_CONSECUTIVE_POLL_ERRORS {
-                        tracing::error!(error = %e, "Device flow poll error");
-                        hub2.send(
-                            (Event::Github(GithubEvent::DeviceAuthError(e.to_string()))).into(),
-                        )
-                        .ok();
-                        return;
-                    }
-                    tracing::warn!(
-                        error = %e,
-                        attempt = poll_errors,
-                        "Device flow poll error, retrying"
-                    );
-                    interval = interval.saturating_add(Duration::from_secs(2));
-                }
-            }
-        }
-    })
+/// Maps a device-flow report to the [`GithubEvent`] `OtaView` handles.
+fn report_event(report: DeviceFlowReport, install_dir: &Path) -> Event {
+    let event = match report {
+        DeviceFlowReport::Started {
+            user_code,
+            verification_uri,
+            ..
+        } => GithubEvent::DeviceAuthStarted {
+            verification_uri,
+            user_code,
+        },
+        DeviceFlowReport::Approved => match device_flow::load_token(install_dir) {
+            Ok(Some(token)) => GithubEvent::DeviceAuthComplete(token),
+            Ok(None) => GithubEvent::DeviceAuthError(
+                "GitHub sign-in file is missing after approval".to_owned(),
+            ),
+            Err(error) => GithubEvent::DeviceAuthError(error),
+        },
+        DeviceFlowReport::Expired => GithubEvent::DeviceAuthExpired,
+        DeviceFlowReport::Failed(message) => GithubEvent::DeviceAuthError(message),
+    };
+    Event::Github(event)
 }
 
 impl DeviceAuthView {
@@ -284,7 +155,30 @@ impl DeviceAuthView {
             fl!("cancel"),
         )));
 
-        let poll = spawn_device_flow_job(hub, Arc::clone(&cancelled), context.wifi_session.clone());
+        let install_dir = context.device.install_dir();
+        let report_install_dir = install_dir.clone();
+        let report_hub = hub.clone();
+        let report = move |report: DeviceFlowReport| {
+            report_hub
+                .send(report_event(report, &report_install_dir).into())
+                .ok();
+        };
+
+        let poll = match GithubClient::new(None) {
+            Ok(client) => Some(DeviceFlowJob::spawn(
+                client,
+                install_dir,
+                context.wifi_session.clone(),
+                cancelled.cancellation_token(),
+                report,
+            )),
+            Err(error) => {
+                tracing::error!(error = %error, "Failed to create device-flow client");
+                hub.send((Event::Github(GithubEvent::DeviceAuthError(error.to_string()))).into())
+                    .ok();
+                None
+            }
+        };
 
         Self {
             id,
@@ -292,7 +186,7 @@ impl DeviceAuthView {
             children,
             view_id,
             cancelled,
-            poll_job: Some(poll),
+            poll_job: poll,
             url_label_index,
             code_label_index,
         }
