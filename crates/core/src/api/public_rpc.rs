@@ -1,13 +1,10 @@
 //! Companion-only handler: the `cadmus.api.public.v1` services.
 //!
 //! [`PublicRpc`] owns the Logs state; its service logic and the log internals
-//! live in [`super::logs`]. The Ota handlers live in [`ota`].
+//! live in [`super::logs`]. The Ota handlers live in [`super::ota`].
 
-#[path = "ota.rs"]
-pub(super) mod ota;
-
-use self::ota::OtaRpc;
 use super::logs::{LogSources, SummaryCache};
+use super::ota::OtaRpc;
 use cadmus_api_proto::cadmus::api::public::v1::{LogsExt, OtaExt};
 use connectrpc::Router;
 use std::sync::Arc;

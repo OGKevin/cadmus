@@ -2418,11 +2418,8 @@ fn ota_json<T: serde::de::DeserializeOwned>(response: &str) -> T {
     serde_json::from_slice(&body).expect("ota response json")
 }
 
-fn ota_state(
-    harness: &DeviceRuntimeHarness,
-    base: Option<http::Uri>,
-) -> super::public_rpc::ota::OtaRpc {
-    super::public_rpc::ota::OtaRpc::test(
+fn ota_state(harness: &DeviceRuntimeHarness, base: Option<http::Uri>) -> super::ota::OtaRpc {
+    super::ota::OtaRpc::test(
         harness.context.device.install_dir(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
@@ -2636,7 +2633,7 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     let flow = Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             let flag = Arc::clone(&flag);
             Job::spawn(move |cancel| async move {
                 sink(DeviceFlowReport::Started {
@@ -2649,7 +2646,7 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
             })
         },
     );
-    let state = super::public_rpc::ota::OtaRpc::test(
+    let state = super::ota::OtaRpc::test(
         harness.context.device.install_dir(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
@@ -2702,7 +2699,7 @@ async fn approval_is_visible_through_get_sign_in() {
     let install_dir = harness.context.device.install_dir();
     crate::github::device_flow::delete_token(&install_dir).unwrap();
     let flow = Arc::new(
-        move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+        move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             crate::github::device_flow::save_token(
                 &secrecy::SecretString::from("approved-token".to_owned()),
                 &dir,
@@ -2712,7 +2709,7 @@ async fn approval_is_visible_through_get_sign_in() {
             Job::spawn(|_| async {})
         },
     );
-    let state = super::public_rpc::ota::OtaRpc::test(
+    let state = super::ota::OtaRpc::test(
         install_dir.clone(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
@@ -2751,8 +2748,8 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
     crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
-    super::public_rpc::ota::set_flow_override(Some(Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::public_rpc::ota::FlowSink| {
+    super::ota::set_flow_override(Some(Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             let flag = Arc::clone(&flag);
             Job::spawn(move |cancel| async move {
                 sink(DeviceFlowReport::Started {
@@ -2790,7 +2787,7 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    super::public_rpc::ota::set_flow_override(None);
+    super::ota::set_flow_override(None);
     assert!(
         cancelled.load(Ordering::SeqCst),
         "stopping the listener must cancel the flow job"
@@ -2841,7 +2838,7 @@ async fn install_checks_keep_companion_on_and_success_hands_off_after_the_respon
 
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
-    super::public_rpc::ota::set_api_base_override(Some(server.base_uri()));
+    harness.context.api.github_api_base = Some(server.base_uri());
     start(&mut harness, "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
@@ -2940,5 +2937,4 @@ async fn install_checks_keep_companion_on_and_success_hands_off_after_the_respon
         )
     });
     assert!(!harness.context.api.is_on());
-    super::public_rpc::ota::set_api_base_override(None);
 }

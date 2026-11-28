@@ -1233,11 +1233,6 @@ pub async fn run() -> Result<(), Error> {
                     &mut hand_off_runtime,
                 )
                 .await;
-                if let Some(index) = locate_by_id(view.as_ref(), ViewId::Companion) {
-                    let rect = overlapping_rectangle(view.child(index));
-                    rq.add(RenderData::expose(rect, UpdateMode::Gui));
-                    view.children_mut().remove(index);
-                }
                 show_ota_view_for(target, view.as_mut(), &tx, &mut rq, &mut context);
             }
             Event::Select(EntryId::CheckForUpdates) => {

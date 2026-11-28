@@ -12,6 +12,7 @@ cfg_select! {
     feature = "bench" => { pub mod logs; }
     _ => { mod logs; }
 }
+mod ota;
 mod private;
 mod public;
 mod public_rpc;
@@ -66,7 +67,7 @@ enum Command {
     /// A request presented a bearer credential the listener rejected.
     AuthFailed,
     /// Checks and hand-off requested by the Companion `Ota` service.
-    Ota(public_rpc::ota::Command),
+    Ota(ota::Command),
     /// The public start job finished; its result waits in [`public::PendingStart`].
     ListenerReady { generation: u64 },
 }
@@ -108,6 +109,9 @@ pub(crate) struct ApiSession {
     /// Port the loopback listener bound. Tests only.
     #[cfg(test)]
     private_addr: Option<SocketAddr>,
+    /// Loopback GitHub API base the Companion handlers use. Tests only.
+    #[cfg(test)]
+    github_api_base: Option<http::Uri>,
 }
 
 impl ApiSession {
@@ -128,6 +132,8 @@ impl ApiSession {
             rx,
             #[cfg(test)]
             private_addr: None,
+            #[cfg(test)]
+            github_api_base: None,
         }
     }
 
@@ -358,22 +364,8 @@ async fn drain(
                     push_companion_view(rq, context, runtime.view).await;
                 }
             }
-            Command::Ota(public_rpc::ota::Command::CheckInstall { target, reply }) => {
-                use public_rpc::ota::CheckOutcome;
-
-                tracing::debug!(?target, "checking companion install hand-off");
-                let outcome = if !context.inhibitor.battery_allows_lease().await {
-                    CheckOutcome::BatteryTooLow
-                } else if crate::view::common::locate::<crate::view::ota::OtaView>(
-                    runtime.view.as_ref(),
-                )
-                .is_some()
-                {
-                    CheckOutcome::OtaRunning
-                } else {
-                    CheckOutcome::Allowed
-                };
-                let _ = reply.send(Ok(outcome));
+            Command::Ota(command) => {
+                ota::handle(command, context, runtime).await;
             }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);

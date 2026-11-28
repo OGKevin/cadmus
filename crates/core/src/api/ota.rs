@@ -6,12 +6,13 @@
 
 use crate::device::inhibitor::Inhibitor;
 use crate::device::wifi::WifiSession;
+use crate::device::{AppContext, DeviceRuntime};
+use crate::github::GithubClient;
 use crate::github::builds::{
     Build, BuildStatus as GithubBuildStatus, MainBranchStatus, NoBuildReason,
 };
 use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport, resolve_auth_token};
-use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState, Repository};
-use crate::github::{GithubClient, REPOSITORY};
+use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState};
 use crate::ota::{InstallTarget, OtaClient, OtaError};
 use crate::runtime::Job;
 use crate::version::{VersionComparison, get_current_version};
@@ -38,9 +39,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-
-/// GitHub's REST base, mirroring the client's own constant.
-const GITHUB_API: &str = "https://api.github.com";
 
 /// Answer from the main loop before a Build is handed off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +94,7 @@ pub(crate) struct OtaRpc {
     /// holds the job, which would keep the job alive from inside its own task.
     sign_in: Arc<Mutex<SignInStatus>>,
     sign_in_job: Mutex<Option<Job<()>>>,
-    tx: mpsc::UnboundedSender<super::super::Command>,
+    tx: mpsc::UnboundedSender<super::Command>,
     hub: Hub,
     inhibitor: Arc<Inhibitor>,
     /// Set once a Build was accepted, before its response body is dropped.
@@ -106,12 +104,38 @@ pub(crate) struct OtaRpc {
     api_base: Option<http::Uri>,
 }
 
+/// Drain one Ota command on the main loop.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+pub(super) async fn handle(
+    command: Command,
+    context: &mut AppContext,
+    runtime: &mut DeviceRuntime<'_>,
+) {
+    match command {
+        Command::CheckInstall { target, reply } => {
+            tracing::debug!(?target, "checking companion install hand-off");
+            let outcome = if !context.inhibitor.battery_allows_lease().await {
+                CheckOutcome::BatteryTooLow
+            } else if crate::view::common::locate::<crate::view::ota::OtaView>(
+                runtime.view.as_ref(),
+            )
+            .is_some()
+            {
+                CheckOutcome::OtaRunning
+            } else {
+                CheckOutcome::Allowed
+            };
+            let _ = reply.send(Ok(outcome));
+        }
+    }
+}
+
 impl OtaRpc {
     pub(crate) fn new(
         install_dir: PathBuf,
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
-        tx: mpsc::UnboundedSender<super::super::Command>,
+        tx: mpsc::UnboundedSender<super::Command>,
         hub: Hub,
         inhibitor: Arc<Inhibitor>,
     ) -> Self {
@@ -119,14 +143,7 @@ impl OtaRpc {
         let flow = test_flow_override().unwrap_or_else(default_flow);
         #[cfg(not(test))]
         let flow = default_flow();
-        #[allow(unused_mut)]
-        let mut state =
-            Self::from_parts(install_dir, tmp_dir, wifi_session, flow, tx, hub, inhibitor);
-        #[cfg(test)]
-        {
-            state.api_base = lock(&API_BASE_OVERRIDE).clone();
-        }
-        state
+        Self::from_parts(install_dir, tmp_dir, wifi_session, flow, tx, hub, inhibitor)
     }
 
     fn from_parts(
@@ -134,7 +151,7 @@ impl OtaRpc {
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
         flow: FlowSpawner,
-        tx: mpsc::UnboundedSender<super::super::Command>,
+        tx: mpsc::UnboundedSender<super::Command>,
         hub: Hub,
         inhibitor: Arc<Inhibitor>,
     ) -> Self {
@@ -155,6 +172,13 @@ impl OtaRpc {
         }
     }
 
+    /// Points the clients this handler builds at a loopback server.
+    #[cfg(test)]
+    pub(crate) fn with_api_base(mut self, base: Option<http::Uri>) -> Self {
+        self.api_base = base;
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn test(
         install_dir: PathBuf,
@@ -165,7 +189,7 @@ impl OtaRpc {
     ) -> Self {
         let (tx, _rx) = mpsc::unbounded_channel();
         let (hub, _hub_rx) = crate::view::hub_channel();
-        let mut state = Self::from_parts(
+        Self::from_parts(
             install_dir,
             tmp_dir,
             wifi_session,
@@ -173,11 +197,11 @@ impl OtaRpc {
             tx,
             hub,
             Inhibitor::noop(),
-        );
-        state.api_base = api_base;
-        state
+        )
+        .with_api_base(api_base)
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn client(&self, token: Option<SecretString>) -> Result<GithubClient, ConnectError> {
         let client = GithubClient::new(token)
             .map_err(|_| ConnectError::unavailable("GitHub client unavailable"))?;
@@ -189,6 +213,7 @@ impl OtaRpc {
         Ok(client)
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn require_token(&self) -> Result<SecretString, ConnectError> {
         resolve_auth_token(&self.install_dir)
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?
@@ -196,6 +221,7 @@ impl OtaRpc {
     }
 
     /// Maps a failed GitHub call, deleting the sign-in when GitHub rejects it.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn map_github<T, E>(
         &self,
         result: Result<T, E>,
@@ -218,6 +244,7 @@ impl OtaRpc {
         })
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn reject_sign_in(&self) {
         if let Err(error) = device_flow::delete_token(&self.install_dir) {
             tracing::warn!(error = %error, "Failed to delete the GitHub sign-in");
@@ -226,6 +253,7 @@ impl OtaRpc {
         *lock(&self.sign_in) = SignInStatus::Idle;
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn overview(&self) -> Result<Overview, ConnectError> {
         let token = resolve_auth_token(&self.install_dir)
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
@@ -246,9 +274,15 @@ impl OtaRpc {
         Ok(overview)
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn main_branch(&self, token: SecretString) -> Result<MainBranch, ConnectError> {
         let client = self.client(Some(token))?;
-        let branch = self.default_branch(&client).await?;
+        let branch = self.map_github(
+            client.default_branch().await,
+            |error| error.status_code(),
+            |error| error.to_string(),
+            None,
+        )?;
         let status = self.map_github(
             client.main_branch_status(&branch).await,
             |error| error.status_code(),
@@ -258,58 +292,29 @@ impl OtaRpc {
         Ok(main_branch_proto(status))
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn stable_release(&self) -> Option<StableRelease> {
         let client = match self.client(None) {
             Ok(client) => client,
             Err(_) => return None,
         };
         let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
-        let (remote, tag) = match ota.fetch_latest_release_version_and_tag().await {
-            Ok(release) => release,
+        match ota.stable_release().await {
+            Ok((tag, comparison)) => Some(StableRelease {
+                tag,
+                comparison: comparison_proto(comparison).into(),
+                ..Default::default()
+            }),
             Err(error) => {
                 tracing::warn!(error = %error, "Stable release lookup failed");
-                return None;
+                None
             }
-        };
-        let comparison = match get_current_version().compare(&remote).await {
-            Ok(comparison) => comparison,
-            Err(error) => {
-                tracing::warn!(error = %error, "Version comparison failed");
-                VersionComparison::Incomparable
-            }
-        };
-        Some(StableRelease {
-            tag,
-            comparison: comparison_proto(comparison).into(),
-            ..Default::default()
-        })
-    }
-
-    async fn default_branch(&self, client: &GithubClient) -> Result<String, ConnectError> {
-        let url = format!("{GITHUB_API}/repos/{REPOSITORY}");
-        let response = self.map_github(
-            client.api_get(&url).send().await,
-            |_| None,
-            |error| error.to_string(),
-            None,
-        )?;
-        let response = self.map_github(
-            response.error_for_status(),
-            |error| Some(error.status_code()),
-            |error| error.to_string(),
-            None,
-        )?;
-        let repo = self.map_github(
-            response.json::<Repository>(),
-            |_| None,
-            |error| error.to_string(),
-            None,
-        )?;
-        Ok(repo.default_branch)
+        }
     }
 
     /// One page of Pull requests without their Build status, so the page can
     /// show it after a single GitHub call.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn pull_requests(&self, page: u32) -> Result<PullRequestList, ConnectError> {
         let token = self.require_token()?;
         let client = self.client(Some(token))?;
@@ -331,18 +336,7 @@ impl OtaRpc {
         })
     }
 
-    pub(crate) async fn pull_request(&self, number: u32) -> Result<ProtoPullRequest, ConnectError> {
-        let token = self.require_token()?;
-        let client = self.client(Some(token))?;
-        let pull_request = self.map_github(
-            client.pull_request(number).await,
-            |error| error.status_code(),
-            |error| error.to_string(),
-            Some("pull request not found"),
-        )?;
-        Ok(pull_request_proto(pull_request))
-    }
-
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn build_status(
         &self,
         number: u32,
@@ -359,6 +353,7 @@ impl OtaRpc {
         Ok(build_status_proto(&status))
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn pull_request_status(
         &self,
         client: &GithubClient,
@@ -381,6 +376,7 @@ impl OtaRpc {
         Ok(status)
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) fn sign_in(&self) -> SignIn {
         let saved = resolve_auth_token(&self.install_dir).ok().flatten();
         if saved.is_some() {
@@ -406,6 +402,7 @@ impl OtaRpc {
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) fn start_sign_in(&self) -> SignIn {
         if resolve_auth_token(&self.install_dir)
             .ok()
@@ -444,45 +441,8 @@ impl OtaRpc {
         self.sign_in()
     }
 
-    pub(crate) async fn install(
-        &self,
-        ctx: &RequestContext,
-        request: InstallRequest,
-    ) -> Result<InstallResponse, ConnectError> {
-        let target = install_target(&request)?;
-        if self.hand_off_pending.load(Ordering::SeqCst) {
-            return Ok(install_response(InstallResult::OtaRunning));
-        }
-        let token = match target {
-            OtaDownloadKind::StableRelease { .. } => None,
-            _ => Some(self.require_token()?),
-        };
-        let client = self.client(token)?;
-        let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
-        if let Err(error) = ota
-            .check_install_target(install_check_target(&target))
-            .await
-        {
-            return self.map_install_error(error);
-        }
-        let outcome = self.check_hand_off(&target).await?;
-        match outcome {
-            CheckOutcome::Allowed => {}
-            CheckOutcome::BatteryTooLow => {
-                return Ok(install_response(InstallResult::BatteryTooLow));
-            }
-            CheckOutcome::OtaRunning => {
-                return Ok(install_response(InstallResult::OtaRunning));
-            }
-        }
-        if self.hand_off_pending.swap(true, Ordering::SeqCst) {
-            return Ok(install_response(InstallResult::OtaRunning));
-        }
-        self.attach_hand_off(ctx, target);
-        Ok(install_response(InstallResult::Ok))
-    }
-
     /// Turns a failed pre-download check into its `InstallResult`.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn map_install_error(&self, error: OtaError) -> Result<InstallResponse, ConnectError> {
         match error {
             OtaError::ArtifactsNotFound(_) | OtaError::PrNotFound(_) => {
@@ -514,17 +474,19 @@ impl OtaRpc {
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn check_hand_off(&self, target: &OtaDownloadKind) -> Result<CheckOutcome, ConnectError> {
         let target = target.clone();
         crate::api::shared_rpc::ask(&self.tx, &self.hub, &self.inhibitor, move |reply| {
-            super::super::Command::Ota(Command::CheckInstall { target, reply })
+            super::Command::Ota(Command::CheckInstall { target, reply })
         })
         .await
     }
 
     /// Queues `Event::OtaHandOff` for when the response body is dropped.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn attach_hand_off(&self, ctx: &RequestContext, target: OtaDownloadKind) {
-        let Some(after) = ctx.extensions().get::<super::super::serve::AfterResponse>() else {
+        let Some(after) = ctx.extensions().get::<super::serve::AfterResponse>() else {
             return;
         };
         let hub = self.hub.clone();
@@ -645,14 +607,6 @@ fn default_flow() -> FlowSpawner {
 
 #[cfg(test)]
 static FLOW_OVERRIDE: Mutex<Option<FlowSpawner>> = Mutex::new(None);
-
-#[cfg(test)]
-static API_BASE_OVERRIDE: Mutex<Option<http::Uri>> = Mutex::new(None);
-
-#[cfg(test)]
-pub(crate) fn set_api_base_override(base: Option<http::Uri>) {
-    *lock(&API_BASE_OVERRIDE) = base;
-}
 
 #[cfg(test)]
 pub(crate) fn set_flow_override(flow: Option<FlowSpawner>) {
@@ -804,6 +758,7 @@ impl Ota for OtaRpc {
             reason = "an async fn cannot satisfy the generated trait's capture set"
         )
     )]
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_overview<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -812,6 +767,7 @@ impl Ota for OtaRpc {
         async move { self.overview().await.and_then(connectrpc::Response::ok) }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn list_pull_requests<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -826,6 +782,7 @@ impl Ota for OtaRpc {
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_build_status<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -841,6 +798,7 @@ impl Ota for OtaRpc {
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_pull_request<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -849,12 +807,19 @@ impl Ota for OtaRpc {
     {
         let number = request.number;
         async move {
-            self.pull_request(number)
-                .await
-                .and_then(connectrpc::Response::ok)
+            let token = self.require_token()?;
+            let client = self.client(Some(token))?;
+            let pull_request = self.map_github(
+                client.pull_request(number).await,
+                |error| error.status_code(),
+                |error| error.to_string(),
+                Some("pull request not found"),
+            )?;
+            connectrpc::Response::ok(pull_request_proto(pull_request))
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn start_sign_in<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -864,6 +829,7 @@ impl Ota for OtaRpc {
         async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_sign_in<'a>(
         &'a self,
         _ctx: RequestContext,
@@ -873,16 +839,50 @@ impl Ota for OtaRpc {
         async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn install<'a>(
         &'a self,
         ctx: RequestContext,
         request: ServiceRequest<'_, InstallRequest>,
     ) -> impl Future<Output = ServiceResult<impl Encodable<InstallResponse> + Send + use<'a>>> + Send
     {
+        let request = request.to_owned_message();
         async move {
-            self.install(&ctx, request.to_owned_message())
+            let target = install_target(&request)?;
+            if self.hand_off_pending.load(Ordering::SeqCst) {
+                return connectrpc::Response::ok(install_response(InstallResult::OtaRunning));
+            }
+            let token = match target {
+                OtaDownloadKind::StableRelease { .. } => None,
+                _ => Some(self.require_token()?),
+            };
+            let client = self.client(token)?;
+            let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
+            if let Err(error) = ota
+                .check_install_target(install_check_target(&target))
                 .await
-                .and_then(connectrpc::Response::ok)
+            {
+                return self
+                    .map_install_error(error)
+                    .and_then(connectrpc::Response::ok);
+            }
+            let outcome = self.check_hand_off(&target).await?;
+            match outcome {
+                CheckOutcome::Allowed => {}
+                CheckOutcome::BatteryTooLow => {
+                    return connectrpc::Response::ok(install_response(
+                        InstallResult::BatteryTooLow,
+                    ));
+                }
+                CheckOutcome::OtaRunning => {
+                    return connectrpc::Response::ok(install_response(InstallResult::OtaRunning));
+                }
+            }
+            if self.hand_off_pending.swap(true, Ordering::SeqCst) {
+                return connectrpc::Response::ok(install_response(InstallResult::OtaRunning));
+            }
+            self.attach_hand_off(&ctx, target);
+            connectrpc::Response::ok(install_response(InstallResult::Ok))
         }
     }
 }

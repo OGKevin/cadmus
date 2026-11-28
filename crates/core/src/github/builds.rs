@@ -8,9 +8,9 @@ use chrono::{DateTime, Utc};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
-use super::client::{API_URI, ApiCallError};
+use super::GithubClient;
+use super::client::ApiCallError;
 use super::types::{ArtifactsResponse, BuildRunsResponse, WorkflowJob, WorkflowJobsResponse};
-use super::{GithubClient, REPOSITORY};
 
 /// Job that builds the Kobo bundle.
 #[cfg(any(test, not(feature = "test")))]
@@ -111,6 +111,7 @@ pub(crate) struct MainBranchStatus {
 
 impl GithubClient {
     /// Build status of a Pull request's head commit.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn pull_request_build_status(
         &self,
         number: u32,
@@ -126,14 +127,15 @@ impl GithubClient {
 
     /// Build status of the newest `cargo.yml` push run on `branch`, with an
     /// older ready Build when the newest one is building or failed.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn main_branch_status(
         &self,
         branch: &str,
     ) -> Result<MainBranchStatus, ApiCallError> {
         let encoded = utf8_percent_encode(branch, NON_ALPHANUMERIC);
-        let url = format!(
-            "{API_URI}/repos/{REPOSITORY}/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&per_page=1"
-        );
+        let url = self.repo_url(&format!(
+            "/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&per_page=1"
+        ));
         let runs: BuildRunsResponse = self.get_json(&url).await?;
         let Some(run) = runs.workflow_runs.into_iter().next() else {
             return Ok(MainBranchStatus {
@@ -172,15 +174,16 @@ impl GithubClient {
     }
 
     /// Resolves the newest `Cargo` Pull request run for `head_sha`.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn build_status_for_commit(
         &self,
         head_sha: &str,
         scope: ArtifactScope,
         job_name: &str,
     ) -> Result<BuildStatus, ApiCallError> {
-        let url = format!(
-            "{API_URI}/repos/{REPOSITORY}/actions/runs?head_sha={head_sha}&event=pull_request&per_page=30"
-        );
+        let url = self.repo_url(&format!(
+            "/actions/runs?head_sha={head_sha}&event=pull_request&per_page=30"
+        ));
         let runs: BuildRunsResponse = self.get_json(&url).await?;
         let Some(run) = runs.workflow_runs.iter().find(|run| run.name == "Cargo") else {
             return Ok(BuildStatus::None(NoBuildReason::Waiting));
@@ -189,6 +192,7 @@ impl GithubClient {
     }
 
     /// Applies the Build status table to one workflow run.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn status_for_run(
         &self,
         run: &super::types::BuildRun,
@@ -199,10 +203,7 @@ impl GithubClient {
             return Ok(BuildStatus::None(NoBuildReason::Waiting));
         }
 
-        let url = format!(
-            "{API_URI}/repos/{REPOSITORY}/actions/runs/{}/jobs?per_page=100",
-            run.id
-        );
+        let url = self.repo_url(&format!("/actions/runs/{}/jobs?per_page=100", run.id));
         let jobs: WorkflowJobsResponse = self.get_json(&url).await?;
         let Some(job) = jobs.jobs.iter().find(|job| job.name == job_name) else {
             return Ok(if run.status == "completed" {
@@ -214,6 +215,7 @@ impl GithubClient {
         self.status_for_job(run, job, scope).await
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn status_for_job(
         &self,
         run: &super::types::BuildRun,
@@ -263,6 +265,7 @@ impl GithubClient {
     ///
     /// Only called for runs whose Kobo job succeeded, so a missing artifact
     /// means it expired rather than was never uploaded.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn artifact_present(
         &self,
         run_id: u64,
@@ -270,8 +273,7 @@ impl GithubClient {
         head_sha: &str,
     ) -> Result<bool, ApiCallError> {
         let (xz, legacy) = artifact_prefixes(scope, head_sha);
-        let url =
-            format!("{API_URI}/repos/{REPOSITORY}/actions/runs/{run_id}/artifacts?per_page=50");
+        let url = self.repo_url(&format!("/actions/runs/{run_id}/artifacts?per_page=50"));
         let artifacts: ArtifactsResponse = self.get_json(&url).await?;
         Ok(artifacts.artifacts.iter().any(|artifact| {
             !artifact.expired
@@ -280,11 +282,12 @@ impl GithubClient {
     }
 
     /// The newest successful push run on `branch` whose artifact is present.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn latest_ready_build(&self, branch: &str) -> Result<Option<Build>, ApiCallError> {
         let encoded = utf8_percent_encode(branch, NON_ALPHANUMERIC);
-        let url = format!(
-            "{API_URI}/repos/{REPOSITORY}/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&status=success&per_page=1"
-        );
+        let url = self.repo_url(&format!(
+            "/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&status=success&per_page=1"
+        ));
         let runs: BuildRunsResponse = self.get_json(&url).await?;
         let Some(run) = runs.workflow_runs.first() else {
             return Ok(None);
@@ -302,6 +305,7 @@ impl GithubClient {
         }
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T, ApiCallError> {
         Ok(self.api_get(url).send().await?.error_for_status()?.json()?)
     }

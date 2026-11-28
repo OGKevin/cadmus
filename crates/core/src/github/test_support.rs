@@ -1,6 +1,6 @@
 //! Loopback HTTP server standing in for the GitHub API in tests.
 //!
-//! The client rewrites `API_URI` to this server's address, so tests exercise
+//! The client builds its REST URLs on this server's address, so tests exercise
 //! the real request building, headers, status handling and JSON parsing
 //! without touching the network.
 
