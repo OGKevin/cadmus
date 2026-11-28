@@ -50,6 +50,13 @@ update from:
 > [!NOTE]
 > The _Stable Release_ option is not shown in test builds.
 
+### From Companion
+
+With Companion on, open **OTA update** instead. It lists the recent Pull
+requests with their Build status and hands the Build you pick to the e-reader,
+which then downloads and installs it as described below. See
+[Companion → OTA update](../companion.md#ota-update).
+
 ## Updating from the main branch
 
 Select **Main Branch** to get the most recent development build. This includes
