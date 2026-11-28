@@ -3,7 +3,7 @@ use crate::github::types::{
     Artifact, ArtifactsResponse, Release, ReleaseAsset, Repository, WorkflowRun,
     WorkflowRunsResponse,
 };
-use crate::github::{GithubClient, OtaProgress};
+use crate::github::{GithubClient, OtaProgress, REPOSITORY};
 use crate::http::{CancelFlag, CancelFunc, ChunkedDownloadError};
 use crate::version::GitVersion;
 use async_zip::base::read1::ZipFileReader;
@@ -317,7 +317,7 @@ impl OtaClient {
         tracing::debug!(pr_number, "Checking PR");
 
         let pr_url = format!(
-            "https://api.github.com/repos/ogkevin/cadmus/pulls/{}",
+            "https://api.github.com/repos/{REPOSITORY}/pulls/{}",
             pr_number
         );
         tracing::debug!(url = %pr_url, "Fetching PR");
@@ -346,7 +346,7 @@ impl OtaClient {
         tracing::debug!(head_sha = %head_sha, "Finding workflow runs");
 
         let runs_url = format!(
-            "https://api.github.com/repos/ogkevin/cadmus/actions/runs?head_sha={}&event=pull_request",
+            "https://api.github.com/repos/{REPOSITORY}/actions/runs?head_sha={}&event=pull_request",
             head_sha
         );
         tracing::debug!(url = %runs_url, "Fetching workflow runs");
@@ -506,7 +506,7 @@ impl OtaClient {
 
         let encoded_branch = utf8_percent_encode(&default_branch, NON_ALPHANUMERIC);
         let runs_url = format!(
-            "https://api.github.com/repos/ogkevin/cadmus/actions/workflows/cargo.yml/runs?branch={}&event=push&status=success&per_page=1",
+            "https://api.github.com/repos/{REPOSITORY}/actions/workflows/cargo.yml/runs?branch={}&event=push&status=success&per_page=1",
             encoded_branch
         );
         tracing::debug!(url = %runs_url, "Fetching Cargo workflow runs on default branch");
@@ -621,12 +621,12 @@ impl OtaClient {
         tracing::info!("Starting stable release download");
         tracing::debug!("Finding latest stable release");
 
-        let releases_url = "https://api.github.com/repos/ogkevin/cadmus/releases/latest";
+        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
         tracing::debug!(url = %releases_url, "Fetching latest release");
 
         let release: Release = self
             .github
-            .api_get_unauthenticated(releases_url)
+            .api_get_unauthenticated(&releases_url)
             .send()
             .await?
             .error_for_status()
@@ -724,12 +724,12 @@ impl OtaClient {
     /// ```
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub async fn fetch_latest_release_version(&self) -> Result<GitVersion, OtaError> {
-        let releases_url = "https://api.github.com/repos/ogkevin/cadmus/releases/latest";
+        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
         tracing::debug!(url = %releases_url, "Fetching latest release version");
 
         let release: Release = self
             .github
-            .api_get_unauthenticated(releases_url)
+            .api_get_unauthenticated(&releases_url)
             .send()
             .await?
             .error_for_status()
@@ -1265,12 +1265,12 @@ impl OtaClient {
 
     /// Queries the GitHub API for the repository's default branch name.
     async fn fetch_default_branch(&self) -> Result<String, OtaError> {
-        let repo_url = "https://api.github.com/repos/ogkevin/cadmus";
+        let repo_url = format!("https://api.github.com/repos/{REPOSITORY}");
         tracing::debug!(url = %repo_url, "Fetching repository metadata");
 
         let repo: Repository = self
             .github
-            .api_get(repo_url)
+            .api_get(&repo_url)
             .send().await?
             .error_for_status()
             .map_err(|e| {
@@ -1292,7 +1292,7 @@ impl OtaClient {
         prefixes: &ArtifactPrefixes,
     ) -> Result<(Artifact, PayloadFormat), OtaError> {
         let artifacts_url = format!(
-            "https://api.github.com/repos/ogkevin/cadmus/actions/runs/{}/artifacts?per_page=50",
+            "https://api.github.com/repos/{REPOSITORY}/actions/runs/{}/artifacts?per_page=50",
             run_id
         );
         tracing::debug!(url = %artifacts_url, "Fetching artifacts");
@@ -1349,7 +1349,7 @@ impl OtaClient {
         F: FnMut(OtaProgress),
     {
         let download_url = format!(
-            "https://api.github.com/repos/ogkevin/cadmus/actions/artifacts/{}/zip",
+            "https://api.github.com/repos/{REPOSITORY}/actions/artifacts/{}/zip",
             artifact.id
         );
         let mut progress = |downloaded, total| {
