@@ -1,7 +1,7 @@
 use super::REPOSITORY;
 use super::transport::{CadmusHttpService, TransportError};
 use super::types::{
-    AccessTokenResponse, DeviceCodeResponse, PullRequest, PullRequestPage, ScopeError,
+    AccessTokenResponse, DeviceCodeResponse, PullRequest, PullRequestPage, Repository, ScopeError,
     TokenPollResult, VerifyScopesError,
 };
 use crate::github::GithubError;
@@ -18,6 +18,7 @@ use reqwest_middleware::RequestBuilder;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -367,6 +368,40 @@ impl GithubClient {
         self.http.get(url)
     }
 
+    /// Base URL of the REST API this client talks to.
+    fn rest_base(&self) -> Cow<'_, str> {
+        #[cfg(test)]
+        if let Some(base) = &self.api_base {
+            return Cow::Owned(base.to_string().trim_end_matches('/').to_owned());
+        }
+        Cow::Borrowed(API_URI)
+    }
+
+    /// Absolute URL for a path under the Cadmus repository.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) fn repo_url(&self, path: &str) -> String {
+        format!("{}/repos/{REPOSITORY}{path}", self.rest_base())
+    }
+
+    /// Absolute URL for a path outside the repository.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) fn api_url(&self, path: &str) -> String {
+        format!("{}{path}", self.rest_base())
+    }
+
+    /// Name of the repository's default branch.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) async fn default_branch(&self) -> Result<String, ApiCallError> {
+        let url = self.repo_url("");
+        let repo: Repository = self
+            .api_get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()?;
+        Ok(repo.default_branch)
+    }
+
     /// Returns an authenticated JSON GET sent through `octocrab`.
     pub(crate) fn api_get(&self, url: &str) -> ApiRequest<'_> {
         if self.token.is_none() {
@@ -384,24 +419,10 @@ impl GithubClient {
     }
 
     fn api_request<'a>(&'a self, auth: ApiAuth, url: &str) -> ApiRequest<'a> {
-        #[cfg(test)]
-        let url = match &self.api_base {
-            Some(base) => {
-                let base = base.to_string();
-                format!(
-                    "{}{}",
-                    base.trim_end_matches('/'),
-                    url.strip_prefix(API_URI).unwrap_or(url)
-                )
-            }
-            None => url.to_owned(),
-        };
-        #[cfg(not(test))]
-        let url = url.to_owned();
         ApiRequest {
             client: self,
             auth,
-            url,
+            url: url.to_owned(),
             headers: HeaderMap::new(),
             error: None,
         }
@@ -411,13 +432,14 @@ impl GithubClient {
     ///
     /// `has_more` comes from GitHub's `Link` header. When the header is absent
     /// (a proxy may strip it), a full page is taken as "there may be more".
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn list_pull_requests(
         &self,
         page: u32,
     ) -> Result<PullRequestPage, ApiCallError> {
-        let url = format!(
-            "{API_URI}/repos/{REPOSITORY}/pulls?state=open&sort=updated&direction=desc&per_page={PULL_REQUEST_PAGE_SIZE}&page={page}"
-        );
+        let url = self.repo_url(&format!(
+            "/pulls?state=open&sort=updated&direction=desc&per_page={PULL_REQUEST_PAGE_SIZE}&page={page}"
+        ));
         let response = self
             .api_get(&url)
             .header("Accept", "application/vnd.github+json")
@@ -434,8 +456,9 @@ impl GithubClient {
     }
 
     /// Fetches one Pull request by number, in any state.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn pull_request(&self, number: u32) -> Result<PullRequest, ApiCallError> {
-        let url = format!("{API_URI}/repos/{REPOSITORY}/pulls/{number}");
+        let url = self.repo_url(&format!("/pulls/{number}"));
         let response = self
             .api_get(&url)
             .header("Accept", "application/vnd.github+json")
@@ -692,7 +715,7 @@ impl GithubClient {
         tracing::debug!("Verifying token scopes");
 
         let response = self
-            .api_get("https://api.github.com/user")
+            .api_get(&self.api_url("/user"))
             .header("Accept", "application/json")
             .send()
             .await

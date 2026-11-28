@@ -20,10 +20,10 @@ pub(crate) mod types;
 pub(crate) const REPOSITORY: &str = "ogkevin/cadmus";
 
 pub use crate::http::CLIENT_TIMEOUT_SECS;
-pub(crate) use client::ApiStatusError;
 pub use client::GithubClient;
 pub use client::GithubRequestError;
 pub use client::REQUIRED_SCOPES;
+pub(crate) use client::{ApiCallError, ApiStatusError};
 pub use types::{
     DeviceCodeResponse, GithubError, OtaProgress, ScopeError, TokenPollResult, VerifyScopesError,
 };
