@@ -626,6 +626,8 @@ pub enum Event {
     SetWifiMode(crate::settings::WifiMode),
     /// Drain public API RPC commands on the main loop.
     Api,
+    /// Companion confirmed an exact Build: stop Companion and open its OTA screen.
+    OtaHandOff(ota::OtaDownloadKind),
     /// Bind the public API listener again after suspend, keeping the token.
     ApiResume,
     /// Periodic check whether Auto-mode WiFi should power down after idle.

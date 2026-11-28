@@ -2957,3 +2957,149 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
         "stopping the listener must cancel the flow job"
     );
 }
+
+fn install_stable_payload(tag: &str) -> String {
+    format!(r#"{{"stable":{{"tag":"{tag}"}}}}"#)
+}
+
+async fn request_install(
+    addr: SocketAddr,
+    authorization: String,
+    tag: &'static str,
+) -> public_proto::InstallResponse {
+    let response = ota_call(
+        addr,
+        Some(&authorization),
+        "Install",
+        &install_stable_payload(tag),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    ota_json::<public_proto::InstallResponse>(&response)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_checks_keep_companion_on_and_success_hands_off_after_the_response() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let server = MockGithub::start(|target| {
+        if target.ends_with("/releases/tags/v99") {
+            return MockResponse::json(
+                r#"{"tag_name":"v99","assets":[{"name":"KoboRoot.tar.xz","browser_download_url":"https://example.invalid/KoboRoot.tar.xz","size":16}]}"#,
+            );
+        }
+        if target.ends_with("/releases/tags/missing") {
+            return MockResponse::json(r#"{"tag_name":"missing","assets":[]}"#);
+        }
+        if target.ends_with("/releases/tags/huge") {
+            return MockResponse::json(
+                r#"{"tag_name":"huge","assets":[{"name":"KoboRoot.tar.xz","browser_download_url":"https://example.invalid/KoboRoot.tar.xz","size":18446744073709551615}]}"#,
+            );
+        }
+        MockResponse::not_found()
+    })
+    .await;
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    super::public_rpc::ota::set_api_base_override(Some(server.base_uri()));
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    macro_rules! install {
+        ($tag:expr) => {
+            drive_request(
+                &mut harness,
+                request_install(addr, authorization.clone(), $tag),
+            )
+            .await
+        };
+    }
+
+    harness
+        .context
+        .device
+        .battery()
+        .set_capacity(crate::device::inhibitor::INHIBIT_MIN_CAPACITY_PERCENT - 1.0);
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::BatteryTooLow)
+    );
+    assert!(harness.context.api.is_on());
+    let polled = ota_call(addr, Some(&authorization), "GetSignIn", "{}").await;
+    assert!(polled.starts_with("HTTP/1.1 200"), "{polled}");
+
+    harness.context.device.battery().set_capacity(100.0);
+    harness
+        .view
+        .children_mut()
+        .push(Box::new(crate::view::ota::OtaView::new(
+            &mut harness.context,
+        )));
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::OtaRunning)
+    );
+    assert!(harness.context.api.is_on());
+    harness
+        .view
+        .children_mut()
+        .retain(|child| !child.is::<crate::view::ota::OtaView>());
+
+    let response = install!("missing");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::BuildUnavailable)
+    );
+    assert!(harness.context.api.is_on());
+
+    let response = install!("huge");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::InsufficientSpace)
+    );
+    assert!(response.required_bytes > 0);
+    assert!(response.available_bytes > 0);
+    assert!(harness.context.api.is_on());
+
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::Ok)
+    );
+    let hand_off = loop {
+        let events = harness.drain_hub();
+        if let Some(event) = events
+            .into_iter()
+            .find(|event| matches!(event, Event::OtaHandOff(_)))
+        {
+            break event;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(matches!(
+        hand_off,
+        Event::OtaHandOff(crate::view::ota::OtaDownloadKind::StableRelease { ref tag }) if tag == "v99"
+    ));
+    assert!(
+        harness.context.api.is_on(),
+        "the listener stops only when the hand-off is handled"
+    );
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(!harness.context.api.is_on());
+    super::public_rpc::ota::set_api_base_override(None);
+}

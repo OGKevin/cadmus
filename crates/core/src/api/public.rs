@@ -311,6 +311,9 @@ async fn complete_start(
         context.device.install_dir(),
         context.device.tmp_dir(),
         std::sync::Arc::clone(&context.wifi_session),
+        tx.clone(),
+        hub.clone(),
+        std::sync::Arc::clone(&context.inhibitor),
     );
     let job = Job::spawn(move |cancel| async move {
         serve::listen(

@@ -28,6 +28,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -209,20 +210,76 @@ impl Body for ActiveBody {
     }
 }
 
+/// The hook one request may attach, shared between its extensions and the
+/// response body.
+type ResponseHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// One callback a handler attaches to run when its response body is dropped.
+///
+/// The request carries a clone of the slot in its extensions, so a handler
+/// sets work through [`RequestContext::extensions`] and the response body
+/// keeps the other clone until the writer is done with it. A handler that
+/// attaches nothing leaves the slot empty.
+#[derive(Clone)]
+pub(super) struct AfterResponse {
+    hook: ResponseHook,
+}
+
+impl AfterResponse {
+    fn new() -> Self {
+        Self {
+            hook: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Attach work to run once the response body is dropped.
+    ///
+    /// Replaces any work attached before.
+    pub(super) fn set(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(hook));
+    }
+
+    fn fire(&self) {
+        let hook = self
+            .hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
 /// RPC response body that holds the soft-suspend lease until it ends.
 ///
 /// Streaming handlers return their `ServiceStream` before any chunk is read,
 /// so the lease must live with the body, not with the handler future. Auth
-/// rejections answer without a lease.
+/// rejections answer without a lease. A body owned by an [`AfterResponse`]
+/// slot runs that work on drop, after the writer took the response or the
+/// peer disconnected.
 struct LeasedBody {
     inner: connectrpc::ConnectRpcBody,
     _lease: Option<InhibitorGuard>,
+    after: Option<AfterResponse>,
 }
 
-/// Wraps an RPC response body with a body that owns `lease`.
+impl Drop for LeasedBody {
+    fn drop(&mut self) {
+        if let Some(after) = self.after.take() {
+            after.fire();
+        }
+    }
+}
+
+/// Wraps an RPC response body with a body that owns `lease` and `after`.
 fn leased_response(
     response: Response<connectrpc::ConnectRpcBody>,
     lease: Option<InhibitorGuard>,
+    after: Option<AfterResponse>,
 ) -> Response<LeasedBody> {
     let (parts, body) = response.into_parts();
     Response::from_parts(
@@ -230,6 +287,7 @@ fn leased_response(
         LeasedBody {
             inner: body,
             _lease: lease,
+            after,
         },
     )
 }
@@ -679,7 +737,7 @@ impl Service<Request<Incoming>> for Auth {
         Service::<Request<Incoming>>::poll_ready(&mut self.inner, cx)
     }
 
-    fn call(&mut self, req: Request<Incoming>) -> Self::Future {
+    fn call(&mut self, mut req: Request<Incoming>) -> Self::Future {
         let scope = self.scope;
         let method = req.method().clone();
         let path = req.uri().path().to_owned();
@@ -691,7 +749,7 @@ impl Service<Request<Incoming>> for Auth {
                 let response =
                     ConnectError::unavailable("api stopped").into_http_response(req.headers());
                 log_access(scope, &method, &path, response.status(), Duration::ZERO);
-                return Box::pin(async { Ok(leased_response(response, None)) });
+                return Box::pin(async { Ok(leased_response(response, None, None)) });
             }
             let presented = presented_bearer(req.headers());
             if bearer_ok(token, presented) {
@@ -704,10 +762,12 @@ impl Service<Request<Incoming>> for Auth {
                 let response =
                     ConnectError::unauthenticated("unauthorized").into_http_response(req.headers());
                 log_access(scope, &method, &path, response.status(), Duration::ZERO);
-                return Box::pin(async { Ok(leased_response(response, None)) });
+                return Box::pin(async { Ok(leased_response(response, None, None)) });
             }
         }
         let inhibitor = Arc::clone(&self.inhibitor);
+        let after = AfterResponse::new();
+        req.extensions_mut().insert(after.clone());
         let mut inner = self.inner.clone();
         Box::pin(async move {
             let lease = match inhibitor
@@ -724,13 +784,13 @@ impl Service<Request<Incoming>> for Auth {
                     let response =
                         ConnectError::unavailable("api stopped").into_http_response(req.headers());
                     log_access(scope, &method, &path, response.status(), Duration::ZERO);
-                    return Ok(leased_response(response, None));
+                    return Ok(leased_response(response, None, None));
                 }
             };
             let started = Instant::now();
             let result = Service::call(&mut inner, req)
                 .await
-                .map(|response| leased_response(response, Some(lease)));
+                .map(|response| leased_response(response, Some(lease), Some(after)));
             if let Ok(response) = &result {
                 log_access(scope, &method, &path, response.status(), started.elapsed());
             }

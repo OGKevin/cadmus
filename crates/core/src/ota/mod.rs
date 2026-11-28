@@ -14,5 +14,6 @@ mod xz;
 pub use crate::github::OtaProgress;
 pub use crate::http::{CancelFlag, CancelFunc};
 pub use cleanup::{clean_bundled_files, cleanup_ota_artifacts, cleanup_ota_cancel};
+pub(crate) use client::InstallTarget;
 pub use client::{ArtifactSource, DeployOutcome, DownloadedArtifact, OtaClient, OtaError};
 pub use xz::XzSource;

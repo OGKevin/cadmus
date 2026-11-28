@@ -4,6 +4,7 @@
 //! handlers call GitHub directly and resolve the sign-in from the install
 //! directory, so the state is created per listener start.
 
+use crate::device::inhibitor::Inhibitor;
 use crate::device::wifi::WifiSession;
 use crate::github::builds::{
     Build, BuildStatus as GithubBuildStatus, MainBranchStatus, NoBuildReason,
@@ -11,14 +12,16 @@ use crate::github::builds::{
 use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport, resolve_auth_token};
 use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState, Repository};
 use crate::github::{GithubClient, REPOSITORY};
-use crate::ota::OtaClient;
+use crate::ota::{InstallTarget, OtaClient, OtaError};
 use crate::runtime::Job;
 use crate::version::{VersionComparison, get_current_version};
+use crate::view::ota::OtaDownloadKind;
+use crate::view::{Event, Hub};
 use buffa_types::google::protobuf::Timestamp;
 use cadmus_api_proto::cadmus::api::public::v1::{
     Build as ProtoBuild, BuildState, BuildStatus as ProtoBuildStatus, Comparison,
     GetBuildStatusRequest, GetOverviewRequest, GetPullRequestRequest, GetSignInRequest,
-    InstallRequest, InstallResponse, ListPullRequestsRequest, MainBranch,
+    InstallRequest, InstallResponse, InstallResult, ListPullRequestsRequest, MainBranch,
     NoBuildReason as ProtoNoBuildReason, Ota, Overview, PullRequest as ProtoPullRequest,
     PullRequestList, PullRequestState as ProtoPullRequestState, SignIn, SignInState, StableRelease,
     StartSignInRequest,
@@ -30,12 +33,31 @@ use secrecy::SecretString;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 /// GitHub's REST base, mirroring the client's own constant.
 const GITHUB_API: &str = "https://api.github.com";
+
+/// Answer from the main loop before a Build is handed off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckOutcome {
+    Allowed,
+    BatteryTooLow,
+    OtaRunning,
+}
+
+/// Work an `Install` handler asks the main loop to do.
+pub(crate) enum Command {
+    /// Check the battery floor and that no OTA screen is open.
+    CheckInstall {
+        target: OtaDownloadKind,
+        reply: oneshot::Sender<Result<CheckOutcome, ConnectError>>,
+    },
+}
 
 /// Reports one device-flow state to the Companion sign-in slot.
 pub(crate) type FlowSink = Arc<dyn Fn(DeviceFlowReport) + Send + Sync>;
@@ -74,6 +96,12 @@ pub(crate) struct OtaRpc {
     /// holds the job, which would keep the job alive from inside its own task.
     sign_in: Arc<Mutex<SignInStatus>>,
     sign_in_job: Mutex<Option<Job<()>>>,
+    tx: mpsc::UnboundedSender<super::super::Command>,
+    hub: Hub,
+    inhibitor: Arc<Inhibitor>,
+    /// Set once a Build was accepted, before its response body is dropped.
+    /// Companion stops when the hand-off runs, so a later request is refused.
+    hand_off_pending: AtomicBool,
     #[cfg(test)]
     api_base: Option<http::Uri>,
 }
@@ -83,12 +111,22 @@ impl OtaRpc {
         install_dir: PathBuf,
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
+        tx: mpsc::UnboundedSender<super::super::Command>,
+        hub: Hub,
+        inhibitor: Arc<Inhibitor>,
     ) -> Self {
         #[cfg(test)]
         let flow = test_flow_override().unwrap_or_else(default_flow);
         #[cfg(not(test))]
         let flow = default_flow();
-        Self::from_parts(install_dir, tmp_dir, wifi_session, flow)
+        #[allow(unused_mut)]
+        let mut state =
+            Self::from_parts(install_dir, tmp_dir, wifi_session, flow, tx, hub, inhibitor);
+        #[cfg(test)]
+        {
+            state.api_base = lock(&API_BASE_OVERRIDE).clone();
+        }
+        state
     }
 
     fn from_parts(
@@ -96,6 +134,9 @@ impl OtaRpc {
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
         flow: FlowSpawner,
+        tx: mpsc::UnboundedSender<super::super::Command>,
+        hub: Hub,
+        inhibitor: Arc<Inhibitor>,
     ) -> Self {
         Self {
             install_dir,
@@ -105,6 +146,10 @@ impl OtaRpc {
             completed: Mutex::new(HashMap::new()),
             sign_in: Arc::new(Mutex::new(SignInStatus::Idle)),
             sign_in_job: Mutex::new(None),
+            tx,
+            hub,
+            inhibitor,
+            hand_off_pending: AtomicBool::new(false),
             #[cfg(test)]
             api_base: None,
         }
@@ -118,11 +163,16 @@ impl OtaRpc {
         api_base: Option<http::Uri>,
         flow: Option<FlowSpawner>,
     ) -> Self {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (hub, _hub_rx) = crate::view::hub_channel();
         let mut state = Self::from_parts(
             install_dir,
             tmp_dir,
             wifi_session,
             flow.unwrap_or_else(default_flow),
+            tx,
+            hub,
+            Inhibitor::noop(),
         );
         state.api_base = api_base;
         state
@@ -393,6 +443,143 @@ impl OtaRpc {
         drop(job_slot);
         self.sign_in()
     }
+
+    pub(crate) async fn install(
+        &self,
+        ctx: &RequestContext,
+        request: InstallRequest,
+    ) -> Result<InstallResponse, ConnectError> {
+        let target = install_target(&request)?;
+        if self.hand_off_pending.load(Ordering::SeqCst) {
+            return Ok(install_response(InstallResult::OtaRunning));
+        }
+        let token = match target {
+            OtaDownloadKind::StableRelease { .. } => None,
+            _ => Some(self.require_token()?),
+        };
+        let client = self.client(token)?;
+        let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
+        if let Err(error) = ota
+            .check_install_target(install_check_target(&target))
+            .await
+        {
+            return self.map_install_error(error);
+        }
+        let outcome = self.check_hand_off(&target).await?;
+        match outcome {
+            CheckOutcome::Allowed => {}
+            CheckOutcome::BatteryTooLow => {
+                return Ok(install_response(InstallResult::BatteryTooLow));
+            }
+            CheckOutcome::OtaRunning => {
+                return Ok(install_response(InstallResult::OtaRunning));
+            }
+        }
+        if self.hand_off_pending.swap(true, Ordering::SeqCst) {
+            return Ok(install_response(InstallResult::OtaRunning));
+        }
+        self.attach_hand_off(ctx, target);
+        Ok(install_response(InstallResult::Ok))
+    }
+
+    /// Turns a failed pre-download check into its `InstallResult`.
+    fn map_install_error(&self, error: OtaError) -> Result<InstallResponse, ConnectError> {
+        match error {
+            OtaError::ArtifactsNotFound(_) | OtaError::PrNotFound(_) => {
+                Ok(install_response(InstallResult::BuildUnavailable))
+            }
+            OtaError::Api(message) if message.contains("(404)") => {
+                Ok(install_response(InstallResult::BuildUnavailable))
+            }
+            OtaError::InsufficientSpace {
+                required_mb,
+                available_mb,
+                ..
+            } => Ok(InstallResponse {
+                result: InstallResult::InsufficientSpace.into(),
+                required_bytes: required_mb.saturating_mul(1024 * 1024),
+                available_bytes: available_mb.saturating_mul(1024 * 1024),
+                ..Default::default()
+            }),
+            OtaError::Unauthorized => {
+                self.reject_sign_in();
+                Err(ConnectError::unauthenticated(
+                    "GitHub sign-in is no longer valid",
+                ))
+            }
+            error => {
+                tracing::warn!(error = %error, "install check failed");
+                Err(ConnectError::unavailable("GitHub request failed"))
+            }
+        }
+    }
+
+    async fn check_hand_off(&self, target: &OtaDownloadKind) -> Result<CheckOutcome, ConnectError> {
+        let target = target.clone();
+        crate::api::shared_rpc::ask(&self.tx, &self.hub, &self.inhibitor, move |reply| {
+            super::super::Command::Ota(Command::CheckInstall { target, reply })
+        })
+        .await
+    }
+
+    /// Queues `Event::OtaHandOff` for when the response body is dropped.
+    fn attach_hand_off(&self, ctx: &RequestContext, target: OtaDownloadKind) {
+        let Some(after) = ctx.extensions().get::<super::super::serve::AfterResponse>() else {
+            return;
+        };
+        let hub = self.hub.clone();
+        after.set(move || {
+            hub.send(Event::OtaHandOff(target).into()).ok();
+        });
+    }
+}
+
+fn install_target(request: &InstallRequest) -> Result<OtaDownloadKind, ConnectError> {
+    use cadmus_api_proto::cadmus::api::public::v1::install_request;
+
+    match request.target.as_ref() {
+        Some(install_request::Target::Stable(stable)) => Ok(OtaDownloadKind::StableRelease {
+            tag: stable.tag.clone(),
+        }),
+        Some(install_request::Target::PullRequest(build)) => {
+            Ok(OtaDownloadKind::PullRequestBuild {
+                number: build.number,
+                run_id: build.run_id,
+                head_sha: build.head_sha.clone(),
+            })
+        }
+        Some(install_request::Target::MainBranch(build)) => Ok(OtaDownloadKind::MainBranchBuild {
+            run_id: build.run_id,
+            head_sha: build.head_sha.clone(),
+        }),
+        None => Err(ConnectError::invalid_argument("install target is required")),
+    }
+}
+
+fn install_check_target(target: &OtaDownloadKind) -> InstallTarget<'_> {
+    match target {
+        OtaDownloadKind::PullRequestBuild { number, run_id, .. } => {
+            InstallTarget::PullRequestBuild {
+                number: *number,
+                run_id: *run_id,
+            }
+        }
+        OtaDownloadKind::MainBranchBuild { run_id, head_sha } => InstallTarget::MainBranchBuild {
+            run_id: *run_id,
+            head_sha,
+        },
+        OtaDownloadKind::StableRelease { tag } => InstallTarget::StableRelease { tag },
+        OtaDownloadKind::Pr(_) | OtaDownloadKind::DefaultBranch => {
+            unreachable!("Install only accepts exact Build targets")
+        }
+    }
+}
+
+fn install_response(result: InstallResult) -> InstallResponse {
+    InstallResponse {
+        result: result.into(),
+        ..Default::default()
+    }
 }
 
 fn signed_in_proto() -> SignIn {
@@ -458,6 +645,14 @@ fn default_flow() -> FlowSpawner {
 
 #[cfg(test)]
 static FLOW_OVERRIDE: Mutex<Option<FlowSpawner>> = Mutex::new(None);
+
+#[cfg(test)]
+static API_BASE_OVERRIDE: Mutex<Option<http::Uri>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_api_base_override(base: Option<http::Uri>) {
+    *lock(&API_BASE_OVERRIDE) = base;
+}
 
 #[cfg(test)]
 pub(crate) fn set_flow_override(flow: Option<FlowSpawner>) {
@@ -680,15 +875,14 @@ impl Ota for OtaRpc {
 
     fn install<'a>(
         &'a self,
-        _ctx: RequestContext,
-        _request: ServiceRequest<'_, InstallRequest>,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, InstallRequest>,
     ) -> impl Future<Output = ServiceResult<impl Encodable<InstallResponse> + Send + use<'a>>> + Send
     {
         async move {
-            Err::<InstallResponse, ConnectError>(ConnectError::unimplemented(
-                "install is not available yet",
-            ))
-            .and_then(connectrpc::Response::ok)
+            self.install(&ctx, request.to_owned_message())
+                .await
+                .and_then(connectrpc::Response::ok)
         }
     }
 }
