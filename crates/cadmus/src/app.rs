@@ -44,7 +44,7 @@ use cadmus_core::view::frontlight::FrontlightWindow;
 use cadmus_core::view::home::Home;
 use cadmus_core::view::menu::{Menu, MenuKind};
 use cadmus_core::view::notification::Notification;
-use cadmus_core::view::ota::show_ota_view;
+use cadmus_core::view::ota::{show_ota_view, show_ota_view_for};
 use cadmus_core::view::reader::Reader;
 use cadmus_core::view::rotation_values::RotationValues;
 use cadmus_core::view::settings_editor::SettingsEditor;
@@ -1212,6 +1212,32 @@ pub async fn run() -> Result<(), Error> {
             }
             Event::ReloadDictionaries => {
                 context.load_dictionaries().await;
+            }
+            Event::OtaHandOff(target) => {
+                let mut hand_off_runtime = DeviceRuntime {
+                    view: &mut view,
+                    history: &mut history,
+                    tasks: &mut tasks,
+                    updating: &mut updating,
+                    settings_manager: Some(&manager),
+                    startup_cwd: Some(&startup_cwd),
+                    background_tasks: Some(&mut background_tasks),
+                };
+                dispatch_api_then_device(
+                    &Event::Close(ViewId::Companion),
+                    &tx,
+                    &mut bus,
+                    &mut rq,
+                    &mut context,
+                    &mut hand_off_runtime,
+                )
+                .await;
+                if let Some(index) = locate_by_id(view.as_ref(), ViewId::Companion) {
+                    let rect = overlapping_rectangle(view.child(index));
+                    rq.add(RenderData::expose(rect, UpdateMode::Gui));
+                    view.children_mut().remove(index);
+                }
+                show_ota_view_for(target, view.as_mut(), &tx, &mut rq, &mut context);
             }
             Event::Select(EntryId::CheckForUpdates) => {
                 show_ota_view(view.as_mut(), &tx, &mut rq, &mut context);
