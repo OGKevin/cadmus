@@ -2648,10 +2648,17 @@ async fn openapi_lists_the_ota_service() {
     );
 }
 
+/// The install directory, and with it the GitHub sign-in file, plus the
+/// device-flow override are shared by every harness in the test process.
+/// Tests that write either take this lock, so a full-suite run cannot
+/// interleave them.
+static SHARED_SIGN_IN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_signed_out_overview_returns_only_the_stable_release() {
     use crate::github::test_support::{MockGithub, MockResponse};
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
     let server = MockGithub::start(|target| {
@@ -2684,6 +2691,7 @@ async fn a_signed_out_overview_returns_only_the_stable_release() {
 async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
     use crate::github::test_support::{MockGithub, MockResponse};
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
     crate::github::device_flow::save_token(
@@ -2761,6 +2769,7 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
 async fn a_rejected_sign_in_is_deleted_and_answered_as_unauthenticated() {
     use crate::github::test_support::{MockGithub, MockResponse};
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
     crate::github::device_flow::save_token(
@@ -2794,6 +2803,7 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -2860,6 +2870,7 @@ async fn approval_is_visible_through_get_sign_in() {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
     crate::github::device_flow::delete_token(&install_dir).unwrap();
@@ -2907,6 +2918,7 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    let _shared = SHARED_SIGN_IN.lock().await;
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
     crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
