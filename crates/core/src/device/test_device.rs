@@ -611,17 +611,15 @@ impl TestDevice {
 
     /// Overrides the root that install and peer-install paths resolve under.
     ///
-    /// Defaults to `<temp_dir>/test-kobo-installation`, which every test
-    /// process shares. Tests that write install or peer launcher files pin a
-    /// per-test temporary directory instead.
+    /// Defaults to a per-process temporary directory, so parallel test binaries
+    /// do not share runtime files. Tests that write install or peer launcher
+    /// files pin a per-test temporary directory instead.
     pub fn set_install_root(&mut self, root: impl Into<PathBuf>) {
         self.install_root = Some(root.into());
     }
 
     fn install_root(&self) -> PathBuf {
-        self.install_root
-            .clone()
-            .unwrap_or_else(|| std::env::temp_dir().join("test-kobo-installation"))
+        self.install_root.clone().unwrap_or_else(test_install_root)
     }
 
     /// Returns the WiFi test double for lifecycle assertion helpers.
@@ -709,6 +707,45 @@ impl DeviceRotation for TestDevice {
 
     fn mirroring_scheme(&self) -> (i8, i8) {
         (2, 1)
+    }
+}
+
+static TEST_INSTALL_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Test-only install root, unique per process so parallel test binaries do not
+/// share runtime files such as the GitHub sign-in token.
+///
+/// Statics are never dropped, so the first call registers
+/// [`remove_test_install_root`] to delete the directory when the process exits.
+pub(crate) fn test_install_root() -> PathBuf {
+    TEST_INSTALL_ROOT
+        .get_or_init(|| {
+            let root = tempfile::Builder::new()
+                .prefix("cadmus-test-installation-")
+                .tempdir()
+                .expect("test install root")
+                .keep();
+            register_install_root_cleanup();
+            root
+        })
+        .clone()
+}
+
+/// Registers [`remove_test_install_root`] with the C runtime's `atexit`.
+///
+/// The call is sound because the callback is a plain `extern "C"` function
+/// that takes no arguments and only reads the already-initialised static. A
+/// failed registration only leaves the temporary directory behind.
+fn register_install_root_cleanup() {
+    unsafe {
+        libc::atexit(remove_test_install_root);
+    }
+}
+
+/// Deletes the per-process test install root at process exit.
+extern "C" fn remove_test_install_root() {
+    if let Some(root) = TEST_INSTALL_ROOT.get() {
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 

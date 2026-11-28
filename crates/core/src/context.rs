@@ -586,6 +586,7 @@ pub mod test_helpers {
     }
 
     pub async fn create_test_context_from_device(device: TestDevice) -> AppContext {
+        crate::crypto::init_crypto_provider();
         let mut database = Database::new(":memory:")
             .await
             .expect("failed to create in-memory database");

@@ -307,6 +307,11 @@ async fn complete_start(
     let awake = acquire_awake_lease(context).await;
     let auth_failures = std::sync::Arc::clone(&context.api.auth_failures);
     let logs = log_sources(context);
+    let ota = super::public_rpc::ota::OtaRpc::new(
+        context.device.install_dir(),
+        context.device.tmp_dir(),
+        std::sync::Arc::clone(&context.wifi_session),
+    );
     let job = Job::spawn(move |cancel| async move {
         serve::listen(
             cancel,
@@ -317,7 +322,7 @@ async fn complete_start(
                 scope: serve::Scope::Public,
                 file_root,
                 auth_failures,
-                register: register(logs),
+                register: register(logs, ota),
             },
             tx,
             hub_for_job,
@@ -416,10 +421,10 @@ fn site_root(context: &AppContext) -> std::path::PathBuf {
     context.device.install_path("website")
 }
 
-/// Adds the public-only services, the Companion `Logs` service, to the shared
-/// router.
-fn register(logs: super::logs::LogSources) -> serve::Register {
-    Box::new(move |_shared, router| super::public_rpc::register(router, logs))
+/// Adds the public-only services, the Companion `Logs` and `Ota` services, to
+/// the shared router.
+fn register(logs: super::logs::LogSources, ota: super::public_rpc::ota::OtaRpc) -> serve::Register {
+    Box::new(move |_shared, router| super::public_rpc::register(router, logs, ota))
 }
 
 /// Where the Companion-only `Logs` service reads from.
