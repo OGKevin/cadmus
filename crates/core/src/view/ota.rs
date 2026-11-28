@@ -26,7 +26,7 @@ use crate::ota::{
     clean_bundled_files, cleanup_ota_cancel,
 };
 use crate::unit::scale_by_dpi;
-use crate::version::{VersionComparison, get_current_version};
+use crate::version::VersionComparison;
 use crate::view::BIG_BAR_HEIGHT;
 use crate::view::filler::Filler;
 use crate::view::github::{GithubEvent, StableReleaseCheckOutcome};
@@ -1300,17 +1300,11 @@ impl OtaView {
         let github = GithubClient::new(github_token)
             .map_err(|e| crate::ota::OtaError::Api(e.to_string()))?;
         let client = OtaClient::new(github, tmp_dir, install_dir);
-        let (remote_version, tag) = client.fetch_latest_release_version_and_tag().await?;
+        let (tag, comparison) = client.stable_release().await?;
 
-        let current_version = get_current_version();
-        tracing::info!(
-            current_version = %current_version,
-            remote_version = %remote_version,
-            tag,
-            "Comparing versions"
-        );
+        tracing::info!(comparison = ?comparison, tag, "Compared versions");
 
-        let outcome = match current_version.compare(&remote_version).await? {
+        let outcome = match comparison {
             VersionComparison::Equal => StableReleaseCheckOutcome::Equal,
             VersionComparison::Newer => StableReleaseCheckOutcome::Newer,
             VersionComparison::Older => StableReleaseCheckOutcome::Older,

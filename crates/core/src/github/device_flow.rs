@@ -292,6 +292,7 @@ impl DeviceFlowJob {
     ///
     /// Holds the [`DEVICE_AUTH_LEASE`] Wi-Fi lease for the whole sequence, as
     /// both halves talk to GitHub.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) fn spawn(
         client: GithubClient,
         install_dir: PathBuf,
@@ -338,6 +339,7 @@ impl DeviceFlowApi for GithubClient {
 }
 
 /// Initiates and polls, reporting each state and saving the token on approval.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 async fn run_flow(
     api: &impl DeviceFlowApi,
     install_dir: &Path,

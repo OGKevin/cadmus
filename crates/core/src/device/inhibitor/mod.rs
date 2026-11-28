@@ -326,6 +326,7 @@ impl Inhibitor {
     ///
     /// Uses the same floor as [`Self::ensure_battery_allows_lease`], so a
     /// caller can report the refusal before another screen takes the lease.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn battery_allows_lease(&self) -> bool {
         self.ensure_battery_allows_lease().await.is_ok()
     }

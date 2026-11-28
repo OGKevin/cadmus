@@ -1,11 +1,10 @@
 use super::xz::{self, XzSource};
 use crate::github::types::{
-    Artifact, ArtifactsResponse, Release, ReleaseAsset, Repository, WorkflowRun,
-    WorkflowRunsResponse,
+    Artifact, ArtifactsResponse, Release, ReleaseAsset, WorkflowRun, WorkflowRunsResponse,
 };
-use crate::github::{GithubClient, OtaProgress, REPOSITORY};
+use crate::github::{GithubClient, OtaProgress};
 use crate::http::{CancelFlag, CancelFunc, ChunkedDownloadError};
-use crate::version::GitVersion;
+use crate::version::{GitVersion, VersionComparison, get_current_version};
 use async_zip::base::read1::ZipFileReader;
 use async_zip::base::read1::seek::ZipArchiveReader;
 use async_zip::error::ZipError;
@@ -327,39 +326,30 @@ impl OtaClient {
         tracing::info!(pr_number, "Starting PR build download");
         tracing::debug!(pr_number, "Checking PR");
 
-        let pr_url = format!(
-            "https://api.github.com/repos/{REPOSITORY}/pulls/{}",
-            pr_number
-        );
-        tracing::debug!(url = %pr_url, "Fetching PR");
+        tracing::debug!(pr_number, "Fetching PR");
 
-        let response = self
-            .github
-            .api_get(&pr_url)
-            .send()
-            .await?
-            .error_for_status()
-            .map_err(|e| {
-                tracing::error!(pr_number, status = ?e.status_code(), error = %e, "PR fetch failed");
-                if e.status_code() == reqwest::StatusCode::UNAUTHORIZED {
-                    OtaError::Unauthorized
-                } else {
-                    OtaError::PrNotFound(pr_number)
-                }
-            })?;
-
-        let pr: crate::github::types::PullRequest = response.json()?;
-        tracing::debug!("Successfully parsed PR response");
+        let pr = match self.github.pull_request(pr_number).await {
+            Ok(pr) => pr,
+            Err(error) => {
+                tracing::error!(pr_number, status = ?error.status_code(), error = %error, "PR fetch failed");
+                return Err(
+                    if error.status_code() == Some(http::StatusCode::UNAUTHORIZED) {
+                        OtaError::Unauthorized
+                    } else {
+                        OtaError::PrNotFound(pr_number)
+                    },
+                );
+            }
+        };
         let head_sha = pr.head.sha;
         tracing::debug!(pr_number, head_sha = %head_sha, "Retrieved PR head SHA");
 
         progress_callback(OtaProgress::FindingWorkflow);
         tracing::debug!(head_sha = %head_sha, "Finding workflow runs");
 
-        let runs_url = format!(
-            "https://api.github.com/repos/{REPOSITORY}/actions/runs?head_sha={}&event=pull_request",
-            head_sha
-        );
+        let runs_url = self.github.repo_url(&format!(
+            "/actions/runs?head_sha={head_sha}&event=pull_request"
+        ));
         tracing::debug!(url = %runs_url, "Fetching workflow runs");
 
         let runs: WorkflowRunsResponse = self
@@ -482,6 +472,7 @@ impl OtaClient {
     /// * `OtaError::Api` - GitHub API request failed
     /// * `OtaError::Request` - Network communication failed
     /// * `OtaError::Io` - Failed to write the streaming-fallback file to disk
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub async fn download_pull_request_build_artifact<F>(
         &self,
         pr_number: u32,
@@ -541,6 +532,7 @@ impl OtaClient {
     /// * `OtaError::Api` - GitHub API request failed
     /// * `OtaError::Request` - Network communication failed
     /// * `OtaError::Io` - Failed to write the streaming-fallback file to disk
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub async fn download_main_branch_build_artifact<F>(
         &self,
         run_id: u64,
@@ -590,6 +582,7 @@ impl OtaClient {
     /// Uses the same artifact selection and space rule as the download, but
     /// touches no file: [`Self::find_ota_artifact_in_run`] filters expired
     /// artifacts and a missing release asset fails the same way.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn check_install_target(
         &self,
         target: InstallTarget<'_>,
@@ -622,6 +615,7 @@ impl OtaClient {
         self.ensure_space_for_download(tmp_bytes, size).await
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn download_artifact_from_run<F>(
         &self,
         run_id: u64,
@@ -707,10 +701,9 @@ impl OtaClient {
         let default_branch = self.fetch_default_branch().await?;
 
         let encoded_branch = utf8_percent_encode(&default_branch, NON_ALPHANUMERIC);
-        let runs_url = format!(
-            "https://api.github.com/repos/{REPOSITORY}/actions/workflows/cargo.yml/runs?branch={}&event=push&status=success&per_page=1",
-            encoded_branch
-        );
+        let runs_url = self.github.repo_url(&format!(
+            "/actions/workflows/cargo.yml/runs?branch={encoded_branch}&event=push&status=success&per_page=1"
+        ));
         tracing::debug!(url = %runs_url, "Fetching Cargo workflow runs on default branch");
 
         let runs: WorkflowRunsResponse = self
@@ -995,8 +988,23 @@ impl OtaClient {
         Ok((version, release.tag_name))
     }
 
+    /// The latest Stable release tag and how it compares with the running version.
+    ///
+    /// Both the OTA screen's release check and the Companion overview use this,
+    /// so the lookup and the comparison cannot drift apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure that stopped the lookup or the comparison.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
+    pub(crate) async fn stable_release(&self) -> Result<(String, VersionComparison), OtaError> {
+        let (remote, tag) = self.fetch_latest_release_version_and_tag().await?;
+        let comparison = get_current_version().compare(&remote).await?;
+        Ok((tag, comparison))
+    }
+
     async fn fetch_latest_release(&self) -> Result<Release, OtaError> {
-        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+        let releases_url = self.github.repo_url("/releases/latest");
         tracing::debug!(url = %releases_url, "Fetching latest release");
 
         self.github
@@ -1012,10 +1020,12 @@ impl OtaClient {
             .map_err(OtaError::from)
     }
 
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn fetch_release_by_tag(&self, tag: &str) -> Result<Release, OtaError> {
         let encoded_tag = utf8_percent_encode(tag, NON_ALPHANUMERIC);
-        let release_url =
-            format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/{encoded_tag}");
+        let release_url = self
+            .github
+            .repo_url(&format!("/releases/tags/{encoded_tag}"));
         tracing::debug!(url = %release_url, "Fetching release by tag");
 
         self.github
@@ -1550,23 +1560,15 @@ impl OtaClient {
     }
 
     /// Queries the GitHub API for the repository's default branch name.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     async fn fetch_default_branch(&self) -> Result<String, OtaError> {
-        let repo_url = format!("https://api.github.com/repos/{REPOSITORY}");
-        tracing::debug!(url = %repo_url, "Fetching repository metadata");
+        let default_branch = self.github.default_branch().await.map_err(|error| {
+            tracing::error!(status = ?error.status_code(), error = %error, "Repository metadata fetch failed");
+            api_error(error)
+        })?;
 
-        let repo: Repository = self
-            .github
-            .api_get(&repo_url)
-            .send().await?
-            .error_for_status()
-            .map_err(|e| {
-                tracing::error!(status = ?e.status_code(), error = %e, "Repository metadata fetch failed");
-                api_error(e)
-            })?
-            .json()?;
-
-        tracing::debug!(default_branch = %repo.default_branch, "Resolved default branch");
-        Ok(repo.default_branch)
+        tracing::debug!(default_branch = %default_branch, "Resolved default branch");
+        Ok(default_branch)
     }
 
     /// Fetches artifacts for a workflow run and picks the OTA bundle.
@@ -1577,10 +1579,9 @@ impl OtaClient {
         run_id: u64,
         prefixes: &ArtifactPrefixes,
     ) -> Result<(Artifact, PayloadFormat), OtaError> {
-        let artifacts_url = format!(
-            "https://api.github.com/repos/{REPOSITORY}/actions/runs/{}/artifacts?per_page=50",
-            run_id
-        );
+        let artifacts_url = self
+            .github
+            .repo_url(&format!("/actions/runs/{run_id}/artifacts?per_page=50"));
         tracing::debug!(url = %artifacts_url, "Fetching artifacts");
 
         let artifacts: ArtifactsResponse = self
@@ -1634,10 +1635,9 @@ impl OtaClient {
     where
         F: FnMut(OtaProgress),
     {
-        let download_url = format!(
-            "https://api.github.com/repos/{REPOSITORY}/actions/artifacts/{}/zip",
-            artifact.id
-        );
+        let download_url = self
+            .github
+            .repo_url(&format!("/actions/artifacts/{}/zip", artifact.id));
         let mut progress = |downloaded, total| {
             progress_callback(OtaProgress::DownloadingArtifact { downloaded, total })
         };
@@ -1873,6 +1873,12 @@ impl HttpFailure for reqwest::Error {
 impl HttpFailure for crate::github::ApiStatusError {
     fn http_status(&self) -> Option<http::StatusCode> {
         Some(self.status_code())
+    }
+}
+
+impl HttpFailure for crate::github::ApiCallError {
+    fn http_status(&self) -> Option<http::StatusCode> {
+        self.status_code()
     }
 }
 
