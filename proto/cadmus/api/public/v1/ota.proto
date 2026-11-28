@@ -1,0 +1,243 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Over-the-air updates chosen from the phone. Companion-only: served by the
+// Companion listener with the PIN, never by the loopback listener.
+//
+// The service only lists Update sources and hands one exact Build to the
+// device. The download, progress, Cancel and reboot belong to the device's own
+// OTA screen.
+service Ota {
+  // Installed version, GitHub sign-in state, the Stable release and, when
+  // signed in, the Main branch.
+  rpc GetOverview(GetOverviewRequest) returns (Overview);
+  // One page of 10 open Pull requests, most recently updated first. One
+  // GitHub call, so the page can show the list at once and ask
+  // `GetBuildStatus` per entry. Needs a GitHub sign-in; fails with
+  // `failed_precondition` otherwise.
+  rpc ListPullRequests(ListPullRequestsRequest) returns (PullRequestList);
+  // Build status of one Pull request's head commit. The only way to get a
+  // Build status. Needs a GitHub sign-in.
+  rpc GetBuildStatus(GetBuildStatusRequest) returns (BuildStatus);
+  // One Pull request by number, in any state, without its Build status; ask
+  // `GetBuildStatus` for that. Needs a GitHub sign-in; fails with `not_found`
+  // for an unknown number.
+  rpc GetPullRequest(GetPullRequestRequest) returns (PullRequest);
+  // Starts the GitHub sign-in on the device. A second call while one runs
+  // returns the running sign-in.
+  rpc StartSignIn(StartSignInRequest) returns (SignIn);
+  // Reads the sign-in state. The page polls this while the user is on GitHub.
+  rpc GetSignIn(GetSignInRequest) returns (SignIn);
+  // Runs the checks and, when they pass, hands the exact Build to the device.
+  // Companion stops after the response is delivered.
+  rpc Install(InstallRequest) returns (InstallResponse);
+}
+
+// Empty.
+message GetOverviewRequest {}
+
+message Overview {
+  // Version of the Cadmus that is running, e.g. `v0.12.0-31-gbead123`.
+  string installed_version = 1;
+  // Whether a GitHub sign-in exists on the device.
+  bool signed_in = 2;
+  // Unset when the Stable release could not be looked up.
+  StableRelease stable = 3;
+  // Unset while signed out.
+  MainBranch main_branch = 4;
+}
+
+message StableRelease {
+  // Release tag, e.g. `v0.13.0`.
+  string tag = 1;
+  Comparison comparison = 2;
+}
+
+// The Stable release compared with the installed version.
+enum Comparison {
+  COMPARISON_UNSPECIFIED = 0;
+  // The release is newer: Install is allowed.
+  COMPARISON_NEWER = 1;
+  COMPARISON_EQUAL = 2;
+  // The release is older than what is installed.
+  COMPARISON_OLDER = 3;
+  // The versions cannot be ordered.
+  COMPARISON_INCOMPARABLE = 4;
+}
+
+message MainBranch {
+  // Newest push run on the default branch.
+  string head_sha = 1;
+  // First line of the commit message.
+  string commit = 2;
+  BuildStatus status = 3;
+  // Newest ready Build on the default branch, set while `status` is building
+  // or failed and an older ready Build exists.
+  Build latest_ready = 4;
+}
+
+// One installable Build: an exact workflow run and commit.
+message Build {
+  uint64 run_id = 1;
+  string head_sha = 2;
+  // When the run finished.
+  google.protobuf.Timestamp finished = 3;
+}
+
+// Build progress of the Kobo build job, not of the whole workflow.
+message BuildStatus {
+  BuildState state = 1;
+  // Set when `state` is ready: the run the Build comes from.
+  uint64 run_id = 2;
+  // Set when `state` is building: steps done out of the total.
+  uint32 steps_done = 3;
+  uint32 steps_total = 4;
+  // Set when `state` is building.
+  google.protobuf.Timestamp started = 5;
+  // Set when `state` is ready or failed.
+  google.protobuf.Timestamp finished = 6;
+  // Set when `state` is none.
+  NoBuildReason reason = 7;
+}
+
+enum BuildState {
+  BUILD_STATE_UNSPECIFIED = 0;
+  BUILD_STATE_READY = 1;
+  BUILD_STATE_BUILDING = 2;
+  BUILD_STATE_FAILED = 3;
+  // No installable Build; see `reason`.
+  BUILD_STATE_NONE = 4;
+}
+
+enum NoBuildReason {
+  NO_BUILD_REASON_UNSPECIFIED = 0;
+  // The Kobo build job did not run for this commit.
+  NO_BUILD_REASON_SKIPPED = 1;
+  // The Build artifact is past its 7-day retention.
+  NO_BUILD_REASON_EXPIRED = 2;
+  // The Kobo build job has not started.
+  NO_BUILD_REASON_WAITING = 3;
+}
+
+message ListPullRequestsRequest {
+  // 1-based page of 10.
+  uint32 page = 1;
+}
+
+message PullRequestList {
+  repeated PullRequest pull_requests = 1;
+  // Whether another page exists.
+  bool has_more = 2;
+}
+
+message GetPullRequestRequest {
+  uint32 number = 1;
+}
+
+message GetBuildStatusRequest {
+  uint32 number = 1;
+  // Head commit the status is for, as listed.
+  string head_sha = 2;
+}
+
+message PullRequest {
+  uint32 number = 1;
+  string title = 2;
+  // GitHub login of the author.
+  string author = 3;
+  // The head repository differs from the base repository.
+  bool fork = 4;
+  bool draft = 5;
+  PullRequestState state = 6;
+  google.protobuf.Timestamp updated = 7;
+  string head_sha = 8;
+  // Markdown body as written on GitHub.
+  string description = 9;
+  // Web address of the Pull request.
+  string url = 10;
+}
+
+enum PullRequestState {
+  PULL_REQUEST_STATE_UNSPECIFIED = 0;
+  PULL_REQUEST_STATE_OPEN = 1;
+  PULL_REQUEST_STATE_CLOSED = 2;
+  PULL_REQUEST_STATE_MERGED = 3;
+}
+
+// Empty.
+message StartSignInRequest {}
+
+// Empty.
+message GetSignInRequest {}
+
+message SignIn {
+  SignInState state = 1;
+  // Set when `state` is pending: the code to enter on GitHub.
+  string user_code = 2;
+  // Set when `state` is pending: where to enter it.
+  string verification_uri = 3;
+  // Set when `state` is pending: when the code stops working.
+  google.protobuf.Timestamp expires_at = 4;
+  // Set when `state` is failed.
+  string message = 5;
+}
+
+enum SignInState {
+  SIGN_IN_STATE_UNSPECIFIED = 0;
+  // No sign-in and none running.
+  SIGN_IN_STATE_SIGNED_OUT = 1;
+  // Waiting for the user to approve on GitHub.
+  SIGN_IN_STATE_PENDING = 2;
+  // Approved and saved on the device.
+  SIGN_IN_STATE_SIGNED_IN = 3;
+  // The code expired before approval.
+  SIGN_IN_STATE_EXPIRED = 4;
+  SIGN_IN_STATE_FAILED = 5;
+}
+
+message InstallRequest {
+  oneof target {
+    StableTarget stable = 1;
+    PullRequestTarget pull_request = 2;
+    MainBranchTarget main_branch = 3;
+  }
+}
+
+// The Stable release with this tag. Signed-out installs are allowed.
+message StableTarget {
+  string tag = 1;
+}
+
+// The exact Build the user confirmed, not the Pull request's newest commit.
+message PullRequestTarget {
+  uint32 number = 1;
+  uint64 run_id = 2;
+  string head_sha = 3;
+}
+
+message MainBranchTarget {
+  uint64 run_id = 1;
+  string head_sha = 2;
+}
+
+message InstallResponse {
+  InstallResult result = 1;
+  // Set when `result` is insufficient space.
+  uint64 required_bytes = 2;
+  uint64 available_bytes = 3;
+}
+
+// Outcome of the checks. Only OK hands the Build to the device; every other
+// result keeps Companion on.
+enum InstallResult {
+  INSTALL_RESULT_UNSPECIFIED = 0;
+  INSTALL_RESULT_OK = 1;
+  INSTALL_RESULT_BATTERY_TOO_LOW = 2;
+  INSTALL_RESULT_OTA_RUNNING = 3;
+  // The Build or release asset is gone or expired.
+  INSTALL_RESULT_BUILD_UNAVAILABLE = 4;
+  INSTALL_RESULT_INSUFFICIENT_SPACE = 5;
+}

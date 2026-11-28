@@ -248,9 +248,7 @@ impl DevicePaths for Device {
     fn install_dir(&self) -> PathBuf {
         cfg_select! {
             test => {
-                std::env::temp_dir()
-                    .join("test-kobo-installation")
-                    .join(self.install_subdir())
+                crate::device::test_device::test_install_root().join(self.install_subdir())
             }
             _ => {
                 PathBuf::from(crate::settings::INTERNAL_CARD_ROOT).join(self.install_subdir())
@@ -271,7 +269,7 @@ impl DevicePaths for Device {
 
     fn peer_installs(&self) -> Vec<crate::device::PeerInstall> {
         let root = cfg_select! {
-            test => { std::env::temp_dir().join("test-kobo-installation") }
+            test => { crate::device::test_device::test_install_root() }
             _ => { PathBuf::from(crate::settings::INTERNAL_CARD_ROOT) }
         };
         discover_peer_installs(&root, &self.install_dir())
