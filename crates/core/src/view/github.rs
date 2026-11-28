@@ -23,11 +23,6 @@ pub enum GithubEvent {
         /// The short code the user must enter.
         user_code: String,
     },
-    /// The stable-release version check finished; carries the outcome.
-    ///
-    /// The check is a view-owned job holding a Wi-Fi lease, so it reports back
-    /// here rather than blocking the main loop for the retry budget.
-    StableReleaseCheck(StableReleaseCheckOutcome),
 }
 
 /// What the stable-release version check concluded.

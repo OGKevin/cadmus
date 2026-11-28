@@ -458,6 +458,160 @@ impl OtaClient {
         Ok(artifact)
     }
 
+    /// Downloads the build artifact of one exact Pull request workflow run.
+    ///
+    /// The run id was confirmed by the caller. Only that run's artifacts are
+    /// listed, so a newer run of the same Pull request can never replace it.
+    ///
+    /// # Errors
+    ///
+    /// * `OtaError::InsufficientSpace` - The temp or deploy filesystem cannot hold the artifact
+    /// * `OtaError::ArtifactsNotFound` - The run's artifact is missing or expired
+    /// * `OtaError::Unauthorized` - The GitHub token is invalid or revoked
+    /// * `OtaError::Api` - GitHub API request failed
+    /// * `OtaError::Request` - Network communication failed
+    /// * `OtaError::Io` - Failed to write the streaming-fallback file to disk
+    pub async fn download_pull_request_build_artifact<F>(
+        &self,
+        pr_number: u32,
+        run_id: u64,
+        head_sha: &str,
+        mut progress_callback: F,
+        should_cancel: Option<&CancelFlag>,
+    ) -> Result<DownloadedArtifact, OtaError>
+    where
+        F: FnMut(OtaProgress),
+    {
+        if should_cancel.is_some_and(CancelFlag::is_cancelled) {
+            return Err(OtaError::Cancelled);
+        }
+
+        verify_scopes(&self.github).await?;
+
+        progress_callback(OtaProgress::FindingWorkflow);
+        tracing::info!(
+            pr_number,
+            run_id,
+            head_sha,
+            "Starting exact Pull request build download"
+        );
+
+        let prefixes = ArtifactPrefixes::for_pr(pr_number);
+        let download_path = self.tmp_dir.join(format!("cadmus-ota-{}.zip", pr_number));
+
+        let artifact = self
+            .download_artifact_from_run(
+                run_id,
+                &prefixes,
+                ArtifactSource::PullRequest(pr_number),
+                download_path,
+                &mut progress_callback,
+                should_cancel,
+            )
+            .await?;
+
+        progress_callback(OtaProgress::Complete);
+
+        tracing::info!(pr_number, run_id, "Pull request build download completed");
+        Ok(artifact)
+    }
+
+    /// Downloads the build artifact of one exact default-branch workflow run.
+    ///
+    /// The run id and head commit were confirmed by the caller. Only that run's
+    /// artifacts are listed and the artifact prefix comes from `head_sha`, so a
+    /// later run on the default branch can never replace it.
+    ///
+    /// # Errors
+    ///
+    /// * `OtaError::InsufficientSpace` - The temp or deploy filesystem cannot hold the artifact
+    /// * `OtaError::ArtifactsNotFound` - The run's artifact is missing or expired
+    /// * `OtaError::Unauthorized` - The GitHub token is invalid or revoked
+    /// * `OtaError::Api` - GitHub API request failed
+    /// * `OtaError::Request` - Network communication failed
+    /// * `OtaError::Io` - Failed to write the streaming-fallback file to disk
+    pub async fn download_main_branch_build_artifact<F>(
+        &self,
+        run_id: u64,
+        head_sha: &str,
+        mut progress_callback: F,
+        should_cancel: Option<&CancelFlag>,
+    ) -> Result<DownloadedArtifact, OtaError>
+    where
+        F: FnMut(OtaProgress),
+    {
+        if should_cancel.is_some_and(CancelFlag::is_cancelled) {
+            return Err(OtaError::Cancelled);
+        }
+
+        verify_scopes(&self.github).await?;
+
+        progress_callback(OtaProgress::FindingWorkflow);
+        tracing::info!(
+            run_id,
+            head_sha,
+            "Starting exact Main branch build download"
+        );
+
+        let short_sha = &head_sha[..7.min(head_sha.len())];
+        let prefixes = ArtifactPrefixes::for_commit(short_sha);
+        let download_path = self.tmp_dir.join(format!("cadmus-ota-{}.zip", short_sha));
+
+        let artifact = self
+            .download_artifact_from_run(
+                run_id,
+                &prefixes,
+                ArtifactSource::DefaultBranch,
+                download_path,
+                &mut progress_callback,
+                should_cancel,
+            )
+            .await?;
+
+        progress_callback(OtaProgress::Complete);
+
+        tracing::info!(run_id, short_sha, "Main branch build download completed");
+        Ok(artifact)
+    }
+
+    async fn download_artifact_from_run<F>(
+        &self,
+        run_id: u64,
+        prefixes: &ArtifactPrefixes,
+        source: ArtifactSource,
+        download_path: PathBuf,
+        progress_callback: &mut F,
+        should_cancel: Option<&CancelFlag>,
+    ) -> Result<DownloadedArtifact, OtaError>
+    where
+        F: FnMut(OtaProgress),
+    {
+        let (artifact, format) = self
+            .find_ota_artifact_in_run(run_id, prefixes)
+            .await
+            .map_err(|error| match error {
+                OtaError::ArtifactsNotFound(_) => OtaError::ArtifactsNotFound(source),
+                other => other,
+            })?;
+
+        tracing::debug!(
+            run_id,
+            name = %artifact.name,
+            id = artifact.id,
+            size_bytes = artifact.size_in_bytes,
+            "Found artifact in exact run"
+        );
+
+        self.download_artifact(
+            &artifact,
+            format,
+            &download_path,
+            progress_callback,
+            should_cancel,
+        )
+        .await
+    }
+
     /// Downloads the latest build artifact from the default branch.
     ///
     /// This performs the complete download workflow for default branch builds:
@@ -621,21 +775,71 @@ impl OtaClient {
         tracing::info!("Starting stable release download");
         tracing::debug!("Finding latest stable release");
 
-        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
-        tracing::debug!(url = %releases_url, "Fetching latest release");
+        let release = self.fetch_latest_release().await?;
+        let downloaded = self
+            .download_release_assets(&release, &mut progress_callback, should_cancel)
+            .await?;
 
-        let release: Release = self
-            .github
-            .api_get_unauthenticated(&releases_url)
-            .send()
-            .await?
-            .error_for_status()
-            .map_err(|e| {
-                tracing::error!(status = ?e.status_code(), error = %e, "Latest release fetch failed");
-                api_error(e)
-            })?
-            .json()?;
+        progress_callback(OtaProgress::Complete);
 
+        tracing::info!("Stable release download completed");
+        Ok(downloaded)
+    }
+
+    /// Downloads the stable release with the given tag.
+    ///
+    /// The version was compared before the user confirmed the release, so this
+    /// path trusts the tag and does not resolve `/releases/latest` again.
+    ///
+    /// GitHub authentication is not required for this operation as release
+    /// assets are downloaded from public URLs without Authorization headers.
+    ///
+    /// # Errors
+    ///
+    /// * `OtaError::InsufficientSpace` - The temp or deploy filesystem cannot hold the asset
+    /// * `OtaError::Api` - GitHub API request failed
+    /// * `OtaError::Request` - Network communication failed
+    /// * `OtaError::ArtifactsNotFound` - KoboRoot.tgz not found in the release
+    /// * `OtaError::Io` - Failed to write downloaded file to disk
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub async fn download_stable_release_artifact_for_tag<F>(
+        &self,
+        tag: &str,
+        mut progress_callback: F,
+        should_cancel: Option<&CancelFlag>,
+    ) -> Result<DownloadedArtifact, OtaError>
+    where
+        F: FnMut(OtaProgress),
+    {
+        if should_cancel.is_some_and(CancelFlag::is_cancelled) {
+            return Err(OtaError::Cancelled);
+        }
+
+        progress_callback(OtaProgress::FindingLatestBuild);
+        tracing::info!(tag, "Starting stable release download");
+        tracing::debug!(tag, "Finding stable release by tag");
+
+        let release = self.fetch_release_by_tag(tag).await?;
+        let downloaded = self
+            .download_release_assets(&release, &mut progress_callback, should_cancel)
+            .await?;
+
+        progress_callback(OtaProgress::Complete);
+
+        tracing::info!(tag, "Stable release download completed");
+        Ok(downloaded)
+    }
+
+    /// Selects and downloads the OTA bundle from a release.
+    async fn download_release_assets<F>(
+        &self,
+        release: &Release,
+        progress_callback: &mut F,
+        should_cancel: Option<&CancelFlag>,
+    ) -> Result<DownloadedArtifact, OtaError>
+    where
+        F: FnMut(OtaProgress),
+    {
         tracing::debug!(asset_count = release.assets.len(), "Found release assets");
 
         #[cfg(feature = "tracing")]
@@ -651,7 +855,8 @@ impl OtaClient {
         let (asset, format) = select_release_asset(&release.assets).ok_or_else(|| {
             tracing::error!(
                 target_asset = GZIP_RELEASE_ASSET,
-                "Asset not found in latest release"
+                tag = %release.tag_name,
+                "Asset not found in release"
             );
             OtaError::ArtifactsNotFound(ArtifactSource::ReleaseAsset(GZIP_RELEASE_ASSET.to_owned()))
         })?;
@@ -664,7 +869,7 @@ impl OtaClient {
             "Found release asset"
         );
 
-        let downloaded = match format {
+        match format {
             PayloadFormat::Gzip => {
                 let download_path = self.tmp_dir.join("cadmus-ota-stable-release.tgz");
                 self.ensure_space_for_download(asset.size, asset.size)
@@ -672,22 +877,17 @@ impl OtaClient {
                 self.download_release_asset(
                     asset,
                     &download_path,
-                    &mut progress_callback,
+                    progress_callback,
                     should_cancel,
                 )
                 .await?;
-                DownloadedArtifact::Bundle(download_path)
+                Ok(DownloadedArtifact::Bundle(download_path))
             }
             PayloadFormat::Xz => {
-                self.download_release_xz(asset, &mut progress_callback, should_cancel)
-                    .await?
+                self.download_release_xz(asset, progress_callback, should_cancel)
+                    .await
             }
-        };
-
-        progress_callback(OtaProgress::Complete);
-
-        tracing::info!("Stable release download completed");
-        Ok(downloaded)
+        }
     }
 
     /// Fetches the latest stable release version from GitHub.
@@ -724,11 +924,34 @@ impl OtaClient {
     /// ```
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub async fn fetch_latest_release_version(&self) -> Result<GitVersion, OtaError> {
-        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
-        tracing::debug!(url = %releases_url, "Fetching latest release version");
+        Ok(self.fetch_latest_release_version_and_tag().await?.0)
+    }
 
-        let release: Release = self
-            .github
+    /// Fetches the latest stable release version and its tag.
+    ///
+    /// The tag is carried into the download so the confirmed release is fetched
+    /// by tag instead of resolving `/releases/latest` a second time.
+    ///
+    /// # Errors
+    ///
+    /// * `OtaError::Api` - GitHub API request failed
+    /// * `OtaError::Request` - Network communication failed
+    /// * `OtaError::VersionParse` - Failed to parse the release tag as a valid version
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
+    pub async fn fetch_latest_release_version_and_tag(
+        &self,
+    ) -> Result<(GitVersion, String), OtaError> {
+        let release = self.fetch_latest_release().await?;
+        tracing::info!(version = %release.tag_name, "Fetched latest release version");
+        let version: GitVersion = release.tag_name.parse()?;
+        Ok((version, release.tag_name))
+    }
+
+    async fn fetch_latest_release(&self) -> Result<Release, OtaError> {
+        let releases_url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+        tracing::debug!(url = %releases_url, "Fetching latest release");
+
+        self.github
             .api_get_unauthenticated(&releases_url)
             .send()
             .await?
@@ -737,12 +960,27 @@ impl OtaClient {
                 tracing::error!(status = ?e.status_code(), error = %e, "Latest release fetch failed");
                 api_error(e)
             })?
-            .json()?;
+            .json()
+            .map_err(OtaError::from)
+    }
 
-        tracing::info!(version = %release.tag_name, "Fetched latest release version");
+    async fn fetch_release_by_tag(&self, tag: &str) -> Result<Release, OtaError> {
+        let encoded_tag = utf8_percent_encode(tag, NON_ALPHANUMERIC);
+        let release_url =
+            format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/{encoded_tag}");
+        tracing::debug!(url = %release_url, "Fetching release by tag");
 
-        let version: GitVersion = release.tag_name.parse()?;
-        Ok(version)
+        self.github
+            .api_get_unauthenticated(&release_url)
+            .send()
+            .await?
+            .error_for_status()
+            .map_err(|e| {
+                tracing::error!(tag, status = ?e.status_code(), error = %e, "Release fetch failed");
+                api_error(e)
+            })?
+            .json()
+            .map_err(OtaError::from)
     }
 
     /// Deploys KoboRoot.tgz from the specified path directly without extraction.
@@ -2149,6 +2387,218 @@ mod tests {
         let github =
             GithubClient::new(Some(SecretString::from("test_token"))).expect("client build");
         OtaClient::new(github, tmp_dir.clone(), tmp_dir.join("install"))
+    }
+
+    fn mock_client(
+        tmp_dir: PathBuf,
+        server: &crate::github::test_support::MockGithub,
+    ) -> OtaClient {
+        crate::crypto::init_crypto_provider();
+        let github = GithubClient::new(Some(SecretString::from("test_token")))
+            .expect("client build")
+            .with_api_base(server.base_uri());
+        OtaClient::new(github, tmp_dir.clone(), tmp_dir.join("install"))
+    }
+
+    fn pr_xz_artifact_name() -> String {
+        ArtifactPrefixes::for_pr(42).xz
+    }
+
+    /// An artifacts response whose entries are too large to fit on disk, so a
+    /// test reaches selection without downloading the artifact over the network.
+    fn artifacts_json(entries: &[(&str, u64, bool)]) -> String {
+        let items: Vec<String> = entries
+            .iter()
+            .map(|(name, id, expired)| {
+                format!(
+                    r#"{{"name":"{name}","id":{id},"size_in_bytes":{},"expired":{expired}}}"#,
+                    u64::MAX
+                )
+            })
+            .collect();
+        format!(r#"{{"artifacts":[{}]}}"#, items.join(","))
+    }
+
+    async fn ranged_scope_server(
+        confirmed: String,
+        other_run: String,
+    ) -> crate::github::test_support::MockGithub {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        MockGithub::start(move |target| {
+            if target == "/user" {
+                MockResponse::json("{}").with_header("X-OAuth-Scopes", "public_repo")
+            } else if target.starts_with("/repos/ogkevin/cadmus/actions/runs/100/artifacts") {
+                MockResponse::json(confirmed.clone())
+            } else if target.starts_with("/repos/ogkevin/cadmus/actions/runs/200/artifacts") {
+                MockResponse::json(other_run.clone())
+            } else {
+                MockResponse::not_found()
+            }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn exact_pull_request_build_reads_only_the_confirmed_run() {
+        let temp_dir = ota_test_tempdir();
+        let confirmed = artifacts_json(&[(&pr_xz_artifact_name(), 9, false)]);
+        let newer = artifacts_json(&[(&pr_xz_artifact_name(), 10, false)]);
+        let server = ranged_scope_server(confirmed, newer).await;
+
+        let result = mock_client(temp_dir.path().to_path_buf(), &server)
+            .download_pull_request_build_artifact(42, 100, "cafebabe", |_| {}, None)
+            .await;
+
+        assert!(
+            matches!(result, Err(OtaError::InsufficientSpace { .. })),
+            "selection must reach the space gate: {result:?}"
+        );
+        let requests = server.requests();
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/actions/runs/100/artifacts")),
+            "the confirmed run's artifacts must be listed: {requests:?}"
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.contains("/actions/runs/200/artifacts")),
+            "a newer run on the same Pull request must not be read: {requests:?}"
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.contains("/actions/runs?")),
+            "exact targets must not look the run up again: {requests:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exact_pull_request_build_does_not_fall_back_when_artifact_expired() {
+        let temp_dir = ota_test_tempdir();
+        let confirmed = artifacts_json(&[(&pr_xz_artifact_name(), 9, true)]);
+        let newer = artifacts_json(&[(&pr_xz_artifact_name(), 10, false)]);
+        let server = ranged_scope_server(confirmed, newer).await;
+
+        let result = mock_client(temp_dir.path().to_path_buf(), &server)
+            .download_pull_request_build_artifact(42, 100, "cafebabe", |_| {}, None)
+            .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(OtaError::ArtifactsNotFound(ArtifactSource::PullRequest(42)))
+            ),
+            "an expired artifact must fail: {result:?}"
+        );
+        assert!(
+            !server
+                .requests()
+                .iter()
+                .any(|request| request.contains("/actions/runs/200/artifacts")),
+            "a missing artifact must not be replaced by another run"
+        );
+    }
+
+    #[tokio::test]
+    async fn exact_pull_request_build_fails_when_artifact_missing() {
+        let temp_dir = ota_test_tempdir();
+        let server = ranged_scope_server(artifacts_json(&[]), artifacts_json(&[])).await;
+
+        let result = mock_client(temp_dir.path().to_path_buf(), &server)
+            .download_pull_request_build_artifact(42, 100, "cafebabe", |_| {}, None)
+            .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(OtaError::ArtifactsNotFound(ArtifactSource::PullRequest(42)))
+            ),
+            "a missing artifact must fail: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exact_main_branch_build_uses_its_run_and_commit_prefix() {
+        let temp_dir = ota_test_tempdir();
+        let head_sha = "abcdef0123456789";
+        let short_sha = &head_sha[..7];
+        let prefix = cfg_select! {
+            feature = "test" => { "cadmus-kobo-xz-test" }
+            _ => { "cadmus-kobo-xz" }
+        };
+        let confirmed = artifacts_json(&[(&format!("{prefix}-{short_sha}"), 11, false)]);
+        let newer = artifacts_json(&[(&format!("{prefix}-{short_sha}"), 12, false)]);
+        let server = ranged_scope_server(confirmed, newer).await;
+
+        let result = mock_client(temp_dir.path().to_path_buf(), &server)
+            .download_main_branch_build_artifact(100, head_sha, |_| {}, None)
+            .await;
+
+        assert!(
+            matches!(result, Err(OtaError::InsufficientSpace { .. })),
+            "selection must reach the space gate: {result:?}"
+        );
+        let requests = server.requests();
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/actions/runs/100/artifacts"))
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.contains("workflows/cargo.yml/runs"))
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.contains("/actions/runs/200/artifacts"))
+        );
+    }
+
+    #[tokio::test]
+    async fn release_tag_download_reads_the_tag_never_latest() {
+        use crate::github::test_support::{MockGithub, MockResponse};
+
+        let server = MockGithub::start(|target| {
+            if target.starts_with("/repos/ogkevin/cadmus/releases/tags/v1") {
+                MockResponse::json(r#"{"tag_name":"v1","assets":[]}"#)
+            } else if target.contains("/releases/latest") {
+                MockResponse::json(r#"{"tag_name":"v9","assets":[]}"#)
+            } else {
+                MockResponse::not_found()
+            }
+        })
+        .await;
+
+        let temp_dir = ota_test_tempdir();
+        let result = mock_client(temp_dir.path().to_path_buf(), &server)
+            .download_stable_release_artifact_for_tag("v1", |_| {}, None)
+            .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(OtaError::ArtifactsNotFound(ArtifactSource::ReleaseAsset(_)))
+            ),
+            "the tag release has no asset: {result:?}"
+        );
+        let requests = server.requests();
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/releases/tags/v1")),
+            "the confirmed tag must be fetched: {requests:?}"
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.contains("/releases/latest")),
+            "a confirmed tag must skip the latest lookup: {requests:?}"
+        );
     }
 
     fn ota_test_tempdir() -> tempfile::TempDir {
