@@ -603,6 +603,36 @@ where
     }
 }
 
+/// Tracks whether a poll timeout has been logged since the last IRQ or error.
+///
+/// The IRQ listener polls once per second, so logging every timeout buries the
+/// rest of the trace output while an idle alarm is pending. [`IdleWait::on_timeout`]
+/// reports only the first timeout of each idle period; [`IdleWait::on_alarm`] and
+/// [`IdleWait::on_error`] end the period so the next idle timeout is logged again.
+#[derive(Debug, Default)]
+struct IdleWait {
+    logged: bool,
+}
+
+impl IdleWait {
+    /// Records a timeout and returns whether it starts a new idle period.
+    fn on_timeout(&mut self) -> bool {
+        let first = !self.logged;
+        self.logged = true;
+        first
+    }
+
+    /// Records an alarm IRQ, ending the current idle period.
+    fn on_alarm(&mut self) {
+        self.logged = false;
+    }
+
+    /// Records a wait error, ending the current idle period.
+    fn on_error(&mut self) {
+        self.logged = false;
+    }
+}
+
 impl<R: Rtc + 'static> AlarmManager<R> {
     /// Starts the owned IRQ listener thread once. Idempotent.
     ///
@@ -623,9 +653,11 @@ impl<R: Rtc + 'static> AlarmManager<R> {
 
         let manager_weak = Arc::downgrade(manager);
         let handle = crate::runtime::spawn_blocking(move || {
+            let mut idle = IdleWait::default();
             while !stop.load(Ordering::Relaxed) {
                 match rtc.wait_for_alarm_irq(Some(StdDuration::from_secs(1))) {
                     Ok(Some(_)) => {
+                        idle.on_alarm();
                         let Some(manager) = manager_weak.upgrade() else {
                             break;
                         };
@@ -645,9 +677,12 @@ impl<R: Rtc + 'static> AlarmManager<R> {
                         }
                     }
                     Ok(None) => {
-                        tracing::trace!("RTC alarm wait returned with no IRQ data");
+                        if idle.on_timeout() {
+                            tracing::trace!("RTC alarm wait returned with no IRQ data");
+                        }
                     }
                     Err(error) => {
+                        idle.on_error();
                         tracing::error!(error = %error, "wait_for_alarm_irq failed");
                         thread::sleep(StdDuration::from_secs(1));
                     }
@@ -1152,5 +1187,37 @@ mod tests {
         let (_rtc, mut manager) = test_alarm_manager();
         manager.stop_irq_listener();
         manager.stop_irq_listener();
+    }
+
+    #[test]
+    fn idle_wait_logs_first_timeout_after_start() {
+        let mut idle = IdleWait::default();
+        assert!(idle.on_timeout());
+    }
+
+    #[test]
+    fn idle_wait_logs_only_once_per_idle_period() {
+        let mut idle = IdleWait::default();
+        assert!(idle.on_timeout());
+        assert!(!idle.on_timeout());
+        assert!(!idle.on_timeout());
+    }
+
+    #[test]
+    fn idle_wait_logs_timeout_after_alarm() {
+        let mut idle = IdleWait::default();
+        assert!(idle.on_timeout());
+        idle.on_alarm();
+        assert!(idle.on_timeout());
+        assert!(!idle.on_timeout());
+    }
+
+    #[test]
+    fn idle_wait_logs_timeout_after_error() {
+        let mut idle = IdleWait::default();
+        assert!(idle.on_timeout());
+        idle.on_error();
+        assert!(idle.on_timeout());
+        assert!(!idle.on_timeout());
     }
 }
