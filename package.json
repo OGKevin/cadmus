@@ -6,7 +6,7 @@
   },
   "devDependencies": {
     "@mermaid-js/mermaid-cli": "^12.2.0",
-    "puppeteer": "^25.18.1"
+    "puppeteer": "^25.19.0"
   },
   "overrides": {
     "@mermaid-js/mermaid-cli": {
