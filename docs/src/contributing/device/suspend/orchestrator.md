@@ -30,8 +30,7 @@ re-entry keep the cycle's kind.
 
 `finish_cycle` is the only teardown path, and it restores the wake lock only
 when the exiting sleep leg still owns suppression, so one leg never restores
-twice. A cancel that lands while only a prepare task is pending still restores
-the frontlight and intended Wi-Fi state.
+twice.
 
 ## Sleep backends
 

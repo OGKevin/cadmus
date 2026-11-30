@@ -243,7 +243,10 @@ impl DeviceLifecycle for Device {
             restore_boot_rotation_if_needed(context);
         }
 
-        if !context.is_suspend_active(tasks).await && context.settings.frontlight {
+        if context.rtc_shutdown_clean
+            && !context.is_suspend_active(tasks).await
+            && context.settings.frontlight
+        {
             context.settings.frontlight_levels = context.device.frontlight().levels();
         }
 
@@ -325,7 +328,7 @@ mod suspend_tests;
 mod tests {
     use super::*;
     use crate::device::inhibitor::Kind;
-    use crate::device::rtc::{AlarmType, shutdown_rtc};
+    use crate::device::rtc::{AlarmType, shutdown_rtc, shutdown_rtc_with_deadline};
     use crate::device::test_harness::DeviceRuntimeHarness;
     use crate::device::wifi::{Essid, NetworkInfo};
     use crate::input::{ButtonCode, ButtonStatus, DeviceEvent};
@@ -816,7 +819,7 @@ mod tests {
         let boot_rotation = harness.context.device.boot_transformed_rotation();
         harness.context.display.rotation = boot_rotation;
 
-        restore_boot_rotation_if_needed(&mut harness.context.shutdown());
+        restore_boot_rotation_if_needed(&mut harness.context.shutdown(true));
 
         assert_eq!(harness.context.display.rotation, boot_rotation);
     }
@@ -920,6 +923,32 @@ mod tests {
         );
         assert!(std::path::Path::new("/tmp/restart").exists());
         let _ = std::fs::remove_file("/tmp/restart");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn on_shutdown_reaches_the_exit_marker_when_the_alarm_manager_is_stuck() {
+        let mut harness = DeviceRuntimeHarness::new().await;
+        let alarms = harness
+            .context
+            .alarm_manager
+            .as_ref()
+            .expect("alarm manager")
+            .clone();
+        let _stuck = alarms.lock().await;
+        let _ = std::fs::remove_file("/tmp/reboot");
+
+        let clean = shutdown_rtc_with_deadline(&harness.context, Duration::from_millis(50)).await;
+        assert!(!clean, "a held alarm manager must time shutdown out");
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            harness.run_on_shutdown_with_rtc::<Device>(ExitStatus::Reboot, clean, |_| {}),
+        )
+        .await
+        .expect("teardown must not wait on the stuck alarm manager");
+
+        assert!(std::path::Path::new("/tmp/reboot").exists());
+        let _ = std::fs::remove_file("/tmp/reboot");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -35,6 +35,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration as StdDuration;
 
+/// Overall budget for the waits that precede an RTC release at shutdown,
+/// matching the background-task stop deadline. A hung ioctl can hold the
+/// alarm-manager or descriptor lock, so each stage is bounded and a timeout
+/// skips the release instead of letting shutdown hang.
+const RTC_SHUTDOWN_DEADLINE: StdDuration = StdDuration::from_secs(5);
+
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct RtcTime {
@@ -590,36 +596,110 @@ pub async fn set_time<R: Rtc>(
     alarms.sync().await
 }
 
+/// Awaits `future` unless the shutdown deadline passes first.
+async fn before_deadline<F: Future>(
+    deadline: tokio::time::Instant,
+    future: F,
+) -> Option<F::Output> {
+    tokio::time::timeout(
+        deadline.saturating_duration_since(tokio::time::Instant::now()),
+        future,
+    )
+    .await
+    .ok()
+}
+
 /// Stops the IRQ listener and clears all logical and hardware RTC alarms.
+///
+/// Returns `false` when a wait exhausted the shutdown deadline, which means a
+/// hung ioctl may still own the descriptor lock.
 async fn shutdown_alarm_manager<R: Rtc>(
     alarm_manager: &Option<Arc<tokio::sync::Mutex<AlarmManager<R>>>>,
-) {
+    deadline: tokio::time::Instant,
+) -> bool {
     let Some(alarm_manager) = alarm_manager else {
-        return;
+        return true;
     };
     let join_handle = {
-        let mut manager = alarm_manager.lock().await;
+        let Some(mut manager) = before_deadline(deadline, alarm_manager.lock()).await else {
+            tracing::error!("timed out locking the alarm manager at RTC shutdown");
+            return false;
+        };
         manager.stop_irq_listener();
         manager.irq_thread.take()
     };
-    if let Some(handle) = join_handle {
-        let _ = handle.await;
+    if let Some(handle) = join_handle
+        && before_deadline(deadline, handle).await.is_none()
+    {
+        tracing::error!("IRQ listener still running at RTC shutdown");
+        return false;
     }
-    let mut manager = alarm_manager.lock().await;
-    if let Err(error) = manager.clear_all_alarms().await {
-        tracing::error!(error = %error, "Failed to clear RTC alarms on shutdown");
+    let Some(mut manager) = before_deadline(deadline, alarm_manager.lock()).await else {
+        tracing::error!("timed out locking the alarm manager at RTC shutdown");
+        return false;
+    };
+    match before_deadline(deadline, manager.clear_all_alarms()).await {
+        None => {
+            tracing::error!("timed out clearing RTC alarms at shutdown");
+            return false;
+        }
+        Some(Err(error)) => {
+            tracing::error!(error = %error, "Failed to clear RTC alarms on shutdown");
+        }
+        Some(Ok(())) => {}
     }
+    true
+}
+
+/// Waits for an in-flight clock commit so the RTC is not released under it.
+///
+/// Returns `false` when the commit outlasted the shutdown deadline.
+async fn wait_for_clock_commits<D>(device: &D, deadline: tokio::time::Instant) -> bool
+where
+    D: crate::device::Device,
+{
+    let Ok(time_manager) = device.time_manager() else {
+        tracing::warn!("no time manager at RTC shutdown; clock commits cannot be drained");
+        return true;
+    };
+    if before_deadline(deadline, time_manager.wait_for_clock_commits())
+        .await
+        .is_none()
+    {
+        tracing::error!("clock commit still running at RTC shutdown");
+        return false;
+    }
+    true
 }
 
 /// Stops the RTC IRQ listener, clears all logical alarms, and releases hardware RTC FDs.
 ///
 /// Invoked from the application main loop after background tasks stop and before
-/// device `on_shutdown`. Failures are logged and do not abort shutdown.
-pub async fn shutdown_rtc<D>(context: &crate::context::Context<D>)
+/// device `on_shutdown`. Failures are logged and do not abort shutdown. Returns
+/// `false` when a wait exhausted [`RTC_SHUTDOWN_DEADLINE`]: the release was
+/// skipped because the descriptor lock may still be held by a hung ioctl, and
+/// teardown must not query the alarm manager again.
+pub async fn shutdown_rtc<D>(context: &crate::context::Context<D>) -> bool
 where
     D: crate::device::Device,
 {
-    shutdown_alarm_manager(&context.alarm_manager).await;
+    shutdown_rtc_with_deadline(context, RTC_SHUTDOWN_DEADLINE).await
+}
+
+pub(crate) async fn shutdown_rtc_with_deadline<D>(
+    context: &crate::context::Context<D>,
+    budget: StdDuration,
+) -> bool
+where
+    D: crate::device::Device,
+{
+    let deadline = tokio::time::Instant::now() + budget;
+    let alarms_stopped = shutdown_alarm_manager(&context.alarm_manager, deadline).await;
+    let commits_drained = wait_for_clock_commits(&context.device, deadline).await;
+    if !(alarms_stopped && commits_drained) {
+        tracing::error!("skipping RTC release after a shutdown wait timed out");
+        return false;
+    }
     match context.device.rtc() {
         Ok(rtc) => {
             if let Err(error) = rtc.release() {
@@ -630,6 +710,7 @@ where
             tracing::error!(error = %error, "Failed to access RTC device on shutdown");
         }
     }
+    true
 }
 
 /// Tracks whether a poll timeout has been logged since the last IRQ or error.
@@ -751,6 +832,21 @@ mod tests {
         let rtc = TestRtc::new();
         let manager = AlarmManager::new(Arc::new(rtc.clone()));
         (rtc, manager)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_alarm_manager_gives_up_when_the_irq_join_hangs() {
+        let (_rtc, mut manager) = test_alarm_manager();
+        manager.irq_thread = Some(crate::runtime::spawn(std::future::pending::<()>()));
+        let alarm_manager = Some(Arc::new(tokio::sync::Mutex::new(manager)));
+        let deadline = tokio::time::Instant::now() + StdDuration::from_millis(50);
+
+        let started = std::time::Instant::now();
+        assert!(!shutdown_alarm_manager(&alarm_manager, deadline).await);
+        assert!(
+            started.elapsed() < StdDuration::from_secs(1),
+            "shutdown must not wait past its deadline"
+        );
     }
 
     #[tokio::test]

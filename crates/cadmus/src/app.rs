@@ -1305,14 +1305,20 @@ pub async fn run() -> Result<(), Error> {
     )
     .await;
 
-    shutdown_rtc(&context).await;
+    let rtc_shutdown_clean = shutdown_rtc(&context).await;
 
     let save_settings = match &exit_status {
         ExitStatus::Restart | ExitStatus::Reboot => !context.shared,
         _ => true,
     };
 
-    if let Err(e) = AppDevice::on_shutdown(&mut context.shutdown(), exit_status, &tasks).await {
+    if let Err(e) = AppDevice::on_shutdown(
+        &mut context.shutdown(rtc_shutdown_clean),
+        exit_status,
+        &tasks,
+    )
+    .await
+    {
         tracing::error!(error = %e, "Failed to run on_shutdown");
     }
 

@@ -28,18 +28,19 @@ pub(crate) async fn is_suspend_active(context: &AppContext, tasks: &[DeviceTask]
 ///
 /// [`finish_cycle`] owns the whole teardown for every shape, including a
 /// PrepareSuspend-only cancel after a replacement cycle turned frontlight and
-/// WiFi off.
+/// WiFi off. Returns whether teardown ran.
 pub(crate) async fn cancel_suspend_if_pending(
     context: &mut AppContext,
     tasks: &mut Vec<DeviceTask>,
     view: &mut dyn View,
     hub: &Hub,
     rq: &mut RenderQueue,
-) {
+) -> bool {
     if !is_suspend_active(context, tasks).await {
-        return;
+        return false;
     }
     finish_cycle(context, tasks, view, hub, rq).await;
+    true
 }
 
 #[cfg(all(test, feature = "kobo"))]

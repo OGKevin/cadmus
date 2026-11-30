@@ -60,7 +60,10 @@
 //! gate acquisition. After a Classic gate is taken, Full acquisition waits
 //! until wake and cleanup before the cycle aborts. The abort preserves the
 //! cycle's origin and any newer intent, with Explicit winning over Auto, and
-//! flushes it immediately if Full is already gone. When the last Full holder
+//! posts
+//! [`Event::InhibitCleared(Kind::Full)`](crate::view::Event::InhibitCleared) on
+//! the hub when Full is already gone, so a suspend clear queued before the
+//! replay runs first. When the last Full holder
 //! otherwise drops, Kobo posts
 //! [`Event::InhibitCleared`](crate::view::Event::InhibitCleared) and the
 //! orchestrator flushes that intent: Auto origin rechecks Sleep via

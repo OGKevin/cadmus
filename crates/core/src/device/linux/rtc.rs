@@ -74,13 +74,9 @@ impl LinuxRtc {
     /// Opens the RTC device and creates a new interface handle.
     ///
     /// Opens the ioctl fd and a close-on-exec duplicate (`F_DUPFD_CLOEXEC`) used
-    /// for IRQ `poll`/`read`.
-    ///
-    /// # Safety
-    ///
-    /// `F_DUPFD_CLOEXEC` returns a new fd number. That fd is wrapped in [`File`]
-    /// via [`File::from_raw_fd`]; ownership transfers to this struct and it is
-    /// closed on [`Self::release`] or drop.
+    /// for IRQ `poll`/`read`. The duplicate becomes a [`File`] inside the
+    /// blocking task, so dropping this future closes it instead of leaking a
+    /// bare descriptor number.
     ///
     /// # Arguments
     ///
@@ -102,13 +98,12 @@ impl LinuxRtc {
     /// ```
     pub async fn new<P: AsRef<Path>>(path: P) -> Result<LinuxRtc, Error> {
         let path = path.as_ref().to_owned();
-        let (file, wait_fd) = crate::runtime::spawn_blocking(move || {
+        let (file, wait_file) = crate::runtime::spawn_blocking(move || {
             let file = OpenOptions::new().read(true).write(true).open(path)?;
             let wait_fd = fcntl(&file, FcntlArg::F_DUPFD_CLOEXEC(0))?;
-            Ok::<_, Error>((file, wait_fd))
+            Ok::<_, Error>((file, unsafe { File::from_raw_fd(wait_fd) }))
         })
         .await??;
-        let wait_file = unsafe { File::from_raw_fd(wait_fd) };
         let rtc = LinuxRtc {
             file: Arc::new(Mutex::new(Some(file))),
             wait_file: Arc::new(Mutex::new(Some(wait_file))),
@@ -356,6 +351,14 @@ mod tests {
     use chrono::TimeZone as _;
     use tempfile::NamedTempFile;
 
+    fn descriptors_for(path: &Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .expect("read descriptor directory")
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| target == path)
+            .count()
+    }
+
     #[test]
     fn wakealarm_parses_epoch_seconds() {
         assert_eq!(
@@ -389,6 +392,37 @@ mod tests {
         let file = LinuxRtc::require_file(&wait_file).unwrap();
         let flags = FdFlag::from_bits_truncate(fcntl(file, FcntlArg::F_GETFD).unwrap());
         assert!(flags.contains(FdFlag::FD_CLOEXEC));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_constructor_closes_the_duplicated_descriptor() {
+        let temp = NamedTempFile::new().unwrap();
+        let path = temp.path().to_owned();
+        let baseline = descriptors_for(&path);
+        assert!(baseline >= 1, "the temporary file itself is one descriptor");
+        let mut constructor = Box::pin(LinuxRtc::new(path.clone()));
+        std::future::poll_fn(|cx| {
+            let _ = constructor.as_mut().poll(cx);
+            std::task::Poll::Ready(())
+        })
+        .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while descriptors_for(&path) < baseline + 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the constructor's blocking task must open the device and its duplicate");
+
+        drop(constructor);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while descriptors_for(&path) > baseline {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("dropping the constructor must close every descriptor for the device");
     }
 
     #[tokio::test]

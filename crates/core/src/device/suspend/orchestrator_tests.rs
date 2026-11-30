@@ -36,6 +36,77 @@ async fn wake_unlock_written(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_before_prepare_leaves_wifi_alone() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    harness.context.settings.wifi = crate::settings::WifiMode::Auto;
+    let session = harness.context.wifi_session.clone();
+    session
+        .enable_radio()
+        .await
+        .expect("enable radio before the cycle starts");
+    assert!(session.is_radio_on());
+    harness.context.suspend = Some(SuspendCycle::new(
+        SuspendKind::Classic,
+        DeferredSuspend::Explicit,
+    ));
+    harness.push_task(DeviceTaskId::PrepareSuspend);
+
+    cancel_suspend_if_pending(
+        &mut harness.context,
+        &mut harness.tasks,
+        harness.view.as_mut(),
+        &harness.hub_tx,
+        &mut harness.rq,
+    )
+    .await;
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!has_task(&harness.tasks, DeviceTaskId::WifiReconcile));
+    assert!(
+        !harness
+            .context
+            .device
+            .wifi_manager_for_test()
+            .was_disable_called()
+    );
+    assert!(session.is_radio_on());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_after_teardown_still_reconciles_wifi() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    harness.context.settings.wifi = crate::settings::WifiMode::Auto;
+    let session = harness.context.wifi_session.clone();
+    session
+        .enable_radio()
+        .await
+        .expect("enable radio before the cycle starts");
+    let mut cycle = SuspendCycle::new(SuspendKind::Classic, DeferredSuspend::Explicit);
+    cycle.phase = SuspendPhase::ArmingSleep;
+    harness.context.suspend = Some(cycle);
+
+    cancel_suspend_if_pending(
+        &mut harness.context,
+        &mut harness.tasks,
+        harness.view.as_mut(),
+        &harness.hub_tx,
+        &mut harness.rq,
+    )
+    .await;
+
+    assert!(has_task(&harness.tasks, DeviceTaskId::WifiReconcile));
+    let wifi = harness.context.device.wifi_manager_for_test();
+    for _ in 0..100 {
+        if wifi.disable_call_count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(wifi.disable_call_count(), 1);
+    assert!(!session.is_radio_on());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prepare_for_sleep_schedules_suspend_rtc() {
     let mut harness = DeviceRuntimeHarness::new().await;
     harness.push_task(DeviceTaskId::PrepareSuspend);
@@ -64,12 +135,12 @@ async fn prepare_for_sleep_schedules_suspend_rtc() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suspend_awaits_display_wait_without_stalling_runtime() {
+    const DISPLAY_WAIT_TOKEN: u32 = 0x5EED_0007;
     let mut harness = DeviceRuntimeHarness::new().await;
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = std::sync::Mutex::new(release_rx);
-    crate::framebuffer::set_wait_hook_for_test(move |token| {
-        assert_eq!(token, 7);
+    crate::framebuffer::set_wait_hook_for_test(DISPLAY_WAIT_TOKEN, move || {
         started_tx.send(()).expect("signal display wait");
         release_rx
             .lock()
@@ -79,7 +150,7 @@ async fn suspend_awaits_display_wait_without_stalling_runtime() {
         Ok(1)
     });
     harness.updating.push(crate::view::UpdateData {
-        token: 7,
+        token: DISPLAY_WAIT_TOKEN,
         time: std::time::Instant::now(),
         rect: crate::geom::Rectangle::new(
             crate::geom::Point::new(0, 0),
@@ -2414,6 +2485,80 @@ async fn inhibit_cleared_full_flushes_deferred_suspend() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_blocked_cycle_posts_the_replay_behind_a_queued_clear() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let full = harness
+        .context
+        .inhibitor
+        .acquire(Kind::Full, "ota")
+        .await
+        .unwrap();
+    harness.context.suspend = Some(SuspendCycle::new(
+        SuspendKind::Classic,
+        DeferredSuspend::Explicit,
+    ));
+    assert!(
+        harness
+            .hub_tx
+            .send(Event::ClearDeferredSuspend.into())
+            .is_ok()
+    );
+    drop(full);
+
+    finish_blocked_cycle(
+        &mut harness.context,
+        &mut harness.tasks,
+        harness.view.as_mut(),
+        &harness.hub_tx,
+        &mut harness.rq,
+    )
+    .await;
+    assert_eq!(
+        harness.context.deferred_suspend,
+        Some(DeferredSuspend::Explicit)
+    );
+    assert!(
+        !has_task(&harness.tasks, DeviceTaskId::PrepareSuspend),
+        "a released cycle must queue the replay, not start it inline"
+    );
+
+    let queued: Vec<_> = harness
+        .drain_hub()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::ClearDeferredSuspend | Event::InhibitCleared(Kind::Full)
+            )
+        })
+        .collect();
+    assert_eq!(
+        queued.len(),
+        2,
+        "expected OTA's clear and the queued release: {queued:?}"
+    );
+    assert!(matches!(queued[0], Event::ClearDeferredSuspend));
+    assert!(matches!(queued[1], Event::InhibitCleared(Kind::Full)));
+
+    let mut queued = queued.into_iter();
+    let clear = queued.next().expect("queued clear");
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&clear, hub, bus, rq, context, runtime)
+    });
+    let release = queued.next().expect("queued release");
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&release, hub, bus, rq, context, runtime)
+    });
+
+    assert!(harness.context.deferred_suspend.is_none());
+    assert!(
+        harness.context.suspend.is_none(),
+        "the queued clear must win over the replayed suspend"
+    );
+    assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clear_deferred_suspend_before_full_release_prevents_flush() {
     let mut harness = DeviceRuntimeHarness::new().await;
     let _full = harness
@@ -3250,6 +3395,14 @@ async fn transient_full_before_first_poll_restarts_explicit_suspend() {
     });
 
     assert_eq!(outcome, EventOutcome::Handled);
+    let release = harness
+        .drain_hub()
+        .into_iter()
+        .find(|event| matches!(event, Event::InhibitCleared(Kind::Full)))
+        .expect("the blocked cycle must queue the release for the main loop");
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&release, hub, bus, rq, context, runtime)
+    });
     assert!(
         harness.context.suspend.is_some(),
         "an earlier Full release must not strand explicit suspend"

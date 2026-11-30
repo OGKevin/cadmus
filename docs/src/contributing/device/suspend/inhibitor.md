@@ -79,8 +79,7 @@ cannot interrupt the write and aborts only after wake and cleanup.
 
 The abort preserves the cycle's origin and any newer queued request, with
 Explicit winning over Auto, so an Explicit cycle cut short by Full remains a
-Deferred Explicit suspend. If Full is already cleared the intent is flushed
-immediately; otherwise it waits for
+Deferred Explicit suspend. It waits for
 <a href="/api/cadmus_core/view/enum.Event.html#variant.InhibitCleared">`Event::InhibitCleared(Kind::Full)`</a>.
 That release flushes a Deferred Auto Suspend through `start_cycle_from_auto`
 and a Deferred Explicit suspend through `start_cycle`, even if a Sleep inhibition lease is

@@ -204,7 +204,9 @@ async fn handle_cover_on(
 /// Handles the sleep cover opening.
 ///
 /// Clears `context.covered` and cancels a pending suspend when sleep-cover
-/// suspend was active.
+/// suspend was active. A cancel already reschedules Auto Suspend and clears any
+/// deferred intent; the reschedule here covers a deferred replay queued after
+/// the cycle ended, so an opened cover cannot start one.
 async fn handle_cover_off(
     hub: &Hub,
     rq: &mut RenderQueue,
@@ -220,7 +222,9 @@ async fn handle_cover_off(
         return EventOutcome::Handled;
     }
 
-    cancel_suspend_if_pending(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+    if !cancel_suspend_if_pending(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await {
+        reschedule_auto_suspend_alarm(context).await;
+    }
 
     EventOutcome::Handled
 }
@@ -359,6 +363,7 @@ mod tests {
     use crate::AlarmType;
     use crate::device::ExitStatus;
     use crate::device::inhibitor::Kind;
+    use crate::device::suspend::DeferredSuspend;
     use crate::device::suspend::has_task;
     use crate::device::suspend::test_support::lock_alarms;
     use crate::device::test_harness::DeviceRuntimeHarness;
@@ -555,6 +560,37 @@ mod tests {
         });
         assert_eq!(outcome, EventOutcome::Handled);
         assert!(!harness.context.covered);
+        assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn handle_cover_off_drops_a_deferred_replay() {
+        let mut harness = DeviceRuntimeHarness::new().await;
+        harness.context.covered = true;
+        harness.context.settings.sleep_cover = true;
+        harness.context.deferred_suspend = Some(DeferredSuspend::Explicit);
+        let hub = harness.hub_tx.clone();
+        let outcome = crate::poll_runtime_only!(harness, |context, runtime| async {
+            handle_cover_off(&hub, &mut RenderQueue::new(), context, runtime).await
+        });
+        assert_eq!(outcome, EventOutcome::Handled);
+        assert!(harness.context.deferred_suspend.is_none());
+
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            crate::device::suspend::handle_event(
+                &Event::InhibitCleared(Kind::Full),
+                hub,
+                bus,
+                rq,
+                context,
+                runtime,
+            )
+        });
+
+        assert!(
+            harness.context.suspend.is_none(),
+            "an opened cover must drop the queued replay"
+        );
         assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
     }
 

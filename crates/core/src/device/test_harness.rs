@@ -141,8 +141,19 @@ impl DeviceRuntimeHarness {
         status: ExitStatus,
         prep: impl FnOnce(&mut AppContext),
     ) {
+        self.run_on_shutdown_with_rtc::<D>(status, true, prep).await;
+    }
+
+    /// Runs [`DeviceLifecycle::on_shutdown`] with the RTC shutdown outcome the
+    /// platform teardown reads.
+    pub(crate) async fn run_on_shutdown_with_rtc<D: DeviceLifecycle>(
+        &mut self,
+        status: ExitStatus,
+        rtc_shutdown_clean: bool,
+        prep: impl FnOnce(&mut AppContext),
+    ) {
         prep(&mut self.context);
-        let mut shutdown = self.context.shutdown();
+        let mut shutdown = self.context.shutdown(rtc_shutdown_clean);
         let tasks = std::mem::take(&mut self.tasks);
         D::on_shutdown(&mut shutdown, status, &tasks)
             .await

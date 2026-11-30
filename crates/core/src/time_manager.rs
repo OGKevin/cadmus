@@ -81,6 +81,9 @@ pub struct TimeManager<R: Rtc> {
     set_timezone_fn: fn(chrono_tz::Tz) -> Result<(), Error>,
     system_clock: Arc<dyn SystemClock>,
     last_divergence: Arc<Mutex<Option<ClockDivergence>>>,
+    /// Clock commits still running after their waiter was aborted. Shutdown
+    /// drains them before the device is released.
+    clock_commits: Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
 }
 
 impl<R: Rtc> Clone for TimeManager<R> {
@@ -90,6 +93,7 @@ impl<R: Rtc> Clone for TimeManager<R> {
             set_timezone_fn: self.set_timezone_fn,
             system_clock: Arc::clone(&self.system_clock),
             last_divergence: Arc::clone(&self.last_divergence),
+            clock_commits: Arc::clone(&self.clock_commits),
         }
     }
 }
@@ -109,7 +113,18 @@ impl<R: Rtc> TimeManager<R> {
             set_timezone_fn,
             system_clock,
             last_divergence: Arc::new(Mutex::new(None)),
+            clock_commits: Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new())),
         }
+    }
+
+    /// Waits until no clock commit is still running.
+    ///
+    /// A commit outlives its waiter by design, so shutdown cannot rely on the
+    /// waiter having joined it. The RTC device must not be released while a
+    /// commit could still take the alarm lock and write it.
+    pub(crate) async fn wait_for_clock_commits(&self) {
+        let mut commits = self.clock_commits.lock().await;
+        while commits.join_next().await.is_some() {}
     }
 
     #[cfg(test)]
@@ -227,20 +242,27 @@ impl<R: Rtc> TimeManager<R> {
     {
         let time_manager = self.clone();
         let alarm_manager = Arc::clone(alarm_manager);
-        crate::runtime::spawn(async move {
-            let system_clock = Arc::clone(&time_manager.system_clock);
-            crate::runtime::spawn_blocking(move || system_clock.set(time)).await??;
-            let mut alarms = alarm_manager.lock().await;
-            time_manager.write_hardware_clock(time).await?;
-            time_manager
-                .sync_alarms_after_clock_write(&mut alarms)
-                .await
-        })
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, "clock sync worker failed");
-            anyhow::anyhow!("clock sync worker failed: {error}")
-        })?
+        let (done, finished) = tokio::sync::oneshot::channel();
+        {
+            let mut commits = self.clock_commits.lock().await;
+            while commits.try_join_next().is_some() {}
+            commits.spawn(async move {
+                let system_clock = Arc::clone(&time_manager.system_clock);
+                let result = async {
+                    crate::runtime::spawn_blocking(move || system_clock.set(time)).await??;
+                    let mut alarms = alarm_manager.lock().await;
+                    time_manager.write_hardware_clock(time).await?;
+                    time_manager
+                        .sync_alarms_after_clock_write(&mut alarms)
+                        .await
+                }
+                .await;
+                let _ = done.send(result);
+            });
+        }
+        finished
+            .await
+            .map_err(|error| anyhow::anyhow!("clock sync worker failed: {error}"))?
     }
 
     async fn write_hardware_clock(&self, time: DateTime<Utc>) -> Result<(), Error> {
@@ -719,6 +741,23 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repeated_syncs_do_not_accumulate_finished_workers() {
+        let system = instant(12);
+        let (time_manager, _rtc, alarms, _system_clock) = fixture(system, system);
+        for _ in 0..5 {
+            time_manager
+                .apply_synchronised_time(system, &alarms)
+                .await
+                .expect("clock commit");
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+        assert!(
+            time_manager.clock_commits.lock().await.len() <= 1,
+            "finished clock workers must not accumulate"
+        );
+    }
+
     #[tokio::test]
     async fn dropping_the_caller_mid_sync_still_writes_the_clock_and_resyncs_alarms() {
         let hardware = instant(8);
@@ -753,6 +792,60 @@ mod tests {
 
         assert_clock_and_alarms_consistent(&fixture.rtc, target, hardware, wake_before).await;
         assert!(fixture.time_manager.last_divergence().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn clock_commit_outliving_its_waiter_finishes_before_shutdown_releases_the_device() {
+        let hardware = instant(8);
+        let target = instant(12);
+        let fixture = gated_fixture(hardware).await;
+        let wake_before = fixture.rtc.scheduled_wake_time().expect("wake before");
+
+        let caller = tokio::spawn({
+            let time_manager = fixture.time_manager.clone();
+            let alarms = Arc::clone(&fixture.alarms);
+            async move { time_manager.apply_synchronised_time(target, &alarms).await }
+        });
+        fixture
+            .entered
+            .await
+            .expect("system clock set should start");
+        caller.abort();
+        caller.await.expect_err("caller should be aborted");
+
+        let waiter = tokio::spawn({
+            let time_manager = fixture.time_manager.clone();
+            async move { time_manager.wait_for_clock_commits().await }
+        });
+        tokio::task::yield_now().await;
+
+        let guard = fixture.alarms.lock().await;
+        fixture.release.send(()).expect("release system clock");
+        tokio::time::sleep(StdDuration::from_millis(100)).await;
+        assert!(
+            !waiter.is_finished(),
+            "shutdown must wait while the commit still needs the alarm manager"
+        );
+        drop(guard);
+        assert!(
+            fixture.rtc.read_time().await.expect("rtc read") == hardware,
+            "the commit must not have written the hardware clock while it waited"
+        );
+
+        tokio::time::timeout(StdDuration::from_secs(5), waiter)
+            .await
+            .expect("waiting for the commit must not hang once the alarm manager is free")
+            .expect("wait task");
+        fixture
+            .alarm_written
+            .await
+            .expect("alarm resync should finish before the wait returns");
+        fixture
+            .time_manager
+            .rtc
+            .release()
+            .expect("release the device after the wait");
+        assert_clock_and_alarms_consistent(&fixture.rtc, target, hardware, wake_before).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

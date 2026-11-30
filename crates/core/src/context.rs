@@ -426,7 +426,12 @@ impl<D: Device> Context<D> {
     }
 
     /// Borrows out the slice of the context that platform teardown needs.
-    pub fn shutdown(&mut self) -> ShutdownContext<'_, D> {
+    ///
+    /// `rtc_shutdown_clean` is the outcome of
+    /// [`crate::device::rtc::shutdown_rtc`]: when it is `false`, the alarm
+    /// manager may still be held by a hung ioctl, so teardown must not wait on
+    /// it.
+    pub fn shutdown(&mut self, rtc_shutdown_clean: bool) -> ShutdownContext<'_, D> {
         ShutdownContext {
             device: &mut self.device,
             display: &mut self.display,
@@ -434,6 +439,7 @@ impl<D: Device> Context<D> {
             inhibitor: &self.inhibitor,
             wifi_session: &self.wifi_session,
             alarm_manager: self.alarm_manager.as_ref(),
+            rtc_shutdown_clean,
             #[cfg(any(feature = "kobo", docsrs))]
             suspend: self.suspend.as_ref(),
         }
@@ -454,6 +460,9 @@ pub struct ShutdownContext<'a, D: Device> {
     pub inhibitor: &'a Arc<Inhibitor>,
     pub wifi_session: &'a Arc<WifiSession>,
     pub alarm_manager: Option<&'a Arc<tokio::sync::Mutex<AlarmManager<D::Rtc>>>>,
+    /// Whether [`crate::device::rtc::shutdown_rtc`] finished its RTC waits.
+    /// `false` means the alarm manager may still be locked by a hung ioctl.
+    pub rtc_shutdown_clean: bool,
     #[cfg(any(feature = "kobo", docsrs))]
     pub(crate) suspend: Option<&'a SuspendCycle>,
 }
@@ -469,11 +478,20 @@ impl<D: Device> ShutdownContext<'_, D> {
 
     /// Whether a suspend cycle is pending, over the same signals as
     /// [`is_suspend_active`](crate::device::suspend::is_suspend_active).
+    ///
+    /// The local signals (a pending `PrepareSuspend` task and an active cycle)
+    /// are always read. When [`Self::rtc_shutdown_clean`] is `false`, the
+    /// alarm-manager signal is unknown and is not queried; callers must treat
+    /// that part as unknown, not as "no suspend".
     #[cfg(any(feature = "kobo", docsrs))]
     pub async fn is_suspend_active(&mut self, tasks: &[crate::device::DeviceTask]) -> bool {
-        self.is_prepare_suspend_pending(tasks)
-            || crate::device::suspend::is_suspend_rtc_pending_in(self.alarm_manager.cloned()).await
-            || self.suspend.is_some()
+        if self.is_prepare_suspend_pending(tasks) || self.suspend.is_some() {
+            return true;
+        }
+        if !self.rtc_shutdown_clean {
+            return false;
+        }
+        crate::device::suspend::is_suspend_rtc_pending_in(self.alarm_manager.cloned()).await
     }
 
     /// Whether a `PrepareSuspend` device task is pending.

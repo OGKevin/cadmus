@@ -636,7 +636,7 @@ async fn enter_sleep(
             tracing::warn!(
                 "Full inhibition lease acquired during suspend cycle; aborting kernel sleep"
             );
-            finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, bus, rq).await;
+            finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
         } else {
             tracing::warn!("refusing suspend entry while a Full inhibition lease is active");
         }
@@ -647,7 +647,7 @@ async fn enter_sleep(
         if let Some(outcome) = schedule_alarms_before_sleep(context, runtime).await {
             return outcome;
         }
-        start_deep_idle_wait(hub, bus, rq, context, runtime.view.as_mut(), runtime.tasks).await;
+        start_deep_idle_wait(hub, rq, context, runtime.view.as_mut(), runtime.tasks).await;
         return EventOutcome::Handled;
     }
 
@@ -677,19 +677,12 @@ async fn enter_sleep(
             EventOutcome::Handled
         }
         ClassicSuspendOutcome::BlockedByFull => {
-            finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, bus, rq).await;
+            finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
             EventOutcome::Handled
         }
         ClassicSuspendOutcome::Slept { before, after } => {
-            if abort_cycle_for_full_inhibit(
-                context,
-                runtime.tasks,
-                runtime.view.as_mut(),
-                hub,
-                bus,
-                rq,
-            )
-            .await
+            if abort_cycle_for_full_inhibit(context, runtime.tasks, runtime.view.as_mut(), hub, rq)
+                .await
             {
                 return EventOutcome::Handled;
             }
@@ -859,7 +852,6 @@ async fn log_wake_source(context: &mut AppContext, state: &DeepIdleWaitState) {
 /// Arms mem autosleep, kernel deep idle, and periodic [`Event::PollDeepIdleWait`] polling.
 async fn start_deep_idle_wait(
     hub: &Hub,
-    bus: &mut crate::view::Bus,
     rq: &mut RenderQueue,
     context: &mut AppContext,
     view: &mut dyn View,
@@ -916,7 +908,7 @@ async fn start_deep_idle_wait(
     );
     let epoch = match context.inhibitor.pause_soft_suspend_wake_lock().await {
         WakeLockPauseOutcome::BlockedByFull => {
-            finish_blocked_cycle(context, tasks, view, hub, bus, rq).await;
+            finish_blocked_cycle(context, tasks, view, hub, rq).await;
             return;
         }
         WakeLockPauseOutcome::UnlockFailed => {
@@ -962,9 +954,7 @@ async fn poll_deep_idle_wait(
         return EventOutcome::Handled;
     };
 
-    if abort_cycle_for_full_inhibit(context, runtime.tasks, runtime.view.as_mut(), hub, bus, rq)
-        .await
-    {
+    if abort_cycle_for_full_inhibit(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await {
         return EventOutcome::Handled;
     }
 
@@ -977,7 +967,7 @@ async fn poll_deep_idle_wait(
         tracing::warn!(
             "deep-idle suppression epoch changed before poll; treating as Full interruption"
         );
-        finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, bus, rq).await;
+        finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
         return EventOutcome::Handled;
     }
 
@@ -1061,7 +1051,7 @@ async fn poll_deep_idle_wait(
                 finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
                 return EventOutcome::Handled;
             }
-            start_deep_idle_wait(hub, bus, rq, context, runtime.view.as_mut(), runtime.tasks).await;
+            start_deep_idle_wait(hub, rq, context, runtime.view.as_mut(), runtime.tasks).await;
             EventOutcome::Handled
         }
     }
@@ -1681,23 +1671,21 @@ pub(crate) async fn start_cycle(
 /// Aborts an active cycle when `Kind::Full` was acquired after it started.
 ///
 /// Returns whether a cycle was aborted and preserves its intent through cleanup.
-/// If Full was already cleared, the intent is flushed immediately; otherwise it
-/// waits for `Event::InhibitCleared(Kind::Full)`. An Explicit origin wins over
-/// Auto. A worker can acquire Full after a cycle starts, so sleep must not cross
-/// a live holder.
+/// The release is posted on the hub, so any suspend clear already queued runs
+/// first. An Explicit origin wins over Auto. A worker can acquire Full after a
+/// cycle starts, so sleep must not cross a live holder.
 async fn abort_cycle_for_full_inhibit(
     context: &mut AppContext,
     tasks: &mut Vec<DeviceTask>,
     view: &mut dyn View,
     hub: &Hub,
-    bus: &mut crate::view::Bus,
     rq: &mut RenderQueue,
 ) -> bool {
     if !context.inhibitor.full_active() || context.suspend.is_none() {
         return false;
     }
     tracing::warn!("Full inhibition lease acquired during suspend cycle; aborting kernel sleep");
-    finish_blocked_cycle(context, tasks, view, hub, bus, rq).await;
+    finish_blocked_cycle(context, tasks, view, hub, rq).await;
     true
 }
 
@@ -1705,14 +1693,15 @@ async fn abort_cycle_for_full_inhibit(
 ///
 /// Origin and any newer queued request are preserved through cleanup. If Full
 /// is still held, the intent waits for `Event::InhibitCleared(Kind::Full)`; if
-/// it is already gone, the intent is flushed here because that notification may
-/// already have been handled. Explicit origin wins over Auto.
+/// it is already gone, the release is posted on the hub because the release
+/// notifier may already have run. Posting keeps the replay behind events
+/// queued before it, such as OTA's `ClearDeferredSuspend` followed by its
+/// reboot request. Explicit origin wins over Auto.
 async fn finish_blocked_cycle(
     context: &mut AppContext,
     tasks: &mut Vec<DeviceTask>,
     view: &mut dyn View,
     hub: &Hub,
-    bus: &mut crate::view::Bus,
     rq: &mut RenderQueue,
 ) {
     let cycle_origin = context.suspend.as_ref().map(|cycle| cycle.origin);
@@ -1729,8 +1718,29 @@ async fn finish_blocked_cycle(
     };
     queue_deferred_suspend(context, origin);
     if !context.inhibitor.full_active() {
-        handle_inhibit_cleared(Kind::Full, context, view, hub, bus, rq, tasks).await;
+        hub.send((Event::InhibitCleared(Kind::Full)).into()).ok();
     }
+}
+
+/// Radio state to reconcile when a cycle ends, or `None` when the radio must
+/// be left as it is.
+///
+/// [`prepare_for_sleep`] is the only place that leaves
+/// [`SuspendPhase::Preparing`], and the main loop runs handlers serially, so a
+/// cancel while the cycle is still `Preparing` never turned the radio off. It
+/// must not overwrite the session's intent either, or Auto mode loses the idle
+/// window that has barely started. A cycle-less cancel that left a Suspend RTC
+/// armed did reach prepare, and is restored.
+async fn wifi_reconcile_on_finish(context: &AppContext) -> Option<bool> {
+    let teardown_ran = match context.suspend.as_ref() {
+        Some(cycle) => !matches!(cycle.phase, SuspendPhase::Preparing),
+        None => is_suspend_rtc_pending(context).await,
+    };
+    teardown_ran.then(|| match context.settings.wifi {
+        WifiMode::AlwaysOn => true,
+        WifiMode::Auto => context.wifi_session.has_holders(),
+        WifiMode::Off => false,
+    })
 }
 
 /// End the cycle and return to interactive use (frontlight, wifi-at-rest, AutoSuspend).
@@ -1739,8 +1749,11 @@ async fn finish_blocked_cycle(
 /// post-resume alarm cleanup runs whenever a cycle exists or a Suspend /
 /// WakeDebounce RTC is still armed, including cancels that land while only a
 /// PrepareSuspend task is pending: a repeat Suspend can replace the cycle
-/// after teardown already turned frontlight and WiFi off. Task-only cleanup
-/// still removes the intermission, reschedules Auto Suspend, and emits ticks.
+/// after teardown already turned frontlight and WiFi off. Wi-Fi is reconciled
+/// only when that teardown ran, because a cancel before it never turned the
+/// radio off and must not cut the Auto-mode idle window short. Task-only
+/// cleanup still removes the intermission, reschedules Auto Suspend, and emits
+/// ticks.
 pub(in crate::device::suspend) async fn finish_cycle(
     context: &mut AppContext,
     tasks: &mut Vec<DeviceTask>,
@@ -1749,6 +1762,7 @@ pub(in crate::device::suspend) async fn finish_cycle(
     rq: &mut crate::view::RenderQueue,
 ) {
     let full_cleanup = context.suspend.is_some() || is_suspend_rtc_pending(context).await;
+    let wifi_reconcile = wifi_reconcile_on_finish(context).await;
     drain_committed_suspend(context, tasks).await;
     tasks.retain(|task| {
         task.id != DeviceTaskId::PrepareSuspend && task.id != DeviceTaskId::PollDeepIdleWait
@@ -1758,16 +1772,9 @@ pub(in crate::device::suspend) async fn finish_cycle(
     context.suspend = None;
     if full_cleanup {
         context.set_frontlight(context.settings.frontlight).await;
-        crate::device::spawn_wifi_reconcile(
-            hub,
-            &context.wifi_session,
-            match context.settings.wifi {
-                WifiMode::AlwaysOn => true,
-                WifiMode::Auto => context.wifi_session.has_holders(),
-                WifiMode::Off => false,
-            },
-            tasks,
-        );
+        if let Some(desired_on) = wifi_reconcile {
+            crate::device::spawn_wifi_reconcile(hub, &context.wifi_session, desired_on, tasks);
+        }
         cancel_alarms(context, AlarmType::alarms_to_cancel_after_resume()).await;
     }
     reschedule_auto_suspend_alarm(context).await;
