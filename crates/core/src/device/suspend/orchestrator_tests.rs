@@ -4377,3 +4377,34 @@ async fn inhibit_cleared_full_flushes_explicit_while_sleep_held() {
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
 }
+
+#[cfg(target_os = "linux")]
+fn rtc_only_pre_sleep(epoch: i64) -> PreSleepAlarms {
+    PreSleepAlarms {
+        hardware: HardwareWakeAlarm::Armed(DateTime::from_timestamp(epoch, 0).unwrap()),
+        cadmus: None,
+        rearm_step: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rtc_interrupt_at_requested_time_is_not_classified_early() {
+    let wake_time = DateTime::from_timestamp(1_000, 0).unwrap();
+    assert_eq!(
+        classify_wake(rtc_only_pre_sleep(1_003), wake_time, false, false, true),
+        WakeClassification::Unknown
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rtc_interrupt_before_requested_time_is_classified_early() {
+    let wake_time = DateTime::from_timestamp(1_000, 0).unwrap();
+    assert_eq!(
+        classify_wake(rtc_only_pre_sleep(1_100), wake_time, false, false, true),
+        WakeClassification::RtcFiredEarly {
+            requested: DateTime::from_timestamp(1_100, 0).unwrap()
+        }
+    );
+}

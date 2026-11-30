@@ -884,7 +884,10 @@ fn classify_wake(
     if pre_sleep.rearm_step.is_some_and(|step| due_by >= step) {
         return WakeClassification::AlarmRearm;
     }
-    if rtc_irq_moved && let Some(requested) = requested_alarm_time(pre_sleep) {
+    if rtc_irq_moved
+        && let Some(requested) = requested_alarm_time(pre_sleep)
+        && due_by < requested
+    {
         return WakeClassification::RtcFiredEarly { requested };
     }
 
