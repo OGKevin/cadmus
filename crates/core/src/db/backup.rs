@@ -390,7 +390,7 @@ impl DbBackupManager {
 ///
 /// Retries while `busy != 0` (lock contention) and errors on partial checkpoints
 /// (`log > checkpointed`).
-async fn wal_checkpoint_truncate(pool: &SqlitePool) -> Result<(), Error> {
+pub(super) async fn wal_checkpoint_truncate(pool: &SqlitePool) -> Result<(), Error> {
     use sqlx::Row;
 
     for attempt in 0..=CHECKPOINT_MAX_RETRIES {

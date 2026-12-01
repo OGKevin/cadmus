@@ -806,6 +806,9 @@ mod tests {
         );
     }
 
+    /// A verified truncating checkpoint flushes every WAL frame into the main
+    /// file first, so a surviving WAL cannot replay pages over the corruption
+    /// and mask it from the integrity check.
     #[tokio::test]
     async fn test_check_integrity_fails_on_corrupted_database() {
         let dir = tempfile::Builder::new()
@@ -819,6 +822,9 @@ mod tests {
             .expect("failed to create database");
         db.init_for_test(0).await.expect("failed to run migrations");
 
+        backup::wal_checkpoint_truncate(db.pool())
+            .await
+            .expect("failed to flush WAL into the database file before corrupting it");
         db.pool().close().await;
 
         {
