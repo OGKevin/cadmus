@@ -670,6 +670,20 @@ mod tests {
             .collect())
     }
 
+    /// Writes `line` through the appender installed by `init_logging` or
+    /// `redirect_log_to_dir`.
+    ///
+    /// Writing through the appender instead of the subscriber keeps the check
+    /// independent of the ambient `RUST_LOG` filter, which may drop even an
+    /// `info!` event. The log file is created lazily on the first write.
+    fn write_current_log_line(line: &str) {
+        let writer_swap = WRITER_INNER
+            .get()
+            .expect("init_logging must install the writer before a redirect");
+        let mut writer = writer_swap.load().as_ref().clone();
+        std::io::Write::write_all(&mut writer, line.as_bytes()).expect("write log line");
+    }
+
     #[test]
     fn test_cleanup_run_logs_removes_oldest_entries() -> Result<(), Error> {
         let temp_dir = TempDir::new()?;
@@ -720,6 +734,9 @@ mod tests {
     /// path. The `ensure_logging_init` helper uses a `OnceLock` so that the global
     /// tracing subscriber is registered at most once per test binary, avoiding the
     /// "subscriber already set" error that `try_init()` would otherwise produce.
+    ///
+    /// The write goes through the redirected appender rather than the subscriber,
+    /// so an ambient `RUST_LOG` that filters out `info!` cannot hide the file.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_redirect_log_to_dir_creates_log_file_in_new_dir() -> Result<(), Error> {
         ensure_logging_init().await;
@@ -739,30 +756,17 @@ mod tests {
         };
 
         redirect_log_to_dir(redirect_dir.path(), &settings)?;
-
-        // After redirect a non-blocking appender is set up for `redirect_dir`.
-        // The underlying file is created lazily on the first write; emit one log
-        // event so the file is flushed to disk before we inspect the directory.
-        tracing::info!("test redirect log event");
+        write_current_log_line("test redirect log event\n");
 
         let expected_file_name = log_file_name();
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        #[allow(unused_assignments)]
-        let mut log_files = Vec::new();
-
-        loop {
+        let mut log_files = collect_log_file_names(redirect_dir.path())?;
+        while !log_files.iter().any(|name| name == &expected_file_name)
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             log_files = collect_log_file_names(redirect_dir.path())?;
-
-            if !log_files.is_empty() && log_files.iter().any(|name| name == &expected_file_name) {
-                break;
-            }
-
-            if std::time::Instant::now() >= deadline {
-                break;
-            }
-
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
 
         assert!(

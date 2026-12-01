@@ -335,29 +335,89 @@ mod tests {
 #[cfg(test)]
 mod stop_tests {
     use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
     use std::time::Duration;
+
+    /// Environment marker that turns the test into the blocked child process.
+    const CHILD_ENV: &str = "CADMUS_STDOUT_READER_CHILD";
+    /// Test-name filter that selects only this test in the child harness.
+    const TEST_NAME: &str = "stop_tests::killing_the_child_unblocks_its_stdout_reader";
+    /// Line the child prints once it is blocked, so the parent knows the pipe
+    /// is open on a live process before killing it.
+    const CHILD_READY: &str = "stdout-reader-child-ready";
+
+    /// Kills and reaps the child on drop so a panic before the explicit kill
+    /// cannot leak a parked child process.
+    struct ChildGuard {
+        child: Option<Child>,
+    }
+
+    impl ChildGuard {
+        fn new(child: Child) -> Self {
+            Self { child: Some(child) }
+        }
+
+        fn kill_and_reap(&mut self) {
+            let Some(mut child) = self.child.take() else {
+                return;
+            };
+            child.kill().expect("kill child process");
+            child.wait().expect("reap child process");
+        }
+    }
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
 
     #[test]
     fn killing_the_child_unblocks_its_stdout_reader() {
-        let mut child = Command::new("sleep")
-            .arg("60")
+        if std::env::var_os(CHILD_ENV).is_some() {
+            println!("{CHILD_READY}");
+            loop {
+                std::thread::park();
+            }
+        }
+
+        let mut child = Command::new(std::env::current_exe().expect("current test executable"))
+            .arg(TEST_NAME)
+            .arg("--test-threads=1")
+            .arg("--nocapture")
+            .env(CHILD_ENV, "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("sleep");
-        let stdout = child.stdout.take().expect("stdout");
-        let (tx, rx) = std::sync::mpsc::channel();
+            .expect("spawn child test process");
+        let stdout = child.stdout.take().expect("child stdout");
+        let mut child = ChildGuard::new(child);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || {
-            for _line in BufReader::new(stdout).lines() {}
-            let _ = tx.send(());
+            let mut signalled_ready = false;
+            for line in BufReader::new(stdout).lines() {
+                let line = line.expect("read child stdout");
+                if !signalled_ready && line.contains(CHILD_READY) {
+                    signalled_ready = true;
+                    ready_tx.send(()).expect("signal child ready");
+                }
+            }
+            done_tx.send(()).expect("signal reader finished");
         });
 
-        let _ = child.kill();
-        let _ = child.wait();
+        ready_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("child did not reach its blocked stdout read");
 
-        rx.recv_timeout(Duration::from_secs(2))
-            .expect("reader unblocked");
+        child.kill_and_reap();
+
+        done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("killing the child did not unblock its stdout reader");
         reader.join().expect("reader thread");
     }
 }

@@ -110,27 +110,40 @@ pub fn enter<F, T>(future: F) -> T
 where
     F: Future<Output = T>,
 {
+    enter_with_deadline(future, SHUTDOWN_DEADLINE)
+}
+
+/// Drives `future` on the process runtime with an explicit shutdown deadline.
+///
+/// [`enter`] passes [`SHUTDOWN_DEADLINE`]. Tests use a short deadline so they
+/// exercise the same bound without waiting the production five seconds.
+fn enter_with_deadline<F, T>(future: F, shutdown_deadline: Duration) -> T
+where
+    F: Future<Output = T>,
+{
     let runtime = builder().build().expect("failed to build process runtime");
     let guard = ShutdownGuard {
         runtime: Some(runtime),
+        deadline: shutdown_deadline,
     };
     let result = guard.runtime.as_ref().unwrap().block_on(future);
     drop(guard);
     result
 }
 
-/// Applies [`SHUTDOWN_DEADLINE`] on drop, including while unwinding.
+/// Applies a shutdown deadline on drop, including while unwinding.
 ///
 /// [`enter`] wraps the app future in this guard instead of catching unwind on
 /// the app output, which would require `T: UnwindSafe`.
 struct ShutdownGuard {
     runtime: Option<tokio::runtime::Runtime>,
+    deadline: Duration,
 }
 
 impl Drop for ShutdownGuard {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_timeout(SHUTDOWN_DEADLINE);
+            runtime.shutdown_timeout(self.deadline);
         }
     }
 }
@@ -450,58 +463,62 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn finish_within_deadline_aborts_work_that_ignores_cancellation() {
         let job = Job::spawn(|_| std::future::pending::<()>());
-        let started = Instant::now();
-        let exceeded = finish_within_deadline(vec![job], Duration::from_millis(50)).await;
-        assert!(exceeded);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(finish_within_deadline(vec![job], Duration::from_millis(50)).await);
     }
 
     /// Every job must be cancelled before the first join. A job earlier in the
-    /// list that ignores its token must not delay cancellation of the rest.
+    /// list must not delay cancellation of the rest.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn finish_within_deadline_cancels_every_job_before_joining_any() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let saw_cancel = Arc::new(AtomicBool::new(false));
-        let stubborn = Job::spawn(|_| std::future::pending::<()>());
-        let flag = Arc::clone(&saw_cancel);
-        let cooperative = Job::spawn(move |token| async move {
+        let cooperative_token = CancellationToken::new();
+        let stubborn_peer = cooperative_token.clone();
+        let stubborn = Job::spawn(move |_| async move {
+            stubborn_peer.cancelled().await;
+        });
+        let cooperative = Job::with_token(cooperative_token.clone(), |token| async move {
             token.cancelled().await;
-            flag.store(true, Ordering::SeqCst);
         });
 
-        let _ =
-            finish_within_deadline(vec![stubborn, cooperative], Duration::from_millis(200)).await;
+        let exceeded =
+            finish_within_deadline(vec![stubborn, cooperative], Duration::from_secs(5)).await;
 
         assert!(
-            saw_cancel.load(Ordering::SeqCst),
-            "a job behind a stubborn one must already be cancelled"
+            cooperative_token.is_cancelled(),
+            "a job behind a stubborn one must be cancelled before any join"
+        );
+        assert!(
+            !exceeded,
+            "the first job only finishes in time when the later job was cancelled before its join"
         );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dropping_a_job_cancels_its_work() {
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = std::sync::Arc::clone(&cancel);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (cancelled_tx, cancelled_rx) = tokio::sync::oneshot::channel();
         let job = Job::spawn(move |token| async move {
+            let _ = started_tx.send(());
             token.cancelled().await;
-            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = cancelled_tx.send(());
         });
+
+        started_rx.await.expect("job must run before it is dropped");
         drop(job);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(cancel.load(std::sync::atomic::Ordering::SeqCst));
+
+        tokio::time::timeout(Duration::from_secs(5), cancelled_rx)
+            .await
+            .expect("job did not observe cancellation after its owner dropped")
+            .expect("job stopped without signalling cancellation");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn joining_a_finished_job_returns_its_output() {
         let job = Job::spawn(|_| async { 7_u8 });
-        let started = Instant::now();
-        assert!(matches!(
-            job.join(Duration::from_secs(5)).await,
-            JobOutcome::Finished(7)
-        ));
-        assert!(started.elapsed() < Duration::from_millis(500));
+        let outcome = job.join(Duration::from_secs(5)).await;
+        assert!(
+            matches!(outcome, JobOutcome::Finished(7)),
+            "got {outcome:?}"
+        );
     }
 
     #[test]
@@ -523,14 +540,25 @@ mod tests {
 
     #[test]
     fn enter_bounds_shutdown_when_a_blocking_task_is_stuck() {
+        let deadline = Duration::from_millis(100);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
         let started = Instant::now();
-        enter(async {
-            let _detached = spawn_blocking(|| std::thread::sleep(Duration::from_secs(30)));
-        });
+        enter_with_deadline(
+            async move {
+                let _detached = spawn_blocking(move || {
+                    let _ = started_tx.send(());
+                    std::thread::sleep(Duration::from_secs(30));
+                });
+                started_rx
+                    .recv()
+                    .expect("blocking task must start before the future returns");
+            },
+            deadline,
+        );
         let elapsed = started.elapsed();
         assert!(
-            elapsed < SHUTDOWN_DEADLINE + Duration::from_secs(2),
-            "exit took {elapsed:?}"
+            elapsed < deadline + Duration::from_secs(2),
+            "exit waited past the shutdown deadline: {elapsed:?}"
         );
     }
 

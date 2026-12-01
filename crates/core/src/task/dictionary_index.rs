@@ -874,6 +874,7 @@ mod tests {
     use crate::device::inhibitor::Inhibitor;
     use crate::dictionary::DictionaryDb;
     use std::io;
+    use std::time::Duration;
     use tokio::io::AsyncRead;
 
     struct FailRead;
@@ -965,15 +966,14 @@ mod tests {
         batch: &[IndexEntry],
         current_line: u64,
     ) -> anyhow::Result<()> {
-        let task = DictionaryIndexTask::new(
-            pool.clone(),
-            std::path::PathBuf::from("/tmp/cadmus-dictionary-index-tests"),
-            Inhibitor::noop(),
-        );
-        let path = "/tmp/cadmus-dictionary-index-tests/dictionaries/bench.index";
+        let dir = tempfile::tempdir().expect("dictionary index tempdir");
+        let path = dir.path().join("dictionaries").join("bench.index");
+        let path_str = path.display().to_string();
+        let task =
+            DictionaryIndexTask::new(pool.clone(), dir.path().to_path_buf(), Inhibitor::noop());
         let job = IndexFileJob {
-            index_path: std::path::Path::new(path),
-            path_str: path,
+            index_path: &path,
+            path_str: &path_str,
             dict_id,
             dict_name: "bench",
             total_lines: 0,
@@ -1232,6 +1232,11 @@ mod tests {
         tokio::fs::write(path, content).await.expect("write index");
     }
 
+    /// Indexing a file whose shutdown token is already cancelled must show the
+    /// pinned notification, close it, and leave the dictionary incomplete.
+    ///
+    /// The completion state is what separates this from a full indexing run:
+    /// `PinnedProgress::drop` closes the notification on every exit path.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn index_file_closes_pinned_notification_on_cooperative_cancel() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1250,9 +1255,11 @@ mod tests {
         );
         let (hub, mut rx) = crate::view::hub_channel();
         let shutdown = CancellationToken::new();
+        shutdown.cancel();
         let shutdown_for_task = shutdown.clone();
 
         let fp = index_path.fingerprint().await.expect("fingerprint");
+        let fingerprint = fp.to_string();
         let stamp = index_path.stamp().ok();
 
         let index_path_for_task = index_path.clone();
@@ -1261,27 +1268,45 @@ mod tests {
                 .await;
         });
 
-        let mut notif_id = None;
-        while notif_id.is_none() {
-            let msg = rx.recv().await.expect("hub closed before ShowPinned");
-            if let Event::Notification(NotificationEvent::ShowPinned(id, _)) = msg.event {
-                notif_id = Some(id);
-                shutdown.cancel();
+        let notif_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let msg = rx.recv().await.expect("hub closed before ShowPinned");
+                if let Event::Notification(NotificationEvent::ShowPinned(id, _)) = msg.event {
+                    break id;
+                }
             }
-        }
+        })
+        .await
+        .expect("index_file did not show the pinned notification");
 
-        handle.await.expect("index_file task panicked");
+        tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("index_file did not stop after cancellation")
+            .expect("index_file task panicked");
 
-        let id = notif_id.expect("ShowPinned seen");
         let mut saw_close = false;
         while let Ok(msg) = rx.try_recv() {
-            if matches!(msg.event, Event::Close(n) if n == id) {
+            if matches!(msg.event, Event::Close(n) if n == notif_id) {
                 saw_close = true;
             }
         }
         assert!(
             saw_close,
             "cooperative cancel must close the pinned notification id"
+        );
+
+        let meta = sqlx::query!(
+            r#"SELECT dict_id, total_lines, indexed_lines, completed
+                   FROM dictionary_index_meta
+                   WHERE fingerprint = ?"#,
+            fingerprint,
+        )
+        .fetch_one(db.pool())
+        .await
+        .expect("read dictionary completion state");
+        assert_eq!(
+            meta.completed, 0,
+            "cooperative cancel must not mark the dictionary completed"
         );
     }
 
