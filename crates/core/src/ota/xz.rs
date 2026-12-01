@@ -492,10 +492,15 @@ mod tests {
         out
     }
 
-    fn sample_tar() -> Vec<u8> {
-        (0..300_000_u32)
+    fn pseudo_random_bytes(len: usize) -> Vec<u8> {
+        (0..len.div_ceil(4) as u32)
             .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
+            .take(len)
             .collect()
+    }
+
+    fn sample_tar() -> Vec<u8> {
+        pseudo_random_bytes(300_000 * 4)
     }
 
     async fn transcode(source: &XzSource) -> Result<Vec<u8>, OtaError> {
@@ -517,15 +522,27 @@ mod tests {
         assert_eq!(gunzip(&out), [first, second].concat());
     }
 
+    /// One feed stops once about [`STEP_OUTPUT_LIMIT`] gzip bytes are pending,
+    /// however much more input is left.
+    ///
+    /// The payload only has to outgrow that limit with some margin, so it is
+    /// sized from it. Pseudo-random bytes do not compress, which makes the gzip
+    /// output about as large as the payload. The test spends nearly all of its
+    /// time in the unoptimized xz encoder building this payload, so every
+    /// extra megabyte costs seconds.
     #[test]
     fn one_step_holds_at_most_the_output_limit() {
-        let block = sample_tar();
-        let tar = block.repeat(16);
+        let tar = pseudo_random_bytes(STEP_OUTPUT_LIMIT * 3);
         let xz = xz_bytes(&tar);
         let mut transcoder = Transcoder::new();
         let step = transcoder.feed(&xz, Action::Run).unwrap();
 
         assert!(!step.idle && !step.finished);
+        assert!(
+            step.gzip.len() >= STEP_OUTPUT_LIMIT,
+            "the step must run until the limit, got {} bytes",
+            step.gzip.len()
+        );
         assert!(step.gzip.len() < STEP_OUTPUT_LIMIT + DECODE_BUFFER_SIZE * 2);
     }
 
