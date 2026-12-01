@@ -1319,8 +1319,11 @@ mod tests {
         assert_eq!(natural_cmp("Vol 4", "Vol 4.5"), Ordering::Less);
         assert_eq!(natural_cmp("Vol 4.5", "Vol 5"), Ordering::Less);
         assert_eq!(natural_cmp("Vol 4.5", "Vol 4.5"), Ordering::Equal);
-        // 4.10 parses as 4.1 which is less than 4.9
-        assert_eq!(natural_cmp("Vol 4.10", "Vol 4.9"), Ordering::Less);
+        assert_eq!(
+            natural_cmp("Vol 4.10", "Vol 4.9"),
+            Ordering::Less,
+            "4.10 parses as 4.1, which is less than 4.9"
+        );
     }
 
     #[test]
@@ -1361,10 +1364,10 @@ mod tests {
         );
     }
 
+    /// `"4."` — the dot has no digits after it, so it is not part of the number
+    /// token; the numeric parts tie and `"."` sorts after `""`.
     #[test]
     fn natural_cmp_trailing_dot_not_included_in_number() {
-        // "4." — the dot has no digits after it, so it is not part of the number token.
-        // "4." therefore sorts the same as "4" for the numeric part, then "." > "" text-wise.
         assert_eq!(natural_cmp("4.", "4"), Ordering::Greater);
     }
 
@@ -1374,15 +1377,19 @@ mod tests {
         assert_eq!(natural_cmp("abc", "1abc"), Ordering::Greater);
     }
 
+    /// `"01"` and `"1"` are numerically equal, so their relative order is
+    /// unspecified; only the numeric ordering of the distinct values is asserted.
     #[test]
     fn natural_cmp_three_digit_before_two_digit() {
         let mut items = ["100", "9", "10", "1", "99", "01"];
         items.sort_by(|a, b| natural_cmp(a, b));
-        // "01" and "1" are numerically equal so their relative order is
-        // unspecified; assert only that the numeric ordering is correct.
         let without_leading_zero: Vec<_> = items.iter().filter(|&&s| s != "01").copied().collect();
-        assert_eq!(without_leading_zero, vec!["1", "9", "10", "99", "100"]);
-        assert!(items.contains(&"01"));
+        assert_eq!(
+            without_leading_zero,
+            vec!["1", "9", "10", "99", "100"],
+            "sorted values must be in numeric order"
+        );
+        assert!(items.contains(&"01"), "the leading-zero value must be kept");
     }
 
     #[test]
@@ -1420,8 +1427,11 @@ mod tests {
     fn sort_title_strips_articles_then_natural_sorts() {
         let i1 = make_info("The 9th Chapter", "a.epub");
         let i2 = make_info("The 10th Chapter", "b.epub");
-        // After stripping "The ", compares "9th Chapter" vs "10th Chapter" — 9 < 10
-        assert_eq!(sort_title(&i1, &i2), Ordering::Less);
+        assert_eq!(
+            sort_title(&i1, &i2),
+            Ordering::Less,
+            "after stripping \"The \", \"9th Chapter\" sorts before \"10th Chapter\""
+        );
     }
 
     #[test]

@@ -1181,10 +1181,14 @@ mod tests {
         assert!(merged.categories.contains("History"));
         assert_eq!(merged_reader.current_page, old_reader.current_page);
         assert_eq!(merged_reader.pages_count, old_reader.pages_count);
-        assert!(matches!(
-            merged.toc.as_ref(),
-            Some(toc) if matches!(toc.first(), Some(SimpleTocEntry::Leaf(title, TocLocation::Exact(1))) if title == "Chapter 1")
-        ));
+        let merged_toc = merged.toc.as_ref().expect("merged book should keep a toc");
+        assert!(
+            matches!(
+                merged_toc.first(),
+                Some(SimpleTocEntry::Leaf(title, TocLocation::Exact(1))) if title == "Chapter 1"
+            ),
+            "merged toc should start with Chapter 1 at page 1, got {merged_toc:?}"
+        );
         assert_eq!(
             libdb
                 .get_thumbnail(new_fp)
@@ -1289,10 +1293,14 @@ mod tests {
             .expect("reading state should exist");
 
         assert_eq!(merged_reader.current_page, 88);
-        assert!(matches!(
-            merged.toc.as_ref(),
-            Some(toc) if matches!(toc.first(), Some(SimpleTocEntry::Leaf(title, TocLocation::Exact(2))) if title == "New Chapter")
-        ));
+        let merged_toc = merged.toc.as_ref().expect("merged book should keep a toc");
+        assert!(
+            matches!(
+                merged_toc.first(),
+                Some(SimpleTocEntry::Leaf(title, TocLocation::Exact(2))) if title == "New Chapter"
+            ),
+            "merged toc should keep the existing copy's toc, got {merged_toc:?}"
+        );
         assert_eq!(
             libdb
                 .get_thumbnail(new_fp)

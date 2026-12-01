@@ -325,8 +325,7 @@ mod tests {
         definition: &str,
     ) -> Dictionary {
         let r = dict.lookup(headword, false).await;
-        assert!(r.is_ok());
-        let search = r.unwrap();
+        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
         assert_eq!(search.len(), 1);
         assert!(search[0][1].contains(definition));
 
@@ -342,7 +341,15 @@ mod tests {
             true,
         )
         .await;
-        assert!(r.is_ok());
+        let dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        assert!(
+            dict.metadata.all_chars,
+            "the test data declares 00-database-allchars"
+        );
+        assert!(
+            !dict.metadata.case_sensitive,
+            "case-insensitive test data has no 00-database-case-sensitive entry"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -354,7 +361,7 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap();
+        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
 
         dict = assert_dict_word_exists(dict, "bar", "test for case-sensitivity").await;
         dict = assert_dict_word_exists(dict, "Bar", "test for case-sensitivity").await;
@@ -370,11 +377,10 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap();
+        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
 
         let r = dict.lookup("ba", true).await;
-        assert!(r.is_ok());
-        let search = r.unwrap();
+        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
         assert_eq!(search.len(), 1);
         assert_eq!(search[0][0], "bar");
         assert!(search[0][1].contains("test for case-sensitivity"));
@@ -389,16 +395,28 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap();
+        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
 
         dict = assert_dict_word_exists(dict, "Bar", "test for case-sensitivity").await;
         dict = assert_dict_word_exists(dict, "straße", "test for non-latin case-sensitivity").await;
 
-        let r = dict.lookup("bar", false).await;
-        assert!(r.unwrap().is_empty());
+        let bare_bar = dict
+            .lookup("bar", false)
+            .await
+            .unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
+        assert!(
+            bare_bar.is_empty(),
+            "a case-sensitive dictionary must not match \"bar\" against \"Bar\""
+        );
 
-        let r = dict.lookup("strasse", false).await;
-        assert!(r.unwrap().is_empty());
+        let ascii_strasse = dict
+            .lookup("strasse", false)
+            .await
+            .unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
+        assert!(
+            ascii_strasse.is_empty(),
+            "a case-sensitive dictionary must not fold \"ß\" to \"ss\""
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -410,11 +428,10 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap();
+        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
 
         let r = dict.lookup("Ba", true).await;
-        assert!(r.is_ok());
-        let search = r.unwrap();
+        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
         assert_eq!(search.len(), 1);
         assert_eq!(search[0][0], "Bar");
         assert!(search[0][1].contains("test for case-sensitivity"));

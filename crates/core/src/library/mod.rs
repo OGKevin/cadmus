@@ -1048,6 +1048,8 @@ mod tests {
         assert!(missing.is_none(), "missing fingerprint should return none");
     }
 
+    /// Titles are inserted out of alphabetical order, so a rank derived from
+    /// insertion order cannot pass the title-order assertion.
     #[tokio::test]
     async fn compute_sort_keys_assigns_correct_title_ranks() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
@@ -1064,7 +1066,6 @@ mod tests {
         let fp_b = Fp::from_str("0000000000000302").expect("invalid fp");
         let fp_c = Fp::from_str("0000000000000303").expect("invalid fp");
 
-        // Insert in non-alphabetical order.
         for (fp, title, path) in [
             (fp_c, "Zebra", "zebra.pdf"),
             (fp_a, "Apple", "apple.pdf"),
@@ -1081,7 +1082,6 @@ mod tests {
             .await
             .expect("compute_sort_keys failed");
 
-        // Verify title sort order via page_books (ascending = alphabetical).
         let (books, total) = lib
             .db
             .page_books(
@@ -1098,10 +1098,12 @@ mod tests {
         assert_eq!(total, 3);
         assert_eq!(
             books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
-            vec!["Apple", "Mango", "Zebra"]
+            vec!["Apple", "Mango", "Zebra"],
+            "ascending title sort must be alphabetical"
         );
     }
 
+    /// Pages of size two must cover all five books in title order.
     #[tokio::test]
     async fn page_books_paginates_correctly() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
@@ -1129,7 +1131,6 @@ mod tests {
             .await
             .expect("compute_sort_keys failed");
 
-        // Page 0 with size 2 should return the first 2 books (title order).
         let (page0, total) = lib
             .db
             .page_books(
@@ -1147,7 +1148,6 @@ mod tests {
         assert_eq!(page0[0].title, "Book 01");
         assert_eq!(page0[1].title, "Book 02");
 
-        // Page 1 with size 2.
         let (page1, _) = lib
             .db
             .page_books(
@@ -1164,7 +1164,6 @@ mod tests {
         assert_eq!(page1[0].title, "Book 03");
         assert_eq!(page1[1].title, "Book 04");
 
-        // Last page with size 2.
         let (page2, _) = lib
             .db
             .page_books(
@@ -1268,6 +1267,8 @@ mod tests {
         assert_eq!(result.books[1].title, "Bob");
     }
 
+    /// Books are nested two levels deep, so the returned directory paths must
+    /// be absolute and rooted at the requested prefix, never doubly prefixed.
     #[tokio::test]
     async fn list_subdirectory_returns_correct_absolute_paths() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
@@ -1280,7 +1281,6 @@ mod tests {
             .await
             .expect("failed to create library");
 
-        // Simulate a library with books nested two levels deep.
         for (fp_hex, path, title) in [
             (
                 "0000000000001001",
@@ -1297,15 +1297,12 @@ mod tests {
                 .expect("failed to insert book");
         }
 
-        // Listing at root should return top-level dirs as absolute paths.
         let (_, root_dirs) = lib.list(dir.path(), None, true).await;
         let root_dir_paths: Vec<_> = root_dirs.iter().collect();
         assert_eq!(root_dir_paths.len(), 2);
         assert!(root_dirs.contains(&dir.path().join("fiction")));
         assert!(root_dirs.contains(&dir.path().join("nonfiction")));
 
-        // Listing under "fiction" should return only the immediate subdirs,
-        // not double-prefixed paths like /tmp/.../fiction/fiction/fantasy.
         let fiction_prefix = dir.path().join("fiction");
         let (_, fiction_dirs) = lib.list(&fiction_prefix, None, true).await;
         assert_eq!(
@@ -1383,10 +1380,11 @@ mod tests {
             .expect("page_books with Status sort failed");
 
         assert_eq!(total, 3);
-        // Status ASC: Finished(0) < New(1) < Reading(2).
-        assert_eq!(books[0].title, "Finished Book");
-        assert_eq!(books[1].title, "New Book");
-        assert_eq!(books[2].title, "Reading Book");
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["Finished Book", "New Book", "Reading Book"],
+            "status ascending must be Finished, New, Reading"
+        );
     }
 
     #[tokio::test]
@@ -1455,10 +1453,11 @@ mod tests {
             .expect("page_books with Progress sort failed");
 
         assert_eq!(total, 3);
-        // Progress ASC: Finished(0) < New(1) < Reading-with-progress(2).
-        assert_eq!(books[0].title, "Finished Book");
-        assert_eq!(books[1].title, "New Book");
-        assert_eq!(books[2].title, "Halfway Book");
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["Finished Book", "New Book", "Halfway Book"],
+            "progress ascending must be Finished, New, Reading-with-progress"
+        );
     }
 
     #[tokio::test]
@@ -1610,10 +1609,11 @@ mod tests {
             .expect("page_books with Kind sort failed");
 
         assert_eq!(total, 3);
-        // Alphabetical: cbz < epub < pdf.
-        assert_eq!(books[0].title, "CBZ Book");
-        assert_eq!(books[1].title, "EPUB Book");
-        assert_eq!(books[2].title, "PDF Book");
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["CBZ Book", "EPUB Book", "PDF Book"],
+            "file kind ascending must be cbz, epub, pdf"
+        );
     }
 
     #[tokio::test]

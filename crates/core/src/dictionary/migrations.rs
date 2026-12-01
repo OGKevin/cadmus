@@ -17,26 +17,23 @@ crate::migration!(
 mod tests {
     use super::*;
     use crate::db::Database;
-    use crate::db::migrations::{MigrationContext, MigrationDevice};
-    use crate::settings::Settings;
-    use std::path::PathBuf;
 
     #[tokio::test]
-    async fn returns_ok_on_initialized_library_database() {
+    async fn records_success_on_initialized_library_database() {
         let mut db = Database::new(":memory:").await.expect("in-memory db");
         db.init_for_test(0).await.expect("run migrations");
-        let mut settings = Settings::default();
-        let mut ctx = MigrationContext {
-            pool: db.pool(),
-            device: MigrationDevice {
-                install_dir: PathBuf::from("/tmp"),
-                data_dir: PathBuf::from("/tmp"),
-                dpi: 300,
-            },
-            settings: &mut settings,
-        };
-        backfill_index_stamps(&mut ctx)
-            .await
-            .expect("stamp migration");
+
+        let successful: Vec<String> =
+            sqlx::query_scalar!("SELECT id FROM _cadmus_migrations WHERE status = 'success'")
+                .fetch_all(db.pool())
+                .await
+                .expect("query migration statuses");
+
+        assert!(
+            successful
+                .iter()
+                .any(|id| id == backfill_index_stamps::MIGRATION_ID),
+            "the migration must be registered and reach success, got {successful:?}"
+        );
     }
 }

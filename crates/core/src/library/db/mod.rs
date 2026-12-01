@@ -2999,7 +2999,7 @@ mod tests {
     use crate::db::Database;
     use crate::library::book_status::BookStatus;
     use crate::metadata::ReaderInfo;
-    use chrono::Local;
+    use chrono::{Local, NaiveDateTime};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::str::FromStr;
@@ -3034,6 +3034,23 @@ mod tests {
         }
     }
 
+    /// A fixed timestamp in January 2021, so time-ordered sorts never depend on
+    /// the wall clock.
+    fn timestamp(day: u32) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(&format!("2021-01-{day:02} 00:00:00"), "%Y-%m-%d %H:%M:%S")
+            .expect("valid fixture timestamp")
+    }
+
+    /// Unfinished reading state whose `opened` timestamp is `opened`.
+    fn unfinished_state_opened_at(opened: NaiveDateTime) -> ReaderInfo {
+        ReaderInfo {
+            opened,
+            current_page: 10,
+            pages_count: 200,
+            ..Default::default()
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_both_none_returns_stride() {
         assert_eq!(midpoint_rank(&[None, None], 0), Some(SORT_RANK_STRIDE));
@@ -3046,7 +3063,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_left_none_right_some_bisects() {
-        // pos=0 → left=None, right=Some(10) → 10/2 = 5
         assert_eq!(midpoint_rank(&[Some(10)], 0), Some(5));
     }
 
@@ -3062,37 +3078,38 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_left_some_right_none_adds_stride() {
-        // pos=1 → left=Some(5), right=None → 5 + 1000
         assert_eq!(midpoint_rank(&[Some(5)], 1), Some(5 + SORT_RANK_STRIDE));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_left_some_right_some_bisects() {
-        // pos=1 → left=Some(2), right=Some(10) → (2+10)/2 = 6
         assert_eq!(midpoint_rank(&[Some(2), Some(10)], 1), Some(6));
     }
 
+    /// `pos = 1`, left `Some(5)`, right `Some(6)` → midpoint `5` is not greater
+    /// than the left rank.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_adjacent_values_returns_none() {
-        // pos=1 → left=Some(5), right=Some(6) → mid=5 which is not > l
         assert_eq!(midpoint_rank(&[Some(5), Some(6)], 1), None);
     }
 
+    /// Equal neighbours leave no rank above the left value.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_equal_values_returns_none() {
-        // pos=1 → left=Some(5), right=Some(5) → mid=5 which is not > l
         assert_eq!(midpoint_rank(&[Some(5), Some(5)], 1), None);
     }
 
+    /// The empty slot at `pos - 1` is skipped, leaving left `None` and right
+    /// `Some(20)`, so the rank bisects towards zero.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_none_slots_ignored_on_left_side() {
-        // Slot at pos-1 is None → flattens to left=None, right=Some(20) → 20/2=10
         assert_eq!(midpoint_rank(&[None, Some(20)], 1), Some(10));
     }
 
+    /// A position past the end leaves right `None` and takes the last rank as
+    /// the left neighbour.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn midpoint_rank_pos_beyond_slice_uses_last_as_left() {
-        // pos beyond length → right is None; left is the last element
         let ranks = vec![Some(500i64)];
         assert_eq!(midpoint_rank(&ranks, 1), Some(500 + SORT_RANK_STRIDE));
     }
@@ -4493,35 +4510,53 @@ mod tests {
         let library_id =
             register_test_library(&libdb, "/tmp/mro_unfinished", "MRO Unfinished").await;
 
-        let fp1 = Fp::from_str("AA00000000000002").unwrap();
-        let fp2 = Fp::from_str("AA00000000000003").unwrap();
+        let older_fp = Fp::from_str("AA00000000000002").unwrap();
+        let newer_fp = Fp::from_str("AA00000000000003").unwrap();
 
-        let mut info1 = make_info("mro/a.pdf", "Older Book", "Author");
-        info1.reader_info = Some(ReaderInfo {
-            current_page: 10,
-            pages_count: 200,
-            ..Default::default()
-        });
+        libdb
+            .insert_book(
+                library_id,
+                older_fp,
+                &make_info("mro/a.pdf", "Older Book", "Author"),
+            )
+            .await
+            .unwrap();
+        libdb
+            .insert_book(
+                library_id,
+                newer_fp,
+                &make_info("mro/b.pdf", "Newer Book", "Author"),
+            )
+            .await
+            .unwrap();
 
-        let mut info2 = make_info("mro/b.pdf", "Newer Book", "Author");
-        // Sleep is not needed — the in-memory SQLite uses UnixTimestamp::now()
-        // which has second granularity; we manipulate opened via save_reading_state.
-        info2.reader_info = Some(ReaderInfo {
-            current_page: 50,
-            pages_count: 200,
-            ..Default::default()
-        });
+        libdb
+            .save_reading_state(older_fp, &unfinished_state_opened_at(timestamp(1)))
+            .await
+            .unwrap();
+        libdb
+            .save_reading_state(newer_fp, &unfinished_state_opened_at(timestamp(5)))
+            .await
+            .unwrap();
 
-        libdb.insert_book(library_id, fp1, &info1).await.unwrap();
-        libdb.insert_book(library_id, fp2, &info2).await.unwrap();
-
-        // Both unfinished — result should be one of them (not None).
-        let result = libdb
+        let book = libdb
             .most_recently_opened_reading_book(library_id)
             .await
-            .expect("query failed");
-        assert!(result.is_some());
-        assert!(!result.unwrap().reader_info.unwrap().finished);
+            .expect("query failed")
+            .expect("an unfinished book should be returned");
+
+        assert_eq!(
+            book.fp,
+            Some(newer_fp),
+            "the most recently opened unfinished book must win"
+        );
+        assert!(
+            !book
+                .reader_info
+                .expect("reading state should be present")
+                .finished,
+            "the returned book must be unfinished"
+        );
     }
 
     #[tokio::test]
@@ -4529,7 +4564,6 @@ mod tests {
         let (_db, libdb) = create_test_db().await;
         let library_id = register_test_library(&libdb, "/tmp/mro_new", "MRO New").await;
 
-        // Book with no reading state (never opened).
         let fp = Fp::from_str("AA00000000000004").unwrap();
         libdb
             .insert_book(
@@ -4559,18 +4593,20 @@ mod tests {
             .expect("compute failed");
     }
 
+    /// The books are inserted out of alphabetical order, so a title rank that
+    /// merely follows insertion order cannot pass the assertion below.
     #[tokio::test]
     async fn compute_sort_keys_assigns_ranks_to_all_books() {
         let (_db, libdb) = create_test_db().await;
         let library_id = register_test_library(&libdb, "/tmp/sort_assign", "Sort Assign").await;
 
-        for i in 1u64..=3 {
-            let fp = Fp::from_str(&format!("BB{:014X}", i)).unwrap();
+        for (i, title) in ["Charlie", "Alpha", "Bravo"].iter().enumerate() {
+            let fp = Fp::from_str(&format!("BB{:014X}", i + 1)).unwrap();
             libdb
                 .insert_book(
                     library_id,
                     fp,
-                    &make_info(&format!("s/{i}.pdf"), &format!("Book {i}"), "Author"),
+                    &make_info(&format!("s/{i}.pdf"), title, "Author"),
                 )
                 .await
                 .unwrap();
@@ -4581,13 +4617,16 @@ mod tests {
             .await
             .expect("compute failed");
 
-        // After compute, page_books by Title should return all 3 in order.
         let (books, total) = libdb
             .page_books(library_id, Path::new(""), SortMethod::Title, false, 10, 0)
             .await
             .expect("page_books failed");
         assert_eq!(total, 3);
-        assert_eq!(books.len(), 3);
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["Alpha", "Bravo", "Charlie"],
+            "compute_sort_keys must rank every book by title, not by insertion order"
+        );
     }
 
     #[tokio::test]
@@ -4595,7 +4634,6 @@ mod tests {
         let (_db, libdb) = create_test_db().await;
         let library_id = register_test_library(&libdb, "/tmp/sort_insert", "Sort Insert").await;
 
-        // Insert two books and compute initial sort ranks.
         let fp_a = Fp::from_str("CC00000000000001").unwrap();
         let fp_z = Fp::from_str("CC00000000000002").unwrap();
         let info_a = make_info("s/aardvark.pdf", "Aardvark", "Author");
@@ -4605,7 +4643,6 @@ mod tests {
         libdb.insert_book(library_id, fp_z, &info_z).await.unwrap();
         libdb.compute_sort_keys(library_id).await.unwrap();
 
-        // Insert a book that should land between the two alphabetically.
         let fp_m = Fp::from_str("CC00000000000003").unwrap();
         let info_m = make_info("s/mango.pdf", "Mango", "Author");
         libdb.insert_book(library_id, fp_m, &info_m).await.unwrap();
@@ -4620,15 +4657,21 @@ mod tests {
             .expect("page_books failed");
 
         let titles: Vec<&str> = books.iter().map(|b| b.title.as_str()).collect();
-        assert_eq!(titles, vec!["Aardvark", "Mango", "Zebra"]);
+        assert_eq!(
+            titles,
+            vec!["Aardvark", "Mango", "Zebra"],
+            "the midpoint rank must place Mango between its neighbours"
+        );
     }
 
+    /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book
+    /// halves the gap between its neighbours until a midpoint no longer fits,
+    /// which forces `insert_sort_rank` to fall back to `compute_sort_keys`.
     #[tokio::test]
     async fn insert_sort_rank_falls_back_to_full_recompute_when_gaps_exhausted() {
         let (_db, libdb) = create_test_db().await;
         let library_id = register_test_library(&libdb, "/tmp/sort_exhaust", "Sort Exhaust").await;
 
-        // Seed two books with ranks 1 and 2 (no room for a midpoint).
         let fp_a = Fp::from_str("DD00000000000001").unwrap();
         let fp_b = Fp::from_str("DD00000000000002").unwrap();
         libdb
@@ -4641,42 +4684,98 @@ mod tests {
             .unwrap();
         libdb.compute_sort_keys(library_id).await.unwrap();
 
-        // Drain the gap between Alpha (1000) and Beta (2000) by inserting many
-        // "Am*" books — each midpoint halves the gap until it exhausts.
         for i in 1u64..=12 {
             let fp = Fp::from_str(&format!("DD{:014X}", i + 10)).unwrap();
             let title = format!("Am{i:012}");
             let info = make_info(&format!("s/am{i}.pdf"), &title, "Author");
             libdb.insert_book(library_id, fp, &info).await.unwrap();
-            // insert_sort_rank will eventually fall back; just verify it doesn't panic.
             libdb.insert_sort_rank(library_id, fp, &info).await.unwrap();
         }
 
-        let (books, _) = libdb
-            .page_books(library_id, Path::new(""), SortMethod::Title, false, 20, 0)
+        let rows = libdb
+            .fetch_title_sort_rows(library_id, "")
             .await
-            .expect("page_books failed");
-        // All books are present and the first is still Alpha.
-        assert_eq!(books[0].title, "Alpha");
+            .expect("fetch title sort rows");
+        let titles: Vec<String> = rows.iter().map(|row| row.title.clone()).collect();
+        let mut expected = vec!["Alpha".to_string()];
+        expected.extend((1..=12).map(|i| format!("Am{i:012}")));
+        expected.push("Beta".to_string());
+        assert_eq!(
+            titles, expected,
+            "the fallback must leave every book in title order"
+        );
+
+        let beta_rank = rows
+            .iter()
+            .find(|row| row.title == "Beta")
+            .and_then(|row| row.sort_title);
+        assert!(
+            beta_rank.is_some_and(|rank| rank > 2 * SORT_RANK_STRIDE),
+            "Beta's rank must be re-spread by the full recompute; got {beta_rank:?}"
+        );
     }
 
+    struct PagingBook {
+        path: &'static str,
+        title: &'static str,
+        author: &'static str,
+        year: &'static str,
+        kind: &'static str,
+        size: u64,
+        pages: usize,
+        added: NaiveDateTime,
+        opened: NaiveDateTime,
+    }
+
+    /// Seeds three books whose `added` and `opened` timestamps each order them
+    /// differently from both their titles and their insertion order.
     async fn insert_books_for_paging(libdb: &Db, library_id: i64) {
         let books = [
-            (
-                "p/a.pdf", "Alpha", "Zelda", "2020", "epub", 500u64, 100usize,
-            ),
-            ("p/b.pdf", "Beta", "Alpha", "2019", "pdf", 300, 50),
-            ("p/c.pdf", "Gamma", "Mia", "2021", "epub", 700, 200),
+            PagingBook {
+                path: "p/a.pdf",
+                title: "Alpha",
+                author: "Zelda",
+                year: "2020",
+                kind: "epub",
+                size: 500,
+                pages: 100,
+                added: timestamp(3),
+                opened: timestamp(2),
+            },
+            PagingBook {
+                path: "p/b.pdf",
+                title: "Beta",
+                author: "Alpha",
+                year: "2019",
+                kind: "pdf",
+                size: 300,
+                pages: 50,
+                added: timestamp(1),
+                opened: timestamp(3),
+            },
+            PagingBook {
+                path: "p/c.pdf",
+                title: "Gamma",
+                author: "Mia",
+                year: "2021",
+                kind: "epub",
+                size: 700,
+                pages: 200,
+                added: timestamp(2),
+                opened: timestamp(1),
+            },
         ];
-        for (i, (path, title, author, year, kind, size, pages)) in books.iter().enumerate() {
+        for (i, book) in books.iter().enumerate() {
             let fp = Fp::from_str(&format!("EE{:014X}", i + 1)).unwrap();
-            let mut info = make_info(path, title, author);
-            info.year = year.to_string();
-            info.file.kind = Some(kind.parse().unwrap());
-            info.file.size = *size;
+            let mut info = make_info(book.path, book.title, book.author);
+            info.year = book.year.to_string();
+            info.file.kind = Some(book.kind.parse().unwrap());
+            info.file.size = book.size;
+            info.added = book.added;
             info.reader_info = Some(ReaderInfo {
-                current_page: pages / 2,
-                pages_count: *pages,
+                current_page: book.pages / 2,
+                pages_count: book.pages,
+                opened: book.opened,
                 ..Default::default()
             });
             libdb.insert_book(library_id, fp, &info).await.unwrap();
@@ -4769,8 +4868,11 @@ mod tests {
             .page_books(library_id, Path::new(""), SortMethod::Kind, false, 10, 0)
             .await
             .unwrap();
-        // epub < pdf alphabetically
-        assert_eq!(books[0].file.kind, Some(FileExtension::Epub));
+        assert_eq!(
+            books[0].file.kind,
+            Some(FileExtension::Epub),
+            "epub sorts before pdf"
+        );
     }
 
     #[tokio::test]
@@ -4792,13 +4894,44 @@ mod tests {
         let library_id = register_test_library(&libdb, "/tmp/pb_opened", "PB Opened").await;
         insert_books_for_paging(&libdb, library_id).await;
 
-        // Should not panic even when opened is NULL for some books.
         let (books, total) = libdb
             .page_books(library_id, Path::new(""), SortMethod::Opened, false, 10, 0)
             .await
             .unwrap();
         assert_eq!(total, 3);
-        assert_eq!(books.len(), 3);
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["Gamma", "Alpha", "Beta"],
+            "Opened sorts by the opened timestamp, oldest first"
+        );
+    }
+
+    #[tokio::test]
+    async fn page_books_sort_by_opened_keeps_books_without_reading_state() {
+        let (_db, libdb) = create_test_db().await;
+        let library_id =
+            register_test_library(&libdb, "/tmp/pb_opened_null", "PB Opened Null").await;
+
+        let fp = Fp::from_str("EE000000000000F0").unwrap();
+        libdb
+            .insert_book(
+                library_id,
+                fp,
+                &make_info("p/no_state.pdf", "No State", "Author"),
+            )
+            .await
+            .unwrap();
+
+        let (books, total) = libdb
+            .page_books(library_id, Path::new(""), SortMethod::Opened, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(
+            books.len(),
+            1,
+            "a book with a NULL opened timestamp must still be paged"
+        );
     }
 
     #[tokio::test]
@@ -4811,7 +4944,11 @@ mod tests {
             .page_books(library_id, Path::new(""), SortMethod::Added, false, 10, 0)
             .await
             .unwrap();
-        assert_eq!(books.len(), 3);
+        assert_eq!(
+            books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(),
+            vec!["Beta", "Gamma", "Alpha"],
+            "Added sorts by the added_at timestamp, oldest first"
+        );
     }
 
     #[tokio::test]
@@ -4857,8 +4994,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(books.len(), 3);
-        // Finished first in ASC order
-        assert_eq!(books[0].title, "Finished");
+        assert_eq!(
+            books[0].title, "Finished",
+            "Finished sorts first in ascending status order"
+        );
     }
 
     #[tokio::test]

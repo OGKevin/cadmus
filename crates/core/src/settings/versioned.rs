@@ -365,7 +365,15 @@ impl SettingsManager {
             );
         }
 
-        if let Err(e) = tokio::fs::remove_file(&legacy_path).await {
+        let removal = if legacy_delete_should_fail() {
+            Err(std::io::Error::other(
+                "injected legacy settings deletion failure",
+            ))
+        } else {
+            tokio::fs::remove_file(&legacy_path).await
+        };
+
+        if let Err(e) = removal {
             eprintln!(
                 "Failed to delete legacy {} after migration: {}; continuing",
                 legacy_path.display(),
@@ -526,6 +534,53 @@ impl SettingsManager {
     }
 }
 
+/// Arms the legacy settings deletion to fail.
+///
+/// No portable filesystem state makes removing a readable regular file fail
+/// (a directory at the path cannot be read as TOML, and permissions do not stop
+/// root), so the migration test that covers the tolerant deletion branch injects
+/// the I/O error instead.
+#[cfg(test)]
+mod legacy_delete_fail_point {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ARMED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ARMED.with(|armed| armed.set(false));
+        }
+    }
+
+    pub fn arm() -> Guard {
+        ARMED.with(|armed| armed.set(true));
+        Guard
+    }
+
+    pub fn is_armed() -> bool {
+        ARMED.with(Cell::get)
+    }
+}
+
+/// Whether the legacy settings deletion should report an injected failure.
+///
+/// Always `false` outside unit tests, so production builds take only the real
+/// `remove_file` path.
+fn legacy_delete_should_fail() -> bool {
+    #[cfg(test)]
+    {
+        legacy_delete_fail_point::is_armed()
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +615,34 @@ mod tests {
     fn create_test_manager_with_root(temp_dir: &TempDir) -> (SettingsManager, PathBuf) {
         let manager = create_test_manager(temp_dir);
         (manager.clone(), manager.root_dir.clone())
+    }
+
+    /// A manager sharing `base`'s directories, pinned to `version` and `uuid`.
+    fn manager_for_version(base: &SettingsManager, version: &str, uuid: &str) -> SettingsManager {
+        SettingsManager {
+            settings_dir: base.settings_dir.clone(),
+            manifest_path: base.manifest_path.clone(),
+            current_version: version.parse::<GitVersion>().unwrap(),
+            build_uuid: uuid.to_string(),
+            root_dir: base.root_dir.clone(),
+        }
+    }
+
+    /// Saves `settings` as `version`, built by `uuid`.
+    async fn save_version(base: &SettingsManager, version: &str, uuid: &str, settings: &Settings) {
+        manager_for_version(base, version, uuid)
+            .save(settings)
+            .await
+            .expect("failed to save settings version");
+    }
+
+    /// Replaces the `version` settings file with a directory so removing it fails.
+    fn obstruct_settings_file(manager: &SettingsManager, version: &str) {
+        let path = manager
+            .settings_dir
+            .join(format!("Settings-{version}.toml"));
+        std::fs::remove_file(&path).expect("remove settings file before obstructing it");
+        std::fs::create_dir(&path).expect("create a directory at the settings file path");
     }
 
     #[tokio::test]
@@ -604,13 +687,21 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let manager = create_test_manager(&temp_dir);
 
-        let settings = manager.load().await;
-        assert_eq!(settings.selected_library, 0, "Should load defaults");
+        let saved = Settings {
+            selected_library: 4,
+            inverted: true,
+            ..Settings::default()
+        };
+        manager.save(&saved).await.unwrap();
 
-        let manifest = manager.read_manifest().await.unwrap();
+        let loaded = manager.load().await;
+        assert_eq!(
+            loaded.selected_library, 4,
+            "a same-version load must return the saved value"
+        );
         assert!(
-            manifest.entries.is_empty(),
-            "Manifest should be empty with no legacy file"
+            loaded.inverted,
+            "a same-version load must return the saved value"
         );
     }
 
@@ -685,7 +776,6 @@ mod tests {
         );
         assert_eq!(manifest.entries[0].version.to_string(), "v0.1.0");
 
-        // Verify the settings were updated by loading
         let loaded = manager.load().await;
         assert_eq!(
             loaded.selected_library, 2,
@@ -696,50 +786,21 @@ mod tests {
     #[tokio::test]
     async fn test_load_falls_back_to_most_recent_by_uuid() {
         let temp_dir = TempDir::new().unwrap();
-        let root_dir = temp_dir.path().to_path_buf();
-        let settings_dir = root_dir.join(SETTINGS_DIR);
-        let manifest_path = settings_dir.join(MANIFEST_FILE);
-
-        // Create manager for v0.1.0 with an older UUID (smaller timestamp)
-        let manager_v1 = SettingsManager {
-            settings_dir: settings_dir.clone(),
-            manifest_path: manifest_path.clone(),
-            current_version: "v0.1.0".parse::<GitVersion>().unwrap(),
-            build_uuid: "018e0000000000000000".to_string(), // Older UUID
-            root_dir: root_dir.clone(),
-        };
+        let manager = create_test_manager(&temp_dir);
 
         let settings_v1 = Settings {
             selected_library: 1,
             ..Settings::default()
         };
-        manager_v1.save(&settings_v1).await.unwrap();
-
-        // Create manager for v0.2.0 with a newer UUID (larger timestamp)
-        let manager_v2 = SettingsManager {
-            settings_dir: settings_dir.clone(),
-            manifest_path: manifest_path.clone(),
-            current_version: "v0.2.0".parse::<GitVersion>().unwrap(),
-            build_uuid: "018effffffffffffffff".to_string(), // Newer UUID
-            root_dir: root_dir.clone(),
-        };
+        save_version(&manager, "v0.1.0", "018e0000000000000000", &settings_v1).await;
 
         let settings_v2 = Settings {
             selected_library: 2,
             ..Settings::default()
         };
-        manager_v2.save(&settings_v2).await.unwrap();
+        save_version(&manager, "v0.2.0", "018effffffffffffffff", &settings_v2).await;
 
-        // Create manager for v0.3.0 with a different UUID (no settings saved)
-        // This should fall back to the most recent settings by UUID (v0.2.0)
-        let manager_v3 = SettingsManager {
-            settings_dir,
-            manifest_path,
-            current_version: "v0.3.0".parse::<GitVersion>().unwrap(),
-            build_uuid: "018eaaaaaaaaaaaaaaaa".to_string(), // Different UUID
-            root_dir,
-        };
-
+        let manager_v3 = manager_for_version(&manager, "v0.3.0", "018eaaaaaaaaaaaaaaaa");
         let loaded = manager_v3.load().await;
 
         assert_eq!(
@@ -783,24 +844,19 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let manager = create_test_manager(&temp_dir);
 
-        // Create settings for v0.1.0 with selected_library = 1
         let settings_v1 = Settings {
             selected_library: 1,
             ..Settings::default()
         };
-        manager.save(&settings_v1).await.unwrap();
+        save_version(&manager, "v0.1.0", "018e0000000000000000", &settings_v1).await;
 
-        // Create a new manager simulating v0.2.0 with a newer UUID and different settings
-        let manager_v2 = manager.clone_with_version("v0.2.0".parse::<GitVersion>().unwrap());
         let settings_v2 = Settings {
             selected_library: 2,
             ..Settings::default()
         };
-        manager_v2.save(&settings_v2).await.unwrap();
+        save_version(&manager, "v0.2.0", "018effffffffffffffff", &settings_v2).await;
 
-        // Load as v0.1.0 - should find exact match and use v0.1.0 settings
-        let manager_v1_reload = manager.clone_with_version("v0.1.0".parse::<GitVersion>().unwrap());
-        let loaded = manager_v1_reload.load().await;
+        let loaded = manager.load().await;
 
         assert_eq!(
             loaded.selected_library, 1,
@@ -824,26 +880,31 @@ mod tests {
 
         assert!(legacy_path.exists(), "Legacy settings file should exist");
 
+        let _failing_delete = legacy_delete_fail_point::arm();
         let loaded = manager.load().await;
 
         assert_eq!(
             loaded.selected_library, 5,
-            "Migration should succeed and load settings even if deletion fails"
+            "migration must still load and save the legacy settings when the deletion fails"
         );
 
         let versioned_file = manager.settings_dir.join("Settings-v0.1.0.toml");
         assert!(
             versioned_file.exists(),
-            "Versioned settings file should be created"
+            "the versioned settings file must be written before the deletion is attempted"
         );
 
         let manifest = manager.read_manifest().await.unwrap();
         assert_eq!(
             manifest.entries.len(),
             1,
-            "Manifest should have migrated entry"
+            "the manifest must record the migrated entry"
         );
         assert_eq!(manifest.entries[0].version.to_string(), "v0.1.0");
+        assert!(
+            legacy_path.exists(),
+            "a failed deletion must leave the legacy file so a later load retries it"
+        );
     }
 
     #[tokio::test]
@@ -1076,126 +1137,90 @@ mod tests {
     #[tokio::test]
     async fn test_retention_cleanup_continues_on_file_removal_failure() {
         let temp_dir = TempDir::new().unwrap();
-        let (manager, root) = create_test_manager_with_root(&temp_dir);
+        let (manager, _root) = create_test_manager_with_root(&temp_dir);
 
         let settings = Settings {
             settings_retention: 2,
             ..Settings::default()
         };
 
-        let managers = [
-            ("v0.1.0", "018e0000000000000000"),
-            ("v0.1.1", "018e5555555555555555"),
-            ("v0.1.2", "018effffffffffffffff"),
-        ];
+        save_version(&manager, "v0.1.0", "018e0000000000000000", &settings).await;
+        save_version(&manager, "v0.1.1", "018e5555555555555555", &settings).await;
+        obstruct_settings_file(&manager, "v0.1.0");
 
-        for (version, uuid) in managers {
-            let mgr = SettingsManager {
-                settings_dir: manager.settings_dir.clone(),
-                manifest_path: manager.manifest_path.clone(),
-                current_version: version.parse::<GitVersion>().unwrap(),
-                build_uuid: uuid.to_string(),
-                root_dir: root.clone(),
-            };
-
-            mgr.save(&settings).await.unwrap();
-        }
+        save_version(&manager, "v0.1.2", "018effffffffffffffff", &settings).await;
 
         let manifest = manager.read_manifest().await.unwrap();
-
-        assert_eq!(
-            manifest.entries.len(),
-            2,
-            "Manifest should have 2 entries (retention=2)"
-        );
-
         let versions: Vec<String> = manifest
             .entries
             .iter()
             .map(|e| e.version.to_string())
             .collect();
 
+        assert_eq!(
+            manifest.entries.len(),
+            3,
+            "a failed removal must keep its entry for the next cleanup, got {versions:?}"
+        );
+        assert!(
+            versions.contains(&"v0.1.0".to_string()),
+            "the entry whose file could not be removed must stay, got {versions:?}"
+        );
         assert!(
             versions.contains(&"v0.1.1".to_string()),
-            "Entry for v0.1.1 should be in manifest"
+            "the next-oldest entry must be kept, got {versions:?}"
         );
         assert!(
             versions.contains(&"v0.1.2".to_string()),
-            "Entry for v0.1.2 should be in manifest"
+            "the current version must be kept, got {versions:?}"
         );
         assert!(
-            !versions.contains(&"v0.1.0".to_string()),
-            "Entry for v0.1.0 should be removed"
+            manager.settings_dir.join("Settings-v0.1.0.toml").is_dir(),
+            "the obstructed path must still exist after the failed removal"
         );
     }
 
     #[tokio::test]
     async fn test_save_succeeds_even_if_cleanup_cant_remove_files() {
         let temp_dir = TempDir::new().unwrap();
-        let (manager, root) = create_test_manager_with_root(&temp_dir);
+        let (manager, _root) = create_test_manager_with_root(&temp_dir);
 
         let settings = Settings {
             settings_retention: 1,
             ..Settings::default()
         };
 
-        let v1_mgr = SettingsManager {
-            settings_dir: manager.settings_dir.clone(),
-            manifest_path: manager.manifest_path.clone(),
-            current_version: "v0.1.0".parse::<GitVersion>().unwrap(),
-            build_uuid: "018e0000000000000000".to_string(),
-            root_dir: root.clone(),
-        };
+        save_version(&manager, "v0.1.0", "018e0000000000000000", &settings).await;
+        save_version(&manager, "v0.1.1", "018e5555555555555555", &settings).await;
+        obstruct_settings_file(&manager, "v0.1.1");
 
-        v1_mgr.save(&settings).await.unwrap();
-
-        let v2_mgr = SettingsManager {
-            settings_dir: manager.settings_dir.clone(),
-            manifest_path: manager.manifest_path.clone(),
-            current_version: "v0.1.1".parse::<GitVersion>().unwrap(),
-            build_uuid: "018e5555555555555555".to_string(),
-            root_dir: root.clone(),
-        };
-
-        v2_mgr.save(&settings).await.unwrap();
-
-        let manifest = v2_mgr.read_manifest().await.unwrap();
-        assert_eq!(
-            manifest.entries.len(),
-            1,
-            "Should keep only 1 entry with retention=1"
-        );
-        assert_eq!(
-            manifest.entries[0].version.to_string(),
-            "v0.1.1",
-            "Should keep the current (newest) version"
-        );
-
-        let v3_mgr = SettingsManager {
-            settings_dir: manager.settings_dir.clone(),
-            manifest_path: manager.manifest_path.clone(),
-            current_version: "v0.1.2".parse::<GitVersion>().unwrap(),
-            build_uuid: "018effffffffffffffff".to_string(),
-            root_dir: root.clone(),
-        };
-
+        let v3_mgr = manager_for_version(&manager, "v0.1.2", "018effffffffffffffff");
         let save_result = v3_mgr.save(&settings).await;
 
         assert!(
             save_result.is_ok(),
-            "save() should succeed even if file removal fails"
+            "cleanup failure must not fail the save: {save_result:?}"
         );
 
         let manifest_final = v3_mgr.read_manifest().await.unwrap();
+        let versions: Vec<String> = manifest_final
+            .entries
+            .iter()
+            .map(|e| e.version.to_string())
+            .collect();
         assert_eq!(
-            manifest_final.entries.len(),
-            1,
-            "Manifest should be updated and written"
+            versions.len(),
+            2,
+            "the entry whose file could not be removed stays for the next cleanup, got {versions:?}"
+        );
+        assert!(
+            versions.contains(&"v0.1.1".to_string()),
+            "the obstructed entry must still be in the manifest, got {versions:?}"
         );
         assert_eq!(
-            manifest_final.entries[0].version.to_string(),
-            "v0.1.2",
-            "Current version should be in manifest"
+            versions.last().map(String::as_str),
+            Some("v0.1.2"),
+            "the current version must be in the manifest, got {versions:?}"
         );
     }
 }

@@ -581,6 +581,8 @@ mod tests {
         );
     }
 
+    /// Stamps the live database as a newer version, then restores the backup
+    /// made before the stamp and checks the stamp is gone.
     #[tokio::test]
     async fn test_restore_best_backup_replaces_active_database() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
@@ -596,7 +598,6 @@ mod tests {
         let manager = DbBackupManager::new(dir.path().to_path_buf(), older_version.clone());
         let backup_path = manager.create_backup(db.pool(), &db_path, 2).await.unwrap();
 
-        // Simulate a newer database by stamping it and closing it.
         let migration_hash = crate::db::version::current_migration_hash();
         crate::db::version::stamp_db_version(db.pool(), &newer_version, &migration_hash)
             .await
@@ -610,7 +611,6 @@ mod tests {
             .expect("restore failed");
         assert_eq!(restored, backup_path, "should restore the older backup");
 
-        // Reopen and verify the restored database does not have the newer version stamp.
         let db = Database::new(&db_path)
             .await
             .expect("failed to reopen database");
@@ -664,6 +664,8 @@ mod tests {
         backup_pool.close().await;
     }
 
+    /// A manifest entry whose file was removed (a previously failed cleanup)
+    /// must be skipped in favour of a valid older backup.
     #[tokio::test]
     async fn test_find_best_backup_skips_missing_files() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
@@ -688,16 +690,12 @@ mod tests {
             .await
             .unwrap();
 
-        // Manually delete the v0.9.5 backup file, leaving its manifest entry
-        // intact — this simulates a previously failed cleanup.
         let stale_file = dir
             .path()
             .join("backups")
             .join(format!("cadmus-{}.sqlite", v095));
         std::fs::remove_file(&stale_file).expect("failed to remove stale backup file");
 
-        // find_best_backup called with v1.0.0 as the target should skip the
-        // stale v0.9.5 entry and return the valid v0.9.0 backup instead.
         let manager = DbBackupManager::new(dir.path().to_path_buf(), v100.clone());
         let best = manager
             .find_best_backup(&v100)
