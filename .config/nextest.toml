@@ -1,5 +1,7 @@
-# `flaky-result` needs nextest 0.9.131; older versions would ignore it and let
-# flaky tests pass in CI.
+# Minimum nextest version: nextest refuses to run when the installed binary is
+# older, which stops an old nextest from ignoring `flaky-result` and letting
+# flakes pass in CI. This is a floor, not the installed pin: CI sets
+# NEXTEST_VERSION in .github/workflows/cargo.yml, which Renovate updates.
 nextest-version = "0.9.131"
 
 # `terminate-after` belongs inside `slow-timeout`, not beside it: as a
