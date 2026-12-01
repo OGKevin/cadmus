@@ -80,11 +80,38 @@ pub fn save_json<T, P: AsRef<Path>>(data: &T, path: P) -> Result<(), Error>
 where
     T: Serialize,
 {
-    let file = File::create(path.as_ref())
-        .with_context(|| format!("can't create file {}", path.as_ref().display()))?;
-    let writer = BufWriter::new(file);
-    serde_json::to_writer_pretty(writer, data)
-        .with_context(|| format!("can't serialize to JSON file {}", path.as_ref().display()))
+    let path = path.as_ref();
+    let file =
+        File::create(path).with_context(|| format!("can't create file {}", path.display()))?;
+    write_json_pretty(BufWriter::new(file), data).map_err(|error| match error {
+        JsonWriteError::Serialize(error) => {
+            Error::new(error).context(format!("can't serialize to JSON file {}", path.display()))
+        }
+        JsonWriteError::Flush(error) => {
+            Error::new(error).context(format!("can't write JSON file {}", path.display()))
+        }
+    })
+}
+
+/// The stage at which writing pretty JSON failed.
+#[derive(Debug)]
+enum JsonWriteError {
+    Serialize(serde_json::Error),
+    Flush(io::Error),
+}
+
+/// Serializes `data` as pretty JSON and flushes the writer.
+///
+/// The explicit flush is what surfaces a failure of the final buffered write;
+/// dropping a `BufWriter` swallows it. Serialisation and flush failures stay
+/// distinct so the caller can attach an accurate context to each.
+fn write_json_pretty<T, W>(mut writer: W, data: &T) -> Result<(), JsonWriteError>
+where
+    T: Serialize,
+    W: io::Write,
+{
+    serde_json::to_writer_pretty(&mut writer, data).map_err(JsonWriteError::Serialize)?;
+    writer.flush().map_err(JsonWriteError::Flush)
 }
 
 /// Blocking TOML load retained for synchronous callers such as fetcher.
@@ -568,6 +595,43 @@ mod tests {
         let fp = Fp::from_str(input).expect("valid fingerprint should parse");
 
         assert_eq!(fp.to_string(), input);
+    }
+
+    struct FlushFailWriter {
+        written: Vec<u8>,
+    }
+
+    impl io::Write for FlushFailWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("simulated flush failure"))
+        }
+    }
+
+    #[test]
+    fn write_json_pretty_reports_a_flush_error() {
+        let mut writer = FlushFailWriter {
+            written: Vec::new(),
+        };
+        let error = write_json_pretty(&mut writer, &serde_json::json!({ "key": "value" }))
+            .expect_err("a failed flush must be reported, not swallowed by the writer's drop");
+
+        assert!(
+            !writer.written.is_empty(),
+            "the test writer should have received the serialized document"
+        );
+        match error {
+            JsonWriteError::Flush(error) => {
+                assert_eq!(error.to_string(), "simulated flush failure")
+            }
+            JsonWriteError::Serialize(error) => {
+                panic!("expected a flush error, got a serialization error: {error}")
+            }
+        }
     }
 
     #[test]
