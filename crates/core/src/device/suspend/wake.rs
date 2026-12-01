@@ -101,9 +101,10 @@ mod tests {
         assert_eq!(production_resolve(&state), PollResult::StillWaiting);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn production_boot_ahead_of_mono_is_wake() {
-        let boot_now = clock_boottime().unwrap_or(Duration::from_secs(10));
+        let boot_now = clock_boottime().expect("CLOCK_BOOTTIME must be readable on Linux");
         let synthetic = DeepIdleWaitState::synthetic(
             Some(boot_now.saturating_sub(Duration::from_secs(5))),
             Instant::now(),

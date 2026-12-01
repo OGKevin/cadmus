@@ -60,14 +60,17 @@ async fn cancel_before_prepare_leaves_wifi_alone() {
     )
     .await;
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!has_task(&harness.tasks, DeviceTaskId::WifiReconcile));
+    assert!(
+        !has_task(&harness.tasks, DeviceTaskId::WifiReconcile),
+        "a cancel before preparation ran must not spawn a WiFi reconcile"
+    );
     assert!(
         !harness
             .context
             .device
             .wifi_manager_for_test()
-            .was_disable_called()
+            .was_disable_called(),
+        "a cancel before preparation ran must leave the radio alone"
     );
     assert!(session.is_radio_on());
 }
@@ -95,15 +98,22 @@ async fn cancel_after_teardown_still_reconciles_wifi() {
     .await;
 
     assert!(has_task(&harness.tasks, DeviceTaskId::WifiReconcile));
-    let wifi = harness.context.device.wifi_manager_for_test();
-    for _ in 0..100 {
-        if wifi.disable_call_count() > 0 {
-            break;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while session.is_radio_on() {
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(wifi.disable_call_count(), 1);
-    assert!(!session.is_radio_on());
+    })
+    .await
+    .expect("teardown after an armed Classic cycle must turn the radio off");
+    assert_eq!(
+        harness
+            .context
+            .device
+            .wifi_manager_for_test()
+            .disable_call_count(),
+        1,
+        "exactly one radio disable may run for the ended cycle"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -197,7 +207,6 @@ async fn suspend_awaits_display_wait_without_stalling_runtime() {
     };
 
     let heartbeat = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(10)).await;
         let sleep_deferred = !alarms
             .lock()
             .await
@@ -348,7 +357,7 @@ async fn classic_suspend_unlocks_and_restores_thumbnail_wake_lock() {
         .inhibitor
         .set_mode(AutosleepMode::Off)
         .await
-        .ok();
+        .expect("disarm autosleep so the cycle takes the Classic path");
     let _thumbnail = harness
         .context
         .inhibitor
@@ -690,22 +699,22 @@ async fn reschedule_auto_suspend_zero_cancels() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reschedule_auto_suspend_moves_deadline_forward() {
     let mut harness = DeviceRuntimeHarness::new().await;
+    let rtc = harness.context.device.rtc().expect("test RTC");
     harness.context.settings.auto_suspend = 30.0;
     reschedule_auto_suspend_alarm(&mut harness.context).await;
-    let first = lock_alarms(&mut harness)
-        .await
-        .time_until_alarm(AlarmType::AutoSuspend)
-        .await
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(20));
+    let first = rtc
+        .scheduled_wake_time()
+        .expect("the first reschedule must arm the hardware alarm");
+    rtc.set_current_time(first + ChronoDuration::minutes(1));
     reschedule_auto_suspend_alarm(&mut harness.context).await;
-    let second = lock_alarms(&mut harness)
-        .await
-        .time_until_alarm(AlarmType::AutoSuspend)
-        .await
-        .unwrap();
-    assert!(second >= first);
-    assert!((second - 30 * 60).abs() < 2);
+    let second = rtc
+        .scheduled_wake_time()
+        .expect("the second reschedule must arm the hardware alarm");
+    assert_eq!(
+        second,
+        first + ChronoDuration::minutes(31),
+        "a reschedule must move the deadline a full delay past the new now, not keep the first instant"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -730,7 +739,10 @@ async fn reschedule_auto_suspend_sub_minute_clamps_nonzero() {
         .time_until_alarm(AlarmType::AutoSuspend)
         .await
         .unwrap();
-    assert!(until >= 0);
+    assert_eq!(
+        until, 1,
+        "a sub-minute AutoSuspend must clamp to exactly one second, not schedule now"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2064,9 +2076,18 @@ async fn soft_deep_idle_wait_succeeds_with_input_lease_holders() {
         "input leases must pin wake_lock like a hub backlog"
     );
     pump_deep_idle_wake(&mut harness).await;
+    let cycle = harness
+        .context
+        .suspend
+        .as_ref()
+        .expect("a deep-idle wake must keep the cycle for the debounce window");
     assert!(
-        harness.context.suspend.is_none()
-            || locate::<Intermission>(harness.view.as_ref()).is_some(),
+        matches!(cycle.phase, SuspendPhase::PostWakeDebounce),
+        "the wake must move the cycle into post-wake debounce, got {:?}",
+        cycle.phase
+    );
+    assert!(
+        locate::<Intermission>(harness.view.as_ref()).is_some(),
         "wait completion must not give up solely because input leases were held"
     );
     assert!(
@@ -2667,7 +2688,7 @@ async fn deep_idle_timeout_cannot_rearm_finishes_cycle() {
         .inhibitor
         .set_mode(AutosleepMode::Off)
         .await
-        .ok();
+        .expect("disarm autosleep so the timed-out retry cannot rearm");
     if let Some(cycle) = harness.context.suspend.as_mut() {
         cycle.deep_idle_restore = Some(AutosleepMode::Off);
     }
@@ -3439,7 +3460,7 @@ async fn full_acquired_before_classic_suspend_finishes_cycle() {
         .inhibitor
         .set_mode(AutosleepMode::Off)
         .await
-        .ok();
+        .expect("disarm autosleep so the cycle takes the Classic path");
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
         start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
     });
@@ -3916,19 +3937,14 @@ async fn full_request_during_classic_pause_backs_off_mem_write() {
     let full_inhibitor = Arc::clone(&inhibitor);
     let full =
         crate::runtime::spawn(async move { full_inhibitor.acquire(Kind::Full, "ota").await });
-    let mut requested = false;
-    for _ in 0..200 {
-        if inhibitor.full_active() {
-            requested = true;
-            break;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !inhibitor.full_active() {
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    })
+    .await
+    .expect("the Full request must reach the gate the commit holds before the pause returns");
     release_tx.send(()).expect("release pause");
-    assert!(
-        requested,
-        "the Full request must wait on the gate the commit holds"
-    );
 
     let outcome = tokio::time::timeout(Duration::from_secs(5), event)
         .await
@@ -4029,11 +4045,17 @@ async fn dropped_waiter_drains_committed_classic_sleep_before_full() {
     };
     drop(event);
 
+    let commit = harness
+        .context
+        .suspend
+        .as_ref()
+        .and_then(|cycle| cycle.classic_commit.clone())
+        .expect("the in-flight Classic commit");
     let full_inhibitor = Arc::clone(&harness.context.inhibitor);
     let full =
         crate::runtime::spawn(async move { full_inhibitor.acquire(Kind::Full, "ota").await });
 
-    let cleanup = Box::pin(async {
+    let mut cleanup = Box::pin(async {
         cancel_suspend_if_pending(
             &mut harness.context,
             &mut harness.tasks,
@@ -4043,13 +4065,20 @@ async fn dropped_waiter_drains_committed_classic_sleep_before_full() {
         )
         .await;
     });
-    let settle = Box::pin(tokio::time::sleep(Duration::from_millis(300)));
-    let cleanup = match futures_util::future::select(cleanup, settle).await {
-        futures_util::future::Either::Left(_) => {
-            panic!("cleanup finished while the committed Classic write was still in flight")
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            assert!(
+                futures_util::poll!(cleanup.as_mut()).is_pending(),
+                "cleanup finished instead of waiting for the in-flight Classic write"
+            );
+            if commit.parked_waiters() > 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
-        futures_util::future::Either::Right((_, cleanup)) => cleanup,
-    };
+    })
+    .await
+    .expect("cleanup must park waiting for the in-flight Classic write");
     assert!(
         !power.was_resume_called(),
         "cleanup must not run peripheral resume ahead of the in-flight commit"
@@ -4069,13 +4098,11 @@ async fn dropped_waiter_drains_committed_classic_sleep_before_full() {
         .await
         .expect("resume must start once the committed write returns")
         .expect("resume barrier start signal");
-    let settle = Box::pin(tokio::time::sleep(Duration::from_millis(300)));
-    let cleanup = match futures_util::future::select(cleanup, settle).await {
-        futures_util::future::Either::Left(_) => {
-            panic!("cleanup finished while Classic resume was still outstanding")
-        }
-        futures_util::future::Either::Right((_, cleanup)) => cleanup,
-    };
+    assert_eq!(
+        commit.parked_waiters(),
+        1,
+        "cleanup must stay parked until Classic resume releases the commit gate"
+    );
     assert_eq!(power.resume_call_count(), 1);
     assert_eq!(
         power.disarm_deep_idle_call_count(),
@@ -4160,7 +4187,13 @@ async fn cancel_before_gate_waits_for_prepare_then_skips_mem_write() {
     };
     drop(event);
 
-    let cleanup = Box::pin(async {
+    let commit = harness
+        .context
+        .suspend
+        .as_ref()
+        .and_then(|cycle| cycle.classic_commit.clone())
+        .expect("the in-flight Classic commit");
+    let mut cleanup = Box::pin(async {
         cancel_suspend_if_pending(
             &mut harness.context,
             &mut harness.tasks,
@@ -4170,13 +4203,20 @@ async fn cancel_before_gate_waits_for_prepare_then_skips_mem_write() {
         )
         .await;
     });
-    let settle = Box::pin(tokio::time::sleep(Duration::from_millis(300)));
-    let cleanup = match futures_util::future::select(cleanup, settle).await {
-        futures_util::future::Either::Left(_) => {
-            panic!("cleanup finished while Classic preparation was still blocked")
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            assert!(
+                futures_util::poll!(cleanup.as_mut()).is_pending(),
+                "cleanup finished instead of waiting for the in-flight Classic preparation"
+            );
+            if commit.parked_waiters() > 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
-        futures_util::future::Either::Right((_, cleanup)) => cleanup,
-    };
+    })
+    .await
+    .expect("cleanup must park waiting for the in-flight Classic preparation");
     assert_eq!(power.arm_deep_idle_call_count(), 1);
     assert_eq!(
         power.disarm_deep_idle_call_count(),
