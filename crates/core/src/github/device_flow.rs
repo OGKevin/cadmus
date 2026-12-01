@@ -265,7 +265,16 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn token_from_env_var_rejects_empty_or_whitespace() {
-        assert!(token_from_env_var(Ok("   ".to_owned())).is_none());
+        let empty = token_from_env_var(Ok(String::new()));
+        assert!(
+            empty.is_none(),
+            "an empty token must be rejected: {empty:?}"
+        );
+        let whitespace = token_from_env_var(Ok("   ".to_owned()));
+        assert!(
+            whitespace.is_none(),
+            "a whitespace-only token must be rejected: {whitespace:?}"
+        );
     }
 
     #[test]

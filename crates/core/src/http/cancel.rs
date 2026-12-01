@@ -249,14 +249,20 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_committed_flag_never_trips() {
         let flag = CancelFlag::new();
-        assert!(flag.try_commit());
+        let in_flight = RequestCancel::from_flag(&flag);
+        assert!(matches!(in_flight, RequestCancel::Cancellable(_)));
 
-        let cancel = RequestCancel::from_flag(&flag);
-        assert!(matches!(cancel, RequestCancel::Committed));
+        assert!(flag.try_commit());
+        let committed = RequestCancel::from_flag(&flag);
+        assert!(matches!(committed, RequestCancel::Committed));
 
         flag.request_cancel();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(!cancel.is_cancelled());
+        assert!(
+            !in_flight.is_cancelled(),
+            "a request bridged before commit must not trip once committed"
+        );
+        assert!(!committed.is_cancelled());
+        assert!(!flag.is_cancelled());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

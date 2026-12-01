@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 #[cfg(test)]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 #[cfg(all(not(test), not(feature = "emulator")))]
 use crate::settings::INTERNAL_CARD_ROOT;
@@ -930,6 +930,8 @@ impl OtaClient {
             return Err(OtaError::Cancelled);
         }
         staging.sync_all().await?;
+        #[cfg(test)]
+        run_after_staging_sync();
         self.ensure_bundle_fits(&staging_path, &deploy_path, should_cancel)
             .await?;
         if !should_cancel.try_commit() {
@@ -1549,6 +1551,27 @@ fn scope_check_error(error: crate::github::VerifyScopesError) -> OtaError {
 #[cfg(test)]
 thread_local! {
     static FAIL_SYNC_DEPLOY_PARENT: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Hook run once right after the staged bundle is synced, so a test can
+    /// request cancellation in the post-sync, pre-commit window.
+    static AFTER_STAGING_SYNC: RefCell<Option<Box<dyn FnOnce()>>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn arm_after_staging_sync(hook: Box<dyn FnOnce()>) {
+    AFTER_STAGING_SYNC.with(|slot| *slot.borrow_mut() = Some(hook));
+}
+
+#[cfg(test)]
+fn run_after_staging_sync() {
+    let hook = AFTER_STAGING_SYNC.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 trait HttpFailure {
@@ -2253,7 +2276,10 @@ mod tests {
             .extract_and_deploy_bytes(fixture_zip_bytes(), CancelFunc::new(&cancel_check))
             .await;
 
-        assert!(matches!(result, Err(OtaError::Cancelled)));
+        assert!(
+            matches!(result, Err(OtaError::Cancelled)),
+            "cancelling before the zip walk must abort the deploy: {result:?}"
+        );
         assert!(
             !client.deploy_path().exists(),
             "cancelled in-memory extraction must not publish a bundle"
@@ -2471,7 +2497,10 @@ mod tests {
             })
             .await;
 
-        assert!(result.is_err(), "Deployment should fail");
+        assert!(
+            matches!(&result, Err(OtaError::Io(error)) if error.to_string() == "simulated failure"),
+            "the staging write failure must surface unchanged: {result:?}"
+        );
         assert_eq!(std::fs::read(&deploy_path).unwrap(), existing);
         assert_no_partial_staging(&deploy_path);
     }
@@ -2488,7 +2517,10 @@ mod tests {
             })
             .await;
 
-        assert!(result.is_err(), "Deployment should fail");
+        assert!(
+            matches!(&result, Err(OtaError::Io(error)) if error.to_string() == "simulated failure"),
+            "the staging write failure must surface unchanged: {result:?}"
+        );
         assert!(
             !deploy_path.exists(),
             "Final deploy path should not exist after failed deployment"
@@ -2520,7 +2552,10 @@ mod tests {
             })
             .await;
 
-        assert!(matches!(result, Err(OtaError::Cancelled)));
+        assert!(
+            matches!(result, Err(OtaError::Cancelled)),
+            "a cancel requested before rename must abort the deploy: {result:?}"
+        );
         assert_eq!(std::fs::read(&deploy_path).unwrap(), existing);
         assert_no_partial_staging(&deploy_path);
     }
@@ -2558,23 +2593,35 @@ mod tests {
         assert_no_partial_staging(&deploy_path);
     }
 
+    /// Cancelling after the staged bundle is synced must still abort the deploy.
+    ///
+    /// The hook fires from commit after `sync_all` returned, so the existing
+    /// bundle is only preserved when the post-sync window observes the cancel.
     #[tokio::test]
     async fn test_atomic_deploy_cancelled_after_staging_sync() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use crate::http::CancelFlag;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use tokio::io::AsyncWriteExt;
 
         let temp_dir = ota_test_tempdir();
         let client = make_client(temp_dir.path().to_path_buf());
         let deploy_path = client.deploy_path();
         let existing = b"existing bundle content";
-        let polls = AtomicUsize::new(0);
+        let flag = CancelFlag::new();
+        let synced = Arc::new(AtomicBool::new(false));
 
         client.ensure_deploy_dir(&deploy_path).await.unwrap();
         std::fs::write(&deploy_path, existing).unwrap();
 
-        let cancel_check = || polls.fetch_add(1, Ordering::Relaxed) >= 1;
+        let synced_for_hook = Arc::clone(&synced);
+        let flag_for_hook = flag.clone();
+        arm_after_staging_sync(Box::new(move || {
+            synced_for_hook.store(true, Ordering::SeqCst);
+            flag_for_hook.request_cancel();
+        }));
+
         let result = client
-            .write_staging_then_rename(CancelFunc::new(&cancel_check), |staging| {
+            .write_staging_then_rename(CancelFunc::from_flag(&flag), |staging| {
                 Box::pin(async {
                     staging.write_all(valid_bundle()).await?;
                     Ok(())
@@ -2582,31 +2629,56 @@ mod tests {
             })
             .await;
 
-        assert!(matches!(result, Err(OtaError::Cancelled)));
+        assert!(
+            synced.load(Ordering::SeqCst),
+            "the cancel point must be after the staging sync: {result:?}"
+        );
+        assert!(
+            flag.is_cancelled(),
+            "the post-sync hook must have requested cancellation: {result:?}"
+        );
+        assert!(
+            matches!(result, Err(OtaError::Cancelled)),
+            "a cancel after the staging sync must abort the deploy: {result:?}"
+        );
         assert_eq!(std::fs::read(&deploy_path).unwrap(), existing);
         assert_no_partial_staging(&deploy_path);
     }
 
+    /// Cancelling after the first staged chunk must abort the write mid-flight.
+    ///
+    /// `deploy_bytes` checks for cancellation before every 64 KiB chunk, so the
+    /// predicate passes the first check and trips on the second one. Cancelling
+    /// up front would abort before the first write and never reach this path.
     #[tokio::test]
     async fn test_deploy_bytes_cancelled_mid_write() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let temp_dir = ota_test_tempdir();
         let client = make_client(temp_dir.path().to_path_buf());
         let deploy_path = client.deploy_path();
         let existing = b"existing bundle content";
-        let cancelled = AtomicBool::new(true);
         let payload = vec![0u8; 128 * 1024];
+        let checks = Arc::new(AtomicUsize::new(0));
 
         client.ensure_deploy_dir(&deploy_path).await.unwrap();
         std::fs::write(&deploy_path, existing).unwrap();
 
-        let cancel_check = || cancelled.load(Ordering::Relaxed);
+        let checks_for_cancel = Arc::clone(&checks);
+        let cancel_from_second_chunk =
+            move || checks_for_cancel.fetch_add(1, Ordering::SeqCst) >= 1;
         let result = client
-            .deploy_bytes(&payload, CancelFunc::new(&cancel_check))
+            .deploy_bytes(&payload, CancelFunc::new(&cancel_from_second_chunk))
             .await;
 
-        assert!(matches!(result, Err(OtaError::Cancelled)));
+        assert!(
+            checks.load(Ordering::SeqCst) >= 2,
+            "the first chunk must be written before cancellation is observed"
+        );
+        assert!(
+            matches!(result, Err(OtaError::Cancelled)),
+            "a cancel between chunk writes must abort the deploy: {result:?}"
+        );
         assert_eq!(std::fs::read(&deploy_path).unwrap(), existing);
         assert_no_partial_staging(&deploy_path);
     }
