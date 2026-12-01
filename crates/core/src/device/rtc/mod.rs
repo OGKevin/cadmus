@@ -1379,8 +1379,20 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stop_irq_listener_is_idempotent() {
         let (_rtc, mut manager) = test_alarm_manager();
+        manager.irq_thread = Some(crate::runtime::spawn(std::future::pending::<()>()));
+
         manager.stop_irq_listener();
         manager.stop_irq_listener();
+
+        assert!(
+            manager.stop.load(Ordering::Relaxed),
+            "a repeated stop must leave the listener signalled to exit"
+        );
+        assert!(
+            manager.irq_thread.is_some(),
+            "a repeated stop must not consume the listener handle"
+        );
+        manager.irq_thread.take().expect("listener handle").abort();
     }
 
     #[test]

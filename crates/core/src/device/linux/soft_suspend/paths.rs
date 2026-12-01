@@ -256,11 +256,16 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn write_sysfs_async_reports_device_write_errors() {
-        let error = write_sysfs(Path::new("/dev/full"), "mem")
+    async fn write_sysfs_async_reports_write_errors() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("autosleep");
+        tokio::fs::create_dir(&path)
             .await
-            .expect_err("device write failures must be reported");
-        assert_eq!(error.path, Path::new("/dev/full"));
+            .expect("dir instead of file");
+        let error = write_sysfs(&path, "mem")
+            .await
+            .expect_err("write failures must be reported");
+        assert_eq!(error.path, path);
     }
 
     #[test]

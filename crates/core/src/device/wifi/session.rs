@@ -177,6 +177,13 @@ pub struct WifiSession {
     /// would be dropped when that caller is cancelled, releasing the lock while
     /// the hardware sequence is still mid-flight.
     radio: Arc<tokio::sync::Mutex<()>>,
+    /// Fires as an acquire waiter is about to park on the online notification,
+    /// after it has armed [`Notify::notified`] and seen the session offline.
+    ///
+    /// Test-only: a test can notify only once the waiter has provably taken the
+    /// notification path instead of reading a flag that was set earlier.
+    #[cfg(test)]
+    online_waiter_armed: Arc<Notify>,
 }
 
 /// Applies [`SessionState::desired_radio_on`] under the radio lock.
@@ -334,6 +341,8 @@ impl WifiSession {
             state,
             online: Arc::new(Notify::new()),
             radio: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(test)]
+            online_waiter_armed: Arc::new(Notify::new()),
             reconcile_generation: AtomicU64::new(0),
         })
     }
@@ -651,6 +660,8 @@ impl WifiSession {
                 break;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
+            #[cfg(test)]
+            self.online_waiter_armed.notify_one();
             let timed_out =
                 remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err();
             let online = self
@@ -810,6 +821,22 @@ mod tests {
         (session, wifi)
     }
 
+    /// Polls `condition` until it holds, returning `false` once `budget` runs
+    /// out. Callers assert on the result, so a regression fails with the
+    /// assertion's own message rather than hanging the test.
+    async fn wait_for(budget: Duration, mut condition: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + budget;
+        loop {
+            if condition() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn set_mode_records_the_radio_intent_it_implies() {
         for (mode, expected) in [
@@ -843,7 +870,11 @@ mod tests {
 
     /// A manager whose `enable` blocks until released, so a test can record a
     /// newer intent while an older transition is still mid-flight.
+    ///
+    /// `entered` fires once `enable` holds the radio lock and is parked on
+    /// `gate`, so a test can act on a provably started transition.
     struct BlockingEnableWifi {
+        entered: tokio::sync::Notify,
         gate: tokio::sync::Notify,
         enabled: std::sync::atomic::AtomicBool,
     }
@@ -851,6 +882,7 @@ mod tests {
     #[async_trait::async_trait]
     impl WifiManager for BlockingEnableWifi {
         async fn enable(&self) -> Result<(), WifiError> {
+            self.entered.notify_one();
             self.gate.notified().await;
             self.enabled
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -879,6 +911,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_late_transition_applies_the_latest_intent() {
         let wifi = Arc::new(BlockingEnableWifi {
+            entered: tokio::sync::Notify::new(),
             gate: tokio::sync::Notify::new(),
             enabled: std::sync::atomic::AtomicBool::new(false),
         });
@@ -889,18 +922,27 @@ mod tests {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.apply_radio().await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::timeout(Duration::from_secs(5), wifi.entered.notified())
+            .await
+            .expect("the first transition must be mid-enable before the intent changes");
 
         session.set_desired_radio_on(false);
         let second = {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.apply_radio().await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
         wifi.gate.notify_one();
 
-        let _ = first.await;
-        let _ = second.await;
+        tokio::time::timeout(Duration::from_secs(5), first)
+            .await
+            .expect("the first transition must finish")
+            .expect("the first transition task must not panic")
+            .expect("the first transition must apply");
+        tokio::time::timeout(Duration::from_secs(5), second)
+            .await
+            .expect("the second transition must finish")
+            .expect("the second transition task must not panic")
+            .expect("the second transition must apply");
 
         assert!(
             !session.is_radio_on() && !wifi.is_enabled().await,
@@ -908,23 +950,49 @@ mod tests {
         );
     }
 
-    /// A manager that finishes `enable` only after `release` is signalled, so a
+    /// Ordered record of the transitions a fake executed, so a test can prove
+    /// that one finished before the other started.
+    #[derive(Default)]
+    struct TransitionLog(std::sync::Mutex<Vec<&'static str>>);
+
+    impl TransitionLog {
+        fn record(&self, transition: &'static str) {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(transition);
+        }
+
+        fn entries(&self) -> Vec<&'static str> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+    }
+
+    /// A manager that finishes `enable` only after `gate` is signalled, so a
     /// test can drop the caller while the sequence is still in flight.
+    ///
+    /// `entered` fires once `enable` holds the radio lock and is parked on
+    /// `gate`, so a test can act on a provably started sequence.
     struct SlowWifi {
         finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        entered: tokio::sync::Notify,
         gate: tokio::sync::Notify,
+        log: std::sync::Arc<TransitionLog>,
     }
 
     #[async_trait::async_trait]
     impl WifiManager for SlowWifi {
         async fn enable(&self) -> Result<(), WifiError> {
+            self.entered.notify_one();
             self.gate.notified().await;
             self.finished
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.log.record("enable");
             Ok(())
         }
 
         async fn disable(&self) -> Result<(), WifiError> {
+            self.log.record("disable");
             Ok(())
         }
 
@@ -940,7 +1008,11 @@ mod tests {
     }
 
     /// Slow disable used to test bookkeeping when the caller is cancelled.
+    ///
+    /// `entered` fires once `disable` holds the radio lock and is parked on
+    /// `gate`, so a test can drop the caller while the disable is in flight.
     struct SlowDisableWifi {
+        entered: tokio::sync::Notify,
         gate: tokio::sync::Notify,
         enabled: std::sync::atomic::AtomicBool,
     }
@@ -954,6 +1026,7 @@ mod tests {
         }
 
         async fn disable(&self) -> Result<(), WifiError> {
+            self.entered.notify_one();
             self.gate.notified().await;
             self.enabled
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -976,6 +1049,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelled_disable_still_updates_session_state() {
         let wifi = Arc::new(SlowDisableWifi {
+            entered: tokio::sync::Notify::new(),
             gate: tokio::sync::Notify::new(),
             enabled: std::sync::atomic::AtomicBool::new(true),
         });
@@ -989,18 +1063,19 @@ mod tests {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.disable_radio().await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::timeout(Duration::from_secs(5), wifi.entered.notified())
+            .await
+            .expect("the disable must reach the hardware transition before it is cancelled");
         caller.abort();
         let _ = caller.await;
         wifi.gate.notify_one();
 
-        for _ in 0..200 {
-            if !session.is_online() && !session.is_radio_on() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("session state must reflect a completed disable after caller cancellation");
+        assert!(
+            wait_for(Duration::from_secs(5), || !session.is_online()
+                && !session.is_radio_on())
+            .await,
+            "session state must reflect a completed disable after caller cancellation"
+        );
     }
 
     /// A dropped caller must detach the enable sequence, not abort it halfway.
@@ -1009,7 +1084,9 @@ mod tests {
         let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let wifi = Arc::new(SlowWifi {
             finished: std::sync::Arc::clone(&finished),
+            entered: tokio::sync::Notify::new(),
             gate: tokio::sync::Notify::new(),
+            log: std::sync::Arc::new(TransitionLog::default()),
         });
         let session = WifiSession::new(wifi.clone(), WifiMode::AlwaysOn);
 
@@ -1017,21 +1094,20 @@ mod tests {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.enable_radio().await })
         };
-        // Let the spawned sequence reach its gate, then drop the caller.
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::timeout(Duration::from_secs(5), wifi.entered.notified())
+            .await
+            .expect("the enable sequence must reach the hardware transition before it is dropped");
         caller.abort();
         let _ = caller.await;
 
         wifi.gate.notify_one();
-        for _ in 0..200 {
-            if finished.load(std::sync::atomic::Ordering::SeqCst) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        assert!(
+            wait_for(Duration::from_secs(5), || session.is_radio_on()).await,
+            "the detached enable sequence must finish its bookkeeping after its caller is dropped"
+        );
         assert!(
             finished.load(std::sync::atomic::Ordering::SeqCst),
-            "the enable sequence must complete even though its caller was dropped"
+            "the enable must complete even though its caller was dropped"
         );
     }
 
@@ -1043,9 +1119,12 @@ mod tests {
         use std::sync::atomic::AtomicBool;
 
         let finished = Arc::new(AtomicBool::new(false));
+        let log = Arc::new(TransitionLog::default());
         let wifi = Arc::new(SlowWifi {
             finished: Arc::clone(&finished),
+            entered: tokio::sync::Notify::new(),
             gate: tokio::sync::Notify::new(),
+            log: Arc::clone(&log),
         });
         let session = WifiSession::new(wifi.clone(), WifiMode::AlwaysOn);
 
@@ -1053,23 +1132,32 @@ mod tests {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.enable_radio().await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::timeout(Duration::from_secs(5), wifi.entered.notified())
+            .await
+            .expect("the enable must hold the radio lock before its caller is dropped");
         caller.abort();
         let _ = caller.await;
 
-        // The detached enable still holds the lock, so a disable must wait.
+        assert!(
+            session.radio.try_lock().is_err(),
+            "the detached enable must keep the radio lock after its caller is dropped"
+        );
+
         let disable = {
             let session = Arc::clone(&session);
             tokio::spawn(async move { session.disable_radio().await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(
-            !disable.is_finished(),
-            "disable must not interleave with an enable that is still running"
-        );
-
         wifi.gate.notify_one();
-        let _ = disable.await;
+        tokio::time::timeout(Duration::from_secs(5), disable)
+            .await
+            .expect("disable must finish once the enable sequence completes")
+            .expect("the disable task must not panic")
+            .expect("disable radio");
+        assert_eq!(
+            log.entries(),
+            vec!["enable", "disable"],
+            "the enable sequence must hold the radio lock until it finishes"
+        );
     }
 
     /// Enable and disable are serialised, so they cannot interleave.
@@ -1156,14 +1244,29 @@ mod tests {
     async fn notify_online_unblocks_waiter() {
         let (session, wifi) = session(WifiMode::Auto);
         wifi.set_network_info(Ok(None));
-        let session2 = Arc::clone(&session);
-        let runtime = tokio::runtime::Handle::current();
-        let handle = thread::spawn(move || {
-            runtime.block_on(session2.acquire_with_timeout("wait", Duration::from_secs(2)))
-        });
-        thread::sleep(Duration::from_millis(50));
+
+        let waiter = {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move {
+                session
+                    .acquire_with_timeout("wait", Duration::from_secs(30))
+                    .await
+            })
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            session.online_waiter_armed.notified(),
+        )
+        .await
+        .expect("the waiter must arm the online notification before it is notified");
+
         session.notify_online();
-        let lease = handle.join().unwrap().unwrap();
+
+        let lease = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("notify_online must wake the parked waiter, not a later flag read")
+            .expect("acquire task must not panic")
+            .expect("notify_online must grant the waiting lease");
         drop(lease);
     }
 
@@ -1171,15 +1274,35 @@ mod tests {
     async fn acquire_enables_radio_when_disabled() {
         let (session, wifi) = session(WifiMode::Auto);
         assert!(!wifi.is_enabled().await);
-        let session2 = Arc::clone(&session);
-        let runtime = tokio::runtime::Handle::current();
-        let handle = thread::spawn(move || {
-            runtime.block_on(session2.acquire_with_timeout("en", Duration::from_millis(200)))
+        let (enabled_tx, enabled_rx) = tokio::sync::oneshot::channel();
+        wifi.set_on_enable(move || {
+            enabled_tx.send(()).expect("enable signal receiver");
         });
-        thread::sleep(Duration::from_millis(30));
-        assert!(wifi.is_enabled().await || handle.is_finished());
+
+        let waiter = {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move {
+                session
+                    .acquire_with_timeout("en", Duration::from_secs(30))
+                    .await
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(5), enabled_rx)
+            .await
+            .expect("acquire must enable the radio")
+            .expect("enable signal");
+        assert!(
+            wifi.is_enabled().await,
+            "acquire must enable the radio before waiting for the network"
+        );
+
         session.notify_online();
-        let _ = handle.join().unwrap();
+
+        let lease = waiter
+            .await
+            .expect("acquire task must not panic")
+            .expect("acquire must succeed once the network is online");
+        drop(lease);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
