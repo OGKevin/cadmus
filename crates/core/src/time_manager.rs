@@ -741,7 +741,10 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    /// Current-thread runtime: a worker completes in the same poll that sends its
+    /// result, so the next sync always prunes it. On a multi-thread runtime the
+    /// caller can resume first and miss it.
+    #[tokio::test]
     async fn repeated_syncs_do_not_accumulate_finished_workers() {
         let system = instant(12);
         let (time_manager, _rtc, alarms, _system_clock) = fixture(system, system);
@@ -751,10 +754,10 @@ mod tests {
                 .await
                 .expect("clock commit");
         }
-        tokio::time::sleep(StdDuration::from_millis(50)).await;
-        assert!(
-            time_manager.clock_commits.lock().await.len() <= 1,
-            "finished clock workers must not accumulate"
+        assert_eq!(
+            time_manager.clock_commits.lock().await.len(),
+            1,
+            "only the latest clock worker may remain"
         );
     }
 
@@ -794,6 +797,9 @@ mod tests {
         assert!(fixture.time_manager.last_divergence().is_none());
     }
 
+    /// The hardware clock is read while this task still holds the alarm
+    /// manager: the commit takes that lock before it writes the RTC, so the
+    /// read cannot race the write.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn clock_commit_outliving_its_waiter_finishes_before_shutdown_releases_the_device() {
         let hardware = instant(8);
@@ -826,11 +832,11 @@ mod tests {
             !waiter.is_finished(),
             "shutdown must wait while the commit still needs the alarm manager"
         );
-        drop(guard);
         assert!(
             fixture.rtc.read_time().await.expect("rtc read") == hardware,
             "the commit must not have written the hardware clock while it waited"
         );
+        drop(guard);
 
         tokio::time::timeout(StdDuration::from_secs(5), waiter)
             .await
