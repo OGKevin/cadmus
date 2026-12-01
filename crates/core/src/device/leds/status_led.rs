@@ -134,9 +134,11 @@ impl StatusLedInner {
     /// reclaim. The solid case parks on the `watch` channel; only a blink has
     /// a timed phase, so only a blink holds a runtime timer.
     ///
-    /// Each iteration snapshots the winning pattern and generation together.
-    /// If a [`LedSignal::Changed`] arrived after that snapshot, its generation
-    /// will not match and the loop re-snapshots without driving stale output.
+    /// Each iteration refreshes the seen marker and snapshots the winning
+    /// pattern and generation under the state mutex that installs and releases
+    /// send under, so a change the worker already applied does not wake it
+    /// again. A change landing after the snapshot carries a newer generation;
+    /// if it is visible before the pattern is driven, the loop re-snapshots.
     async fn run(
         self: Arc<Self>,
         mut signal: watch::Receiver<LedSignal>,
@@ -146,9 +148,9 @@ impl StatusLedInner {
             if job_cancel.is_cancelled() {
                 break;
             }
-            signal.borrow_and_update();
             let (pattern, generation) = {
                 let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                signal.borrow_and_update();
                 (self.winning_pattern(&state), state.generation)
             };
             if matches!(*signal.borrow(), LedSignal::Changed(g) if g != generation) {
@@ -584,14 +586,16 @@ mod tests {
             LedPattern::SolidOn,
         );
         wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 1).await;
+        let off_before_high = leds.off_calls.load(Ordering::SeqCst);
         let high = status_led.install(
             "full-inhibit",
             LedPriority::FullInhibit,
             LedPattern::SolidOff,
         );
-        wait_for(|| leds.off_calls.load(Ordering::SeqCst) >= 1).await;
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_high).await;
+        let on_before_release = leds.on_calls.load(Ordering::SeqCst);
         drop(high);
-        wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 2).await;
+        wait_for(|| leds.on_calls.load(Ordering::SeqCst) > on_before_release).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -608,17 +612,28 @@ mod tests {
             LedPattern::SolidOn,
         );
         wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 1).await;
+        let off_before_second = leds.off_calls.load(Ordering::SeqCst);
         let second = status_led.install(
             "soft-indicate",
             LedPriority::SoftIndicate,
             LedPattern::SolidOff,
         );
-        wait_for(|| leds.off_calls.load(Ordering::SeqCst) >= 1).await;
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_second).await;
+        let off_after_second = leds.off_calls.load(Ordering::SeqCst);
         drop(first);
+        assert_eq!(
+            status_led
+                .inner
+                .state
+                .lock()
+                .unwrap()
+                .commands
+                .get(&second.name)
+                .map(|command| command.sequence),
+            Some(second.sequence),
+            "stale guard must not remove the replaced command"
+        );
 
-        // Prove the stale drop was a no-op by installing a sentinel: once the
-        // worker applies it, we know it has already processed the drop. A fixed
-        // sleep instead of this would be flaky under load.
         let on_before_sentinel = leds.on_calls.load(Ordering::SeqCst);
         let sentinel =
             status_led.install("sentinel", LedPriority::SoftIndicate, LedPattern::SolidOn);
@@ -626,11 +641,17 @@ mod tests {
         assert_eq!(
             leds.on_calls.load(Ordering::SeqCst),
             on_before_sentinel + 1,
-            "stale guard must not remove the replaced command"
+            "the worker must drive the sentinel generation once"
         );
+        assert_eq!(
+            leds.off_calls.load(Ordering::SeqCst),
+            off_after_second,
+            "the worker must not drive the applied SolidOff generation again"
+        );
+        let off_before_release = leds.off_calls.load(Ordering::SeqCst);
         drop(sentinel);
         drop(second);
-        wait_for(|| leds.off_calls.load(Ordering::SeqCst) >= 2).await;
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_release).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -647,8 +668,9 @@ mod tests {
             LedPattern::SolidOn,
         );
         wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 1).await;
+        let off_before_drop = leds.off_calls.load(Ordering::SeqCst);
         drop(guard);
-        wait_for(|| leds.off_calls.load(Ordering::SeqCst) >= 1).await;
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_drop).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -676,9 +698,12 @@ mod tests {
             LedPattern::SolidOn,
         );
         wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 1).await;
+        let off_after_on = leds.off_calls.load(Ordering::SeqCst);
         drop(guard);
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_after_on).await;
+        let off_before_drop = leds.off_calls.load(Ordering::SeqCst);
         drop(status_led);
-        wait_for(|| leds.off_calls.load(Ordering::SeqCst) >= 1).await;
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_drop).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
