@@ -424,6 +424,9 @@ mod session {
         drop(lease);
     }
 
+    /// The 10 s first grace cannot lapse during the test, so the unlock only
+    /// arrives within the poll budget if shortening the grace replaced the
+    /// armed deadline, and never sooner than the new grace after the change.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn set_grace_while_empty_reschedules_deadline() {
         let (_dir, paths) = temp_paths();
@@ -433,19 +436,27 @@ mod session {
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
         inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(50));
+        inhibitor.set_autosleep_grace(Duration::from_secs(10));
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
             .await
             .unwrap();
         drop(lease);
-        inhibitor.set_autosleep_grace(Duration::from_millis(150));
 
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert_eq!(unlock_name(&paths).await, "");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(unlock_name(&paths).await, WAKE_LOCK_NAME);
+        assert_eq!(
+            unlock_name(&paths).await,
+            "",
+            "release must keep the wake lock for the whole grace"
+        );
+
+        let shortened_at = std::time::Instant::now();
+        inhibitor.set_autosleep_grace(Duration::from_millis(100));
+        wait_for_unlock(&paths).await;
+        assert!(
+            shortened_at.elapsed() >= Duration::from_millis(100),
+            "the rescheduled deadline must honour the new grace"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
