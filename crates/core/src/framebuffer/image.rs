@@ -2,10 +2,37 @@ use super::{Framebuffer, UpdateMode};
 use crate::color::{Color, WHITE};
 use crate::geom::{Rectangle, lerp};
 use anyhow::{Context, Error, format_err};
+#[cfg(all(test, target_os = "linux"))]
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::io::Cursor;
 use std::path::Path;
+#[cfg(all(test, target_os = "linux"))]
+use std::sync::{LazyLock, Mutex};
+
+#[cfg(all(test, target_os = "linux"))]
+type WaitHook = Box<dyn Fn() -> anyhow::Result<i32> + Send + Sync + 'static>;
+
+/// Hooks are keyed by update token because the map is process-wide and tests
+/// run in parallel: a wait must consume only the hook registered for its own
+/// update.
+#[cfg(all(test, target_os = "linux"))]
+static WAIT_HOOKS: LazyLock<Mutex<HashMap<u32, WaitHook>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Installs a one-shot hook for the wait on `token`, letting tests hold that
+/// marker while the runtime continues polling other work.
+#[cfg(all(test, feature = "kobo", target_os = "linux"))]
+pub(crate) fn set_wait_hook_for_test(
+    token: u32,
+    hook: impl Fn() -> anyhow::Result<i32> + Send + Sync + 'static,
+) {
+    WAIT_HOOKS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(token, Box::new(hook));
+}
 
 #[derive(Debug, Clone)]
 pub struct Pixmap {
@@ -122,6 +149,7 @@ impl Pixmap {
     }
 }
 
+#[async_trait::async_trait(?Send)]
 impl Framebuffer for Pixmap {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
         if x >= self.width || y >= self.height {
@@ -201,7 +229,18 @@ impl Framebuffer for Pixmap {
         Ok(1)
     }
 
-    fn wait(&self, _: u32) -> Result<i32, Error> {
+    async fn wait(&self, _token: u32) -> Result<i32, Error> {
+        #[cfg(all(test, target_os = "linux"))]
+        let hook = WAIT_HOOKS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&_token);
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(hook) = hook {
+            return crate::runtime::spawn_blocking(hook)
+                .await
+                .map_err(Error::new)?;
+        }
         Ok(1)
     }
 
@@ -260,5 +299,31 @@ impl Framebuffer for Pixmap {
 
     fn height(&self) -> u32 {
         self.height
+    }
+}
+
+#[cfg(all(test, feature = "kobo", target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wait_runs_only_the_hook_registered_for_its_token() {
+        let ran = Arc::new(AtomicBool::new(false));
+        set_wait_hook_for_test(0xA11C_E001, {
+            let ran = Arc::clone(&ran);
+            move || {
+                ran.store(true, Ordering::SeqCst);
+                Ok(3)
+            }
+        });
+        let pixmap = Pixmap::new(1, 1, 1);
+
+        assert_eq!(pixmap.wait(0xA11C_E002).await.expect("unhooked wait"), 1);
+        assert!(!ran.load(Ordering::SeqCst));
+
+        assert_eq!(pixmap.wait(0xA11C_E001).await.expect("hooked wait"), 3);
+        assert!(ran.load(Ordering::SeqCst));
     }
 }
