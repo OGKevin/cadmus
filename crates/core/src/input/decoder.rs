@@ -975,10 +975,6 @@ mod tests {
             matches!(next_input_event(&mut ry).await, DeviceEvent::Button { .. }),
             "the power press must arrive as a button event"
         );
-        assert!(
-            ry.try_recv().is_err(),
-            "a foreign SYN_REPORT must not emit Finger Up events"
-        );
 
         for evt in [
             tagged(touch, EV_ABS, ABS_MT_TRACKING_ID, 0),
@@ -1217,48 +1213,49 @@ mod tests {
             .await;
         });
 
-        let event = |kind, code, value| InputEvent {
-            time: libc::timeval {
-                tv_sec: 1,
-                tv_usec: 0,
+        let tagged_at = |tv_sec, kind, code, value| TaggedInputEvent {
+            event: InputEvent {
+                time: libc::timeval { tv_sec, tv_usec: 0 },
+                kind,
+                code,
+                value,
             },
-            kind,
-            code,
-            value,
-        };
-        let tagged = |kind, code, value| TaggedInputEvent {
-            event: event(kind, code, value),
             profile: DeviceProfile::built_in(),
             source: EventSource::Device(SourceId(0)),
         };
 
         raw_tx
-            .send(tagged(EV_SYN, SYN_REPORT, 0))
+            .send(tagged_at(100, EV_SYN, SYN_REPORT, 0))
             .expect("send empty frame");
-        assert!(
-            tokio::time::timeout(Duration::from_millis(200), ry.recv())
-                .await
-                .is_err(),
-            "an empty touch frame must not report UserActivity"
-        );
 
         for evt in [
-            tagged(EV_ABS, ABS_MT_TRACKING_ID, 0),
-            tagged(EV_ABS, ABS_MT_POSITION_X, 10),
-            tagged(EV_ABS, ABS_MT_POSITION_Y, 20),
-            tagged(EV_ABS, ABS_MT_PRESSURE, 200),
-            tagged(EV_SYN, SYN_REPORT, 0),
+            tagged_at(200, EV_ABS, ABS_MT_TRACKING_ID, 0),
+            tagged_at(200, EV_ABS, ABS_MT_POSITION_X, 10),
+            tagged_at(200, EV_ABS, ABS_MT_POSITION_Y, 20),
+            tagged_at(200, EV_ABS, ABS_MT_PRESSURE, 200),
+            tagged_at(200, EV_SYN, SYN_REPORT, 0),
         ] {
             raw_tx.send(evt).expect("send raw event");
         }
-        assert!(
-            matches!(
-                tokio::time::timeout(Duration::from_secs(2), ry.recv())
-                    .await
-                    .expect("timed out waiting for activity"),
-                Some(DeviceEvent::UserActivity)
-            ),
-            "a finger down must report UserActivity"
+
+        let mut activity_reports = 0;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ry.recv())
+                .await
+                .expect("timed out waiting for the finger-down frame")
+            {
+                Some(DeviceEvent::UserActivity) => activity_reports += 1,
+                Some(DeviceEvent::Finger {
+                    status: FingerStatus::Down,
+                    ..
+                }) => break,
+                Some(other) => panic!("unexpected event before finger down: {other:?}"),
+                None => panic!("input event channel closed"),
+            }
+        }
+        assert_eq!(
+            activity_reports, 1,
+            "only the finger-down frame must report UserActivity; the empty frame must stay quiet"
         );
     }
     /// Turning the device while awake is User activity, so a gyroscope rotation

@@ -812,8 +812,23 @@ mod tests {
     use super::*;
     use crate::geom::Point;
     use crate::input::{DeviceEvent, FingerStatus, KeyEvent, Modifiers};
+    use crate::runtime::JobOutcome;
     use std::time::Duration;
     use tokio::sync::mpsc;
+
+    /// Real-time budget for positive hold-timer assertions: two hold delays
+    /// plus two seconds of scheduling slack for coverage-instrumented parallel
+    /// tests.
+    fn hold_wait_budget() -> Duration {
+        2 * HOLD_DELAY_SHORT + Duration::from_secs(2)
+    }
+
+    /// Window for negative hold checks: the hold delay plus a modest margin.
+    /// A late timer can only false-pass a negative check, so it does not need
+    /// the positive budget's slack.
+    fn hold_negative_window() -> Duration {
+        HOLD_DELAY_SHORT + Duration::from_millis(500)
+    }
 
     async fn next_gesture(
         events: &mut UnboundedReceiver<Event>,
@@ -848,16 +863,21 @@ mod tests {
             })
             .unwrap();
 
-        let gesture =
-            next_gesture(&mut events, HOLD_DELAY_SHORT + Duration::from_millis(250)).await;
+        let gesture = next_gesture(&mut events, hold_wait_budget()).await;
 
-        assert!(matches!(
-            gesture,
-            Some(GestureEvent::HoldFingerShort(pt, 1)) if pt == position
-        ));
+        assert!(
+            matches!(gesture, Some(GestureEvent::HoldFingerShort(pt, 1)) if pt == position),
+            "expected HoldFingerShort at {position:?}, got {gesture:?}"
+        );
 
         drop(device_tx);
-        let _ = pipeline.job.join(Duration::from_secs(1)).await;
+        assert!(
+            matches!(
+                pipeline.job.join(Duration::from_secs(5)).await,
+                JobOutcome::Finished(())
+            ),
+            "gesture parser did not finish cleanly"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -884,16 +904,31 @@ mod tests {
             })
             .unwrap();
 
-        let gesture =
-            next_gesture(&mut events, HOLD_DELAY_SHORT + Duration::from_millis(250)).await;
+        let gesture = next_gesture(&mut events, hold_wait_budget()).await;
+        assert!(
+            matches!(gesture, Some(GestureEvent::Tap(pt)) if pt == position),
+            "releasing a finger must emit a Tap, got {gesture:?}"
+        );
 
-        assert!(!matches!(
-            gesture,
-            Some(GestureEvent::HoldFingerShort(_, 2))
-        ));
+        loop {
+            let gesture = next_gesture(&mut events, hold_negative_window()).await;
+            match gesture {
+                None => break,
+                Some(GestureEvent::HoldFingerShort(_, 2)) => {
+                    panic!("a released finger must not report a hold, got {gesture:?}")
+                }
+                Some(_) => {}
+            }
+        }
 
         drop(device_tx);
-        let _ = pipeline.job.join(Duration::from_secs(1)).await;
+        assert!(
+            matches!(
+                pipeline.job.join(Duration::from_secs(5)).await,
+                JobOutcome::Finished(())
+            ),
+            "gesture parser did not finish cleanly"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -920,16 +955,21 @@ mod tests {
             })
             .unwrap();
 
-        let gesture =
-            next_gesture(&mut events, HOLD_DELAY_SHORT + Duration::from_millis(250)).await;
+        let gesture = next_gesture(&mut events, hold_wait_budget()).await;
 
-        assert!(matches!(
-            gesture,
-            Some(GestureEvent::HoldFingerShort(pt, 3)) if pt == position
-        ));
+        assert!(
+            matches!(gesture, Some(GestureEvent::HoldFingerShort(pt, 3)) if pt == position),
+            "expected HoldFingerShort at {position:?}, got {gesture:?}"
+        );
 
         drop(device_tx);
-        let _ = pipeline.job.join(Duration::from_secs(1)).await;
+        assert!(
+            matches!(
+                pipeline.job.join(Duration::from_secs(5)).await,
+                JobOutcome::Finished(())
+            ),
+            "gesture parser did not finish cleanly"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -949,12 +989,20 @@ mod tests {
             })
             .unwrap();
 
-        let gesture =
-            next_gesture(&mut events, HOLD_DELAY_SHORT + Duration::from_millis(250)).await;
+        let gesture = next_gesture(&mut events, hold_negative_window()).await;
 
-        assert!(!matches!(gesture, Some(GestureEvent::HoldButtonShort(_))));
+        assert!(
+            !matches!(gesture, Some(GestureEvent::HoldButtonShort(_))),
+            "keyboard presses must not arm a button hold, got {gesture:?}"
+        );
 
         drop(device_tx);
-        let _ = pipeline.job.join(Duration::from_secs(1)).await;
+        assert!(
+            matches!(
+                pipeline.job.join(Duration::from_secs(5)).await,
+                JobOutcome::Finished(())
+            ),
+            "gesture parser did not finish cleanly"
+        );
     }
 }

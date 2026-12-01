@@ -1139,6 +1139,10 @@ mod tests {
             collect_id_offsets(&tree)
         };
 
+        assert!(
+            !xml_offsets.is_empty(),
+            "no id-bearing elements parsed from the test chapter"
+        );
         assert_eq!(
             xml_offsets, h5_offsets,
             "id-attribute node offsets differ between XmlParser and parse_xml\n\
@@ -1160,6 +1164,14 @@ mod tests {
         let xml_cache = {
             let mut cache = UriCache::default();
             let tree = XmlParser::new(CHAPTER_HTML).parse();
+            let expected: UriCache = collect_id_offsets(&tree)
+                .into_iter()
+                .map(|(_, id, offset)| (format!("{name}#{id}"), start_offset + offset))
+                .collect();
+            assert!(
+                !expected.is_empty(),
+                "test chapter has no id attributes to map"
+            );
             let mut dummy_doc: EpubDocument<std::io::Cursor<Vec<u8>>> = EpubDocument {
                 archive: ZipArchive::new(std::io::Cursor::new(build_minimal_epub(CHAPTER_HTML)))
                     .unwrap(),
@@ -1174,6 +1186,10 @@ mod tests {
                 ignore_document_css: false,
             };
             dummy_doc.cache_uris(tree.root(), name, start_offset, &mut cache);
+            assert_eq!(
+                cache, expected,
+                "cache_uris must map every id to its byte offset"
+            );
             cache
         };
 
@@ -1367,49 +1383,59 @@ mod tests {
         );
     }
 
-    /// This package has no `properties="nav"` item, so the NCX is the table of
-    /// contents. Nested `navPoint`s in that NCX must still be kept.
+    /// A package whose only table of contents is an NCX (no `properties="nav"`
+    /// item) must keep nested and third-level `navPoint`s.
     #[test]
-    fn documentation_epub_toc_keeps_nested_nav_points() {
-        let mut doc = setup_epub();
-        let toc = doc.toc().expect("documentation epub has a toc");
-
-        let installation = toc
-            .iter()
-            .find(|entry| entry.title == "1. Installation")
-            .expect("top-level Installation entry");
-        assert!(
-            installation
-                .children
-                .iter()
-                .any(|entry| entry.title == "1.1. Test builds"),
-            "nested NCX navPoint was dropped: {installation:?}"
-        );
-
-        let migration = installation
-            .children
-            .iter()
-            .find(|entry| entry.title == "1.4. Migrating from Plato")
-            .expect("1.4 should be a child of Installation");
-        assert!(
-            migration
-                .children
-                .iter()
-                .any(|entry| entry.title == "1.4.1. Using with KFMon"),
-            "third-level NCX navPoint was dropped: {migration:?}"
-        );
-
+    fn nested_ncx_nav_points_are_kept_in_toc() {
         let root_dir = PathBuf::from(
             std::env::var("TEST_ROOT_DIR").expect("TEST_ROOT_DIR must be set for epub tests"),
         );
+        let epub_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("src/document/tests/fixtures/nested-ncx.epub");
+        let mut doc = EpubDocumentFile::new(&epub_path, &root_dir).expect("failed to open fixture");
+        let toc = doc.toc().expect("fixture has an NCX table of contents");
+
+        assert_eq!(toc.len(), 1, "expected one top-level NCX entry: {toc:?}");
+        let part = &toc[0];
+        assert_eq!(part.title, "Part One");
+        let chapter = part
+            .children
+            .iter()
+            .find(|entry| entry.title == "Chapter I")
+            .expect("nested NCX navPoint was dropped");
+        let section = chapter
+            .children
+            .iter()
+            .find(|entry| entry.title == "Section A")
+            .expect("third-level NCX navPoint was dropped");
+        assert!(
+            matches!(&section.location, Location::Uri(uri) if uri.ends_with("chapter.xhtml#sec-a")),
+            "section must resolve to its in-book anchor, got {:?}",
+            section.location
+        );
+
         let html = crate::document::toc_as_html(&toc, usize::MAX);
         let mut view = crate::document::html::HtmlDocument::new_from_memory(&html, &root_dir);
         view.layout(600, 800, 12.0, 265);
         view.set_margin_width(3);
+        let rendered = rendered_toc_text(&mut view);
+
+        assert!(
+            rendered.contains("ChapterI"),
+            "nested TOC entry was not drawn; word spans omit the spaces between words. rendered={rendered}"
+        );
+        assert!(
+            rendered.contains("SectionA"),
+            "third-level TOC entry was not drawn; word spans omit the spaces between words. rendered={rendered}"
+        );
+    }
+
+    /// Concatenate the text of every page of a rendered TOC document.
+    fn rendered_toc_text(view: &mut impl Document) -> String {
         let mut rendered = String::new();
         let mut loc = Location::Exact(0);
         let mut seen = std::collections::HashSet::new();
-        while let Some((words, offset)) = Document::words(&mut view, loc.clone()) {
+        while let Some((words, offset)) = view.words(loc.clone()) {
             if !seen.insert(offset) {
                 break;
             }
@@ -1418,15 +1444,7 @@ mod tests {
             }
             loc = Location::Next(offset);
         }
-        // Word spans do not include the spaces between them.
-        assert!(
-            rendered.contains("1.1.Testbuilds"),
-            "nested TOC entry was not drawn. rendered={rendered}"
-        );
-        assert!(
-            rendered.contains("1.4.1.UsingwithKFMon"),
-            "third-level TOC entry was not drawn. rendered={rendered}"
-        );
+        rendered
     }
 
     #[test]
@@ -1483,14 +1501,16 @@ mod tests {
     fn next_page_exists_from_start() {
         let mut doc = setup_epub();
 
-        let display_list = doc.build_display_list(0, 0);
-        doc.cache.insert(0, display_list);
-
-        let page_count = doc.cache.get(&0).map(|dl| dl.len()).unwrap_or(0);
+        let first_offset = doc
+            .resolve_location(Location::Exact(0))
+            .expect("offset 0 must resolve to a page");
+        let next_offset = doc
+            .resolve_location(Location::Next(first_offset))
+            .expect("a next page must exist from the start of the book");
 
         assert!(
-            page_count > 1,
-            "expected more than one page so next-page navigation works"
+            next_offset > first_offset,
+            "next page offset {next_offset} must follow the first page offset {first_offset}"
         );
     }
 
@@ -1606,12 +1626,13 @@ mod tests {
         assert_eq!(spine[1].size, ch2.len());
     }
 
+    /// The manifest lists `ch2` before `ch1`, but the spine references `ch1`
+    /// first, so the spine order must win.
     #[test]
     fn build_spine_preserves_spine_order_not_manifest_order() {
         let mut archive =
             zip_with_entries(&[("OEBPS/ch1.xhtml", b"a"), ("OEBPS/ch2.xhtml", b"bb")]);
 
-        // Manifest lists ch2 before ch1, but spine references ch1 first.
         let manifest = vec![
             manifest_entry("id2", "ch2.xhtml"),
             manifest_entry("id1", "ch1.xhtml"),
@@ -1626,12 +1647,12 @@ mod tests {
         assert_eq!(spine[1].path, "OEBPS/ch2.xhtml");
     }
 
+    /// `ghost` has no matching manifest entry, so the spine must skip it.
     #[test]
     fn build_spine_skips_idref_with_no_manifest_entry() {
         let mut archive = zip_with_entries(&[("OEBPS/ch1.xhtml", b"content")]);
 
         let manifest = vec![manifest_entry("id1", "ch1.xhtml")];
-        // "ghost" has no matching manifest entry.
         let idrefs = vec!["id1".to_string(), "ghost".to_string()];
         let parent = Path::new("OEBPS");
 
@@ -1641,9 +1662,10 @@ mod tests {
         assert_eq!(spine[0].path, "OEBPS/ch1.xhtml");
     }
 
+    /// The manifest references `ch2.xhtml` but it is not in the zip, so the
+    /// spine must skip it.
     #[test]
     fn build_spine_skips_entry_absent_from_archive() {
-        // Manifest references ch2.xhtml but it is not in the zip.
         let mut archive = zip_with_entries(&[("OEBPS/ch1.xhtml", b"content")]);
 
         let manifest = vec![
@@ -1678,9 +1700,10 @@ mod tests {
         assert_eq!(spine[0].size, content.len());
     }
 
+    /// The manifest href percent-encodes a space as `%20`, which must decode
+    /// to the archive entry name.
     #[test]
     fn build_spine_decodes_percent_encoded_href() {
-        // Space encoded as %20 in the manifest href.
         let mut archive = zip_with_entries(&[("OEBPS/chapter one.xhtml", b"hello")]);
 
         let manifest = vec![manifest_entry("id1", "chapter%20one.xhtml")];
