@@ -2999,7 +2999,7 @@ mod tests {
     use crate::db::Database;
     use crate::library::book_status::BookStatus;
     use crate::metadata::ReaderInfo;
-    use chrono::{Local, NaiveDateTime};
+    use chrono::{Datelike, Local, NaiveDateTime};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::str::FromStr;
@@ -3034,11 +3034,19 @@ mod tests {
         }
     }
 
-    /// A fixed timestamp in January 2021, so time-ordered sorts never depend on
-    /// the wall clock.
+    /// A timestamp in the current month. The month is captured once per test
+    /// binary, so the day offsets stay ordered and the fixtures do not carry a
+    /// stale year.
     fn timestamp(day: u32) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(&format!("2021-01-{day:02} 00:00:00"), "%Y-%m-%d %H:%M:%S")
-            .expect("valid fixture timestamp")
+        static MONTH: std::sync::LazyLock<(i32, u32)> = std::sync::LazyLock::new(|| {
+            let today = Local::now().date_naive();
+            (today.year(), today.month())
+        });
+        let (year, month) = *MONTH;
+        chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .expect("fixture day exists in the current month")
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight is a valid time")
     }
 
     /// Unfinished reading state whose `opened` timestamp is `opened`.
