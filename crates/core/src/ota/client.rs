@@ -2660,6 +2660,14 @@ mod tests {
         );
     }
 
+    /// Cancelling while an entry is being copied must return
+    /// [`OtaError::Cancelled`].
+    ///
+    /// `ZipFileWriter::close` does not flush and `tokio::fs::File` finishes
+    /// writes in the background, so the fixture is flushed before extraction
+    /// reopens it; otherwise the archive can lack its end-of-central-directory
+    /// record. The threshold sits past the pre-copy checks for both KoboRoot
+    /// entry names, so it trips inside the copy loop.
     #[tokio::test]
     async fn test_extract_and_deploy_cancelled_during_entry_read() {
         use async_zip::tokio::write::ZipFileWriter;
@@ -2669,7 +2677,7 @@ mod tests {
         let temp_dir = ota_test_tempdir();
         let client = make_client(temp_dir.path().to_path_buf());
         let artifact_path = temp_dir.path().join("large_artifact.zip");
-        let payload = vec![0u8; 128 * 1024];
+        let payload = vec![0u8; 1024 * 1024];
         {
             let mut file = tokio::fs::File::create(&artifact_path).await.unwrap();
             let mut writer = ZipFileWriter::with_tokio(&mut file);
@@ -2678,15 +2686,19 @@ mod tests {
                 writer.write_entry_whole(builder, &payload).await.unwrap();
             }
             writer.close().await.unwrap();
+            tokio::io::AsyncWriteExt::flush(&mut file).await.unwrap();
         }
 
         let checks = AtomicUsize::new(0);
-        let cancel_check = || checks.fetch_add(1, Ordering::Relaxed) >= 3;
+        let cancel_check = || checks.fetch_add(1, Ordering::Relaxed) >= 5;
         let result = client
             .extract_and_deploy(artifact_path.clone(), CancelFunc::new(&cancel_check))
             .await;
 
-        assert!(matches!(result, Err(OtaError::Cancelled)));
+        assert!(
+            matches!(result, Err(OtaError::Cancelled)),
+            "expected cancellation while reading an entry, got {result:?}"
+        );
         assert!(
             artifact_path.exists(),
             "Source artifact should be retained when entry extraction is cancelled"
