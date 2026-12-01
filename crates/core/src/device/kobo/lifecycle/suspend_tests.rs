@@ -158,6 +158,8 @@ async fn on_shutdown_preserves_frontlight_levels_during_deep_idle() {
         expected.intensity
     );
 
+    let markers = tempfile::tempdir().expect("marker temp dir");
+    let _redirect = super::marker_override::redirect_to(markers.path()).await;
     harness
         .run_on_shutdown::<super::Device>(ExitStatus::PowerOff, |_| {})
         .await;

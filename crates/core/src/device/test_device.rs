@@ -583,6 +583,7 @@ pub struct TestDevice {
     rtc: Arc<TestRtc>,
     time_manager: crate::time_manager::TimeManager<TestRtc>,
     input: TestInputSource,
+    install_root: Option<PathBuf>,
 }
 
 impl TestDevice {
@@ -605,7 +606,23 @@ impl TestDevice {
             rtc,
             time_manager,
             input: TestInputSource,
+            install_root: None,
         }
+    }
+
+    /// Overrides the root that install and peer-install paths resolve under.
+    ///
+    /// Defaults to `<temp_dir>/test-kobo-installation`, which every test
+    /// process shares. Tests that write install or peer launcher files pin a
+    /// per-test temporary directory instead.
+    pub fn set_install_root(&mut self, root: impl Into<PathBuf>) {
+        self.install_root = Some(root.into());
+    }
+
+    fn install_root(&self) -> PathBuf {
+        self.install_root
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("test-kobo-installation"))
     }
 
     /// Returns the WiFi test double for lifecycle assertion helpers.
@@ -702,9 +719,7 @@ impl DevicePaths for TestDevice {
     }
 
     fn install_dir(&self) -> PathBuf {
-        std::env::temp_dir()
-            .join("test-kobo-installation")
-            .join(self.install_subdir())
+        self.install_root().join(self.install_subdir())
     }
 
     fn data_subdir(&self) -> &'static str {
@@ -716,7 +731,7 @@ impl DevicePaths for TestDevice {
     }
 
     fn peer_installs(&self) -> Vec<crate::device::PeerInstall> {
-        let root = std::env::temp_dir().join("test-kobo-installation");
+        let root = self.install_root();
         let current = self.install_dir();
         [
             (".adds/cadmus", crate::version::BuildKind::Standard),

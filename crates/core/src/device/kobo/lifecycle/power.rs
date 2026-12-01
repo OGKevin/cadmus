@@ -272,24 +272,15 @@ mod tests {
         assert_eq!(outcome, EventOutcome::Exit(ExitStatus::Reboot));
     }
 
-    struct RemovePeerLauncherOnDrop(std::path::PathBuf);
-
-    impl Drop for RemovePeerLauncherOnDrop {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn handle_event_switch_install_exits_run_command() {
         let mut harness = DeviceRuntimeHarness::new().await;
-        let peer_dir = std::env::temp_dir()
-            .join("test-kobo-installation")
-            .join(".adds/cadmus");
+        let root = tempfile::tempdir().expect("peer install root");
+        let peer_dir = root.path().join(".adds/cadmus");
         let launcher = peer_dir.join("cadmus.sh");
-        std::fs::create_dir_all(&peer_dir).unwrap();
-        std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
-        let _cleanup = RemovePeerLauncherOnDrop(launcher.clone());
+        std::fs::create_dir_all(&peer_dir).expect("create peer install dir");
+        std::fs::write(&launcher, "#!/bin/sh\n").expect("write peer launcher");
+        harness.context.device.set_install_root(root.path());
 
         let outcome = crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
             handle_event(
@@ -303,7 +294,7 @@ mod tests {
         });
         assert_eq!(
             outcome,
-            EventOutcome::Exit(ExitStatus::RunCommand(launcher.clone()))
+            EventOutcome::Exit(ExitStatus::RunCommand(launcher))
         );
     }
 

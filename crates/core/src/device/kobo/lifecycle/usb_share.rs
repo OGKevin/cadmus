@@ -18,6 +18,12 @@ use std::env;
 use std::path::Path;
 use std::time::Duration;
 
+/// Directory entered for a USB mass-storage session.
+///
+/// Sharing unmounts the onboard card, so no file under it may stay current
+/// while the host owns the storage.
+const USB_SHARE_WORKING_DIR: &str = "/tmp";
+
 /// Prepares the app for USB mass-storage sharing.
 ///
 /// Unwinds the view stack to the root, persists settings, closes the library
@@ -93,15 +99,23 @@ async fn prepare_usb_share(
 /// Enables USB mass-storage mode.
 ///
 /// Redirects logging to `/tmp`, exposes onboard storage via the USB manager,
-/// and moves the working directory to `/tmp`.
+/// and moves the working directory to `working_dir`.
+///
+/// `working_dir` is [`None`] when the caller does not track a working
+/// directory, as the test harness does not, so it never changes the process
+/// directory.
 ///
 /// On failure, shows a notification and then schedules [`Event::Exit`] with a
 /// restart or reboot after a short delay.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip(hub, tasks, context)))]
+#[cfg_attr(
+    feature = "tracing",
+    tracing::instrument(skip(hub, tasks, context, working_dir))
+)]
 async fn enable_usb_share(
     context: &mut AppContext,
     hub: &crate::view::Hub,
     tasks: &mut Vec<DeviceTask>,
+    working_dir: Option<&Path>,
 ) {
     if let Err(error) = crate::logging::redirect_log_to_dir(
         Path::new("/tmp/cadmus-logs"),
@@ -131,8 +145,10 @@ async fn enable_usb_share(
         Ok(usb_manager) => match usb_manager.enable().await {
             Ok(()) => {
                 context.shared = true;
-                if let Err(error) = env::set_current_dir("/tmp") {
-                    tracing::error!(error = %error, "failed to set working directory to /tmp before USB share");
+                if let Some(dir) = working_dir
+                    && let Err(error) = env::set_current_dir(dir)
+                {
+                    tracing::error!(error = %error, working_dir = %dir.display(), "failed to move the working directory before USB share");
                 }
             }
             Err(error) => {
@@ -270,6 +286,11 @@ async fn handle_prepare_share(
 }
 
 /// Handles [`Event::Share`] by enabling USB mass-storage mode.
+///
+/// The working directory moves only when the runtime tracks the startup
+/// directory, which production does so that [`disable_usb_share`] can restore
+/// it after the host unplugs. The test harness leaves it untracked, so tests
+/// never change the process directory.
 async fn handle_share(
     hub: &Hub,
     context: &mut AppContext,
@@ -279,7 +300,10 @@ async fn handle_share(
         return EventOutcome::Handled;
     }
 
-    enable_usb_share(context, hub, runtime.tasks).await;
+    let working_dir = runtime
+        .startup_cwd
+        .map(|_| Path::new(USB_SHARE_WORKING_DIR));
+    enable_usb_share(context, hub, runtime.tasks, working_dir).await;
 
     EventOutcome::Handled
 }
@@ -336,6 +360,19 @@ mod tests {
             handle_event(&Event::Share, &hub, &mut bus, &mut rq, context, runtime)
         });
         assert_eq!(outcome, EventOutcome::Handled);
+        assert!(
+            harness.drain_hub().is_empty(),
+            "a second share request must not notify"
+        );
+        assert_eq!(
+            harness
+                .context
+                .device
+                .usb_manager_for_test()
+                .enable_call_count(),
+            0,
+            "a second share request must not enable USB mass storage"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -440,25 +477,29 @@ mod tests {
         let hub = harness.hub_tx.clone();
         let mut tasks = Vec::new();
 
-        enable_usb_share(&mut harness.context, &hub, &mut tasks).await;
+        enable_usb_share(&mut harness.context, &hub, &mut tasks, None).await;
 
         assert!(!harness.context.shared);
-        assert!(tasks.iter().any(|task| task.id == DeviceTaskId::Exit));
-        let immediate = harness.drain_hub();
+        let exit_index = tasks
+            .iter()
+            .position(|task| task.id == DeviceTaskId::Exit)
+            .expect("a failed share start must schedule an exit");
+        let exit = tasks.swap_remove(exit_index);
+        let joined = exit.job.join(Duration::from_secs(10)).await;
         assert!(
-            immediate
-                .iter()
-                .any(|event| matches!(event, Event::Notification(NotificationEvent::Show(_))))
-        );
-        assert!(
-            !immediate
-                .iter()
-                .any(|event| matches!(event, Event::Exit(_)))
+            matches!(joined, crate::runtime::JobOutcome::Finished(())),
+            "the exit job must finish on its own, got {joined:?}"
         );
 
-        tokio::time::sleep(Duration::from_millis(3500)).await;
-        let delayed = harness.drain_hub();
-        assert_eq!(delayed.len(), 1);
-        assert!(matches!(delayed[0], Event::Exit(ExitStatus::Reboot)));
+        let events = harness.drain_hub();
+        assert_eq!(events.len(), 2, "unexpected hub events: {events:?}");
+        assert!(
+            matches!(&events[0], Event::Notification(NotificationEvent::Show(_))),
+            "the failed share start must notify first, got {events:?}"
+        );
+        assert!(
+            matches!(&events[1], Event::Exit(ExitStatus::Reboot)),
+            "the failed share start must reboot even with a full lease held, got {events:?}"
+        );
     }
 }
