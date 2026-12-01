@@ -1346,26 +1346,26 @@ mod tests {
     #[test]
     fn reboot_outranks_a_later_quit() {
         let merged = merge_shutdown_exit_status(ExitStatus::Reboot, ExitStatus::Quit);
-        assert!(matches!(merged, ExitStatus::Reboot));
+        assert_eq!(merged, ExitStatus::Reboot);
     }
 
     #[test]
     fn queued_exit_reboot_outranks_quit_in_the_drain() {
         assert!(is_shutdown_related_event(&Event::Exit(ExitStatus::Reboot)));
         let merged = merge_shutdown_exit_status(ExitStatus::Quit, ExitStatus::Reboot);
-        assert!(matches!(merged, ExitStatus::Reboot));
+        assert_eq!(merged, ExitStatus::Reboot);
     }
 
     #[test]
     fn a_queued_power_off_is_not_downgraded_by_quit() {
         let merged = merge_shutdown_exit_status(ExitStatus::PowerOff, ExitStatus::Quit);
-        assert!(matches!(merged, ExitStatus::PowerOff));
+        assert_eq!(merged, ExitStatus::PowerOff);
     }
 
     #[test]
     fn restart_outranks_power_off() {
         let merged = merge_shutdown_exit_status(ExitStatus::PowerOff, ExitStatus::Restart);
-        assert!(matches!(merged, ExitStatus::Restart));
+        assert_eq!(merged, ExitStatus::Restart);
     }
 
     #[test]

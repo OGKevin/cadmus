@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn build_device_matrix_three_devices_and_three_ancillary_yields_twenty_four_entries() {
+    fn build_device_matrix_three_devices_and_three_ancillary_yields_twenty_entries() {
         let device_features = vec![
             "emulator".to_owned(),
             "deviceless".to_owned(),

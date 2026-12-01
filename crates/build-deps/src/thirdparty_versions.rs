@@ -141,7 +141,13 @@ mod tests {
 
     fn init_repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
-        gix::init(dir).expect("init repo");
+        gix::ThreadSafeRepository::init_opts(
+            dir,
+            gix::create::Kind::WithWorktree,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .expect("init repo");
     }
 
     fn commit_and_tag(dir: &Path, tag: &str) {
@@ -231,7 +237,14 @@ mod tests {
 
         let module_git_dir = root.join(".git/modules/thirdparty/libwebp");
         std::fs::create_dir_all(module_git_dir.parent().unwrap()).unwrap();
-        let module = gix::init_bare(&module_git_dir).expect("init bare module git dir");
+        let module = gix::ThreadSafeRepository::init_opts(
+            &module_git_dir,
+            gix::create::Kind::Bare,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .expect("init bare module git dir")
+        .to_thread_local();
         let blob = module.write_blob(b"test\n").expect("write blob").detach();
         let tree = write_tree(&module, "README", EntryKind::Blob, blob);
         let gitlink = commit_tree(&module, tree, "init");
