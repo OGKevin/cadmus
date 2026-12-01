@@ -200,18 +200,17 @@ mod tests {
         db.record_event(fp, ReadingEventType::BookOpened)
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         db.record_event(fp, ReadingEventType::PageTurn)
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         db.record_event(fp, ReadingEventType::BookClosed)
             .await
             .unwrap();
 
-        let last = db.get_last_event(fp).await.unwrap();
-        assert!(last.is_some());
-        assert_eq!(last.unwrap().event_type, ReadingEventType::BookClosed);
+        let events = db.list_events(fp).await.unwrap();
+        let last = db.get_last_event(fp).await.unwrap().expect("last event");
+        assert_eq!(last.id, events.last().expect("events").id);
+        assert_eq!(last.event_type, ReadingEventType::BookClosed);
     }
 
     #[tokio::test]
@@ -235,7 +234,6 @@ mod tests {
             db.record_event(fp, ReadingEventType::PageTurn)
                 .await
                 .unwrap();
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 
         let events = db.list_events(fp).await.unwrap();
@@ -252,17 +250,20 @@ mod tests {
         db.record_event(fp, ReadingEventType::BookOpened)
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         db.record_event(fp, ReadingEventType::PageTurn)
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         db.record_event(fp, ReadingEventType::BookClosed)
             .await
             .unwrap();
 
         let events = db.list_events(fp).await.unwrap();
         assert_eq!(events.len(), 3);
+        assert!(
+            events.windows(2).all(|pair| pair[0].id < pair[1].id),
+            "events must be ordered by insertion id: {:?}",
+            events.iter().map(|event| event.id).collect::<Vec<_>>()
+        );
         assert_eq!(events[0].event_type, ReadingEventType::BookOpened);
         assert_eq!(events[1].event_type, ReadingEventType::PageTurn);
         assert_eq!(events[2].event_type, ReadingEventType::BookClosed);

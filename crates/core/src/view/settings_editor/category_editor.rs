@@ -1219,10 +1219,9 @@ mod tests {
         );
 
         assert_eq!(
-            // minus 2 to account for the newly added library editor
             editor.keyboard_index,
             editor.children.len() - 2,
-            "keyboard_index should point to the last child (the keyboard)"
+            "keyboard_index should point to the keyboard, two positions before the end after the new library editor"
         );
 
         assert!(

@@ -509,10 +509,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dialog_should_center_on_display() {
-        if std::env::var("TEST_ROOT_DIR").is_err() {
-            return;
-        }
-
         let mut context = create_test_context().await;
 
         let dialog = Dialog::builder(ViewId::BookMenu, "Test message".to_string())

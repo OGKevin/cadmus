@@ -470,7 +470,6 @@ mod tests {
                 .unwrap();
             let mut bus: Bus = VecDeque::new();
 
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             let (display, handled) = setting
                 .handle(
                     &Event::Submit(ViewId::AutoSuspendInput, "15.0".to_string()),

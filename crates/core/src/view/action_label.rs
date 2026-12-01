@@ -209,11 +209,8 @@ mod tests {
         let mut bus = VecDeque::new();
         let mut rq = RenderQueue::new();
 
-        // Simulate active state by setting it and updating the label scheme
         action_label.active = true;
-        if let Some(label) = action_label.children[0].downcast_mut::<Label>() {
-            label.set_scheme(TEXT_INVERTED_HARD, &mut rq);
-        }
+        action_label.update_label_scheme(&mut rq);
         rq.clear();
         let mut context = create_test_context().await;
 
@@ -267,7 +264,9 @@ mod tests {
 
         assert!(!rq.is_empty());
         if let Some(label) = action_label.children[0].downcast_ref::<Label>() {
-            assert_eq!(label.rect(), &rect);
+            assert_eq!(label.text(), "Updated");
+        } else {
+            panic!("ActionLabel should contain a Label child");
         }
     }
 
@@ -301,7 +300,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_set_event_updates_label() {
+    async fn test_set_event_tap_emits_event() {
         let rect = rect![0, 0, 200, 50];
         let mut action_label = ActionLabel::new(rect, "Test".to_string(), Align::Right(10));
 

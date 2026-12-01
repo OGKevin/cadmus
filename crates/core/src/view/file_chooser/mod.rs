@@ -673,11 +673,20 @@ mod tests {
     async fn create_test_file_chooser(
         rq: &mut RenderQueue,
         context: &mut AppContext,
-    ) -> FileChooser {
+    ) -> (FileChooser, tempfile::TempDir) {
         let rect = rect![0, 0, 600, 800];
-        let path = PathBuf::from("/tmp");
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp directory");
         let (hub, _receiver) = crate::view::hub_channel();
-        FileChooser::new(rect, path, SelectionMode::File, &hub, rq, context).await
+        let file_chooser = FileChooser::new(
+            rect,
+            temp_dir.path().to_path_buf(),
+            SelectionMode::File,
+            &hub,
+            rq,
+            context,
+        )
+        .await;
+        (file_chooser, temp_dir)
     }
 
     async fn create_test_file_chooser_with_path(
@@ -695,7 +704,7 @@ mod tests {
     async fn test_bottom_bar_rect_stored_correctly() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let bottom_bar = file_chooser.bottom_bar_rect();
 
@@ -721,7 +730,7 @@ mod tests {
     async fn test_tap_in_bottom_bar_is_consumed() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let mut file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (mut file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let (hub, _receiver) = crate::view::hub_channel();
         let mut bus = VecDeque::new();
@@ -748,7 +757,7 @@ mod tests {
     async fn test_tap_outside_bottom_bar_not_consumed() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let mut file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (mut file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let (hub, _receiver) = crate::view::hub_channel();
         let mut bus = VecDeque::new();
@@ -774,7 +783,7 @@ mod tests {
     async fn test_page_event_still_handled() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let mut file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (mut file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let (hub, _receiver) = crate::view::hub_channel();
         let mut bus = VecDeque::new();
@@ -791,7 +800,7 @@ mod tests {
     async fn test_tap_on_bottom_bar_edge_is_consumed() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let mut file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (mut file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let (hub, _receiver) = crate::view::hub_channel();
         let mut bus = VecDeque::new();
@@ -879,13 +888,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_list_directory_returns_error_for_nonexistent_path() {
+        let removed_dir = tempfile::tempdir().expect("Failed to create temp directory");
+        let removed_path = removed_dir.path().to_path_buf();
+        fs::remove_dir(&removed_path).expect("Failed to remove temp directory");
+
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
-        let result = file_chooser
-            .list_directory(Path::new("/nonexistent/path/that/does/not/exist"))
-            .await;
+        let result = file_chooser.list_directory(&removed_path).await;
 
         assert!(result.is_err(), "Should return error for nonexistent path");
         assert!(
@@ -903,7 +914,7 @@ mod tests {
 
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let result = file_chooser.list_directory(&file_path).await;
 
@@ -1347,7 +1358,7 @@ mod tests {
     async fn test_navigation_bar_is_initialized() {
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
-        let file_chooser = create_test_file_chooser(&mut rq, &mut context).await;
+        let (file_chooser, _temp_dir) = create_test_file_chooser(&mut rq, &mut context).await;
 
         let nav_bar_child = file_chooser.children.get(file_chooser.nav_bar_index);
         assert!(

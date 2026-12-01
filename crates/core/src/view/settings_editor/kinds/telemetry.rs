@@ -607,7 +607,7 @@ mod tests {
 
             let display = setting.apply_text("", &mut settings);
 
-            assert_eq!(display, "Not set");
+            assert_eq!(display, fl!("settings-general-not-set"));
             assert_eq!(settings.logging.otlp_endpoint, None);
         }
 
@@ -619,7 +619,7 @@ mod tests {
 
             let display = setting.apply_text("   ", &mut settings);
 
-            assert_eq!(display, "Not set");
+            assert_eq!(display, fl!("settings-general-not-set"));
             assert_eq!(settings.logging.otlp_endpoint, None);
         }
     }

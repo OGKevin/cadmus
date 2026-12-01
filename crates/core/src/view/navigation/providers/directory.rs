@@ -281,7 +281,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn filesystem_source_returns_empty_for_nonexistent_path() {
-        let root = PathBuf::from("/nonexistent/path");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().to_path_buf();
+        fs::remove_dir(&root).unwrap();
         let provider = DirectoryNavigationProvider::filesystem(root.clone());
         let context = create_test_context().await;
 

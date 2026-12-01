@@ -1872,7 +1872,9 @@ mod tests {
         let mut rq = RenderQueue::new();
 
         let mut parent = FakeParentView::new(rect![0, 0, 600, 800]);
-        let ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context);
+        ota.auth
+            .set_saved(SecretString::from("test-token".to_owned()));
         parent.children.push(Box::new(ota) as Box<dyn View>);
 
         assert!(
@@ -1891,11 +1893,19 @@ mod tests {
         )
         .await;
 
+        let mut emitted_focus = false;
         while let Ok(message) = rx.try_recv() {
             let (evt, _) = message.into_parts();
+            if matches!(&evt, Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)))) {
+                emitted_focus = true;
+            }
             handle_event(&mut parent, &evt, &hub, &mut bus, &mut rq, &mut context).await;
         }
 
+        assert!(
+            emitted_focus,
+            "OtaView must emit a focus event for its PR input screen"
+        );
         assert!(
             !parent.has_keyboard(),
             "Parent keyboard must not be shown — OtaView should consume its own focus event"

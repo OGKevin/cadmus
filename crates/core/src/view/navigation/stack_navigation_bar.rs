@@ -1513,15 +1513,20 @@ mod tests {
         let mut context = create_test_context().await;
 
         let provider = Provider;
-        let rect = rect![0, 0, 600, 300];
+        let rect = rect![0, 0, 600, 800];
         let mut nav_bar = StackNavigationBar::new(rect, rect.max.y, 5, provider, Key(0));
         let mut rq = RenderQueue::new();
 
         nav_bar.set_selected(Key(3), &mut rq, &mut context).await;
 
-        if nav_bar.children.len() < 4 {
-            return;
-        }
+        assert!(
+            nav_bar.children.len() >= 4,
+            "expected at least 4 children, got {}",
+            nav_bar.children.len()
+        );
+
+        const EXPANSION_HEADROOM: i32 = 400;
+        nav_bar.vertical_limit = nav_bar.rect.max.y + EXPANSION_HEADROOM;
 
         let target_index = 0;
         let initial_rects: Vec<Rectangle> = nav_bar
@@ -1531,13 +1536,18 @@ mod tests {
             .map(|child| *child.rect())
             .collect();
 
-        let expansion = 20;
+        let expansion = 200;
         let actual_resize = nav_bar.resize_child(
             target_index,
             expansion,
             &mut context.fonts,
             context.device.dpi(),
             &context.device.install_dir(),
+        );
+
+        assert!(
+            actual_resize > 0,
+            "Expansion should grow the bar by a positive snapped amount, got {actual_resize}"
         );
 
         let final_rects: Vec<Rectangle> = nav_bar

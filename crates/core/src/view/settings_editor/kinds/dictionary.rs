@@ -188,13 +188,13 @@ mod tests {
             assert!(matches!(
                 &entries[0],
                 EntryKind::Command(label, EntryId::RequestDictionaryDownload(l))
-                    if l == "de" && label == "Update"
+                    if l == "de" && label == &fl!("settings-dictionaries-update")
             ));
             assert!(matches!(
                 &entries[1],
                 EntryKind::Command(_, EntryId::DeleteDictionary(l)) if l == "de"
             ));
-            assert_eq!(data.value, "Update Available");
+            assert_eq!(data.value, fl!("settings-dictionaries-update-available"));
         }
 
         #[test]
@@ -272,7 +272,7 @@ mod tests {
 
             let (display, consumed) = info.handle(&event, &mut context, &mut bus).await;
 
-            assert!(display.is_some());
+            assert_eq!(display, Some(fl!("settings-dictionaries-downloading")));
             assert!(!consumed);
         }
 
