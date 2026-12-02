@@ -223,15 +223,26 @@ mod tests {
         .unwrap();
         let good = cadmus_workspace();
 
-        let walk = resolve_root(None, None, tmp.path().to_path_buf());
-        assert!(walk.is_err());
+        let walk = resolve_root(None, None, tmp.path().to_path_buf())
+            .expect_err("a workspace without members = [\"xtask\"] must be rejected");
+        assert!(
+            walk.to_string()
+                .contains("could not locate the Cadmus workspace root"),
+            "{walk}"
+        );
 
         let explicit = resolve_root(
             Some(tmp.path().to_path_buf()),
             None,
             good.path().to_path_buf(),
+        )
+        .expect_err("an explicit root without members = [\"xtask\"] must be rejected");
+        assert!(
+            explicit
+                .to_string()
+                .contains("CADMUS_WORKSPACE_ROOT is not a Cadmus workspace"),
+            "{explicit}"
         );
-        assert!(explicit.is_err());
     }
 
     #[test]
@@ -241,8 +252,14 @@ mod tests {
             Some(empty.path().to_path_buf()),
             None,
             empty.path().to_path_buf(),
+        )
+        .expect_err("an explicit root without a Cargo.toml must be rejected");
+        assert!(
+            empty_err
+                .to_string()
+                .contains("CADMUS_WORKSPACE_ROOT is not a Cadmus workspace"),
+            "{empty_err}"
         );
-        assert!(empty_err.is_err());
 
         let missing = tempfile::tempdir().unwrap();
         fs::write(missing.path().join("README"), b"not a workspace").unwrap();
@@ -250,8 +267,14 @@ mod tests {
             Some(missing.path().to_path_buf()),
             None,
             missing.path().to_path_buf(),
+        )
+        .expect_err("an explicit root without a workspace manifest must be rejected");
+        assert!(
+            missing_err
+                .to_string()
+                .contains("CADMUS_WORKSPACE_ROOT is not a Cadmus workspace"),
+            "{missing_err}"
         );
-        assert!(missing_err.is_err());
     }
 
     #[test]

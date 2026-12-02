@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_labels_have_correct_events_configured() {
+    async fn test_labels_have_correct_text() {
         let mut context = create_test_context().await;
         let rect = rect![0, 0, 200, 50];
         let toggle_event = Event::Toggle(ToggleEvent::View(ViewId::SettingsMenu));

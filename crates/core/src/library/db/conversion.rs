@@ -321,9 +321,9 @@ mod tests {
         assert!(matches!(&entries[1], SimpleTocEntry::Leaf(t, _) if t == "Chapter 2"));
     }
 
+    /// The first row is the parent; rows two and three are its children.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_rows_to_toc_entries_nested() {
-        // Parent at id=1, two children at id=2 and id=3
         let rows = vec![
             TocEntryRow {
                 book_fingerprint: "fp1".to_string(),

@@ -262,10 +262,6 @@ mod tests {
     use crate::device::test_harness::DeviceRuntimeHarness;
     use std::time::Duration;
 
-    fn wait_for_wifi_thread() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn handle_set_wifi_mode_noop_on_duplicate() {
         let mut harness = DeviceRuntimeHarness::new().await;
@@ -283,7 +279,17 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, EventOutcome::Handled);
-        wait_for_wifi_thread();
+        assert!(
+            harness
+                .tasks
+                .iter()
+                .all(|task| task.id != DeviceTaskId::WifiReconcile),
+            "a duplicate mode must not own a reconcile task"
+        );
+        assert!(
+            harness.drain_hub().is_empty(),
+            "a duplicate mode must not queue a reconcile completion"
+        );
         assert_eq!(
             harness
                 .context
@@ -307,7 +313,14 @@ mod tests {
         .await;
         assert_eq!(outcome, EventOutcome::Handled);
         assert_eq!(harness.context.settings.wifi, WifiMode::AlwaysOn);
-        wait_for_wifi_thread();
+        assert!(
+            matches!(
+                super::super::join_device_task(&mut harness.tasks, DeviceTaskId::WifiReconcile)
+                    .await,
+                crate::runtime::JobOutcome::Finished(())
+            ),
+            "AlwaysOn must reconcile the radio to completion"
+        );
         let wifi = harness.context.device.wifi_manager_for_test();
         assert_eq!(wifi.enable_call_count(), 1);
         assert_eq!(wifi.enabled(), Some(true));
@@ -328,9 +341,27 @@ mod tests {
         assert_eq!(outcome, EventOutcome::Handled);
         assert_eq!(harness.context.settings.wifi, WifiMode::Off);
         assert!(!harness.context.online);
-        wait_for_wifi_thread();
-        let wifi = harness.context.device.wifi_manager_for_test();
-        assert_eq!(wifi.disable_call_count(), 1);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while harness
+                .context
+                .device
+                .wifi_manager_for_test()
+                .disable_call_count()
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("Off must disable the radio");
+        assert_eq!(
+            harness
+                .context
+                .device
+                .wifi_manager_for_test()
+                .disable_call_count(),
+            1
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -356,7 +387,21 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, EventOutcome::Handled);
-        wait_for_wifi_thread();
+        assert!(
+            harness
+                .tasks
+                .iter()
+                .any(|task| task.id == DeviceTaskId::WifiReconcile),
+            "AlwaysOn must own a radio reconcile task"
+        );
+        assert!(
+            matches!(
+                super::super::join_device_task(&mut harness.tasks, DeviceTaskId::WifiReconcile)
+                    .await,
+                crate::runtime::JobOutcome::Finished(())
+            ),
+            "AlwaysOn must finish its radio reconcile"
+        );
         let events = harness.drain_hub();
         let reconciled = events
             .iter()
@@ -367,13 +412,6 @@ mod tests {
             crate::device::kobo::Device::normalize_main_loop_event(&harness.context, reconciled)
                 .expect("the reconcile generation must be current");
         assert!(matches!(net_up, Event::Device(DeviceEvent::NetUp)));
-        assert!(
-            harness
-                .tasks
-                .iter()
-                .any(|task| task.id == DeviceTaskId::WifiReconcile),
-            "AlwaysOn must own a radio reconcile task"
-        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -411,22 +449,17 @@ mod tests {
         let lease = harness.context.wifi_session.acquire("test").await.unwrap();
         drop(lease);
 
-        let mut polled = false;
-        for _ in 0..100 {
-            if harness
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !harness
                 .drain_hub()
                 .iter()
                 .any(|event| matches!(event, Event::MightDisableWifi))
             {
-                polled = true;
-                break;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(
-            polled,
-            "the poller must emit MightDisableWifi on the last-lease idle wake"
-        );
+        })
+        .await
+        .expect("the poller must emit MightDisableWifi on the last-lease idle wake");
 
         let outcome = handle_event(
             &Event::MightDisableWifi,
@@ -436,7 +469,6 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, EventOutcome::Handled);
-        wait_for_wifi_thread();
         assert!(
             !harness.context.online,
             "zero idle timeout must disable WiFi as soon as the last lease is released"
@@ -465,7 +497,6 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, EventOutcome::Handled);
-        wait_for_wifi_thread();
         assert!(!harness.context.online);
         assert!(
             harness

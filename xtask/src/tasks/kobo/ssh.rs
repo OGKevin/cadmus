@@ -61,14 +61,24 @@ impl Settings {
     }
 }
 
+/// Error text used when a default path needs `$HOME` and it is unset.
+const HOME_UNSET: &str =
+    "HOME is not set; pass --ssh-config, --identity and --known-hosts explicitly";
+
 /// Resolves [`Settings`] from CLI options, ssh_config, and defaults.
 ///
 /// A missing ssh_config file is not an error: the CLI host is used with
 /// defaults, which keeps `--ip` usable on machines without an ssh config.
 pub(crate) async fn resolve(opts: &SshOptions) -> Result<Settings> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    resolve_with_home(opts, home.as_deref()).await
+}
+
+/// Resolves [`Settings`] with `home` standing in for `$HOME`.
+async fn resolve_with_home(opts: &SshOptions, home: Option<&Path>) -> Result<Settings> {
     let config_path = match &opts.ssh_config {
         Some(path) => path.clone(),
-        None => home_dir()?.join(".ssh").join("config"),
+        None => home.context(HOME_UNSET)?.join(".ssh").join("config"),
     };
 
     let mut config = match parse_ssh_config(&config_path, &opts.ip).await? {
@@ -114,13 +124,13 @@ pub(crate) async fn resolve(opts: &SshOptions) -> Result<Settings> {
         .unwrap_or_else(|| DEFAULT_USER.to_string());
     let known_hosts = match host_config.user_known_hosts_file.clone() {
         Some(path) => path,
-        None => home_dir()?.join(".ssh").join("known_hosts"),
+        None => home.context(HOME_UNSET)?.join(".ssh").join("known_hosts"),
     };
     let accept_new = opts.accept_new || host_config.strict_host_key_checking == Some(false);
 
     let mut candidates: Vec<PathBuf> = opts.identity.clone();
     candidates.extend(host_config.identity_file.clone().unwrap_or_default());
-    let ssh_dir = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ssh"));
+    let ssh_dir = home.map(|home| home.join(".ssh"));
     candidates.extend(
         DEFAULT_IDENTITY_NAMES
             .iter()
@@ -240,12 +250,6 @@ fn directive(line: &str) -> Result<Option<(&str, &str)>> {
     }
 
     Ok(Some((keyword, value)))
-}
-
-fn home_dir() -> Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .context("HOME is not set; pass --ssh-config, --identity and --known-hosts explicitly")
 }
 
 /// How to treat the server key reported by `known_hosts`.
@@ -738,6 +742,13 @@ mod tests {
         }
     }
 
+    /// Resolves settings against an empty temporary home, so no developer
+    /// `~/.ssh` file participates.
+    async fn resolve_with_temp_home(opts: &SshOptions) -> Result<Settings> {
+        let home = tempfile::tempdir().unwrap();
+        resolve_with_home(opts, Some(home.path())).await
+    }
+
     #[tokio::test]
     async fn cli_overrides_ssh_config() {
         let file = config_file(
@@ -750,17 +761,22 @@ mod tests {
         opts.identity = vec![PathBuf::from("/cli/key")];
         opts.known_hosts = Some(PathBuf::from("/cli/known_hosts"));
 
-        let settings = resolve(&opts).await.unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let settings = resolve_with_home(&opts, Some(home.path())).await.unwrap();
 
         assert_eq!(settings.host(), "kobo");
         assert_eq!(settings.port(), 2200);
         assert_eq!(settings.user, "cliuser");
         assert_eq!(settings.known_hosts, PathBuf::from("/cli/known_hosts"));
         assert!(settings.accept_new);
-        assert_eq!(
-            &settings.identities[..2],
-            &[PathBuf::from("/cli/key"), PathBuf::from("/config/key")]
+
+        let mut expected = vec![PathBuf::from("/cli/key"), PathBuf::from("/config/key")];
+        expected.extend(
+            DEFAULT_IDENTITY_NAMES
+                .iter()
+                .map(|name| home.path().join(".ssh").join(name)),
         );
+        assert_eq!(settings.identities, expected);
     }
 
     #[tokio::test]
@@ -769,7 +785,9 @@ mod tests {
             "Host kobo\n  User reader\n  Port 2222\n  Hostname 192.168.1.128\n  \
              UserKnownHostsFile /config/known_hosts\n",
         );
-        let settings = resolve(&options(Some(file.path()), "kobo")).await.unwrap();
+        let settings = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
+            .await
+            .unwrap();
 
         assert_eq!(settings.host(), "192.168.1.128");
         assert_eq!(settings.port(), 2222);
@@ -787,7 +805,9 @@ mod tests {
              Host kobo\n  User reader\n  Port 2222\n  Hostname 192.168.1.128\n",
         );
 
-        let settings = resolve(&options(Some(file.path()), "kobo")).await.unwrap();
+        let settings = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
+            .await
+            .unwrap();
 
         assert_eq!(settings.user, "reader");
         assert_eq!(settings.port(), 2222);
@@ -799,7 +819,7 @@ mod tests {
     async fn match_blocks_are_refused() {
         let file = config_file("Match host kobo\n  User root\n");
 
-        let error = resolve(&options(Some(file.path()), "kobo"))
+        let error = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
             .await
             .unwrap_err();
 
@@ -809,24 +829,34 @@ mod tests {
     #[tokio::test]
     async fn defaults_apply_without_config_or_overrides() {
         let file = config_file("");
-        let settings = resolve(&options(Some(file.path()), "192.168.1.128"))
-            .await
-            .unwrap();
+        let opts = options(Some(file.path()), "192.168.1.128");
+        let home = tempfile::tempdir().unwrap();
+        let settings = resolve_with_home(&opts, Some(home.path())).await.unwrap();
 
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         assert_eq!(settings.host(), "192.168.1.128");
         assert_eq!(settings.port(), 22);
         assert_eq!(settings.user, "root");
-        assert_eq!(settings.known_hosts, home.join(".ssh/known_hosts"));
+        assert_eq!(
+            settings.known_hosts,
+            home.path().join(".ssh").join("known_hosts")
+        );
         assert!(!settings.accept_new);
-        assert_eq!(settings.identities[0], home.join(".ssh/id_ed25519"));
+        assert_eq!(
+            settings.identities,
+            DEFAULT_IDENTITY_NAMES
+                .iter()
+                .map(|name| home.path().join(".ssh").join(name))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[tokio::test]
     async fn missing_config_file_falls_back_to_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing");
-        let settings = resolve(&options(Some(&path), "kobo")).await.unwrap();
+        let settings = resolve_with_temp_home(&options(Some(&path), "kobo"))
+            .await
+            .unwrap();
 
         assert_eq!(settings.host(), "kobo");
         assert_eq!(settings.user, "root");
@@ -838,13 +868,13 @@ mod tests {
         let mut opts = options(Some(file.path()), "kobo");
         opts.accept_new = true;
 
-        assert!(resolve(&opts).await.unwrap().accept_new);
+        assert!(resolve_with_temp_home(&opts).await.unwrap().accept_new);
     }
 
     #[tokio::test]
     async fn proxy_jump_is_refused() {
         let file = config_file("Host kobo\n  ProxyJump bastion\n");
-        let error = resolve(&options(Some(file.path()), "kobo"))
+        let error = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
             .await
             .unwrap_err();
 
@@ -992,19 +1022,25 @@ mod tests {
         let mut opts = options(Some(file.path()), "kobo");
         opts.identity = vec![PathBuf::from("/cli/key")];
 
-        let settings = resolve(&opts).await.unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let settings = resolve_with_home(&opts, Some(home.path())).await.unwrap();
 
-        assert_eq!(
-            &settings.identities[..2],
-            &[PathBuf::from("/cli/key"), PathBuf::from("/config/key")]
+        let mut expected = vec![PathBuf::from("/cli/key"), PathBuf::from("/config/key")];
+        expected.extend(
+            DEFAULT_IDENTITY_NAMES
+                .iter()
+                .map(|name| home.path().join(".ssh").join(name)),
         );
+        assert_eq!(settings.identities, expected);
     }
 
     #[tokio::test]
     async fn proxy_none_is_treated_as_unset() {
         let file = config_file("Host kobo\n  ProxyJump none\n  ProxyCommand none\n");
 
-        let settings = resolve(&options(Some(file.path()), "kobo")).await.unwrap();
+        let settings = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
+            .await
+            .unwrap();
 
         assert_eq!(settings.host(), "kobo");
     }
@@ -1015,7 +1051,9 @@ mod tests {
             "Host=kobo\n\tPort=2222\n\tUser\treader\n\tStrictHostKeyChecking=accept-new\n",
         );
 
-        let settings = resolve(&options(Some(file.path()), "kobo")).await.unwrap();
+        let settings = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
+            .await
+            .unwrap();
 
         assert_eq!(settings.port(), 2222);
         assert_eq!(settings.user, "reader");
@@ -1030,7 +1068,7 @@ mod tests {
             "Host kobo\nProxyJump = bastion\n",
         ] {
             let file = config_file(config);
-            let error = resolve(&options(Some(file.path()), "kobo"))
+            let error = resolve_with_temp_home(&options(Some(file.path()), "kobo"))
                 .await
                 .unwrap_err();
 
@@ -1047,7 +1085,7 @@ mod tests {
         let mut opts = options(Some(file.path()), "kobo");
         opts.identities_only = true;
 
-        assert!(resolve(&opts).await.unwrap().identities_only);
+        assert!(resolve_with_temp_home(&opts).await.unwrap().identities_only);
     }
 
     #[tokio::test]

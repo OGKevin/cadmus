@@ -1058,9 +1058,9 @@ mod tests {
                 )
                 .await;
 
-            assert_eq!(display, "Not set");
+            assert_eq!(display, fl!("settings-general-not-set"));
             assert_eq!(context.settings.auto_frontlight_manual_coordinates, None);
-            assert_eq!(result, (Some("Not set".to_string()), true));
+            assert_eq!(result, (Some(fl!("settings-general-not-set")), true));
             assert!(matches!(
                 bus.pop_front(),
                 Some(Event::AutoFrontlightConfigChanged)

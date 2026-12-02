@@ -118,7 +118,27 @@ pub fn apply_sorted_patches(
     patches_dir: &Path,
     profile: PatchProfile,
 ) -> Result<bool> {
-    let patches = sorted_patch_files(patches_dir, profile)?;
+    if patches_dir.is_absolute() {
+        return apply_sorted_patches_in(build_dir, patches_dir, profile, None);
+    }
+
+    let cwd = std::env::current_dir().context("failed to read the current directory")?;
+    apply_sorted_patches_in(build_dir, patches_dir, profile, Some(&cwd))
+}
+
+/// [`apply_sorted_patches`] resolving a relative `patches_dir` against
+/// `base_dir` instead of the process current directory.
+fn apply_sorted_patches_in(
+    build_dir: &Path,
+    patches_dir: &Path,
+    profile: PatchProfile,
+    base_dir: Option<&Path>,
+) -> Result<bool> {
+    let patches_dir = match base_dir {
+        Some(base_dir) if !patches_dir.is_absolute() => base_dir.join(patches_dir),
+        _ => patches_dir.to_path_buf(),
+    };
+    let patches = sorted_patch_files(&patches_dir, profile)?;
     if patches.is_empty() {
         return Ok(false);
     }
@@ -242,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_sorted_patches_works_when_patch_paths_are_relative_to_cwd() {
+    fn apply_sorted_patches_works_when_patch_paths_are_relative_to_the_base_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let build_dir = tmp.path().join("build");
         let patches_root = tmp.path().join("patches");
@@ -259,13 +279,14 @@ mod tests {
 ";
         std::fs::write(patches_root.join("generic/010-note.patch"), patch).unwrap();
 
-        let relative_patches = Path::new("patches");
-        let previous = std::env::current_dir().unwrap();
-        std::env::set_current_dir(tmp.path()).unwrap();
-        let result = apply_sorted_patches(&build_dir, relative_patches, PatchProfile::Native);
-        std::env::set_current_dir(previous).unwrap();
+        let applied = apply_sorted_patches_in(
+            &build_dir,
+            Path::new("patches"),
+            PatchProfile::Native,
+            Some(tmp.path()),
+        );
 
-        result.unwrap();
+        assert!(applied.unwrap());
         assert_eq!(
             std::fs::read_to_string(build_dir.join("note.txt")).unwrap(),
             "beta\n"

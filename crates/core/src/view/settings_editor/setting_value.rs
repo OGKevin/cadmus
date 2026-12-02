@@ -411,25 +411,35 @@ mod tests {
         let mut bus = VecDeque::new();
         let mut rq = RenderQueue::new();
 
-        let initial_suspend = suspend_value.value().clone();
-        let initial_power_off = power_off_value.value().clone();
-        let initial_share = share_value.value().clone();
+        let initial_suspend = suspend_value.value();
+        let initial_power_off = power_off_value.value();
+        let initial_share = share_value.value();
 
-        let event = Event::FileChooserClosed(None);
+        suspend_value.active_file_chooser = true;
+        power_off_value.active_file_chooser = true;
+        share_value.active_file_chooser = true;
 
-        suspend_value
-            .handle_event(&event, &hub, &mut bus, &mut rq, &mut context)
-            .await;
-        power_off_value
-            .handle_event(&event, &hub, &mut bus, &mut rq, &mut context)
-            .await;
-        share_value
-            .handle_event(&event, &hub, &mut bus, &mut rq, &mut context)
-            .await;
+        let cancel = Event::FileChooserClosed(None);
+        for value in [&mut suspend_value, &mut power_off_value, &mut share_value] {
+            value
+                .handle_event(&cancel, &hub, &mut bus, &mut rq, &mut context)
+                .await;
+        }
 
         assert_eq!(suspend_value.value(), initial_suspend);
         assert_eq!(power_off_value.value(), initial_power_off);
         assert_eq!(share_value.value(), initial_share);
+
+        let chosen = Event::FileChooserClosed(Some(PathBuf::from("custom-boot.png")));
+        for value in [&mut suspend_value, &mut power_off_value, &mut share_value] {
+            value
+                .handle_event(&chosen, &hub, &mut bus, &mut rq, &mut context)
+                .await;
+        }
+
+        assert_eq!(suspend_value.value(), "custom-boot.png");
+        assert_eq!(power_off_value.value(), "custom-boot.png");
+        assert_eq!(share_value.value(), "custom-boot.png");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -549,7 +559,6 @@ mod tests {
     async fn test_auto_suspend_submit_updates_value() {
         use crate::AlarmType;
         use crate::view::{EntryId, ViewId};
-        use std::time::Duration;
 
         let mut context = create_test_context().await;
         context.settings.auto_suspend = 30.0;
@@ -588,7 +597,6 @@ mod tests {
                 &mut context,
             )
             .await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
         value
             .handle_event(
                 &Event::Submit(ViewId::AutoSuspendInput, "15.0".to_string()),

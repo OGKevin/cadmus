@@ -439,6 +439,13 @@ mod tests {
             handle_rotate_screen(0, &hub, context, runtime)
         });
         assert_eq!(outcome, EventOutcome::Handled);
+        assert!(
+            !harness
+                .drain_hub()
+                .iter()
+                .any(|event| matches!(event, Event::Select(EntryId::Rotate(_)))),
+            "rotation must not be forwarded while a suspend is pending"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

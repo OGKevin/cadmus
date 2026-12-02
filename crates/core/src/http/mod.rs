@@ -1001,13 +1001,63 @@ mod tests {
         assert!(!flag.try_commit());
     }
 
-    /// A range server that deliberately truncates every body.
+    /// Byte served at absolute `offset` of a fake artifact.
     ///
-    /// Each response advertises the full remaining range in `Content-Length`
-    /// but sends only [`TRUNCATED_BODY_BYTES`], then closes. A client that
-    /// restarts the whole chunk on a short read would loop forever; a client
-    /// that resumes from the last byte written finishes. Returns the port and
-    /// a counter of requests served.
+    /// The value depends on the offset so a resume that restarts at the wrong
+    /// byte, or serves the same byte twice, cannot pass a payload comparison.
+    fn artifact_byte(offset: u64) -> u8 {
+        (offset % 251) as u8
+    }
+
+    /// Bytes `start..=end` of a fake artifact.
+    fn artifact_range(start: u64, end: u64) -> Vec<u8> {
+        (start..=end).map(artifact_byte).collect()
+    }
+
+    /// Reads one HTTP request head, up to and including the blank line.
+    ///
+    /// A single `read` is not a message: a head can arrive split across TCP
+    /// segments, and parsing a partial head loses the `Range` header.
+    async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
+        use tokio::io::AsyncReadExt;
+
+        const HEAD_TERMINATOR: &[u8] = b"\r\n\r\n";
+
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let read = stream.read(&mut buf).await.ok()?;
+            if read == 0 {
+                return None;
+            }
+            head.extend_from_slice(&buf[..read]);
+            if head
+                .windows(HEAD_TERMINATOR.len())
+                .any(|window| window == HEAD_TERMINATOR)
+            {
+                return String::from_utf8(head).ok();
+            }
+        }
+    }
+
+    /// Parses `Range: bytes=start-end` out of a request head.
+    fn request_range(request: &str) -> Option<(u64, u64)> {
+        let rest = request.split("bytes=").nth(1)?;
+        let mut parts = rest.split('-');
+        let start = parts.next()?.trim().parse().ok()?;
+        let end = parts.next()?.split_whitespace().next()?.parse().ok()?;
+        Some((start, end))
+    }
+
+    /// A range server that serves every response in short pieces.
+    ///
+    /// Each response covers at most `TRUNCATED_BODY_BYTES` of the requested
+    /// range and advertises exactly the bytes it sends, so a client that
+    /// restarts the whole chunk on a short body would loop forever, while a
+    /// client that resumes from the last byte written finishes. Body bytes are
+    /// a function of their absolute offset, so the caller can compare the
+    /// assembled payload. Returns the port, a counter of requests served, and
+    /// the server task.
     async fn serve_truncating_ranges(
         total: u64,
     ) -> (
@@ -1016,9 +1066,9 @@ mod tests {
         tokio::task::JoinHandle<()>,
     ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
 
-        const TRUNCATED_BODY_BYTES: usize = 4096;
+        const TRUNCATED_BODY_BYTES: u64 = 4096;
 
         let served = std::sync::Arc::new(AtomicUsize::new(0));
         let served_by_task = std::sync::Arc::clone(&served);
@@ -1029,30 +1079,25 @@ mod tests {
 
         let handle = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                if stream.read(&mut buf).await.is_err() {
+                let Some(request) = read_request_head(&mut stream).await else {
                     continue;
-                }
-                let request = String::from_utf8_lossy(&buf);
-                // Answer with what is left of the file from the requested offset.
-                let start: u64 = request
-                    .split("bytes=")
-                    .nth(1)
-                    .and_then(|rest| rest.split('-').next())
-                    .and_then(|value| value.trim().parse().ok())
-                    .unwrap_or(0);
-                let remaining = total.saturating_sub(start);
-                if remaining == 0 {
+                };
+                let Some((start, end)) = request_range(&request) else {
+                    continue;
+                };
+                let end = end.min(total.saturating_sub(1));
+                if start > end {
                     break;
                 }
-                let advertised = remaining.min(TRUNCATED_BODY_BYTES as u64);
-                let header =
-                    format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {advertised}\r\n\r\n");
+                let body = artifact_range(
+                    start,
+                    end.min(start.saturating_add(TRUNCATED_BODY_BYTES - 1)),
+                );
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
                 let _ = stream.write_all(header.as_bytes()).await;
-                // Advertised length equals what we send, so the client sees a
-                // *short* range rather than a truncated stream; the resume path
-                // is what carries it forward.
-                let body = vec![b'A'; advertised as usize];
                 let _ = stream.write_all(&body).await;
                 let _ = stream.flush().await;
                 served_by_task.fetch_add(1, Ordering::SeqCst);
@@ -1095,10 +1140,11 @@ mod tests {
             served.load(Ordering::SeqCst) > 1,
             "a short body must be re-requested, not served once and abandoned"
         );
+        let expected: Vec<u8> = (0..total).map(artifact_byte).collect();
         assert_eq!(
-            std::fs::metadata(&dest).expect("dest").len(),
-            total,
-            "resumed download must still produce the full length"
+            std::fs::read(&dest).expect("dest"),
+            expected,
+            "a resumed download must assemble every byte at its own offset"
         );
     }
 
@@ -1161,8 +1207,11 @@ mod tests {
             .expect("in-memory download should complete");
 
         server.abort();
-        assert_eq!(bytes.len() as u64, total);
-        assert!(bytes.iter().all(|&byte| byte == b'A'));
+        let expected: Vec<u8> = (0..total).map(artifact_byte).collect();
+        assert_eq!(
+            bytes, expected,
+            "a resumed download must assemble every byte at its own offset"
+        );
         assert!(
             served.load(Ordering::SeqCst) > 1,
             "a short body must be re-requested, not served once and abandoned"
@@ -1256,6 +1305,10 @@ mod tests {
         );
     }
 
+    /// Asserts that a chunked download records its declared span fields.
+    ///
+    /// `DefaultGuard` is not allowed across an await point, so the download is
+    /// driven through a synchronous `block_on` while the guard is set.
     #[cfg(feature = "tracing")]
     #[test]
     fn download_spans_record_declared_fields() {
@@ -1301,8 +1354,6 @@ mod tests {
             .with_max_level(tracing::Level::TRACE)
             .finish();
 
-        // `DefaultGuard` is not allowed across an await point, so drive the
-        // download through a synchronous `block_on` while it is set.
         let guard = tracing::subscriber::set_default(subscriber);
         let result = runtime.block_on(async {
             client
@@ -1339,7 +1390,7 @@ mod tests {
     async fn download_resolves_missing_total_size_with_head() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
 
         crate::crypto::init_crypto_provider();
         let client = Client::new().expect("client");
@@ -1358,11 +1409,9 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let server = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                if stream.read(&mut buf).await.is_err() {
+                let Some(request) = read_request_head(&mut stream).await else {
                     continue;
-                }
-                let request = String::from_utf8_lossy(&buf).to_string();
+                };
                 if request.starts_with("HEAD ") {
                     saw_head_srv.store(true, Ordering::SeqCst);
                     let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n");
@@ -1370,22 +1419,13 @@ mod tests {
                     let _ = stream.flush().await;
                     continue;
                 }
-                let (start, end) = request
-                    .split("bytes=")
-                    .nth(1)
-                    .and_then(|rest| {
-                        let mut parts = rest.split('-');
-                        let start: u64 = parts.next()?.trim().parse().ok()?;
-                        let end: u64 = parts.next()?.split_whitespace().next()?.parse().ok()?;
-                        Some((start, end))
-                    })
-                    .unwrap_or((0, total - 1));
+                let (start, end) = request_range(&request).unwrap_or((0, total - 1));
                 let len = end - start + 1;
                 let header = format!(
                     "HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\n\r\n"
                 );
                 let _ = stream.write_all(header.as_bytes()).await;
-                let _ = stream.write_all(&vec![b'C'; len as usize]).await;
+                let _ = stream.write_all(&artifact_range(start, end)).await;
                 let _ = stream.flush().await;
             }
         });
@@ -1408,17 +1448,18 @@ mod tests {
             saw_head.load(Ordering::SeqCst),
             "a missing total_size must trigger a HEAD"
         );
+        let expected: Vec<u8> = (0..total).map(artifact_byte).collect();
         assert_eq!(
-            std::fs::metadata(&dest).expect("dest").len(),
-            total,
-            "HEAD-resolved download must produce the full length"
+            std::fs::read(&dest).expect("dest"),
+            expected,
+            "HEAD-resolved download must assemble the artifact in order"
         );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn whole_file_attempt_is_single_request_then_falls_back_to_chunks() {
         use std::sync::{Arc, Mutex};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
 
         crate::crypto::init_crypto_provider();
         let client = Client::new().expect("client");
@@ -1438,17 +1479,10 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut first = true;
             while let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                if stream.read(&mut buf).await.is_err() {
+                let Some(request) = read_request_head(&mut stream).await else {
                     continue;
-                }
-                let request = String::from_utf8_lossy(&buf).to_string();
-                let range = request.split("bytes=").nth(1).and_then(|rest| {
-                    let mut parts = rest.split('-');
-                    let start: u64 = parts.next()?.trim().parse().ok()?;
-                    let end: u64 = parts.next()?.split_whitespace().next()?.parse().ok()?;
-                    Some((start, end))
-                });
+                };
+                let range = request_range(&request);
                 if let Some(span) = range {
                     requests_srv.lock().unwrap().push(span);
                 }
@@ -1457,7 +1491,7 @@ mod tests {
                     let header =
                         format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {total}\r\n\r\n");
                     let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&vec![b'A'; 4096]).await;
+                    let _ = stream.write_all(&artifact_range(0, 4095)).await;
                     let _ = stream.flush().await;
                     continue;
                 }
@@ -1467,7 +1501,7 @@ mod tests {
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\n\r\n"
                     );
                     let _ = stream.write_all(header.as_bytes()).await;
-                    let _ = stream.write_all(&vec![b'B'; len as usize]).await;
+                    let _ = stream.write_all(&artifact_range(start, end)).await;
                     let _ = stream.flush().await;
                 }
             }
@@ -1497,10 +1531,11 @@ mod tests {
             (0, total - 1),
             "the first request must be the whole-file range"
         );
+        let expected: Vec<u8> = (0..total).map(artifact_byte).collect();
         assert_eq!(
-            std::fs::metadata(&dest).expect("dest").len(),
-            total,
-            "the resumed download must produce the full length"
+            std::fs::read(&dest).expect("dest"),
+            expected,
+            "the chunked fallback must assemble the artifact in order"
         );
     }
 

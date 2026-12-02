@@ -213,15 +213,18 @@ mod tests {
         db
     }
 
+    /// `Database::new` creates the pool but runs no migrations, so the
+    /// `_cadmus_version` table does not exist yet.
     #[tokio::test]
     async fn read_db_version_returns_none_before_table_exists() {
-        // Database::new creates the pool but does not run migrations, so the
-        // _cadmus_version table does not exist yet.
         let db = Database::new(":memory:")
             .await
             .expect("failed to create in-memory database");
         let version = read_db_version(db.pool()).await.unwrap();
-        assert!(version.is_none());
+        assert!(
+            version.is_none(),
+            "an un-migrated database must not report a version stamp"
+        );
     }
 
     #[tokio::test]

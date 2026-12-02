@@ -1430,6 +1430,32 @@ pub(in crate::device::suspend) struct ClassicCommit {
     result: tokio::sync::Mutex<Option<ClassicSuspendOutcome>>,
     completed: std::sync::atomic::AtomicBool,
     done: tokio::sync::Notify,
+    /// Waiters currently parked in [`Self::wait_finished`]; test observation seam.
+    #[cfg(test)]
+    parked_waiters: std::sync::atomic::AtomicUsize,
+}
+
+/// Counts a waiter while it is parked in [`ClassicCommit::wait_finished`].
+///
+/// Test-only. The drop covers both a notify wakeup and a waiter that is
+/// dropped while still parked, such as the cancelled handler in
+/// `dropped_waiter_drains_committed_classic_sleep_before_full`.
+#[cfg(test)]
+struct ParkedWaiter<'a>(&'a std::sync::atomic::AtomicUsize);
+
+#[cfg(test)]
+impl<'a> ParkedWaiter<'a> {
+    fn new(counter: &'a std::sync::atomic::AtomicUsize) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+#[cfg(test)]
+impl Drop for ParkedWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 impl ClassicCommit {
@@ -1438,6 +1464,8 @@ impl ClassicCommit {
             result: tokio::sync::Mutex::new(None),
             completed: std::sync::atomic::AtomicBool::new(false),
             done: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            parked_waiters: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -1456,9 +1484,23 @@ impl ClassicCommit {
             if self.completed.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }
+            #[cfg(test)]
+            let parked = ParkedWaiter::new(&self.parked_waiters);
             notified.as_mut().await;
+            #[cfg(test)]
+            drop(parked);
             notified.set(self.done.notified());
         }
+    }
+
+    /// Number of waiters currently parked in [`Self::wait_finished`].
+    ///
+    /// Test-only seam so a test can prove cleanup is blocked on the commit
+    /// before it releases the gate, instead of inferring it from elapsed time.
+    #[cfg(test)]
+    pub(in crate::device::suspend) fn parked_waiters(&self) -> usize {
+        self.parked_waiters
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     async fn take_result(&self) -> Option<ClassicSuspendOutcome> {

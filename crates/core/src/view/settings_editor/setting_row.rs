@@ -179,6 +179,11 @@ mod tests {
 
         assert!(handled);
         assert!(!rq.is_empty());
+
+        let name_label = row.children[0]
+            .downcast_ref::<Label>()
+            .expect("library name label");
+        assert_eq!(name_label.text(), "Updated Library Name");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -234,9 +239,8 @@ mod tests {
         let mut bus = VecDeque::new();
         let mut rq = RenderQueue::new();
 
-        // Point outside the row entirely
-        let point = crate::geom::Point::new(500, 100);
-        let event = Event::Gesture(GestureEvent::HoldFingerShort(point, 0));
+        let outside_point = crate::geom::Point::new(500, 100);
+        let event = Event::Gesture(GestureEvent::HoldFingerShort(outside_point, 0));
 
         crate::view::handle_event(row.as_mut(), &event, &hub, &mut bus, &mut rq, &mut context)
             .await;

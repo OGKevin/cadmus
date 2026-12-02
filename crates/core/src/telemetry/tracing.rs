@@ -321,21 +321,146 @@ mod tests {
     use opentelemetry::trace::Tracer as _;
     use opentelemetry::trace::TracerProvider as _;
     use opentelemetry_sdk::Resource;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
+    /// Export bound configured by `build_tracer_provider` and
+    /// `build_logger_provider`.
+    const EXPORT_TIMEOUT: Duration = Duration::from_secs(3);
+
+    /// Deadline for the four export stages reported by the flush thread.
+    ///
+    /// Each provider bounds one export at [`EXPORT_TIMEOUT`], and both
+    /// `force_flush` and `shutdown` may export, so four bounds plus scheduling
+    /// slack cover the most the reporting thread can take before it must have
+    /// signalled.
+    fn export_report_deadline() -> Duration {
+        EXPORT_TIMEOUT * 4 + Duration::from_secs(5)
+    }
+
+    /// OTLP requests the stub has received, split by signal path.
+    #[derive(Default)]
+    struct OtlpRequestCounts {
+        traces: AtomicUsize,
+        logs: AtomicUsize,
+    }
+
+    impl OtlpRequestCounts {
+        fn record(&self, path: &str) {
+            let counter = if path.starts_with("/v1/traces") {
+                &self.traces
+            } else if path.starts_with("/v1/logs") {
+                &self.logs
+            } else {
+                return;
+            };
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn traces(&self) -> usize {
+            self.traces.load(Ordering::SeqCst)
+        }
+
+        fn logs(&self) -> usize {
+            self.logs.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Reads one HTTP request (head plus body), records its signal path, and
+    /// answers it with an empty OTLP protobuf success response.
+    ///
+    /// The count is incremented before the response is written, so a successful
+    /// export implies the corresponding request was recorded.
+    async fn serve_otlp_request(mut stream: tokio::net::TcpStream, counts: Arc<OtlpRequestCounts>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let mut buffered = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let head_end = loop {
+            let Ok(read) = stream.read(&mut chunk).await else {
+                return;
+            };
+            if read == 0 {
+                return;
+            }
+            buffered.extend_from_slice(&chunk[..read]);
+            if let Some(offset) = buffered.windows(4).position(|window| window == b"\r\n\r\n") {
+                break offset + 4;
+            }
+        };
+
+        let head = String::from_utf8_lossy(&buffered[..head_end]);
+        let request_path = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .unwrap_or_default()
+            .to_owned();
+        let content_length = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                if !name.eq_ignore_ascii_case("content-length") {
+                    return None;
+                }
+                value.trim().parse::<usize>().ok()
+            })
+            .unwrap_or(0);
+
+        let mut body_read = buffered.len() - head_end;
+        while body_read < content_length {
+            let Ok(read) = stream.read(&mut chunk).await else {
+                return;
+            };
+            if read == 0 {
+                return;
+            }
+            body_read += read;
+        }
+
+        counts.record(&request_path);
+
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/x-protobuf\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            )
+            .await;
+    }
+
+    /// Accepts OTLP exports until the listener is dropped.
+    async fn serve_otlp(listener: tokio::net::TcpListener, counts: Arc<OtlpRequestCounts>) {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(serve_otlp_request(stream, Arc::clone(&counts)));
+        }
+    }
+
+    /// The local stub makes both `force_flush` calls succeed and counts the
+    /// requests it receives, so the test proves the span and the log actually
+    /// reached the exporter on the process runtime the providers were built
+    /// with instead of only proving that the reporting thread signalled.
     #[test]
     fn batch_export_runs_on_the_process_runtime() {
         crate::crypto::init_crypto_provider();
         let runtime = crate::runtime::builder().build().expect("process runtime");
-        let resource = Resource::builder().with_service_name("cadmus-test").build();
+        let counts = Arc::new(OtlpRequestCounts::default());
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .expect("bind fake OTLP endpoint");
+        let endpoint = format!(
+            "http://{}",
+            listener.local_addr().expect("fake OTLP endpoint address")
+        );
+        let server = runtime.spawn(serve_otlp(listener, Arc::clone(&counts)));
 
+        let resource = Resource::builder().with_service_name("cadmus-test").build();
         let (tracer_provider, logger_provider) = runtime.block_on(async {
-            let tracer_provider = build_tracer_provider("http://127.0.0.1:9", resource.clone())
-                .expect("tracer provider");
+            let tracer_provider =
+                build_tracer_provider(&endpoint, resource.clone()).expect("tracer provider");
             let logger_provider =
-                build_logger_provider("http://127.0.0.1:9", resource).expect("logger provider");
+                build_logger_provider(&endpoint, resource).expect("logger provider");
 
             drop(tracer_provider.tracer("cadmus-test").start("export"));
 
@@ -349,14 +474,30 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let _ = tracer_provider.force_flush();
-            let _ = logger_provider.force_flush();
-            let _ = tracer_provider.shutdown();
-            let _ = logger_provider.shutdown();
-            let _ = tx.send(());
+            let stages = [
+                ("tracer force_flush", tracer_provider.force_flush()),
+                ("logger force_flush", logger_provider.force_flush()),
+                ("tracer shutdown", tracer_provider.shutdown()),
+                ("logger shutdown", logger_provider.shutdown()),
+            ];
+            for (stage, result) in stages {
+                tx.send((stage, result)).expect("report export stage");
+            }
         });
 
-        rx.recv_timeout(Duration::from_secs(5))
-            .expect("batch export finished on the runtime");
+        for _ in 0..4 {
+            let (stage, result) = rx
+                .recv_timeout(export_report_deadline())
+                .expect("batch export did not finish on the process runtime");
+            assert!(result.is_ok(), "{stage} failed: {result:?}");
+        }
+
+        assert!(
+            counts.traces() > 0,
+            "the span export must reach the OTLP stub"
+        );
+        assert!(counts.logs() > 0, "the log export must reach the OTLP stub");
+
+        server.abort();
     }
 }

@@ -758,6 +758,9 @@ mod tests {
         assert!(after < before);
     }
 
+    /// A marker row written before the backup tells a restored database apart
+    /// from the clean, equally stamped database `init` would create if it never
+    /// restored anything.
     #[tokio::test]
     async fn test_init_restores_backup_on_corruption() {
         let dir = tempfile::Builder::new()
@@ -772,6 +775,15 @@ mod tests {
         db.init_for_test(0)
             .await
             .expect("failed to run initial migrations");
+
+        sqlx::query("CREATE TABLE restore_marker (value TEXT NOT NULL)")
+            .execute(db.pool())
+            .await
+            .expect("failed to create marker table");
+        sqlx::query("INSERT INTO restore_marker (value) VALUES ('written before backup')")
+            .execute(db.pool())
+            .await
+            .expect("failed to insert marker row");
 
         let app_version = get_current_version();
         let backup_manager =
@@ -798,6 +810,15 @@ mod tests {
             .await
             .expect("init should restore from backup on corruption");
 
+        let marker: String = sqlx::query_scalar("SELECT value FROM restore_marker")
+            .fetch_one(db.pool())
+            .await
+            .expect("restored database should retain the row written before the backup");
+        assert_eq!(
+            marker, "written before backup",
+            "init must restore the backup instead of recreating an empty database"
+        );
+
         let version = version::read_db_version(db.pool()).await.unwrap();
         assert_eq!(
             version,
@@ -806,6 +827,9 @@ mod tests {
         );
     }
 
+    /// A verified truncating checkpoint flushes every WAL frame into the main
+    /// file first, so a surviving WAL cannot replay pages over the corruption
+    /// and mask it from the integrity check.
     #[tokio::test]
     async fn test_check_integrity_fails_on_corrupted_database() {
         let dir = tempfile::Builder::new()
@@ -819,6 +843,9 @@ mod tests {
             .expect("failed to create database");
         db.init_for_test(0).await.expect("failed to run migrations");
 
+        backup::wal_checkpoint_truncate(db.pool())
+            .await
+            .expect("failed to flush WAL into the database file before corrupting it");
         db.pool().close().await;
 
         {

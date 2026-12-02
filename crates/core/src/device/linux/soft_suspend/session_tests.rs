@@ -46,14 +46,34 @@ mod session {
             .to_string()
     }
 
+    /// Polls for the kernel unlock write, allowing for coverage-instrumented
+    /// sysfs I/O and the configured release grace.
     async fn wait_for_unlock(paths: &SoftSuspendPaths) {
-        for _ in 0..200 {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
             if unlock_name(paths).await == WAKE_LOCK_NAME {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        panic!("condition not met within timeout");
+        panic!("wake_unlock must name {} within 5s", WAKE_LOCK_NAME);
+    }
+
+    /// Fails if `wake_unlock` ever names the lock during `window`.
+    ///
+    /// Only for checks the backend expresses purely as a deadline: `window`
+    /// must outlast every deadline the test expects *not* to fire, so a
+    /// delayed worker still fails the test instead of passing unnoticed.
+    async fn expect_unlock_absent(paths: &SoftSuspendPaths, window: Duration) {
+        let deadline = tokio::time::Instant::now() + window;
+        while tokio::time::Instant::now() < deadline {
+            assert_eq!(
+                unlock_name(paths).await,
+                "",
+                "wake_unlock must stay clear for the whole observation window"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     fn inhibitor_with_writer_result(
@@ -69,17 +89,6 @@ mod session {
             Arc::new(crate::device::battery::FakeBattery::new()),
             Some(Arc::new(writer)),
         )
-    }
-
-    async fn make_unwritable(path: &std::path::Path) {
-        let mut perms = tokio::fs::metadata(path)
-            .await
-            .expect("metadata")
-            .permissions();
-        perms.set_readonly(true);
-        tokio::fs::set_permissions(path, perms)
-            .await
-            .expect("chmod");
     }
 
     async fn wait_for<F: Fn() -> bool>(predicate: F) {
@@ -100,7 +109,10 @@ mod session {
             None,
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
@@ -153,17 +165,26 @@ mod session {
             .expect("initial freeze write succeeds");
         assert_eq!(inhibitor.mode(), AutosleepMode::Freeze);
 
-        make_unwritable(&paths.autosleep).await;
+        tokio::fs::remove_file(&paths.autosleep)
+            .await
+            .expect("remove autosleep node");
+        tokio::fs::create_dir(&paths.autosleep)
+            .await
+            .expect("replace autosleep node with a directory");
+
         let result = inhibitor.set_mode(AutosleepMode::Mem).await;
 
-        assert!(result.is_err());
+        assert!(
+            result.is_err(),
+            "writing to a directory node must fail, got {result:?}"
+        );
         assert_eq!(inhibitor.mode(), AutosleepMode::Freeze);
-        assert_eq!(
-            tokio::fs::read_to_string(&paths.autosleep)
+        assert!(
+            tokio::fs::metadata(&paths.autosleep)
                 .await
-                .expect("read")
-                .trim(),
-            "freeze"
+                .expect("stat autosleep node")
+                .is_dir(),
+            "the failed write must not replace the node"
         );
     }
 
@@ -198,14 +219,18 @@ mod session {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn failed_wake_lock_write_does_not_claim_held() {
         let (_dir, paths) = temp_paths();
-        let inhibitor = Inhibitor::with_paths(
-            paths.clone(),
-            None,
-            std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
-        );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
+        let inhibitor = inhibitor_with_writer_result(&paths, |path, value| {
+            if path.ends_with("wake_lock") {
+                Err(SysfsWriteError::missing(path))
+            } else {
+                write_sysfs_blocking(path, value)
+            }
+        });
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
         inhibitor.set_autosleep_grace(Duration::from_secs(60));
-        make_unwritable(&paths.wake_lock).await;
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
@@ -224,7 +249,10 @@ mod session {
             .expect("clear unlock");
 
         inhibitor.set_autosleep_grace(Duration::from_millis(30));
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        inhibitor
+            .shutdown()
+            .await
+            .expect("shutdown reconciles the settled unlocked state");
         assert_eq!(
             unlock_name(&paths).await,
             "",
@@ -322,7 +350,10 @@ mod session {
             }
             write_sysfs_blocking(path, value)
         });
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
 
         let a = inhibitor.acquire(Kind::SoftSuspend, "a").await.unwrap();
         let b = inhibitor.acquire(Kind::SoftSuspend, "b").await.unwrap();
@@ -351,17 +382,29 @@ mod session {
             None,
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(80));
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
+        inhibitor.set_autosleep_grace(Duration::from_secs(2));
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
             .await
             .unwrap();
+        let released_at = std::time::Instant::now();
         drop(lease);
 
-        assert_eq!(unlock_name(&paths).await, "");
+        assert_eq!(
+            unlock_name(&paths).await,
+            "",
+            "a 2 s grace cannot lapse between the release and this read"
+        );
         wait_for_unlock(&paths).await;
+        assert!(
+            released_at.elapsed() >= Duration::from_secs(2),
+            "the release must honour the grace that was configured before it"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -372,22 +415,34 @@ mod session {
             None,
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(80));
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
+        inhibitor.set_autosleep_grace(Duration::from_millis(300));
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
             .await
             .unwrap();
+        let released_at = std::time::Instant::now();
         drop(lease);
         let _again = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(120)).await;
 
-        assert_eq!(unlock_name(&paths).await, "");
         assert!(inhibitor.has_holders());
+        assert_eq!(
+            unlock_name(&paths).await,
+            "",
+            "reacquiring clears the pending deadline before it can elapse"
+        );
+        expect_unlock_absent(
+            &paths,
+            Duration::from_millis(600).saturating_sub(released_at.elapsed()),
+        )
+        .await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -398,9 +453,13 @@ mod session {
             None,
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(100));
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
+        inhibitor.set_autosleep_grace(Duration::from_secs(2));
 
+        let released_at = std::time::Instant::now();
         drop(
             inhibitor
                 .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
@@ -411,19 +470,32 @@ mod session {
         let inhibitor = Arc::new(inhibitor);
         let inhibitor_thread = Arc::clone(&inhibitor);
         let join = crate::runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(40)).await;
             inhibitor_thread
                 .acquire(Kind::SoftSuspend, "worker")
                 .await
                 .unwrap()
         });
-        let lease = join.await.expect("acquire task");
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert_eq!(unlock_name(&paths).await, "");
+        let lease = tokio::time::timeout(Duration::from_secs(5), join)
+            .await
+            .expect("acquire task must finish within the 2 s grace")
+            .expect("acquire task");
+        assert_eq!(
+            unlock_name(&paths).await,
+            "",
+            "a lease acquired on another thread during the 2 s grace must keep the lock"
+        );
         assert!(inhibitor.has_holders());
+        expect_unlock_absent(
+            &paths,
+            Duration::from_millis(2300).saturating_sub(released_at.elapsed()),
+        )
+        .await;
         drop(lease);
     }
 
+    /// The 10 s first grace cannot lapse during the test, so the unlock only
+    /// arrives within the poll budget if shortening the grace replaced the
+    /// armed deadline, and never sooner than the new grace after the change.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn set_grace_while_empty_reschedules_deadline() {
         let (_dir, paths) = temp_paths();
@@ -433,19 +505,27 @@ mod session {
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
         inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(50));
+        inhibitor.set_autosleep_grace(Duration::from_secs(10));
 
         let lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
             .await
             .unwrap();
         drop(lease);
-        inhibitor.set_autosleep_grace(Duration::from_millis(150));
 
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert_eq!(unlock_name(&paths).await, "");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(unlock_name(&paths).await, WAKE_LOCK_NAME);
+        assert_eq!(
+            unlock_name(&paths).await,
+            "",
+            "release must keep the wake lock for the whole grace"
+        );
+
+        let shortened_at = std::time::Instant::now();
+        inhibitor.set_autosleep_grace(Duration::from_millis(100));
+        wait_for_unlock(&paths).await;
+        assert!(
+            shortened_at.elapsed() >= Duration::from_millis(100),
+            "the rescheduled deadline must honour the new grace"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -456,33 +536,51 @@ mod session {
             None,
             std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
         );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
-        inhibitor.set_autosleep_grace(Duration::from_millis(40));
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
 
         for _ in 0..2 {
             tokio::fs::write(&paths.wake_unlock, "")
                 .await
                 .expect("clear unlock");
+            inhibitor.set_autosleep_grace(Duration::from_secs(10));
             let lease = inhibitor
                 .acquire(Kind::SoftSuspend, SoftSuspendName::MainLoop)
                 .await
                 .unwrap();
             drop(lease);
-            assert_eq!(unlock_name(&paths).await, "");
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            assert_eq!(unlock_name(&paths).await, WAKE_LOCK_NAME);
+            assert_eq!(
+                unlock_name(&paths).await,
+                "",
+                "a 10 s grace cannot lapse between the release and this read"
+            );
+            let shortened_at = std::time::Instant::now();
+            inhibitor.set_autosleep_grace(Duration::from_millis(100));
+            wait_for_unlock(&paths).await;
+            assert!(
+                shortened_at.elapsed() >= Duration::from_millis(100),
+                "the reused worker must honour the shortened grace"
+            );
         }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn drop_inhibitor_mid_grace_shuts_down_cleanly() {
         let (_dir, paths) = temp_paths();
-        let inhibitor = Inhibitor::with_paths(
-            paths.clone(),
-            None,
-            std::sync::Arc::new(crate::device::battery::FakeBattery::new()),
-        );
-        inhibitor.set_mode(AutosleepMode::Mem).await.ok();
+        let (unlock_tx, mut unlock_rx) = tokio::sync::mpsc::unbounded_channel();
+        let inhibitor = inhibitor_with_writer_result(&paths, move |path, value| {
+            let result = write_sysfs_blocking(path, value);
+            if path.ends_with("wake_unlock") && result.is_ok() {
+                let _ = unlock_tx.send(());
+            }
+            result
+        });
+        inhibitor
+            .set_mode(AutosleepMode::Mem)
+            .await
+            .expect("arm autosleep");
         inhibitor.set_autosleep_grace(Duration::from_millis(200));
 
         let lease = inhibitor
@@ -492,7 +590,10 @@ mod session {
         drop(lease);
         drop(inhibitor);
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::timeout(Duration::from_secs(5), unlock_rx.recv())
+            .await
+            .expect("teardown must write wake_unlock")
+            .expect("unlock signal");
         assert_eq!(unlock_name(&paths).await, WAKE_LOCK_NAME);
     }
 
@@ -683,7 +784,10 @@ mod session {
             .acquire(Kind::SoftSuspend, SoftSuspendName::Thumbnail)
             .await
             .unwrap();
-        inhibitor.pause_soft_suspend_wake_lock().await;
+        assert!(matches!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::Paused(_)
+        ));
         tokio::fs::write(&paths.wake_lock, "")
             .await
             .expect("clear lock");
@@ -692,9 +796,13 @@ mod session {
             .expect("clear unlock");
 
         drop(thumbnail);
-        inhibitor.resume_soft_suspend_wake_lock().await;
+        assert!(inhibitor.is_empty());
+        assert_eq!(
+            inhibitor.resume_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockResumeOutcome::Unheld,
+            "a holder dropped while paused must not be restored on resume"
+        );
 
-        tokio::time::sleep(Duration::from_millis(80)).await;
         assert_eq!(
             tokio::fs::read_to_string(&paths.wake_lock)
                 .await
@@ -967,7 +1075,10 @@ mod session {
             .acquire(Kind::SoftSuspend, SoftSuspendName::Thumbnail)
             .await
             .unwrap();
-        let _ = inhibitor.pause_soft_suspend_wake_lock().await;
+        assert!(matches!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::Paused(_)
+        ));
         tokio::fs::write(&paths.wake_lock, "")
             .await
             .expect("clear lock");

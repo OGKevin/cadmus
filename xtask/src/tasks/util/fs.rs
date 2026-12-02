@@ -626,7 +626,13 @@ mod tests {
         let extract_dir = tmp.path().join("x");
         extract_tarball(&gz, &extract_dir).unwrap();
         assert!(extract_dir.join("mnt/a.txt").exists());
-        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 3);
+
+        let mut entries: Vec<String> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, ["out.tgz", "root", "x"]);
     }
 
     #[test]

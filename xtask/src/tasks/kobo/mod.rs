@@ -195,8 +195,13 @@ mod tests {
 
     #[test]
     fn deploy_features_rejects_invalid_names() {
-        assert!(deploy_features(Some("tracing; reboot")).is_err());
-        assert!(deploy_features(Some("tracing --verbose")).is_err());
+        let error = deploy_features(Some("tracing; reboot"))
+            .expect_err("a feature name containing ';' must be rejected");
+        assert!(error.to_string().contains("tracing; reboot"), "{error}");
+
+        let error = deploy_features(Some("tracing --verbose"))
+            .expect_err("a feature name containing a space must be rejected");
+        assert!(error.to_string().contains("tracing --verbose"), "{error}");
     }
 
     #[test]

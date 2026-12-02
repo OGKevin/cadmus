@@ -240,20 +240,32 @@ fn install_mdbook_i18n_helpers(cache: &Path, local_bin: &Path, rev: &str) -> Res
 /// subsequent steps.  When `$GITHUB_PATH` is not set (e.g. local development),
 /// this function is a no-op.
 fn append_to_github_path(path: &Path) -> Result<()> {
-    let github_path = match std::env::var("GITHUB_PATH") {
-        Ok(p) if !p.is_empty() => p,
-        _ => return Ok(()),
+    let github_path = std::env::var("GITHUB_PATH").ok();
+    append_to_github_path_file(path, github_path.as_deref().map(Path::new))
+}
+
+/// Appends `path` to `github_path`, or does nothing when it is `None` or empty.
+///
+/// One line per entry, appended so a pre-existing value in the file survives.
+fn append_to_github_path_file(path: &Path, github_path: Option<&Path>) -> Result<()> {
+    let Some(github_path) = github_path.filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(());
     };
 
     let entry = format!("{}\n", path.display());
     std::fs::OpenOptions::new()
         .append(true)
-        .open(&github_path)
+        .open(github_path)
         .and_then(|mut f| {
             use std::io::Write;
             f.write_all(entry.as_bytes())
         })
-        .with_context(|| format!("failed to append to GITHUB_PATH file at {github_path}"))
+        .with_context(|| {
+            format!(
+                "failed to append to GITHUB_PATH file at {}",
+                github_path.display()
+            )
+        })
 }
 
 /// Returns `true` if `bin` exists and `marker` contains `expected`.
@@ -364,24 +376,27 @@ mod tests {
     }
 
     #[test]
-    fn append_to_github_path_is_noop_when_env_unset() {
-        unsafe { std::env::remove_var("GITHUB_PATH") };
-        let result = append_to_github_path(Path::new("/some/bin"));
-        assert!(result.is_ok());
+    fn append_to_github_path_is_noop_when_unset() {
+        append_to_github_path_file(Path::new("/some/bin"), None).unwrap();
+    }
+
+    #[test]
+    fn append_to_github_path_is_noop_when_empty() {
+        append_to_github_path_file(Path::new("/some/bin"), Some(Path::new(""))).unwrap();
     }
 
     #[test]
     fn append_to_github_path_writes_to_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path_file = tmp.path().join("GITHUB_PATH");
-        fs::write(&path_file, "").unwrap();
+        fs::write(&path_file, "/pre-existing/bin\n").unwrap();
 
-        unsafe { std::env::set_var("GITHUB_PATH", path_file.to_str().unwrap()) };
-        append_to_github_path(Path::new("/usr/local/bin")).unwrap();
-        unsafe { std::env::remove_var("GITHUB_PATH") };
+        append_to_github_path_file(Path::new("/usr/local/bin"), Some(path_file.as_path())).unwrap();
 
-        let content = fs::read_to_string(&path_file).unwrap();
-        assert!(content.contains("/usr/local/bin"));
+        assert_eq!(
+            fs::read_to_string(&path_file).unwrap(),
+            "/pre-existing/bin\n/usr/local/bin\n"
+        );
     }
 
     #[cfg(unix)]
@@ -392,7 +407,12 @@ mod tests {
         let link = tmp.path().join("link");
         fs::write(&target, "binary").unwrap();
         symlink_bin(&target, &link).unwrap();
-        assert!(link.exists());
+        assert!(
+            link.symlink_metadata().unwrap().file_type().is_symlink(),
+            "{} must be a symlink",
+            link.display()
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), target);
     }
 
     #[cfg(unix)]
@@ -406,6 +426,12 @@ mod tests {
         fs::write(&target2, "v2").unwrap();
         symlink_bin(&target1, &link).unwrap();
         symlink_bin(&target2, &link).unwrap();
+        assert!(
+            link.symlink_metadata().unwrap().file_type().is_symlink(),
+            "{} must still be a symlink after replacement",
+            link.display()
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), target2);
         assert_eq!(fs::read_to_string(&link).unwrap(), "v2");
     }
 }

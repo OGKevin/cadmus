@@ -929,13 +929,13 @@ mod tests {
         assert!(!session.has_holders());
     }
 
-    fn wait_until_not_running(manager: &mut TaskManager, id: &TaskId) {
+    async fn wait_until_not_running(manager: &mut TaskManager, id: &TaskId) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if !manager.is_running(id) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         panic!("task '{id}' did not finish within timeout");
     }
@@ -964,41 +964,54 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "kobo")]
-    struct DictionaryIndexWait;
+    /// Records that it observed cancellation and then returns normally.
+    ///
+    /// A stop test can tell a cooperative stop from an abort by this flag.
+    struct CooperativeTask {
+        id: TaskId,
+        saw_cancel: Arc<std::sync::atomic::AtomicBool>,
+    }
 
-    #[cfg(feature = "kobo")]
+    impl CooperativeTask {
+        fn new(id: TaskId, saw_cancel: Arc<std::sync::atomic::AtomicBool>) -> Self {
+            Self { id, saw_cancel }
+        }
+    }
+
     #[async_trait::async_trait]
-    impl BackgroundTask for DictionaryIndexWait {
+    impl BackgroundTask for CooperativeTask {
         fn id(&self) -> TaskId {
-            TaskId::DictionaryIndex
+            self.id.clone()
         }
 
         async fn run(&mut self, _hub: &crate::view::Hub, cancel: &CancellationToken) {
-            sleep_unless_cancelled(cancel, Duration::from_secs(60)).await;
+            cancel.cancelled().await;
+            self.saw_cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
-    struct IgnoresCancelTask {
-        finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Records the drop of the task, which only an abort performs while the
+    /// task is waiting.
+    struct AbortRecordsDropTask {
+        dropped: Arc<std::sync::atomic::AtomicBool>,
     }
 
-    impl IgnoresCancelTask {
-        fn new(finished: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-            Self { finished }
+    impl Drop for AbortRecordsDropTask {
+        fn drop(&mut self) {
+            self.dropped
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
     #[async_trait::async_trait]
-    impl BackgroundTask for IgnoresCancelTask {
+    impl BackgroundTask for AbortRecordsDropTask {
         fn id(&self) -> TaskId {
             TaskId::TestTask3
         }
 
         async fn run(&mut self, _hub: &crate::view::Hub, _cancel: &CancellationToken) {
-            let finished = std::sync::Arc::clone(&self.finished);
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            finished.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<()>().await;
         }
     }
 
@@ -1006,12 +1019,25 @@ mod tests {
     async fn start_and_stop() {
         let mut manager = TaskManager::new();
         let (hub, _rx) = crate::view::hub_channel();
+        let saw_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-        let id = manager.start(Box::new(WaitingTask), hub).unwrap();
+        let id = manager
+            .start(
+                Box::new(CooperativeTask::new(
+                    TaskId::TestTask,
+                    Arc::clone(&saw_cancel),
+                )),
+                hub,
+            )
+            .unwrap();
         assert!(manager.is_running(&id));
 
         manager.stop(&id).await.unwrap();
         assert!(!manager.is_running(&id));
+        assert!(
+            saw_cancel.load(std::sync::atomic::Ordering::SeqCst),
+            "stop must let the task observe cancellation instead of aborting it"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1032,8 +1058,14 @@ mod tests {
 
         let id = manager.start(Box::new(InstantTask), hub).unwrap();
 
-        wait_until_not_running(&mut manager, &id);
+        wait_until_not_running(&mut manager, &id).await;
         assert!(!manager.is_running(&id));
+
+        manager.cleanup_finished().await;
+        assert!(
+            !manager.tasks.contains_key(&id),
+            "cleanup_finished must reap the finished task entry"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1042,7 +1074,7 @@ mod tests {
         let (hub, _rx) = crate::view::hub_channel();
 
         let id = manager.start(Box::new(InstantTask), hub.clone()).unwrap();
-        wait_until_not_running(&mut manager, &id);
+        wait_until_not_running(&mut manager, &id).await;
 
         let err = manager.start(Box::new(InstantTask), hub).unwrap_err();
         assert!(matches!(err, TaskError::AlreadyRunning(TaskId::TestTask2)));
@@ -1055,7 +1087,7 @@ mod tests {
 
         let id = manager.start(Box::new(InstantTask), hub).unwrap();
 
-        wait_until_not_running(&mut manager, &id);
+        wait_until_not_running(&mut manager, &id).await;
         let err = manager.stop(&id).await.unwrap_err();
 
         assert!(matches!(err, TaskError::NotRunning(TaskId::TestTask2)));
@@ -1069,7 +1101,7 @@ mod tests {
         manager.start(Box::new(WaitingTask), hub.clone()).unwrap();
         let instant_id = manager.start(Box::new(InstantTask), hub).unwrap();
 
-        wait_until_not_running(&mut manager, &instant_id);
+        wait_until_not_running(&mut manager, &instant_id).await;
         let running = manager.running_tasks();
 
         assert_eq!(running.len(), 1);
@@ -1082,21 +1114,49 @@ mod tests {
     async fn stop_all_stops_everything() {
         let mut manager = TaskManager::new();
         let (hub, _rx) = crate::view::hub_channel();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let second = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-        manager.start(Box::new(WaitingTask), hub).unwrap();
+        manager
+            .start(
+                Box::new(CooperativeTask::new(TaskId::TestTask, Arc::clone(&first))),
+                hub.clone(),
+            )
+            .unwrap();
+        manager
+            .start(
+                Box::new(CooperativeTask::new(TaskId::TestTask2, Arc::clone(&second))),
+                hub,
+            )
+            .unwrap();
+
         manager.stop_all().await;
 
         assert!(!manager.is_running(&TaskId::TestTask));
+        assert!(!manager.is_running(&TaskId::TestTask2));
+        assert!(
+            first.load(std::sync::atomic::Ordering::SeqCst),
+            "stop_all must let the first task observe cancellation"
+        );
+        assert!(
+            second.load(std::sync::atomic::Ordering::SeqCst),
+            "stop_all must let the second task observe cancellation"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stop_all_aborts_and_joins_tasks_that_ignore_cancellation() {
         let mut manager = TaskManager::new();
         let (hub, _rx) = crate::view::hub_channel();
-        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         manager
-            .start(Box::new(IgnoresCancelTask::new(finished.clone())), hub)
+            .start(
+                Box::new(AbortRecordsDropTask {
+                    dropped: Arc::clone(&dropped),
+                }),
+                hub,
+            )
             .unwrap();
 
         let started = Instant::now();
@@ -1108,8 +1168,8 @@ mod tests {
             "stop_all should not wait the full task sleep: {elapsed:?}"
         );
         assert!(
-            !finished.load(std::sync::atomic::Ordering::SeqCst),
-            "task should be aborted before its sleep completes"
+            dropped.load(std::sync::atomic::Ordering::SeqCst),
+            "stop_all must abort a task that ignores cancellation"
         );
         assert!(!manager.is_running(&TaskId::TestTask3));
     }
@@ -1118,10 +1178,15 @@ mod tests {
     async fn stop_aborts_tasks_that_ignore_cancellation() {
         let mut manager = TaskManager::new();
         let (hub, _rx) = crate::view::hub_channel();
-        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         manager
-            .start(Box::new(IgnoresCancelTask::new(finished.clone())), hub)
+            .start(
+                Box::new(AbortRecordsDropTask {
+                    dropped: Arc::clone(&dropped),
+                }),
+                hub,
+            )
             .unwrap();
 
         let started = Instant::now();
@@ -1133,8 +1198,8 @@ mod tests {
             "stop should not wait the full task sleep: {elapsed:?}"
         );
         assert!(
-            !finished.load(std::sync::atomic::Ordering::SeqCst),
-            "task should be aborted before its sleep completes"
+            dropped.load(std::sync::atomic::Ordering::SeqCst),
+            "stop must abort a task that ignores cancellation"
         );
         assert!(!manager.is_running(&TaskId::TestTask3));
     }
@@ -1161,7 +1226,7 @@ mod tests {
 
         // Task exits quickly on an unseeded database, so wait for
         // completion rather than asserting the transient running state.
-        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction);
+        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction).await;
         assert!(!manager.is_running(&TaskId::ThumbnailExtraction));
 
         let err = manager
@@ -1223,8 +1288,13 @@ mod tests {
             &context.inhibitor,
         );
         assert_eq!(manager.pending_thumbnail_indices.len(), 1);
+        assert!(
+            manager.tasks.contains_key(&TaskId::ThumbnailExtraction),
+            "drain must start the queued extraction"
+        );
 
-        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction);
+        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction).await;
+        manager.cleanup_finished().await;
 
         manager.drain_pending_thumbnails(
             &hub,
@@ -1236,8 +1306,12 @@ mod tests {
             &context.inhibitor,
         );
         assert!(manager.pending_thumbnail_indices.is_empty());
+        assert!(
+            manager.tasks.contains_key(&TaskId::ThumbnailExtraction),
+            "the second drain must start the remaining queued extraction"
+        );
 
-        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction);
+        wait_until_not_running(&mut manager, &TaskId::ThumbnailExtraction).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1333,7 +1407,7 @@ mod tests {
             {
                 return true;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         false
     }
@@ -1484,7 +1558,7 @@ mod tests {
             "failed import must not schedule thumbnail extraction"
         );
 
-        wait_until_not_running(&mut manager, &TaskId::Import);
+        wait_until_not_running(&mut manager, &TaskId::Import).await;
         pump(&mut manager, &hub, &context).await;
 
         let events: Vec<Event> = rx.try_iter().map(|message| message.event).collect();
@@ -1521,7 +1595,7 @@ mod tests {
             context.inhibitor.clone(),
         );
         manager.start(Box::new(task), hub.clone()).unwrap();
-        wait_until_not_running(&mut manager, &TaskId::Import);
+        wait_until_not_running(&mut manager, &TaskId::Import).await;
         pump(&mut manager, &hub, &context).await;
 
         let events: Vec<Event> = rx.try_iter().map(|message| message.event).collect();
@@ -1551,12 +1625,25 @@ mod tests {
         let (hub, _rx) = crate::view::hub_channel();
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         manager.dictionary_pool = Some(pool.clone());
-        manager.start(Box::new(DictionaryIndexWait), hub).unwrap();
+        let saw_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        manager
+            .start(
+                Box::new(CooperativeTask::new(
+                    TaskId::DictionaryIndex,
+                    Arc::clone(&saw_cancel),
+                )),
+                hub,
+            )
+            .unwrap();
         assert!(manager.is_running(&TaskId::DictionaryIndex));
 
         manager.close_dictionary_index().await;
 
         assert!(!manager.is_running(&TaskId::DictionaryIndex));
+        assert!(
+            saw_cancel.load(std::sync::atomic::Ordering::SeqCst),
+            "close_dictionary_index must stop the indexer before closing its pool"
+        );
         assert!(pool.is_closed());
     }
 

@@ -2826,28 +2826,40 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fonts")
     }
 
+    /// Fail loudly when the bundled fonts are missing: CI restores `fonts/`, so
+    /// a silent skip would hide a broken restore.
+    fn assert_libron_bundled(fonts: &Path) {
+        let regular = fonts.join("Libron-Regular.ttf");
+        assert!(
+            regular.exists(),
+            "bundled font {} is missing; CI restores fonts/",
+            regular.display()
+        );
+    }
+
     #[test]
     fn from_name_in_paths_finds_family_in_later_path() {
         let fonts = workspace_fonts_dir();
-        if !fonts.join("Libron-Regular.ttf").exists() {
-            return;
-        }
+        assert_libron_bundled(&fonts);
         let empty = tempfile::tempdir().unwrap();
-        FontFamily::from_name_in_paths("Libron", &[empty.path(), fonts.as_path()]).unwrap();
+        let family = FontFamily::from_name_in_paths("Libron", &[empty.path(), fonts.as_path()])
+            .expect("Libron must be found in the later search path");
+        assert_eq!(family.regular.family_name(), Some("Libron"));
+        assert_eq!(family.bold.family_name(), Some("Libron"));
     }
 
     #[test]
     fn from_name_in_paths_errors_when_paths_empty() {
         let result = FontFamily::from_name_in_paths("Libron", &[] as &[&Path]);
-        assert!(result.is_err());
+        let err = result.err().expect("empty search paths must error");
+        assert_eq!(err.to_string(), "no font search paths provided");
     }
 
     #[test]
     fn from_name_delegates_to_from_name_in_paths() {
         let fonts = workspace_fonts_dir();
-        if !fonts.join("Libron-Regular.ttf").exists() {
-            return;
-        }
-        FontFamily::from_name("Libron", &fonts).unwrap();
+        assert_libron_bundled(&fonts);
+        let family = FontFamily::from_name("Libron", &fonts).expect("from_name must find Libron");
+        assert_eq!(family.regular.family_name(), Some("Libron"));
     }
 }

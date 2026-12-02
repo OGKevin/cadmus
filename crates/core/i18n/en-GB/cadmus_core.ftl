@@ -198,7 +198,9 @@ settings-intermission-suspend-screen = Suspend Screen
 
 # Settings - Library
 settings-library-name = Name
+settings-library-name-empty = Library name cannot be empty
 settings-library-path = Path
+settings-library-path-nonexistent = Path does not exist
 settings-library-end-of-book-action = End of Book Action
 settings-library-inherit = Inherit
 

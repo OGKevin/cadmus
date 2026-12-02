@@ -225,11 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn test_client_creation() {
-        create_test_client();
-    }
-
-    #[test]
     fn test_download_url_english() {
         assert_eq!(
             create_test_client().download_url("en"),

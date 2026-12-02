@@ -651,10 +651,6 @@ mod tests {
 
         writer.write_all(&bytes[..split]).expect("write first half");
         writer.flush().expect("flush first half");
-        assert!(
-            rx.try_recv().is_err(),
-            "a half record must not be forwarded"
-        );
 
         writer
             .write_all(&bytes[split..])

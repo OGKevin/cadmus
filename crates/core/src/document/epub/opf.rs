@@ -776,11 +776,11 @@ mod tests {
         assert_eq!(OpfDocument::parse(xml.to_string()).unwrap().series, None);
     }
 
+    /// A BISAC subject containing " / " splits into a dotted category, so
+    /// "Science / Physics" becomes "Science.Physics".
     #[test]
     fn opf_categories_bisac_splitting() {
         let d = doc();
-        // "Science / Physics" contains " / " so it becomes "Science.Physics"
-        // after the BISAC replace.
         assert!(
             d.categories.contains("Science.Physics"),
             "expected 'Science.Physics', got: {:?}",

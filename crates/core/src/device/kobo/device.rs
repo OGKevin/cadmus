@@ -430,7 +430,11 @@ mod tests {
 
     #[tokio::test]
     async fn boot_transformed_rotation_stored_at_init() {
-        let device = Model::Glo.device().await.unwrap();
-        assert!((0..4).contains(&device.boot_transformed_rotation()));
+        let device = Model::AuraHD.device().await.unwrap();
+        assert_eq!(
+            device.boot_transformed_rotation(),
+            2,
+            "AuraHD transforms framebuffer rotation 0 with `n ^ 2`, so the boot field must be 2"
+        );
     }
 }

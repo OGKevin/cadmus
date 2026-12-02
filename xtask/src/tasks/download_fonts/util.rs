@@ -312,7 +312,8 @@ mod tests {
     #[test]
     fn is_submodule_install_current_false_without_files() {
         let root = workspace::root().unwrap();
-        let sha = markers::submodule_commit(&root, GOOGLE_SUBMODULE).unwrap();
+        let sha = markers::submodule_commit(&root, GOOGLE_SUBMODULE)
+            .expect("thirdparty/google-fonts must be a gitlink in HEAD");
         let fonts_dir = tempfile::tempdir().unwrap();
         write_google_marker(fonts_dir.path(), &sha);
 

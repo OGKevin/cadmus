@@ -495,19 +495,81 @@ impl<'a> CssParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tracing::debug;
+
+    fn declaration_pairs(rule: &Rule) -> Vec<(&str, &str)> {
+        rule.declarations
+            .iter()
+            .map(|d| (d.name.as_str(), d.value.as_str()))
+            .collect()
+    }
 
     #[test]
     fn simple_css() {
         let text = "a, .b { b: c; d: e }";
         let css = CssParser::new(text).parse();
-        debug!("{:?}", css);
+
+        assert_eq!(
+            css.rules.len(),
+            2,
+            "expected one rule per selector: {css:?}"
+        );
+        assert_eq!(
+            css.rules[0].selector.simple_selectors[0]
+                .tag_name
+                .as_deref(),
+            Some("a")
+        );
+        assert!(
+            css.rules[1].selector.simple_selectors[0]
+                .classes
+                .contains("b"),
+            "second selector must be the .b class: {:?}",
+            css.rules[1].selector
+        );
+        assert_eq!(
+            declaration_pairs(&css.rules[0]),
+            vec![("b", "c"), ("d", "e")]
+        );
     }
 
     #[test]
     fn combinators_css() {
         let text = "a#i.j.k > b { b: c } a + .l { u: v } a { x: y }";
         let css = CssParser::new(text).parse();
-        println!("{:?}", css);
+
+        assert_eq!(css.rules.len(), 3, "expected three rules: {css:?}");
+
+        let child = &css.rules[0].selector;
+        assert_eq!(child.simple_selectors.len(), 2, "{child:?}");
+        assert_eq!(child.simple_selectors[0].tag_name.as_deref(), Some("a"));
+        assert_eq!(child.simple_selectors[0].id.as_deref(), Some("i"));
+        assert!(
+            child.simple_selectors[0].classes.contains("j")
+                && child.simple_selectors[0].classes.contains("k"),
+            "expected classes j and k: {:?}",
+            child.simple_selectors[0]
+        );
+        assert_eq!(child.simple_selectors[1].tag_name.as_deref(), Some("b"));
+        assert!(
+            matches!(
+                child.combinators.as_slice(),
+                [Combinator::None, Combinator::Child]
+            ),
+            "expected a child combinator between the two selectors: {child:?}"
+        );
+
+        let sibling = &css.rules[1].selector;
+        assert!(
+            matches!(
+                sibling.combinators.as_slice(),
+                [Combinator::None, Combinator::NextSibling]
+            ),
+            "expected a next-sibling combinator between the two selectors: {sibling:?}"
+        );
+        assert_eq!(sibling.simple_selectors[0].tag_name.as_deref(), Some("a"));
+
+        assert_eq!(declaration_pairs(&css.rules[0]), vec![("b", "c")]);
+        assert_eq!(declaration_pairs(&css.rules[1]), vec![("u", "v")]);
+        assert_eq!(declaration_pairs(&css.rules[2]), vec![("x", "y")]);
     }
 }

@@ -881,82 +881,126 @@ mod tests {
             .collect()
     }
 
+    /// Assert both parsers produced `(tag, offset)` pairs and that they match.
+    /// An empty result on both sides would let a shared parse regression pass.
+    fn assert_element_parity(src: &str, xml: Vec<(String, usize)>, h5: Vec<(String, usize)>) {
+        assert!(
+            !xml.is_empty(),
+            "XmlParser produced no elements for {src:?}"
+        );
+        assert_eq!(xml, h5, "element offsets differ for {src:?}");
+    }
+
+    /// Assert both parsers produced `(tag, offset, text)` entries and that
+    /// they match. An empty result on both sides would let a shared parse
+    /// regression pass.
+    fn assert_text_parity(
+        src: &str,
+        xml: Vec<(String, usize, String)>,
+        h5: Vec<(String, usize, String)>,
+    ) {
+        assert!(!xml.is_empty(), "XmlParser produced no text for {src:?}");
+        assert_eq!(xml, h5, "text offsets differ for {src:?}");
+    }
+
     #[test]
     fn parity_simple_element() {
         let src = "<p>hello</p>";
-        let xml = element_offsets(&XmlParser::new(src).parse());
-        let h5 = element_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "element offsets differ for {:?}", src);
+        assert_element_parity(
+            src,
+            element_offsets(&XmlParser::new(src).parse()),
+            element_offsets(&parse_xml(src)),
+        );
     }
 
     #[test]
     fn parity_nested_elements() {
         let src = "<div><p>text</p></div>";
-        let xml = element_offsets(&XmlParser::new(src).parse());
-        let h5 = element_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "element offsets differ for {:?}", src);
+        assert_element_parity(
+            src,
+            element_offsets(&XmlParser::new(src).parse()),
+            element_offsets(&parse_xml(src)),
+        );
     }
 
     #[test]
     fn parity_adjacent_text_and_element() {
         let src = "<p><em>A</em> B</p>";
-        let xml = element_offsets(&XmlParser::new(src).parse());
-        let h5 = element_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "element offsets differ for {:?}", src);
+        assert_element_parity(
+            src,
+            element_offsets(&XmlParser::new(src).parse()),
+            element_offsets(&parse_xml(src)),
+        );
     }
 
     #[test]
     fn parity_text_first_offset_simple() {
         let src = "<p>hello</p>";
-        let xml = text_first_offsets(&XmlParser::new(src).parse());
-        let h5 = text_first_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "text offsets differ for {:?}", src);
+        assert_text_parity(
+            src,
+            text_first_offsets(&XmlParser::new(src).parse()),
+            text_first_offsets(&parse_xml(src)),
+        );
     }
 
     #[test]
     fn parity_text_first_offset_nested() {
         let src = "<p><em>A</em> B</p>";
-        let xml = text_first_offsets(&XmlParser::new(src).parse());
-        let h5 = text_first_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "text offsets differ for {:?}", src);
+        assert_text_parity(
+            src,
+            text_first_offsets(&XmlParser::new(src).parse()),
+            text_first_offsets(&parse_xml(src)),
+        );
     }
 
+    /// A multibyte character before an element must shift the element's offset
+    /// by its byte length: `é` is two bytes, so `<b>` starts at byte 5 (char
+    /// index 4 would be the wrong coordinate).
     #[test]
     fn parity_multibyte_utf8() {
-        // 'é' encodes as 2 bytes (0xC3 0xA9); offset of "café" must be the
-        // byte position of 'c', not the char index.
-        let src = "<p>café</p>";
-        let xml = text_first_offsets(&XmlParser::new(src).parse());
-        let h5 = text_first_offsets(&parse_xml(src));
-        assert_eq!(xml, h5, "text offsets differ for {:?}", src);
+        let src = "<p>é<b>x</b></p>";
+        let xml = element_offsets(&XmlParser::new(src).parse());
+        let h5 = element_offsets(&parse_xml(src));
+        assert_element_parity(src, xml.clone(), h5);
+        assert!(
+            xml.iter().any(|(tag, offset)| tag == "b" && *offset == 5),
+            "'<b>' must start at byte offset 5 after the two-byte 'é', got {xml:?}"
+        );
     }
 
     #[test]
     fn parity_sequential_siblings() {
         let src = "<h1>Title</h1><p>Body</p>";
-        let xml = element_offsets(&XmlParser::new(src).parse());
-        let h5 = element_offsets(&parse_xml_fragment(src));
-        assert_eq!(xml, h5, "element offsets differ for {:?}", src);
+        assert_element_parity(
+            src,
+            element_offsets(&XmlParser::new(src).parse()),
+            element_offsets(&parse_xml_fragment(src)),
+        );
     }
 
     #[test]
     fn parity_sequential_siblings_text() {
         let src = "<h1>Title</h1><p>Body</p>";
-        let xml = text_first_offsets(&XmlParser::new(src).parse());
-        let h5 = text_first_offsets(&parse_xml_fragment(src));
-        assert_eq!(xml, h5, "text offsets differ for {:?}", src);
+        assert_text_parity(
+            src,
+            text_first_offsets(&XmlParser::new(src).parse()),
+            text_first_offsets(&parse_xml_fragment(src)),
+        );
     }
 
     #[test]
     fn parity_deep_offset_accumulation() {
         let src = "<article><section><div><p>deep text</p></div></section></article>";
-        let xml_el = element_offsets(&XmlParser::new(src).parse());
-        let h5_el = element_offsets(&parse_xml(src));
-        assert_eq!(xml_el, h5_el, "element offsets differ for {:?}", src);
-
-        let xml_tx = text_first_offsets(&XmlParser::new(src).parse());
-        let h5_tx = text_first_offsets(&parse_xml(src));
-        assert_eq!(xml_tx, h5_tx, "text offsets differ for {:?}", src);
+        assert_element_parity(
+            src,
+            element_offsets(&XmlParser::new(src).parse()),
+            element_offsets(&parse_xml(src)),
+        );
+        assert_text_parity(
+            src,
+            text_first_offsets(&XmlParser::new(src).parse()),
+            text_first_offsets(&parse_xml(src)),
+        );
     }
 
     #[test]

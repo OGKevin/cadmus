@@ -1,3 +1,9 @@
+# Minimum nextest version: nextest refuses to run when the installed binary is
+# older, which stops an old nextest from ignoring `flaky-result` and letting
+# flakes pass in CI. This is a floor, not the installed pin: CI sets
+# NEXTEST_VERSION in .github/workflows/cargo.yml, which Renovate updates.
+nextest-version = "0.9.131"
+
 # `terminate-after` belongs inside `slow-timeout`, not beside it: as a
 # profile-level key nextest rejects it as unknown and silently ignores it.
 #
@@ -7,8 +13,12 @@
 [profile.default]
 slow-timeout = { period = "10s", terminate-after = 6 }
 
+# Retries only label flakes: with `flaky-result = "fail"` a test that passes on
+# a retry still fails the run, and the JUnit report marks it flaky for Codecov.
 [profile.ci]
 slow-timeout = { period = "10s", terminate-after = 6 }
+retries = 2
+flaky-result = "fail"
 
 [profile.ci.junit]
 path = "junit.xml"

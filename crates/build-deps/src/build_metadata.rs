@@ -28,6 +28,12 @@ pub struct BuildProvenance {
 /// timestamp, and `"unknown"` for the commit id, so archive builds stay
 /// deterministic.
 pub fn commit_provenance(root: &Path) -> BuildProvenance {
+    commit_provenance_with(root, source_date_epoch())
+}
+
+/// [`commit_provenance`] with the [`SOURCE_DATE_EPOCH_ENV`] fallback supplied
+/// by the caller.
+fn commit_provenance_with(root: &Path, source_date_epoch: Option<u64>) -> BuildProvenance {
     let repo = open_repo(root);
     let commit = repo.as_ref().and_then(|repo| repo.head_commit().ok());
 
@@ -36,7 +42,7 @@ pub fn commit_provenance(root: &Path) -> BuildProvenance {
             .as_ref()
             .and_then(|commit| commit.time().ok())
             .and_then(|time| u64::try_from(time.seconds).ok())
-            .or_else(source_date_epoch)
+            .or(source_date_epoch)
             .unwrap_or(0),
         commit_id: commit.map_or_else(
             || UNKNOWN_COMMIT.to_string(),
@@ -103,7 +109,14 @@ mod tests {
 
     fn init_repo(dir: &Path) -> gix::Repository {
         std::fs::create_dir_all(dir).unwrap();
-        gix::init(dir).expect("init repo")
+        gix::ThreadSafeRepository::init_opts(
+            dir,
+            gix::create::Kind::WithWorktree,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .expect("init repo")
+        .to_thread_local()
     }
 
     fn commit_at(repo: &gix::Repository, secs: u32) -> gix::ObjectId {
@@ -147,14 +160,22 @@ mod tests {
     #[test]
     fn commit_provenance_reports_unknown_outside_a_repository() {
         let tmp = tempfile::tempdir().unwrap();
-        let first = commit_provenance(tmp.path());
-        let second = commit_provenance(tmp.path());
+        let first = commit_provenance_with(tmp.path(), None);
+        let second = commit_provenance_with(tmp.path(), None);
 
         assert_eq!(first.commit_id, UNKNOWN_COMMIT);
         assert_eq!(first, second);
-        if std::env::var(SOURCE_DATE_EPOCH_ENV).is_err() {
-            assert_eq!(first.commit_unix_secs, 0);
-        }
+        assert_eq!(first.commit_unix_secs, 0);
+    }
+
+    #[test]
+    fn commit_provenance_falls_back_to_source_date_epoch_outside_a_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let provenance = commit_provenance_with(tmp.path(), Some(1_700_000_000));
+
+        assert_eq!(provenance.commit_unix_secs, 1_700_000_000);
+        assert_eq!(provenance.commit_id, UNKNOWN_COMMIT);
     }
 
     fn provenance() -> BuildProvenance {
@@ -235,6 +256,29 @@ mod tests {
     #[test]
     fn build_timestamp_uses_wall_clock_for_release_builds() {
         let provenance = provenance();
-        assert!(build_timestamp(&provenance, true) >= provenance.commit_unix_secs);
+        let before = wall_clock_secs();
+
+        let release = build_timestamp(&provenance, true);
+
+        let after = wall_clock_secs();
+        assert!(
+            release > provenance.commit_unix_secs,
+            "a release build must not reuse the commit time: {release}"
+        );
+        assert!(
+            (before..=after).contains(&release),
+            "a release build must use the wall clock: {release} not in {before}..={after}"
+        );
+        assert_eq!(
+            build_timestamp(&provenance, false),
+            provenance.commit_unix_secs
+        );
+    }
+
+    fn wall_clock_secs() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after the Unix epoch")
+            .as_secs()
     }
 }

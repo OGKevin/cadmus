@@ -36,9 +36,13 @@ mod tests {
         assert!(is_mount_point(Path::new("/")).await.unwrap());
     }
 
+    /// A nested directory can never be a mount point, unlike the tempdir root,
+    /// which sits on whatever filesystem `$TMPDIR` names (tmpfs on many hosts).
     #[tokio::test]
     async fn tempdir_is_not_a_mount_point() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!is_mount_point(dir.path()).await.unwrap());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let nested = dir.path().join("nested");
+        tokio::fs::create_dir(&nested).await.expect("nested dir");
+        assert!(!is_mount_point(&nested).await.unwrap());
     }
 }

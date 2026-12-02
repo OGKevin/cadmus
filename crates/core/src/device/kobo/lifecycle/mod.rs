@@ -39,6 +39,7 @@ use crate::gesture::GestureEvent;
 use crate::input::{ButtonCode, DeviceEvent};
 use crate::view::{EntryId, Event, HubMessage};
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Onboard path where a Nickel/OTA `KoboRoot.tgz` appears after USB mass storage.
@@ -47,10 +48,13 @@ use std::sync::Arc;
 /// plain app restart so the firmware update can apply.
 const KOBO_UPDATE_BUNDLE: &str = "/mnt/onboard/.kobo/KoboRoot.tgz";
 
-const RESTART_MARKER: &str = "/tmp/restart";
-const REBOOT_MARKER: &str = "/tmp/reboot";
-const POWER_OFF_MARKER: &str = "/tmp/power_off";
-const RUN_COMMAND_MARKER: &str = "/tmp/run_command";
+/// Directory the init system watches for Cadmus exit markers.
+const EXIT_MARKER_DIR: &str = "/tmp";
+
+const RESTART_MARKER: &str = "restart";
+const REBOOT_MARKER: &str = "reboot";
+const POWER_OFF_MARKER: &str = "power_off";
+const RUN_COMMAND_MARKER: &str = "run_command";
 
 /// Restores the display rotation observed at device init for non-gyro devices.
 fn restore_boot_rotation_if_needed(context: &mut ShutdownContext<'_, AppDevice>) {
@@ -64,23 +68,89 @@ fn restore_boot_rotation_if_needed(context: &mut ShutdownContext<'_, AppDevice>)
     }
 }
 
+/// Directory that receives this run's init-system exit marker.
+fn exit_marker_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        if let Some(dir) = marker_override::current() {
+            return dir;
+        }
+    }
+    PathBuf::from(EXIT_MARKER_DIR)
+}
+
 async fn write_exit_marker(status: ExitStatus) -> Result<(), io::Error> {
+    let dir = exit_marker_dir();
     match status {
         ExitStatus::Restart => {
-            tokio::fs::File::create(RESTART_MARKER).await?;
+            tokio::fs::File::create(dir.join(RESTART_MARKER)).await?;
         }
         ExitStatus::Reboot => {
-            tokio::fs::File::create(REBOOT_MARKER).await?;
+            tokio::fs::File::create(dir.join(REBOOT_MARKER)).await?;
         }
         ExitStatus::PowerOff => {
-            tokio::fs::File::create(POWER_OFF_MARKER).await?;
+            tokio::fs::File::create(dir.join(POWER_OFF_MARKER)).await?;
         }
         ExitStatus::RunCommand(command) => {
-            tokio::fs::write(RUN_COMMAND_MARKER, command.to_string_lossy().as_bytes()).await?;
+            tokio::fs::write(
+                dir.join(RUN_COMMAND_MARKER),
+                command.to_string_lossy().as_bytes(),
+            )
+            .await?;
         }
         ExitStatus::Quit => {}
     }
     Ok(())
+}
+
+/// Test-only redirect of [`exit_marker_dir`] to a per-test directory.
+///
+/// `cargo test` runs the tests of one binary in a single process, so the
+/// override is process-wide: [`redirect_to`] holds a serial guard for as long
+/// as an override is installed, which keeps concurrent marker tests in separate
+/// directories.
+#[cfg(test)]
+mod marker_override {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn lock_current() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
+        CURRENT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn current() -> Option<PathBuf> {
+        lock_current().clone()
+    }
+
+    /// Redirects this run's exit markers to `dir` until the guard drops.
+    pub(super) async fn redirect_to(dir: &Path) -> MarkerDirGuard {
+        let serial = SERIAL.lock().await;
+        let previous = {
+            let mut current = lock_current();
+            current.replace(dir.to_path_buf())
+        };
+        MarkerDirGuard {
+            previous,
+            _serial: serial,
+        }
+    }
+
+    pub(super) struct MarkerDirGuard {
+        previous: Option<PathBuf>,
+        _serial: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for MarkerDirGuard {
+        fn drop(&mut self) {
+            let mut current = lock_current();
+            *current = self.previous.take();
+        }
+    }
 }
 
 impl Device {
@@ -320,6 +390,26 @@ impl DeviceLifecycle for Device {
     }
 }
 
+/// Removes the scheduled task `id` and waits for its job to finish.
+///
+/// The deadline is only a hang guard: the job decides when it completes, so a
+/// loaded machine does not turn a finished job into a failure.
+#[cfg(test)]
+async fn join_device_task(
+    tasks: &mut Vec<DeviceTask>,
+    id: DeviceTaskId,
+) -> crate::runtime::JobOutcome<()> {
+    let index = tasks
+        .iter()
+        .position(|task| task.id == id)
+        .unwrap_or_else(|| panic!("no scheduled {id:?} task"));
+    tasks
+        .swap_remove(index)
+        .job
+        .join(std::time::Duration::from_secs(10))
+        .await
+}
+
 #[cfg(all(test, feature = "kobo"))]
 #[path = "suspend_tests.rs"]
 mod suspend_tests;
@@ -334,10 +424,6 @@ mod tests {
     use crate::input::{ButtonCode, ButtonStatus, DeviceEvent};
     use crate::settings::WifiMode;
     use std::time::Duration;
-
-    fn wait_for_wifi_thread() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn on_startup_auto_disables_without_netup() {
@@ -400,7 +486,13 @@ mod tests {
             Device::on_startup(context, hub, runtime)
         })
         .unwrap();
-        wait_for_wifi_thread();
+        assert!(
+            matches!(
+                join_device_task(&mut harness.tasks, DeviceTaskId::WifiReconcile).await,
+                crate::runtime::JobOutcome::Finished(())
+            ),
+            "the startup radio reconcile must run to completion"
+        );
         assert_eq!(
             harness
                 .context
@@ -786,6 +878,13 @@ mod tests {
             Device::handle_event(&event, hub, bus, rq, context, runtime)
         });
         assert_eq!(outcome, EventOutcome::Handled);
+        assert!(
+            harness
+                .drain_hub()
+                .iter()
+                .any(|event| matches!(event, Event::ToggleFrontlight)),
+            "a light-button press must reach the frontlight handler"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -795,6 +894,13 @@ mod tests {
             Device::handle_event(&Event::CheckBattery, hub, bus, rq, context, runtime)
         });
         assert_eq!(outcome, EventOutcome::Handled);
+        assert!(
+            harness
+                .tasks
+                .iter()
+                .any(|task| task.id == DeviceTaskId::CheckBattery),
+            "CheckBattery must reach the battery handler, which reschedules itself"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -811,6 +917,14 @@ mod tests {
             )
         });
         assert_eq!(outcome, EventOutcome::Handled);
+        assert_eq!(harness.context.settings.wifi, WifiMode::AlwaysOn);
+        assert!(
+            harness
+                .tasks
+                .iter()
+                .any(|task| task.id == DeviceTaskId::WifiReconcile),
+            "SetWifiMode must reach the Wi-Fi handler, which owns the reconcile"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -827,13 +941,16 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn on_shutdown_disarms_soft_suspend_without_changing_settings() {
         let mut harness = DeviceRuntimeHarness::new().await;
+        let _soft_suspend =
+            crate::context::test_helpers::install_linux_soft_suspend(&mut harness.context).await;
         harness.context.settings.autosleep_mode = AutosleepMode::Mem;
         harness
             .context
             .inhibitor
             .set_mode(AutosleepMode::Mem)
             .await
-            .ok();
+            .expect("arm autosleep before shutdown");
+        assert_eq!(harness.context.inhibitor.mode(), AutosleepMode::Mem);
 
         harness
             .run_on_shutdown::<Device>(ExitStatus::Quit, |_| {})
@@ -858,7 +975,8 @@ mod tests {
                 .unwrap();
         }
         let rtc = harness.context.device.rtc().unwrap();
-        let _ = std::fs::remove_file("/tmp/power_off");
+        let markers = tempfile::tempdir().expect("marker temp dir");
+        let _redirect = marker_override::redirect_to(markers.path()).await;
 
         shutdown_rtc(&harness.context).await;
         harness
@@ -870,8 +988,10 @@ mod tests {
         assert!(!alarms.has_alarm(AlarmType::AutoPowerOff));
         assert!(!rtc.alarm_enabled());
         assert!(rtc.is_released());
-        assert!(std::path::Path::new("/tmp/power_off").exists());
-        let _ = std::fs::remove_file("/tmp/power_off");
+        assert!(
+            markers.path().join(POWER_OFF_MARKER).exists(),
+            "power-off shutdown must write its exit marker"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -908,7 +1028,8 @@ mod tests {
         }
         let rtc = harness.context.device.rtc().unwrap();
         rtc.set_fail_disable(true);
-        let _ = std::fs::remove_file("/tmp/restart");
+        let markers = tempfile::tempdir().expect("marker temp dir");
+        let _redirect = marker_override::redirect_to(markers.path()).await;
 
         shutdown_rtc(&harness.context).await;
         harness
@@ -921,8 +1042,10 @@ mod tests {
             rtc.alarm_enabled(),
             "hardware alarm should stay armed when disable_alarm fails"
         );
-        assert!(std::path::Path::new("/tmp/restart").exists());
-        let _ = std::fs::remove_file("/tmp/restart");
+        assert!(
+            markers.path().join(RESTART_MARKER).exists(),
+            "restart shutdown must write its exit marker"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -935,7 +1058,8 @@ mod tests {
             .expect("alarm manager")
             .clone();
         let _stuck = alarms.lock().await;
-        let _ = std::fs::remove_file("/tmp/reboot");
+        let markers = tempfile::tempdir().expect("marker temp dir");
+        let _redirect = marker_override::redirect_to(markers.path()).await;
 
         let clean = shutdown_rtc_with_deadline(&harness.context, Duration::from_millis(50)).await;
         assert!(!clean, "a held alarm manager must time shutdown out");
@@ -947,8 +1071,10 @@ mod tests {
         .await
         .expect("teardown must not wait on the stuck alarm manager");
 
-        assert!(std::path::Path::new("/tmp/reboot").exists());
-        let _ = std::fs::remove_file("/tmp/reboot");
+        assert!(
+            markers.path().join(REBOOT_MARKER).exists(),
+            "teardown must reach the exit marker even when the alarm manager is stuck"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

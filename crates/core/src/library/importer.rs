@@ -1117,12 +1117,19 @@ mod tests {
             events.iter().any(|e| matches!(e, Event::Close(_))),
             "expected Close event on normal completion"
         );
-        assert!(
-            !events.iter().any(|e| matches!(
-                e,
-                Event::Notification(crate::view::NotificationEvent::UpdateProgress(_, 0))
-            )),
-            "progress should advance past 0"
+        let progress: Vec<u8> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Notification(crate::view::NotificationEvent::UpdateProgress(_, percent)) => {
+                    Some(*percent)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            progress,
+            vec![100],
+            "a single-file import reports progress once, at 100 percent"
         );
     }
 
@@ -1183,9 +1190,17 @@ mod tests {
             })
             .collect();
         assert!(
-            progress_events.len() < 20,
-            "shutdown should have cut the scan short (got {} progress events)",
+            progress_events.is_empty(),
+            "shutdown must stop the scan before any progress is reported (got {} events)",
             progress_events.len()
+        );
+        assert_eq!(
+            lib.db
+                .count_books(lib.library_id)
+                .await
+                .expect("count books"),
+            0,
+            "an interrupted scan must not flush any book"
         );
     }
 

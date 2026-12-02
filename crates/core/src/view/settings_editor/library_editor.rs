@@ -292,10 +292,8 @@ impl LibraryEditor {
     fn handle_validate_event(&self, hub: &Hub, bus: &mut Bus) -> bool {
         if self.library.name.trim().is_empty() {
             hub.send(
-                (Event::Notification(NotificationEvent::Show(
-                    "Library name cannot be empty".to_string(),
-                )))
-                .into(),
+                (Event::Notification(NotificationEvent::Show(fl!("settings-library-name-empty"))))
+                    .into(),
             )
             .ok();
             return true;
@@ -303,8 +301,10 @@ impl LibraryEditor {
 
         if !self.library.path.exists() {
             hub.send(
-                (Event::Notification(NotificationEvent::Show("Path does not exist".to_string())))
-                    .into(),
+                (Event::Notification(NotificationEvent::Show(fl!(
+                    "settings-library-path-nonexistent"
+                ))))
+                .into(),
             )
             .ok();
             return true;
@@ -602,7 +602,7 @@ mod tests {
             ..
         }) = receiver.try_recv()
         {
-            assert_eq!(msg, "Library name cannot be empty");
+            assert_eq!(msg, fl!("settings-library-name-empty"));
         } else {
             panic!("Expected notification event about empty name");
         }
@@ -615,8 +615,11 @@ mod tests {
         let (hub, mut receiver) = crate::view::hub_channel();
         let mut rq = RenderQueue::new();
 
+        let removed_dir = tempfile::tempdir().expect("library path tempdir");
+        let removed_path = removed_dir.path().to_path_buf();
+        std::fs::remove_dir(&removed_path).expect("remove tempdir");
         let mut library = create_test_library();
-        library.path = std::path::PathBuf::from("/nonexistent/path/that/does/not/exist");
+        library.path = removed_path;
 
         let mut editor = LibraryEditor::new(rect, 0, library, &hub, &mut rq, &mut context);
 
@@ -634,7 +637,7 @@ mod tests {
             ..
         }) = receiver.try_recv()
         {
-            assert_eq!(msg, "Path does not exist");
+            assert_eq!(msg, fl!("settings-library-path-nonexistent"));
         } else {
             panic!("Expected notification event about nonexistent path");
         }
@@ -647,7 +650,9 @@ mod tests {
         let (hub, _receiver) = crate::view::hub_channel();
         let mut rq = RenderQueue::new();
 
-        let library = create_test_library();
+        let tmp = tempfile::tempdir().expect("library directory");
+        let mut library = create_test_library();
+        library.path = tmp.path().to_path_buf();
         let library_index = 0;
 
         let mut editor = LibraryEditor::new(
