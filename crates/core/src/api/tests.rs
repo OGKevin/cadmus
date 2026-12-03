@@ -169,6 +169,7 @@ async fn open_companion_with_wifi_off_notifies_instead_of_showing_a_code() {
         Event::Notification(crate::view::NotificationEvent::Show(_))
     )));
     assert!(crate::view::common::locate_by_id(harness.view.as_ref(), ViewId::Companion).is_none());
+    assert!(harness.context.api.starting_view.is_none());
     assert!(!harness.context.api.is_on());
 }
 
@@ -342,6 +343,201 @@ async fn turn_off_then_on_before_the_pending_start_drains_keeps_only_the_new_lis
     assert!(harness.context.api.is_on());
     assert!(harness.context.api.local_addr().is_some());
     assert!(holds_public_api_lease(&harness));
+}
+
+#[cfg(feature = "emulator")]
+fn root_child_ids(harness: &DeviceRuntimeHarness) -> Vec<Id> {
+    harness
+        .view
+        .children()
+        .iter()
+        .map(|child| child.id())
+        .collect()
+}
+
+#[cfg(feature = "emulator")]
+fn companion_child_ids(harness: &DeviceRuntimeHarness) -> Vec<Id> {
+    harness
+        .view
+        .children()
+        .iter()
+        .filter(|child| child.view_id() == Some(ViewId::Companion))
+        .map(|child| child.id())
+        .collect()
+}
+
+#[cfg(feature = "emulator")]
+/// Replaces the pending start with one whose bind result is a failure on the current generation.
+fn stage_failed_start(harness: &mut DeviceRuntimeHarness) {
+    drop(harness.context.api.take_pending_start());
+    let generation = harness.context.api.begin_start();
+    let tx = harness.context.api.sender();
+    let (result_tx, result) = oneshot::channel();
+    let job = Job::spawn(move |_cancel| async move {
+        let _ = result_tx.send(Err(StartError::WifiOff));
+        let _ = tx.send(Command::ListenerReady { generation });
+    });
+    harness.context.api.pending_start = Some(public::PendingStart { job, result });
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn menu_open_pushes_the_starting_view_before_the_listener_binds() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    let starting = harness.context.api.starting_view.expect("starting view");
+    assert_eq!(companion_child_ids(&harness), vec![starting]);
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bind_success_swaps_the_starting_view_for_the_running_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    let before = root_child_ids(&harness);
+    let starting = harness.context.api.starting_view.expect("starting view");
+    drive_listener_start(&mut harness).await;
+    let after = root_child_ids(&harness);
+    let index = before.iter().position(|id| *id == starting).expect("index");
+    assert_eq!(after.len(), before.len());
+    assert_ne!(after[index], starting);
+    assert_eq!(companion_child_ids(&harness), vec![after[index]]);
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_keeps_the_running_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    drive_listener_start(&mut harness).await;
+    let running = companion_child_ids(&harness);
+    assert_eq!(running.len(), 1);
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(companion_child_ids(&harness), running);
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn debug_emulator_start_opens_no_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        turn_on_default(hub, context)
+    });
+    drive_listener_start(&mut harness).await;
+    assert!(harness.context.api.is_on());
+    assert!(companion_child_ids(&harness).is_empty());
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_on_the_starting_screen_cancels_the_pending_start() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_some());
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_none());
+    assert!(harness.context.api.pending_start.is_none());
+    pump(&mut harness, 20).await;
+    assert!(!harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_none());
+    assert!(!holds_public_api_lease(&harness));
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_start_closes_the_starting_screen() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    stage_failed_start(&mut harness);
+    drive_listener_start(&mut harness).await;
+    let events = harness.drain_hub();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Close(ViewId::Companion)))
+    );
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_none());
+    assert!(!harness.context.api.is_on());
+    assert!(!holds_public_api_lease(&harness));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2199,6 +2395,7 @@ async fn loopback_serves_only_the_internal_placeholder() {
 
 #[test]
 fn access_log_names_the_router() {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -2233,6 +2430,8 @@ fn access_log_names_the_router() {
             "/cadmus.api.internal.v1.Placeholder/Ping",
             http::StatusCode::OK,
             Duration::from_millis(2),
+            Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))),
+            "cadmus-test/1.0",
         );
     });
 
@@ -2240,6 +2439,11 @@ fn access_log_names_the_router() {
     assert!(logged.contains("router=\"internal\""), "{logged}");
     assert!(logged.contains("status=200"), "{logged}");
     assert!(logged.contains("api request"), "{logged}");
+    assert!(logged.contains("client_ip=192.0.2.7"), "{logged}");
+    assert!(
+        logged.contains("user_agent=\"cadmus-test/1.0\""),
+        "{logged}"
+    );
 }
 
 async fn http_get(addr: SocketAddr, path: &str) -> String {
