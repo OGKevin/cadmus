@@ -50,7 +50,13 @@
   },
   "companion": {
     "instructions": "Turn Companion on, then open the address shown on your e-reader.",
-    "down": "No companion is running. Start the emulator with cargo xtask run-emulator, then turn Companion on.",
+    "connection": {
+      "stopped": "Companion stopped on the device. Start it again to continue.",
+      "sleep": "The device is asleep. Wake it to continue.",
+      "pinLockout": "The PIN is locked after too many wrong tries. Unlock the device to continue.",
+      "usbShare": "The device is shared over USB. Disconnect USB to continue.",
+      "lost": "The device cannot be reached. Reconnecting…"
+    },
     "loading": "Loading.",
     "loadError": "Could not load settings.",
     "browseError": "Could not list that folder.",

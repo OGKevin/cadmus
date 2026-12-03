@@ -1,7 +1,15 @@
 import { Suspense } from "react";
+import type { Viewport } from "next";
 import { setRequestLocale } from "next-intl/server";
 import { CompanionPage, CompanionQuery } from "@/components/pages/companion";
 import { routing } from "@/i18n/routing";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
 
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));

@@ -295,6 +295,24 @@ export const SignedOut: Story = { args: { api: signedOutApi } };
 
 export const SigningIn: Story = { args: { api: signingInApi } };
 
+export const SignInRejected: Story = {
+  args: {
+    api: apiWith({
+      getOverview: async () => {
+        throw Object.assign(new Error("GitHub sign-in failed"), {
+          code: "failed_precondition",
+          status: 400,
+        });
+      },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText(/GitHub sign-in is needed again/);
+    await canvas.findByRole("button", { name: "Sign in to GitHub" });
+  },
+};
+
 export const Loading: Story = {
   args: { api: apiWith({ getOverview: () => new Promise(() => {}) }) },
 };
