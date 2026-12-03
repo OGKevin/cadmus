@@ -472,6 +472,7 @@ pub(super) async fn listen(
         rpc,
         root: config.site_root.map(Arc::new),
         activity: Arc::new(ConnectionActivity::new()),
+        peer: None,
     };
     let mut http = Builder::new(TokioExecutor::new());
     http.http1()
@@ -545,7 +546,7 @@ async fn serve_connection(
     _permit: tokio::sync::OwnedSemaphorePermit,
     stream: TcpStream,
 ) {
-    let app = app.for_connection();
+    let app = app.for_connection(stream.peer_addr().ok());
     let activity = Arc::clone(&app.activity);
     let io = TokioIo::new(stream);
     let service = TowerToHyperService::new(app);
@@ -737,17 +738,13 @@ impl Service<Request<Incoming>> for Auth {
     }
 
     fn call(&mut self, mut req: Request<Incoming>) -> Self::Future {
-        let scope = self.scope;
-        let method = req.method().clone();
-        let path = req.uri().path().to_owned();
         if let Some(token) = self.token.as_ref()
-            && !open_status(&path)
+            && !open_status(req.uri().path())
         {
             if self.failures.load(Ordering::Relaxed) >= super::MAX_AUTH_FAILURES {
                 report_auth_failure(&self.tx, &self.hub);
                 let response =
                     ConnectError::unavailable("api stopped").into_http_response(req.headers());
-                log_access(scope, &method, &path, response.status(), Duration::ZERO);
                 return Box::pin(async { Ok(leased_response(response, None, None)) });
             }
             let presented = presented_bearer(req.headers());
@@ -760,7 +757,6 @@ impl Service<Request<Incoming>> for Auth {
                 }
                 let response =
                     ConnectError::unauthenticated("unauthorized").into_http_response(req.headers());
-                log_access(scope, &method, &path, response.status(), Duration::ZERO);
                 return Box::pin(async { Ok(leased_response(response, None, None)) });
             }
         }
@@ -782,29 +778,52 @@ impl Service<Request<Incoming>> for Auth {
                     );
                     let response =
                         ConnectError::unavailable("api stopped").into_http_response(req.headers());
-                    log_access(scope, &method, &path, response.status(), Duration::ZERO);
                     return Ok(leased_response(response, None, None));
                 }
             };
-            let started = Instant::now();
-            let result = Service::call(&mut inner, req)
+            Service::call(&mut inner, req)
                 .await
-                .map(|response| leased_response(response, Some(lease), Some(after)));
-            if let Ok(response) = &result {
-                log_access(scope, &method, &path, response.status(), started.elapsed());
-            }
-            result
+                .map(|response| leased_response(response, Some(lease), Some(after)))
         })
     }
 }
 
-/// Trace-level access log for one RPC, tagged with the listener it reached.
+/// Longest `User-Agent` kept in the access log, in bytes.
+const USER_AGENT_LOG_LIMIT: usize = 256;
+
+/// `User-Agent` for the access log: `-` when absent or not visible ASCII, cut to
+/// [`USER_AGENT_LOG_LIMIT`] so a client cannot flood the log.
+fn access_user_agent(headers: &HeaderMap) -> String {
+    headers
+        .get(http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map_or("-", |value| {
+            value.get(..USER_AGENT_LOG_LIMIT).unwrap_or(value)
+        })
+        .to_owned()
+}
+
+/// Displays the client address, or `-` when the connection had none.
+struct ClientIp(Option<IpAddr>);
+
+impl std::fmt::Display for ClientIp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(ip) => ip.fmt(f),
+            None => f.write_str("-"),
+        }
+    }
+}
+
+/// Trace-level access log for one request, tagged with the listener it reached.
 pub(super) fn log_access(
     scope: Scope,
     method: &Method,
     path: &str,
     status: StatusCode,
     elapsed: Duration,
+    client_ip: Option<IpAddr>,
+    user_agent: &str,
 ) {
     tracing::trace!(
         router = scope.name(),
@@ -812,6 +831,8 @@ pub(super) fn log_access(
         path,
         status = status.as_u16(),
         elapsed_us = elapsed.as_micros() as u64,
+        client_ip = %ClientIp(client_ip),
+        user_agent,
         "api request"
     );
 }
@@ -881,20 +902,39 @@ fn bearer_matches(expected: &str, presented: &str) -> bool {
     diff == 0
 }
 
+/// The hyper service for one listener, cloned once per accepted connection by
+/// [`AppService::for_connection`]. Hyper gives each request only its own
+/// headers and body, not the socket it arrived on, so anything known only at
+/// accept time (the client address) or shared by every request on a
+/// connection (the idle tracker) lives here rather than on the request.
 #[derive(Clone)]
 struct AppService {
+    /// Connect router behind the PIN check (`Auth`).
     rpc: Auth,
+    /// Install-directory site served for non-RPC paths; `None` serves RPCs
+    /// only.
     root: Option<Arc<PathBuf>>,
+    /// Idle/silence tracker for this connection, shared with
+    /// `serve_connection`'s sweep.
     activity: Arc<ConnectionActivity>,
+    /// The client's IP address from this connection's TCP socket, in canonical
+    /// form so IPv4 clients show as IPv4. Fixed for the connection's life and
+    /// copied into each request's access log line. `None` on the template
+    /// service that exists before any connection is accepted.
+    peer: Option<IpAddr>,
 }
 
 impl AppService {
     /// Copy for one accepted connection with a fresh activity gate.
-    fn for_connection(&self) -> AppService {
+    ///
+    /// The dual-stack listener reports IPv4 clients as IPv4-mapped IPv6
+    /// addresses, so the peer is stored in its canonical form.
+    fn for_connection(&self, peer: Option<SocketAddr>) -> AppService {
         AppService {
             rpc: self.rpc.clone(),
             root: self.root.clone(),
             activity: Arc::new(ConnectionActivity::new()),
+            peer: peer.map(|addr| addr.ip().to_canonical()),
         }
     }
 }
@@ -912,8 +952,9 @@ impl Service<Request<Incoming>> for AppService {
         let in_flight = InFlight::new(Arc::clone(&self.activity));
         let rpc = self.rpc.clone();
         let root = self.root.clone();
+        let peer = self.peer;
         Box::pin(async move {
-            let response = respond(rpc, root.as_deref().map(PathBuf::as_path), req).await?;
+            let response = respond(rpc, root.as_deref().map(PathBuf::as_path), peer, req).await?;
             let (parts, body) = response.into_parts();
             Ok(Response::from_parts(
                 parts,
@@ -936,10 +977,14 @@ impl Service<Request<Incoming>> for AppService {
 async fn respond(
     mut rpc: Auth,
     root: Option<&Path>,
+    peer: Option<IpAddr>,
     req: Request<Incoming>,
 ) -> Result<Response<InnerBody>, Infallible> {
+    let started = Instant::now();
+    let scope = rpc.scope;
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let user_agent = access_user_agent(req.headers());
     let response = if path == OPENAPI_PATH {
         openapi(&method)
     } else if path.starts_with(RPC_PREFIX) {
@@ -951,11 +996,14 @@ async fn respond(
     } else {
         empty(StatusCode::NOT_FOUND)
     };
-    tracing::debug!(
-        method = %method,
-        path = %path,
-        status = response.status().as_u16(),
-        "api request"
+    log_access(
+        scope,
+        &method,
+        &path,
+        response.status(),
+        started.elapsed(),
+        peer,
+        &user_agent,
     );
     Ok(response)
 }

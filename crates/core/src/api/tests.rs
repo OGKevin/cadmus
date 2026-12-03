@@ -2287,6 +2287,7 @@ async fn private_ping(addr: SocketAddr, authorization: Option<&str>) -> String {
 
 #[test]
 fn access_log_names_the_router() {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -2321,6 +2322,8 @@ fn access_log_names_the_router() {
             "/cadmus.api.internal.v1.Placeholder/Ping",
             http::StatusCode::OK,
             Duration::from_millis(2),
+            Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))),
+            "cadmus-test/1.0",
         );
     });
 
@@ -2328,6 +2331,11 @@ fn access_log_names_the_router() {
     assert!(logged.contains("router=\"internal\""), "{logged}");
     assert!(logged.contains("status=200"), "{logged}");
     assert!(logged.contains("api request"), "{logged}");
+    assert!(logged.contains("client_ip=192.0.2.7"), "{logged}");
+    assert!(
+        logged.contains("user_agent=\"cadmus-test/1.0\""),
+        "{logged}"
+    );
 }
 
 async fn http_get(addr: SocketAddr, path: &str) -> String {
