@@ -217,7 +217,7 @@ impl OtaRpc {
     fn require_token(&self) -> Result<SecretString, ConnectError> {
         resolve_auth_token(&self.install_dir)
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?
-            .ok_or_else(|| ConnectError::unauthenticated("GitHub sign-in required"))
+            .ok_or_else(|| ConnectError::failed_precondition("GitHub sign-in required"))
     }
 
     /// Maps a failed GitHub call, deleting the sign-in when GitHub rejects it.
@@ -232,7 +232,7 @@ impl OtaRpc {
         result.map_err(|error| match status(&error) {
             Some(StatusCode::UNAUTHORIZED) => {
                 self.reject_sign_in();
-                ConnectError::unauthenticated("GitHub sign-in is no longer valid")
+                ConnectError::failed_precondition("GitHub sign-in is no longer valid")
             }
             Some(StatusCode::NOT_FOUND) => {
                 ConnectError::not_found(not_found.unwrap_or("not found"))
@@ -463,7 +463,7 @@ impl OtaRpc {
             }),
             OtaError::Unauthorized => {
                 self.reject_sign_in();
-                Err(ConnectError::unauthenticated(
+                Err(ConnectError::failed_precondition(
                     "GitHub sign-in is no longer valid",
                 ))
             }

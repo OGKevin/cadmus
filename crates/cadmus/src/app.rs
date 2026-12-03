@@ -1214,6 +1214,7 @@ pub async fn run() -> Result<(), Error> {
                 context.load_dictionaries().await;
             }
             Event::OtaHandOff(target) => {
+                cadmus_core::api::hand_off(&mut context).await;
                 let mut hand_off_runtime = DeviceRuntime {
                     view: &mut view,
                     history: &mut history,
