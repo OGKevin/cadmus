@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-02T10:59:34+01:00\n"
+"POT-Creation-Date: 2026-12-04T15:07:36+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -199,111 +199,115 @@ msgstr ""
 msgid "Logs"
 msgstr ""
 
-#: src/SUMMARY.md:56 src/settings/index.md:1156
+#: src/SUMMARY.md:56
+msgid "Connection watch"
+msgstr ""
+
+#: src/SUMMARY.md:57 src/settings/index.md:1156
 msgid "OTA"
 msgstr ""
 
-#: src/SUMMARY.md:57
+#: src/SUMMARY.md:58
 msgid "Device"
 msgstr ""
 
-#: src/SUMMARY.md:58
+#: src/SUMMARY.md:59
 msgid "Time and RTC"
 msgstr ""
 
-#: src/SUMMARY.md:59
+#: src/SUMMARY.md:60
 msgid "Suspend"
 msgstr ""
 
-#: src/SUMMARY.md:60
+#: src/SUMMARY.md:61
 msgid "Suspend orchestrator"
 msgstr ""
 
-#: src/SUMMARY.md:61
+#: src/SUMMARY.md:62
 msgid "Soft suspend"
 msgstr ""
 
-#: src/SUMMARY.md:62
+#: src/SUMMARY.md:63
 msgid "Inhibitor"
 msgstr ""
 
-#: src/SUMMARY.md:63
+#: src/SUMMARY.md:64
 msgid "Kobo suspend"
 msgstr ""
 
-#: src/SUMMARY.md:64 src/settings/index.md:1172
+#: src/SUMMARY.md:65 src/settings/index.md:1172
 msgid "Telemetry"
 msgstr ""
 
-#: src/SUMMARY.md:65
+#: src/SUMMARY.md:66
 msgid "Logging"
 msgstr ""
 
-#: src/SUMMARY.md:66
+#: src/SUMMARY.md:67
 msgid "Tracing"
 msgstr ""
 
-#: src/SUMMARY.md:67
+#: src/SUMMARY.md:68
 msgid "Profiling"
 msgstr ""
 
-#: src/SUMMARY.md:68
+#: src/SUMMARY.md:69
 msgid "Website"
 msgstr ""
 
-#: src/SUMMARY.md:69
+#: src/SUMMARY.md:70
 msgid "User guide"
 msgstr ""
 
-#: src/SUMMARY.md:70
+#: src/SUMMARY.md:71
 msgid "Translations"
 msgstr ""
 
-#: src/SUMMARY.md:71
+#: src/SUMMARY.md:72
 msgid "For developers"
 msgstr ""
 
-#: src/SUMMARY.md:72
+#: src/SUMMARY.md:73
 msgid "SQLite & SQLx"
 msgstr ""
 
-#: src/SUMMARY.md:73
+#: src/SUMMARY.md:74
 msgid "Library Database"
 msgstr ""
 
-#: src/SUMMARY.md:74
+#: src/SUMMARY.md:75
 msgid "Runtime Migrations"
 msgstr ""
 
-#: src/SUMMARY.md:76
+#: src/SUMMARY.md:77
 msgid "Architecture Decisions"
 msgstr ""
 
-#: src/SUMMARY.md:78
+#: src/SUMMARY.md:79
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:79
+#: src/SUMMARY.md:80
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:83
+#: src/SUMMARY.md:84
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:85
+#: src/SUMMARY.md:86
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:86
+#: src/SUMMARY.md:87
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:87
+#: src/SUMMARY.md:88
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:88
+#: src/SUMMARY.md:89
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
@@ -3775,7 +3779,7 @@ msgid ""
 msgstr ""
 
 #: src/companion.md:13
-msgid "The device has to join the same Wi-Fi network as the Kobo."
+msgid "The browser has to join the same Wi-Fi network as the e-reader."
 msgstr ""
 
 #: src/companion.md:15
@@ -3786,9 +3790,9 @@ msgstr ""
 
 #: src/companion.md:18
 msgid ""
-"The browser then asks for the 6-digit code shown on the Kobo. Cadmus makes a "
-"new code each time Companion opens. The browser remembers it until the code "
-"is no longer accepted."
+"The browser then asks for the 6-digit code shown on the e-reader. Cadmus "
+"makes a new code each time Companion opens. The browser remembers it until "
+"the code is no longer accepted."
 msgstr ""
 
 #: src/companion.md:22
@@ -3806,26 +3810,26 @@ msgstr ""
 
 #: src/companion.md:28
 msgid ""
-"Quitting Cadmus turns Companion off too. Connecting the Kobo to a computer "
-"over USB does the same and closes the view. Open Companion again afterwards "
-"to get a new code."
+"Quitting Cadmus turns Companion off too. Connecting the e-reader to a "
+"computer over USB does the same and closes the view. Open Companion again "
+"afterwards to get a new code."
 msgstr ""
 
 #: src/companion.md:32
 msgid ""
-"While Companion is on and the battery is at 20% or more, the Kobo does not "
-"go to sleep by itself. On a lower battery, Companion still runs, but the "
-"Kobo may go to sleep by itself. The Companion view says which. Pressing the "
-"power button, closing the cover, or choosing **Suspend** from the menu still "
-"puts it to sleep. The Companion view stays open while the Kobo sleeps, and "
-"after it wakes, Companion comes back with the same code. If it cannot "
-"reconnect, the view closes."
+"While Companion is on and the battery is at 20% or more, the e-reader does "
+"not go to sleep by itself. On a lower battery, Companion still runs, but the "
+"e-reader may go to sleep by itself. The Companion view says which. Pressing "
+"the power button, closing the cover, or choosing **Suspend** from the menu "
+"still puts it to sleep. The Companion view stays open while the e-reader "
+"sleeps, and after it wakes, Companion comes back with the same code. If it "
+"cannot reconnect, the view closes."
 msgstr ""
 
 #: src/companion.md:42
 msgid ""
 "Open the **Logs** page from the Companion page to read the Cadmus logs on "
-"your Kobo from another device."
+"your e-reader from the browser."
 msgstr ""
 
 #: src/companion.md:45
