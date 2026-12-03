@@ -15,7 +15,7 @@ const withPageChrome: Decorator = (Story, context) => {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-kumo-base text-kumo-default antialiased">
+    <div className="flex min-h-dvh flex-col bg-kumo-base text-kumo-default antialiased">
       {context.parameters.siteHeader === false ? null : <SiteHeader />}
       <Story />
     </div>
