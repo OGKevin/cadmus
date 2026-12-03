@@ -53,6 +53,7 @@
 - [API](contributing/api.md)
 - [Companion](contributing/companion/index.md)
   - [Logs](contributing/companion/logs.md)
+  - [Connection watch](contributing/companion/connection-watch.md)
   - [OTA](contributing/companion/ota.md)
 - [Device](contributing/device/index.md)
   - [Time and RTC](contributing/device/time.md)
