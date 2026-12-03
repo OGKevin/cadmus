@@ -88,7 +88,8 @@ const listUrl = "/cadmus.api.shared.v1.Settings/List";
 const updateUrl = "/cadmus.api.shared.v1.Settings/Update";
 const addLibraryUrl = "/cadmus.api.shared.v1.Settings/AddLibrary";
 const removeLibraryUrl = "/cadmus.api.shared.v1.Settings/RemoveLibrary";
-const statusUrl = "/cadmus.api.shared.v1.Status/GetStatus";
+const watchUrl = "/cadmus.api.public.v1.Status/Watch";
+const checkPinUrl = "/cadmus.api.public.v1.Status/CheckPin";
 const listDirectoryUrl = "/cadmus.api.shared.v1.FileOps/ListDirectory";
 const getFileUrl = "/cadmus.api.shared.v1.FileOps/GetFile";
 const logsListUrl = "/cadmus.api.public.v1.Logs/List";
@@ -801,26 +802,148 @@ async function requestError(response: Response): Promise<Error> {
   return Object.assign(new Error(message), { status: response.status, code });
 }
 
+/**
+ * The PIN gate decides, in one place, whether a request may present a PIN.
+ * While a connection hook is attached, only a probe (`CheckPin`) may present a
+ * PIN that is not confirmed for the current device session; every other
+ * request waits for the confirmation and fails locally, without calling
+ * `fetch`, once its PIN was rejected. With no hook attached the gate is open.
+ */
+let gateUsers = 0;
+let gateSession = 0;
+let confirmedPin: string | null = null;
+let rejectedPins = new Set<string>();
+let gateWaiters: Array<() => void> = [];
+const rejectionListeners = new Set<(pin: string) => void>();
+
+type PinCheck = { pin: string; session: number; outcome: Promise<void> };
+let lastPinCheck: PinCheck | null = null;
+
+function wakeGateWaiters() {
+  const waiters = gateWaiters;
+  gateWaiters = [];
+  for (const wake of waiters) wake();
+}
+
+function resetPinGate() {
+  gateSession += 1;
+  confirmedPin = null;
+  rejectedPins = new Set();
+  gateWaiters = [];
+}
+
+/** Closes the gate for a new connection hook; the returned function detaches it. */
+export function attachPinGate(): () => void {
+  if (gateUsers === 0) resetPinGate();
+  gateUsers += 1;
+  let attached = true;
+  return () => {
+    if (!attached) return;
+    attached = false;
+    gateUsers -= 1;
+    if (gateUsers === 0) resetPinGate();
+  };
+}
+
+/** A new device session began: no PIN is confirmed until `CheckPin` succeeds again. */
+export function startPinSession(): void {
+  gateSession += 1;
+  confirmedPin = null;
+}
+
+export function currentPinSession(): number {
+  return gateSession;
+}
+
+/** Opens the gate for `pin` if it was checked in `session`, which must still be current. */
+export function confirmPin(pin: string, session: number): void {
+  if (gateUsers === 0 || session !== gateSession || rejectedPins.has(pin)) {
+    return;
+  }
+  confirmedPin = pin;
+  wakeGateWaiters();
+}
+
+/** Remembers that the device refused `pin`, fails its waiting requests, and tells listeners once. */
+export function markPinRejected(pin: string): void {
+  if (gateUsers === 0 || rejectedPins.has(pin)) return;
+  rejectedPins.add(pin);
+  if (confirmedPin === pin) confirmedPin = null;
+  wakeGateWaiters();
+  for (const listener of rejectionListeners) listener(pin);
+}
+
+/** Lets a PIN the user typed again be presented even though it was rejected before. */
+export function allowPin(pin: string): void {
+  rejectedPins.delete(pin);
+}
+
+export function isPinRejected(pin: string): boolean {
+  return rejectedPins.has(pin);
+}
+
+export function onPinRejected(listener: (pin: string) => void): () => void {
+  rejectionListeners.add(listener);
+  return () => {
+    rejectionListeners.delete(listener);
+  };
+}
+
+function localUnauthorized(): Error {
+  return Object.assign(new Error("Companion PIN was rejected"), {
+    status: 401,
+    code: "unauthenticated",
+  });
+}
+
+async function admitPin(pin: string, probe: boolean): Promise<void> {
+  for (;;) {
+    if (gateUsers === 0) return;
+    if (rejectedPins.has(pin)) throw localUnauthorized();
+    if (probe || confirmedPin === pin) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    gateWaiters.push(resolve);
+    await promise;
+  }
+}
+
+async function withPin<T>(
+  pin: string,
+  probe: boolean,
+  send: () => Promise<T>,
+): Promise<T> {
+  await admitPin(pin, probe);
+  try {
+    return await send();
+  } catch (error) {
+    if (isUnauthorized(error)) markPinRejected(pin);
+    throw error;
+  }
+}
+
 async function postJson(
   token: string,
   url: string,
   body: unknown,
+  probe = false,
 ): Promise<unknown> {
-  const response = await fetch(url, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-    },
-    body: JSON.stringify(body),
+  return withPin(token, probe, async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await requestError(response);
+    const text = await response.text();
+    if (!text) return {};
+    return JSON.parse(text) as unknown;
   });
-  if (!response.ok) throw await requestError(response);
-  const text = await response.text();
-  if (!text) return {};
-  return JSON.parse(text) as unknown;
 }
 
 export function isUnauthorized(error: unknown): boolean {
@@ -865,25 +988,27 @@ export async function listDirectory(
 }
 
 export async function getFile(token: string, path: string): Promise<Blob> {
-  const response = await fetch(getFileUrl, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": CONNECT_STREAM_TYPE,
-      "Connect-Protocol-Version": "1",
-    },
-    body: connectFrame(JSON.stringify({ path })),
+  return withPin(token, false, async () => {
+    const response = await fetch(getFileUrl, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": CONNECT_STREAM_TYPE,
+        "Connect-Protocol-Version": "1",
+      },
+      body: connectFrame(JSON.stringify({ path })),
+    });
+    if (!response.ok) throw await requestError(response);
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith(CONNECT_STREAM_TYPE)) {
+      throw new Error(
+        `Companion file response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
+      );
+    }
+    return parseFileChunks(response);
   });
-  if (!response.ok) throw await requestError(response);
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith(CONNECT_STREAM_TYPE)) {
-    throw new Error(
-      `Companion file response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
-    );
-  }
-  return parseFileChunks(response);
 }
 
 export async function addLibrary(
@@ -906,8 +1031,18 @@ export type CompanionStatus = {
   locale: string;
 };
 
-export type CompanionProbe =
-  ({ state: "up" } & CompanionStatus) | { state: "down" } | { state: "absent" };
+export type GoodbyeReason =
+  | "stopped"
+  | "sleep"
+  | "pinLockout"
+  | "usbShare"
+  | "otaHandOff"
+  | "unspecified";
+
+export type CompanionEvent =
+  | { kind: "status"; status: CompanionStatus }
+  | { kind: "keepAlive" }
+  | { kind: "goodbye"; reason: GoodbyeReason };
 
 function statusText(body: Record<string, unknown>, key: string) {
   const value = body[key];
@@ -942,31 +1077,68 @@ function localeText(body: Record<string, unknown>) {
   return locale.slice("LOCALE_".length).toLowerCase().replace("_", "-");
 }
 
-export async function probeCompanion(): Promise<CompanionProbe> {
-  const response = await fetch(statusUrl, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
+const goodbyeReasons: Record<string, GoodbyeReason | undefined> = {
+  GOODBYE_REASON_STOPPED: "stopped",
+  GOODBYE_REASON_SLEEP: "sleep",
+  GOODBYE_REASON_PIN_LOCKOUT: "pinLockout",
+  GOODBYE_REASON_USB_SHARE: "usbShare",
+  GOODBYE_REASON_OTA_HAND_OFF: "otaHandOff",
+};
+
+function parseCompanionEvent(message: unknown): CompanionEvent {
+  const event = expectRecord(message, "watch event");
+  if ("status" in event) {
+    const status = expectRecord(event.status, "status");
+    return {
+      kind: "status",
+      status: {
+        version: versionText(status),
+        hostname: statusText(status, "hostname"),
+        locale: localeText(status),
+      },
+    };
+  }
+  if ("keepAlive" in event) return { kind: "keepAlive" };
+  if ("goodbye" in event) {
+    const goodbye = expectRecord(event.goodbye, "goodbye");
+    const code = statusText(goodbye, "reason");
+    const reason = Object.hasOwn(goodbyeReasons, code)
+      ? goodbyeReasons[code]
+      : undefined;
+    return { kind: "goodbye", reason: reason ?? "unspecified" };
+  }
+  throw new Error(
+    "Companion watch event is not a status, keep-alive, or goodbye",
+  );
+}
+
+export async function watchCompanion(
+  onEvent: (event: CompanionEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  await postStream(
+    null,
+    watchUrl,
+    {},
+    (message) => {
+      onEvent(parseCompanionEvent(message));
     },
-    body: "{}",
-  });
-  const body: unknown = await response.json().catch(() => null);
-  if (response.status === 503 && isRecord(body) && body.companion === "down") {
-    return { state: "down" };
+    signal,
+  );
+}
+
+/**
+ * Checks `token` against the device. One check per PIN and device session: a call
+ * while one is pending, or after it settled in the same session, shares its outcome.
+ */
+export function checkPin(token: string): Promise<void> {
+  const session = gateSession;
+  if (lastPinCheck?.pin === token && lastPinCheck.session === session) {
+    return lastPinCheck.outcome;
   }
-  const version = isRecord(body) ? versionText(body) : "";
-  if (!response.ok || !isRecord(body) || !version) {
-    return { state: "absent" };
-  }
-  return {
-    state: "up",
-    version,
-    hostname: statusText(body, "hostname"),
-    locale: localeText(body),
-  };
+  const outcome = postJson(token, checkPinUrl, {}, true).then(() => undefined);
+  lastPinCheck = { pin: token, session, outcome };
+  return outcome;
 }
 
 export async function updateSetting(
@@ -1225,32 +1397,36 @@ function parseDownloadEvent(value: unknown): LogDownloadEvent {
 }
 
 async function postStream(
-  token: string,
+  token: string | null,
   url: string,
   body: unknown,
   onMessage: (message: unknown) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(url, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": CONNECT_STREAM_TYPE,
-      "Connect-Protocol-Version": "1",
-    },
-    body: connectFrame(JSON.stringify(body)),
-    signal,
-  });
-  if (!response.ok) throw await requestError(response);
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith(CONNECT_STREAM_TYPE)) {
-    throw new Error(
-      `Companion stream response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
-    );
-  }
-  await readConnectMessages(response, onMessage);
+  const send = async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+        "Content-Type": CONNECT_STREAM_TYPE,
+        "Connect-Protocol-Version": "1",
+      },
+      body: connectFrame(JSON.stringify(body)),
+      signal,
+    });
+    if (!response.ok) throw await requestError(response);
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith(CONNECT_STREAM_TYPE)) {
+      throw new Error(
+        `Companion stream response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
+      );
+    }
+    await readConnectMessages(response, onMessage);
+  };
+  if (token === null) return send();
+  return withPin(token, false, send);
 }
 
 export async function listLogs(token: string): Promise<LogFile[]> {

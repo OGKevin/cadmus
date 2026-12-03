@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
+  attachPinGate,
+  checkPin,
   classifyCompanionFailure,
   companionErrorCode,
+  confirmPin,
+  currentPinSession,
   downloadLogs,
   fillColorChoice,
   getFile,
@@ -10,6 +15,7 @@ import {
   installOta,
   listLogs,
   listSettings,
+  markPinRejected,
   parseOtaBuild,
   parseOtaBuildStatus,
   parseOtaInstallResponse,
@@ -21,11 +27,14 @@ import {
   parseOtaStableRelease,
   readLogPage,
   shouldReloadAfterLibraryChange,
+  startPinSession,
   summarizeLog,
   takeQueuedUpdate,
   updateSetting,
+  watchCompanion,
   withSettingValue,
   type Category,
+  type CompanionEvent,
   type LogDownloadEvent,
   type LogSummary,
   type Setting,
@@ -1231,6 +1240,217 @@ test("install posts the confirmed exact Build", async () => {
           ],
         ],
       );
+    },
+  );
+});
+
+test("watch sends no PIN and parses status, keep-alive, and goodbye events", async () => {
+  const response = streamResponse([
+    connectFrame(
+      0,
+      JSON.stringify({
+        status: {
+          version: { major: 0, minor: 12, patch: 0 },
+          hostname: "kobo",
+          locale: "LOCALE_EN_US",
+        },
+      }),
+    ),
+    connectFrame(0, JSON.stringify({ keepAlive: {} })),
+    connectFrame(
+      0,
+      JSON.stringify({ goodbye: { reason: "GOODBYE_REASON_SLEEP" } }),
+    ),
+    connectFrame(2, "{}"),
+  ]);
+  const events: CompanionEvent[] = [];
+  await withStubbedFetch(
+    () => response,
+    async (calls) => {
+      await watchCompanion((event) => events.push(event));
+      assert.equal(calls[0].url, "/cadmus.api.public.v1.Status/Watch");
+      assert.equal(
+        new Headers(calls[0].init.headers).has("authorization"),
+        false,
+      );
+    },
+  );
+  assert.deepEqual(events, [
+    {
+      kind: "status",
+      status: { version: "v0.12.0", hostname: "kobo", locale: "en-us" },
+    },
+    { kind: "keepAlive" },
+    { kind: "goodbye", reason: "sleep" },
+  ]);
+});
+
+test("watch maps every goodbye reason and keeps unknown ones unspecified", async () => {
+  const reasons = [
+    "GOODBYE_REASON_STOPPED",
+    "GOODBYE_REASON_SLEEP",
+    "GOODBYE_REASON_PIN_LOCKOUT",
+    "GOODBYE_REASON_USB_SHARE",
+    "GOODBYE_REASON_OTA_HAND_OFF",
+    "GOODBYE_REASON_UNSPECIFIED",
+    "GOODBYE_REASON_FROM_THE_FUTURE",
+    "constructor",
+  ];
+  const response = streamResponse([
+    ...reasons.map((reason) =>
+      connectFrame(0, JSON.stringify({ goodbye: { reason } })),
+    ),
+    connectFrame(2, "{}"),
+  ]);
+  const events: CompanionEvent[] = [];
+  await withStubbedFetch(
+    () => response,
+    async () => {
+      await watchCompanion((event) => events.push(event));
+    },
+  );
+  assert.deepEqual(
+    events.map((event) => event.kind === "goodbye" && event.reason),
+    [
+      "stopped",
+      "sleep",
+      "pinLockout",
+      "usbShare",
+      "otaHandOff",
+      "unspecified",
+      "unspecified",
+      "unspecified",
+    ],
+  );
+});
+
+test("checkPin posts the PIN and reports a wrong PIN as unauthorized", async () => {
+  await withStubbedFetch(
+    () => jsonResponse({}),
+    async (calls) => {
+      await checkPin("123456");
+      assert.equal(calls[0].url, "/cadmus.api.public.v1.Status/CheckPin");
+      assert.equal(
+        new Headers(calls[0].init.headers).get("authorization"),
+        "Bearer 123456",
+      );
+    },
+  );
+  await withStubbedFetch(
+    () =>
+      new Response(
+        JSON.stringify({ code: "unauthenticated", message: "bad" }),
+        {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+    async () => {
+      await assert.rejects(checkPin("000000"), isUnauthorized);
+    },
+  );
+});
+
+test("requests wait until the PIN is confirmed", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(listSample),
+    async (calls) => {
+      const detach = attachPinGate();
+      try {
+        const pending = listSettings("1234");
+        await sleep(0);
+        assert.equal(calls.length, 0);
+        confirmPin("1234", currentPinSession());
+        await pending;
+        assert.equal(calls.length, 1);
+      } finally {
+        detach();
+      }
+    },
+  );
+});
+
+test("a new device session waits for a new CheckPin", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(listSample),
+    async (calls) => {
+      const detach = attachPinGate();
+      try {
+        confirmPin("1234", currentPinSession());
+        startPinSession();
+        const pending = listSettings("1234");
+        await sleep(0);
+        assert.equal(calls.length, 0);
+        confirmPin("1234", currentPinSession());
+        await pending;
+        assert.equal(calls.length, 1);
+      } finally {
+        detach();
+      }
+    },
+  );
+});
+
+test("a rejected PIN fails requests locally without calling fetch", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(listSample),
+    async (calls) => {
+      const detach = attachPinGate();
+      try {
+        markPinRejected("1234");
+        await assert.rejects(listSettings("1234"), isUnauthorized);
+        assert.equal(calls.length, 0);
+      } finally {
+        detach();
+      }
+    },
+  );
+});
+
+test("a bad PIN with concurrent requests sends exactly one fetch", async () => {
+  await withStubbedFetch(
+    () =>
+      new Response(
+        JSON.stringify({ code: "unauthenticated", message: "bad" }),
+        {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+    async (calls) => {
+      const detach = attachPinGate();
+      try {
+        const outcomes = await Promise.allSettled([
+          checkPin("000000"),
+          listSettings("000000"),
+          checkPin("000000"),
+        ]);
+        assert.equal(calls.length, 1);
+        assert.ok(
+          outcomes.every(
+            (outcome) =>
+              outcome.status === "rejected" && isUnauthorized(outcome.reason),
+          ),
+        );
+      } finally {
+        detach();
+      }
+    },
+  );
+});
+
+test("two concurrent checkPin calls for one PIN and session send one fetch", async () => {
+  await withStubbedFetch(
+    () => jsonResponse({}),
+    async (calls) => {
+      const detach = attachPinGate();
+      try {
+        await Promise.all([checkPin("123456"), checkPin("123456")]);
+        await checkPin("123456");
+        assert.equal(calls.length, 1);
+      } finally {
+        detach();
+      }
     },
   );
 });
