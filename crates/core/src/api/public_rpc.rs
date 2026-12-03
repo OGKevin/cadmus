@@ -5,7 +5,8 @@
 
 use super::logs::{LogSources, SummaryCache};
 use super::ota::OtaRpc;
-use cadmus_api_proto::cadmus::api::public::v1::{LogsExt, OtaExt};
+use super::status::CompanionStatus;
+use cadmus_api_proto::cadmus::api::public::v1::{LogsExt, OtaExt, StatusExt};
 use connectrpc::Router;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -31,7 +32,12 @@ pub(super) struct PublicRpc {
 }
 
 /// Add the Companion-only services to `router`.
-pub(super) fn register(router: Router, sources: LogSources, ota: OtaRpc) -> Router {
+pub(super) fn register(
+    router: Router,
+    sources: LogSources,
+    ota: OtaRpc,
+    status: Arc<CompanionStatus>,
+) -> Router {
     let logs = Arc::new(PublicRpc {
         sources: Arc::new(sources),
         cache: Arc::new(SummaryCache::default()),
@@ -40,5 +46,6 @@ pub(super) fn register(router: Router, sources: LogSources, ota: OtaRpc) -> Rout
         jobs: Arc::new(Semaphore::new(1)),
     });
     let router = LogsExt::register(logs, router);
-    OtaExt::register(Arc::new(ota), router)
+    let router = OtaExt::register(Arc::new(ota), router);
+    StatusExt::register(status, router)
 }

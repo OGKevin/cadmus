@@ -6,7 +6,7 @@ use super::shared_rpc::SharedRpc;
 use crate::device::inhibitor::{Inhibitor, InhibitorGuard, Kind, SoftSuspendName};
 use crate::view::{Event, Hub};
 use bytes::Bytes;
-use cadmus_api_proto::cadmus::api::shared::v1::{Locale, StatusExt};
+use cadmus_api_proto::cadmus::api::shared::v1::Locale;
 use cadmus_api_proto::locale_from_dir;
 
 pub(super) use cadmus_api_proto::locale_dir;
@@ -409,7 +409,7 @@ fn now_ms() -> u64 {
 pub(super) enum Scope {
     /// Companion listener on the LAN.
     Public,
-    /// Loopback listener: Status plus `cadmus.api.internal.v1`.
+    /// Loopback listener: `cadmus.api.internal.v1` only.
     Internal,
 }
 
@@ -426,7 +426,7 @@ impl Scope {
 /// How this listener authenticates, what it exposes, and whether it serves
 /// site files.
 pub(super) struct ListenConfig {
-    /// `Some` requires bearer auth except GetStatus. `None` is open (loopback).
+    /// `Some` requires bearer auth except GetStatus and Watch. `None` is open (loopback).
     pub token: Option<SecretString>,
     /// Install-directory site. `None` serves RPCs only.
     pub site_root: Option<PathBuf>,
@@ -443,11 +443,6 @@ pub(super) struct ListenConfig {
 
 /// Layers one listener's scope-specific RPCs over the shared router.
 pub(super) type Register = Box<dyn FnOnce(&Arc<SharedRpc>, Router) -> Router + Send>;
-
-/// RPCs both listeners serve: Status, from `cadmus.api.shared.v1`.
-fn shared_router(handler: &Arc<SharedRpc>) -> Router {
-    StatusExt::register(Arc::clone(handler), Router::new())
-}
 
 /// Accept loop until cancel. Optional bearer and optional static site.
 ///
@@ -471,10 +466,7 @@ pub(super) async fn listen(
         file_root: config.file_root.map(Arc::new),
         file_limit: Arc::new(Semaphore::new(MAX_FILE_READS)),
     });
-    let router = match config.scope {
-        Scope::Public => shared_router(&handler),
-        Scope::Internal => Router::new(),
-    };
+    let router = Router::new();
     let router = (config.register)(&handler, router);
     let local_port = accept.local_addr().ok().map(|addr| addr.port());
     let rpc = Auth {
@@ -901,11 +893,12 @@ pub(super) fn log_access(
     );
 }
 
-/// GetStatus is public even when a bearer token is set.
+/// GetStatus and Watch are public even when a bearer token is set.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = path)))]
 fn open_status(path: &str) -> bool {
-    path.trim_end_matches('/')
-        .ends_with("/cadmus.api.shared.v1.Status/GetStatus")
+    let path = path.trim_end_matches('/');
+    path.ends_with("/cadmus.api.public.v1.Status/GetStatus")
+        || path.ends_with("/cadmus.api.public.v1.Status/Watch")
 }
 
 /// Tells the main loop that a request presented a bad credential.

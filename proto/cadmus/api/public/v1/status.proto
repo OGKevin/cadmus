@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+import "cadmus/api/shared/v1/locale.proto";
+import "google/protobuf/timestamp.proto";
+import "openapiv3/annotations.proto";
+
+// Whether the device is there, and whether a PIN is still valid. Companion-only:
+// served by the Companion listener, never by the loopback listener.
+service Status {
+  // Locale, mDNS hostname, and compile-time Cadmus version.
+  // Does not require the PIN.
+  rpc GetStatus(GetStatusRequest) returns (DeviceStatus) {
+    option (openapi.v3.operation) = { security: [{}] };
+  }
+
+  // Connection watch: the device status first, then a Keep-alive every 5
+  // seconds, and a Goodbye naming the reason when Companion stops on purpose.
+  // Does not require the PIN. At most 4 streams are open at once; one more
+  // answers `resource_exhausted`.
+  rpc Watch(WatchRequest) returns (stream WatchEvent) {
+    option (openapi.v3.operation) = { security: [{}] };
+  }
+
+  // Succeeds when the presented PIN is right. A wrong PIN answers
+  // `unauthenticated` and counts toward the wrong-PIN lockout like any call.
+  rpc CheckPin(CheckPinRequest) returns (CheckPinResponse);
+}
+
+// Empty. Status has no query parameters.
+message GetStatusRequest {}
+
+// Empty.
+message WatchRequest {}
+
+// One message of the Connection watch.
+message WatchEvent {
+  oneof event {
+    // First message only.
+    DeviceStatus status = 1;
+    // Every 5 seconds while Companion is on.
+    KeepAlive keep_alive = 2;
+    // Last message of a clean stop.
+    Goodbye goodbye = 3;
+  }
+}
+
+// Empty. Proves the device is still there.
+message KeepAlive {}
+
+// Companion is stopping on purpose.
+message Goodbye {
+  GoodbyeReason reason = 1;
+}
+
+// Why Companion stopped.
+enum GoodbyeReason {
+  GOODBYE_REASON_UNSPECIFIED = 0;
+  // Stop Companion, or a new session replacing this one.
+  GOODBYE_REASON_STOPPED = 1;
+  // The device is suspending. Companion rebinds on wake.
+  GOODBYE_REASON_SLEEP = 2;
+  // Too many wrong PINs.
+  GOODBYE_REASON_PIN_LOCKOUT = 3;
+  // The device is sharing its storage over USB.
+  GOODBYE_REASON_USB_SHARE = 4;
+  // The user confirmed an update; the device's own OTA screen takes over.
+  GOODBYE_REASON_OTA_HAND_OFF = 5;
+}
+
+// Empty.
+message CheckPinRequest {}
+
+// Empty.
+message CheckPinResponse {}
+
+// Compile-time version from get_version.
+message Version {
+  uint64 major = 1;
+  uint64 minor = 2;
+  uint64 patch = 3;
+  // Commits after the tag. Zero on a tagged release.
+  uint64 commits_ahead = 4;
+  // Git hash without the leading g. Empty on a tagged release.
+  string commit = 5;
+  bool dirty = 6;
+  // PR_INFO, empty when this build is not from a pull request.
+  string pull_request = 7;
+  string build_user = 8;
+  string build_host = 9;
+  google.protobuf.Timestamp build_timestamp = 10;
+  // True when the test Cargo feature is on.
+  bool test = 11;
+}
+
+// Snapshot of the running process.
+message DeviceStatus {
+  // Site locale directory used in companion URLs.
+  cadmus.api.shared.v1.Locale locale = 1;
+  // mDNS hostname without ".local", e.g. "cadmus" or "cadmus-2" after a
+  // rename.
+  string hostname = 2;
+  Version version = 3;
+}
