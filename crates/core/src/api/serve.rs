@@ -6,7 +6,7 @@ use super::shared_rpc::SharedRpc;
 use crate::device::inhibitor::{Inhibitor, InhibitorGuard, Kind, SoftSuspendName};
 use crate::view::{Event, Hub};
 use bytes::Bytes;
-use cadmus_api_proto::cadmus::api::shared::v1::{FileOpsExt, Locale, SettingsExt, StatusExt};
+use cadmus_api_proto::cadmus::api::shared::v1::{FileOpsExt, Locale, SettingsExt};
 use cadmus_api_proto::locale_from_dir;
 
 pub(super) use cadmus_api_proto::locale_dir;
@@ -414,7 +414,7 @@ impl Scope {
 /// How this listener authenticates, what it exposes, and whether it serves
 /// site files.
 pub(super) struct ListenConfig {
-    /// `Some` requires bearer auth except GetStatus. `None` is open (loopback).
+    /// `Some` requires bearer auth except GetStatus and Watch. `None` is open (loopback).
     pub token: Option<SecretString>,
     /// Install-directory site. `None` serves RPCs only.
     pub site_root: Option<PathBuf>,
@@ -432,10 +432,9 @@ pub(super) struct ListenConfig {
 /// Layers one listener's scope-specific RPCs over the shared router.
 pub(super) type Register = Box<dyn FnOnce(&Arc<SharedRpc>, Router) -> Router + Send>;
 
-/// RPCs both listeners serve, all from `cadmus.api.shared.v1`.
+/// RPCs both listeners serve, from `cadmus.api.shared.v1`: Settings and FileOps.
 fn shared_router(handler: &Arc<SharedRpc>) -> Router {
-    let router = StatusExt::register(Arc::clone(handler), Router::new());
-    let router = SettingsExt::register(Arc::clone(handler), router);
+    let router = SettingsExt::register(Arc::clone(handler), Router::new());
     FileOpsExt::register(Arc::clone(handler), router)
 }
 
@@ -817,11 +816,12 @@ pub(super) fn log_access(
     );
 }
 
-/// GetStatus is public even when a bearer token is set.
+/// GetStatus and Watch are public even when a bearer token is set.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = path)))]
 fn open_status(path: &str) -> bool {
-    path.trim_end_matches('/')
-        .ends_with("/cadmus.api.shared.v1.Status/GetStatus")
+    let path = path.trim_end_matches('/');
+    path.ends_with("/cadmus.api.public.v1.Status/GetStatus")
+        || path.ends_with("/cadmus.api.public.v1.Status/Watch")
 }
 
 /// Tells the main loop that a request presented a bad credential.

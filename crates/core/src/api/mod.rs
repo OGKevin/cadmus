@@ -40,6 +40,7 @@ use std::net::SocketAddr;
 #[cfg(test)]
 use settings::toggle_value;
 
+use cadmus_api_proto::cadmus::api::public::v1::GoodbyeReason;
 use cadmus_api_proto::cadmus::api::shared::v1 as proto;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -212,13 +213,13 @@ pub async fn handle_event(
         }
         Event::PrepareShare | Event::Share => {
             if context.api.is_on() {
-                public::turn_off(context).await;
+                public::turn_off(context, GoodbyeReason::UsbShare).await;
                 hub.send(Event::Close(ViewId::Companion).into()).ok();
             }
             EventOutcome::Continue
         }
         Event::Close(ViewId::Companion) => {
-            public::turn_off(context).await;
+            public::turn_off(context, GoodbyeReason::Stopped).await;
             EventOutcome::Continue
         }
         _ => EventOutcome::Continue,
@@ -327,9 +328,16 @@ pub async fn start_private(hub: &Hub, context: &mut AppContext) {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub async fn shutdown(context: &mut AppContext) {
     context.api.token = None;
-    public::stop(&mut context.api).await;
+    public::stop(&mut context.api, GoodbyeReason::Stopped).await;
     private::stop(&mut context.api).await;
     context.api.auth_failures.store(0, Ordering::Relaxed);
+}
+
+/// Stop the public listener for an OTA hand-off, so open Companion pages get a
+/// Goodbye with [`GoodbyeReason::OtaHandOff`] before the OTA view takes over.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+pub async fn hand_off(context: &mut AppContext) {
+    public::turn_off(context, GoodbyeReason::OtaHandOff).await;
 }
 
 /// Reply to queued listener commands on the main loop.
@@ -365,7 +373,7 @@ async fn drain(
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
                 if failures >= MAX_AUTH_FAILURES {
                     tracing::warn!(failures, "public api disabled after repeated bad tokens");
-                    public::turn_off(context).await;
+                    public::turn_off(context, GoodbyeReason::PinLockout).await;
                     hub.send((Event::Close(ViewId::Companion)).into()).ok();
                 }
             }

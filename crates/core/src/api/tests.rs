@@ -328,7 +328,7 @@ async fn turn_off_then_on_before_the_pending_start_drains_keeps_only_the_new_lis
     })
     .unwrap();
     crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
-        turn_off(context)
+        turn_off(context, public_proto::GoodbyeReason::Stopped)
     });
     crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
         turn_on(hub, context, "127.0.0.1:0".parse().unwrap(), true)
@@ -1779,7 +1779,7 @@ async fn status_reports_the_compile_time_version() {
     let body = drive_request(&mut harness, async move {
         http_exchange(
             addr,
-            "POST /cadmus.api.shared.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            "POST /cadmus.api.public.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
         )
         .await
     })
@@ -2027,7 +2027,7 @@ async fn grpc_status(addr: SocketAddr) -> (u16, String, usize) {
     let request = http::Request::builder()
         .method(http::Method::POST)
         .uri(format!(
-            "http://{addr}/cadmus.api.shared.v1.Status/GetStatus"
+            "http://{addr}/cadmus.api.public.v1.Status/GetStatus"
         ))
         .header(http::header::CONTENT_TYPE, "application/grpc+proto")
         .header("te", "trailers")
@@ -2363,6 +2363,224 @@ async fn http_exchange(addr: SocketAddr, req: &str) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
+/// Polls the main loop `rounds` times, 10 ms apart, so open requests can finish.
+async fn pump(harness: &mut DeviceRuntimeHarness, rounds: usize) {
+    for _ in 0..rounds {
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, rq, context, runtime)
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A `cadmus.api.public.v1.Status/Watch` request: one empty Connect envelope.
+fn watch_request() -> Vec<u8> {
+    let mut request = b"POST /cadmus.api.public.v1.Status/Watch HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/connect+json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 7\r\nConnection: close\r\n\r\n".to_vec();
+    request.extend_from_slice(&[0, 0, 0, 0, 2]);
+    request.extend_from_slice(b"{}");
+    request
+}
+
+/// Opens a Watch stream and reads until `needle` arrives, leaving the stream open.
+async fn open_watch_until(addr: SocketAddr, needle: &str) -> (tokio::net::TcpStream, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(&watch_request()).await.unwrap();
+    let mut seen = Vec::new();
+    let mut chunk = [0u8; 1024];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !String::from_utf8_lossy(&seen).contains(needle) {
+            let read = stream.read(&mut chunk).await.unwrap();
+            assert!(read > 0, "watch ended before {needle}");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .expect("watch message timed out");
+    (stream, String::from_utf8_lossy(&seen).to_string())
+}
+
+/// Polls the main loop until the spawned watch ends, then returns its bytes as text.
+async fn finish_watch(
+    harness: &mut DeviceRuntimeHarness,
+    watch: tokio::task::JoinHandle<Vec<u8>>,
+) -> String {
+    for _ in 0..300 {
+        if watch.is_finished() {
+            break;
+        }
+        pump(harness, 1).await;
+    }
+    assert!(watch.is_finished(), "watch did not end");
+    let bytes = watch.await.unwrap();
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+/// `cadmus.api.public.v1.Status/GetStatus`, with no PIN.
+async fn status_get(addr: SocketAddr) -> String {
+    http_exchange(
+        addr,
+        "POST /cadmus.api.public.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    )
+    .await
+}
+
+/// `cadmus.api.public.v1.Status/CheckPin` with an optional bearer header.
+async fn status_check_pin(addr: SocketAddr, authorization: Option<&str>) -> String {
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Status/CheckPin HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_is_only_routed_on_the_companion_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let (on_public, on_loopback) = drive_request(&mut harness, async move {
+        tokio::join!(status_get(public), status_get(private))
+    })
+    .await;
+    assert!(on_public.starts_with("HTTP/1.1 200"), "{on_public}");
+    assert!(on_loopback.starts_with("HTTP/1.1 404"), "{on_loopback}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn check_pin_answers_only_for_the_stored_pin() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let valid = format!("Bearer {token}");
+    let wrong = wrong_token(&token);
+    let (ok, rejected, missing) = drive_request(&mut harness, async move {
+        (
+            status_check_pin(addr, Some(&valid)).await,
+            status_check_pin(addr, Some(&wrong)).await,
+            status_check_pin(addr, None).await,
+        )
+    })
+    .await;
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
+    assert!(rejected.contains("unauthenticated"), "{rejected}");
+    assert!(missing.starts_with("HTTP/1.1 401"), "{missing}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_lockout_ends_open_watches_with_pin_lockout() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let request = watch_request();
+    let watch = tokio::spawn(async move { http_exchange_bytes(addr, &request).await });
+    pump(&mut harness, 30).await;
+    for _ in 0..MAX_AUTH_FAILURES {
+        let wrong = wrong_token(&token);
+        let rejected = drive_request(&mut harness, async move {
+            status_check_pin(addr, Some(&wrong)).await
+        })
+        .await;
+        assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
+    }
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
+    });
+    assert!(!harness.context.api.is_on());
+    let text = finish_watch(&mut harness, watch).await;
+    assert!(text.contains("\"status\""), "{text}");
+    assert!(
+        text.contains("\"goodbye\":{\"reason\":\"GOODBYE_REASON_PIN_LOCKOUT\"}"),
+        "{text}"
+    );
+}
+
+async fn watch_ends_with_goodbye(reason: public_proto::GoodbyeReason, wire_name: &str) {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let request = watch_request();
+    let watch = tokio::spawn(async move { http_exchange_bytes(addr, &request).await });
+    pump(&mut harness, 30).await;
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| turn_off(
+        context, reason
+    ));
+    let text = finish_watch(&mut harness, watch).await;
+    assert!(text.contains("\"status\""), "{text}");
+    let goodbye = format!("\"goodbye\":{{\"reason\":\"{wire_name}\"}}");
+    assert!(text.contains(&goodbye), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watch_ends_with_a_goodbye_carrying_each_stop_reason() {
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::Stopped,
+        "GOODBYE_REASON_STOPPED",
+    )
+    .await;
+    watch_ends_with_goodbye(public_proto::GoodbyeReason::Sleep, "GOODBYE_REASON_SLEEP").await;
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::UsbShare,
+        "GOODBYE_REASON_USB_SHARE",
+    )
+    .await;
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::OtaHandOff,
+        "GOODBYE_REASON_OTA_HAND_OFF",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fifth_watch_is_refused_with_resource_exhausted() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let open = drive_request(&mut harness, async move {
+        let mut streams = Vec::new();
+        for _ in 0..4 {
+            streams.push(open_watch_until(addr, "\"status\"").await);
+        }
+        streams
+    })
+    .await;
+    assert_eq!(open.len(), 4);
+    let request = watch_request();
+    let refused = drive_request(&mut harness, async move {
+        let bytes = http_exchange_bytes(addr, &request).await;
+        String::from_utf8_lossy(&bytes).to_string()
+    })
+    .await;
+    assert!(refused.contains("resource_exhausted"), "{refused}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn library_removal_keeps_the_selection_valid() {
     let mut harness = DeviceRuntimeHarness::new().await;
@@ -2643,6 +2861,10 @@ async fn openapi_lists_the_ota_service() {
         body.contains("/cadmus.api.public.v1.Ota/GetOverview"),
         "Ota missing from the document: {body}"
     );
+    assert!(
+        body.contains("/cadmus.api.public.v1.Status/GetStatus"),
+        "Status missing from the document: {body}"
+    );
 }
 
 /// The install directory, and with it the GitHub sign-in file, plus the
@@ -2681,7 +2903,7 @@ async fn a_signed_out_overview_returns_only_the_stable_release() {
         .pull_requests(1)
         .await
         .expect_err("signed out listing");
-    assert_eq!(error.code, connectrpc::ErrorCode::Unauthenticated);
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2763,7 +2985,7 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rejected_sign_in_is_deleted_and_answered_as_unauthenticated() {
+async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
     use crate::github::test_support::{MockGithub, MockResponse};
 
     let _shared = SHARED_SIGN_IN.lock().await;
@@ -2782,7 +3004,7 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_unauthenticated() {
     .await;
     let state = ota_state(&harness, Some(server.base_uri()));
     let error = state.pull_requests(1).await.expect_err("revoked token");
-    assert_eq!(error.code, connectrpc::ErrorCode::Unauthenticated);
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert!(
         crate::github::device_flow::load_token(&install_dir)
             .unwrap()
@@ -2952,7 +3174,8 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| turn_off(
-        context
+        context,
+        public_proto::GoodbyeReason::Stopped
     ));
     for _ in 0..100 {
         if cancelled.load(Ordering::SeqCst) {
