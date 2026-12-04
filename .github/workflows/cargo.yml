@@ -72,10 +72,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Install cadmuscli
         uses: ./.github/actions/install-cadmuscli
         with:
@@ -101,10 +101,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: rustfmt
       - &set-build-metadata
         name: Set build metadata
@@ -154,10 +154,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
       - name: Install cadmuscli
         uses: ./.github/actions/install-cadmuscli
         with:
@@ -218,10 +218,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: clippy
       - *set-build-metadata
       - name: Install cadmuscli
@@ -320,10 +320,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           components: llvm-tools
       - *set-build-metadata
       - name: Install cadmuscli
@@ -363,7 +363,7 @@ jobs:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
 
@@ -485,10 +485,10 @@ jobs:
 
       - *set-build-metadata
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           targets: arm-unknown-linux-gnueabihf
 
       - name: Install cadmuscli
@@ -592,10 +592,10 @@ jobs:
 
       - *set-build-metadata
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           targets: arm-unknown-linux-gnueabihf
 
       - name: Install cadmuscli
@@ -677,10 +677,10 @@ jobs:
 
       - *set-build-metadata
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         id: rust-toolchain
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           targets: arm-unknown-linux-gnueabihf
 
       - name: Install cadmuscli
