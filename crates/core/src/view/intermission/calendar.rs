@@ -167,8 +167,7 @@ impl View for CalendarView {
         let screen_width = self.rect.width() as i32;
         let screen_height = self.rect.height() as i32;
 
-        let font = font_from_style(fonts, &NORMAL_STYLE, dpi);
-        font.set_size(DISPLAY_FONT_SIZE * 2, dpi);
+        let font = font_from_style(fonts, &NORMAL_STYLE.with_size(DISPLAY_FONT_SIZE * 2), dpi);
         let time_str = format!("{:02}:{:02}", now.hour(), now.minute());
         let time_plan = font.plan(&time_str, None, None);
         let time_x = (screen_width - time_plan.width) / 2;
@@ -212,8 +211,7 @@ impl View for CalendarView {
             date_y + normal_line_height
         };
 
-        let font = font_from_style(fonts, &NORMAL_STYLE, dpi);
-        font.set_size(FONT_SIZES[1] * 2, dpi);
+        let font = font_from_style(fonts, &NORMAL_STYLE.with_size(FONT_SIZES[1] * 2), dpi);
         let full_month = month_name(month);
         let month_plan = font.plan(&full_month, None, None);
         let month_x = (screen_width - month_plan.width) / 2;

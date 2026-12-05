@@ -45,8 +45,7 @@ impl StartupScreen {
 
         fb.draw_rectangle(&self.rect, scheme[0]);
 
-        let font = font_from_style(fonts, &DISPLAY_STYLE, dpi);
-        font.set_size(DISPLAY_FONT_SIZE / 2, dpi);
+        let mut font = font_from_style(fonts, &DISPLAY_STYLE.with_size(DISPLAY_FONT_SIZE / 2), dpi);
         let padding = font.em() as i32;
         let max_width = self.rect.width() as i32 - 3 * padding;
 
@@ -57,7 +56,7 @@ impl StartupScreen {
         if plan.width > max_width {
             let scale = max_width as f32 / plan.width as f32;
             let size = (scale * (DISPLAY_FONT_SIZE / 2) as f32) as u32;
-            font.set_size(size, dpi);
+            font = font_from_style(fonts, &DISPLAY_STYLE.with_size(size), dpi);
             plan = font.plan(label, None, None);
         }
 

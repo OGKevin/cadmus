@@ -89,8 +89,8 @@ the previous font is kept.
 
 ## Installing additional fonts
 
-To add your own fonts, copy `.ttf` or `.otf` files into your custom font
-directory (by default at the root of your Kobo device):
+To add your own fonts, copy `.ttf`, `.otf`, `.ttc` or `.otc` files into your
+custom font directory (by default at the root of your Kobo device):
 
 <!-- i18n:skip-start -->
 

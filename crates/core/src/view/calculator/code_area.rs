@@ -3,6 +3,7 @@ use crate::color::TEXT_NORMAL;
 use crate::device::AppContext;
 use crate::device::DeviceHardware as _;
 use crate::device::DeviceIdentity as _;
+use crate::font::{FontSpec, FontStyle};
 use crate::framebuffer::Framebuffer as _;
 use crate::framebuffer::UpdateMode;
 use crate::geom::{CycleDir, Dir, Rectangle};
@@ -40,8 +41,11 @@ impl CodeArea {
         context: &mut AppContext,
     ) {
         let dpi = context.device.dpi();
-        let font = &mut context.fonts.monospace.regular;
-        font.set_size((64.0 * self.font_size) as u32, dpi);
+        let spec = FontSpec {
+            size: (64.0 * self.font_size) as u32,
+            ..Default::default()
+        };
+        let font = context.fonts.monospace.configure(spec, dpi);
         let line_height = font.ascender() - font.descender();
         let margin_width_px = mm_to_px(self.margin_width as f32, dpi) as i32;
         let min_y = self.rect.min.y + margin_width_px + screen_lines * line_height;
@@ -132,8 +136,11 @@ impl View for CodeArea {
             fb.draw_rectangle(&irect, TEXT_NORMAL[0]);
         }
 
-        let font = &mut fonts.monospace.regular;
-        font.set_size((64.0 * self.font_size) as u32, dpi);
+        let spec = FontSpec {
+            size: (64.0 * self.font_size) as u32,
+            ..Default::default()
+        };
+        let font = fonts.monospace.configure(spec, dpi);
         let line_height = font.ascender() - font.descender();
         let char_width = font.plan(" ", None, None).width;
         let padding = mm_to_px(self.margin_width as f32, dpi) as i32;
@@ -142,13 +149,24 @@ impl View for CodeArea {
         let mut y = self.rect.min.y + padding + font.ascender();
 
         for line in &self.data {
-            let font = match line.origin {
-                LineOrigin::Input => &mut fonts.monospace.bold,
-                LineOrigin::Output => &mut fonts.monospace.regular,
-                LineOrigin::Error => &mut fonts.monospace.italic,
+            let size = (64.0 * self.font_size) as u32;
+            let spec = match line.origin {
+                LineOrigin::Input => FontSpec {
+                    size,
+                    weight: 700.0,
+                    ..Default::default()
+                },
+                LineOrigin::Output => FontSpec {
+                    size,
+                    ..Default::default()
+                },
+                LineOrigin::Error => FontSpec {
+                    size,
+                    style: FontStyle::Italic,
+                    ..Default::default()
+                },
             };
-
-            font.set_size((64.0 * self.font_size) as u32, dpi);
+            let font = fonts.monospace.configure(spec, dpi);
 
             for c in line.content.chars() {
                 if x > self.rect.max.x - padding - char_width {

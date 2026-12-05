@@ -1,7 +1,8 @@
 use super::layout::{Display, Float, ListStyleType, TextAlign};
-use super::layout::{FontKind, FontStyle, FontWeight, WordSpacing};
+use super::layout::{FontKind, WordSpacing};
 use super::layout::{GlueMaterial, InlineMaterial, PenaltyMaterial};
 use crate::color::{BLACK, Color, WHITE};
+use crate::font::FontStyle;
 use crate::geom::Edge;
 use crate::unit::{CENTIMETERS_PER_INCH, MILLIMETERS_PER_INCH, PICAS_PER_INCH, POINTS_PER_INCH};
 use crate::unit::{in_to_px, mm_to_px, pc_to_px, pt_to_px};
@@ -183,13 +184,32 @@ pub fn parse_vertical_align(
     }
 }
 
-pub fn parse_font_weight(value: &str) -> Option<FontWeight> {
-    if value == "normal" {
-        Some(FontWeight::Normal)
-    } else if value == "bold" {
-        Some(FontWeight::Bold)
-    } else {
-        None
+pub fn parse_font_weight(value: &str) -> Option<f32> {
+    match value {
+        "normal" => Some(400.0),
+        "bold" => Some(700.0),
+        _ => value
+            .parse::<f32>()
+            .ok()
+            .filter(|&weight| (1.0..=1000.0).contains(&weight)),
+    }
+}
+
+pub fn parse_font_width(value: &str) -> Option<f32> {
+    match value {
+        "ultra-condensed" => Some(50.0),
+        "extra-condensed" => Some(62.5),
+        "condensed" => Some(75.0),
+        "semi-condensed" => Some(87.5),
+        "normal" => Some(100.0),
+        "semi-expanded" => Some(112.5),
+        "expanded" => Some(125.0),
+        "extra-expanded" => Some(150.0),
+        "ultra-expanded" => Some(200.0),
+        _ => value
+            .strip_suffix('%')
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|width| width.is_finite() && *width > 0.0),
     }
 }
 
@@ -198,6 +218,8 @@ pub fn parse_font_style(value: &str) -> Option<FontStyle> {
         Some(FontStyle::Normal)
     } else if value == "italic" {
         Some(FontStyle::Italic)
+    } else if value == "oblique" {
+        Some(FontStyle::Oblique)
     } else {
         None
     }
@@ -468,5 +490,118 @@ mod tests {
         assert_eq!(c, Some(Color::Rgb(0, 255, 0)));
         assert_eq!(d, Some(Color::Rgb(0, 0, 255)));
         assert_eq!(e, Some(Color::Rgb(255, 255, 255)));
+    }
+
+    #[test]
+    fn test_parse_font_weight_keywords() {
+        assert_eq!(parse_font_weight("normal"), Some(400.0));
+        assert_eq!(parse_font_weight("bold"), Some(700.0));
+    }
+
+    #[test]
+    fn test_parse_font_weight_numbers() {
+        let cases = [
+            ("1", Some(1.0)),
+            ("100", Some(100.0)),
+            ("400", Some(400.0)),
+            ("500", Some(500.0)),
+            ("550.5", Some(550.5)),
+            ("700", Some(700.0)),
+            ("900", Some(900.0)),
+            ("1000", Some(1000.0)),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_weight(input),
+                expected,
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_weight_invalid_values() {
+        let cases = [
+            "", "0", "0.5", "1000.1", "-1", "100px", "NaN", "inf", "-inf", "infinity", "50%",
+        ];
+        for input in cases {
+            assert_eq!(
+                parse_font_weight(input),
+                None,
+                "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_keywords() {
+        let cases = [
+            ("ultra-condensed", 50.0),
+            ("extra-condensed", 62.5),
+            ("condensed", 75.0),
+            ("semi-condensed", 87.5),
+            ("normal", 100.0),
+            ("semi-expanded", 112.5),
+            ("expanded", 125.0),
+            ("extra-expanded", 150.0),
+            ("ultra-expanded", 200.0),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_width(input),
+                Some(expected),
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_percentages() {
+        let cases = [
+            ("1%", 1.0),
+            ("50%", 50.0),
+            ("75%", 75.0),
+            ("87.5%", 87.5),
+            ("100%", 100.0),
+            ("112.5%", 112.5),
+            ("150%", 150.0),
+            ("200%", 200.0),
+            ("250.5%", 250.5),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_width(input),
+                Some(expected),
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_invalid_values() {
+        let cases = [
+            "",
+            "0%",
+            "-1%",
+            "-50%",
+            "NaN%",
+            "inf%",
+            "-inf%",
+            "infinity%",
+            "50%%",
+            "%",
+            "abc%",
+            "50px",
+            "0",
+            "-50",
+            "75",
+        ];
+        for input in cases {
+            assert_eq!(
+                parse_font_width(input),
+                None,
+                "expected {input:?} to be rejected"
+            );
+        }
     }
 }

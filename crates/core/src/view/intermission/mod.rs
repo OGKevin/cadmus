@@ -124,7 +124,7 @@ impl View for Intermission {
                 let mut foreground = fill_color;
                 foreground.invert();
 
-                let font = font_from_style(fonts, &DISPLAY_STYLE, dpi);
+                let mut font = font_from_style(fonts, &DISPLAY_STYLE, dpi);
                 let padding = font.em() as i32;
                 let max_width = self.rect.width() as i32 - 3 * padding;
                 let mut plan = font.plan(text, None, None);
@@ -132,7 +132,7 @@ impl View for Intermission {
                 if plan.width > max_width {
                     let scale = max_width as f32 / plan.width as f32;
                     let size = (scale * DISPLAY_STYLE.size as f32) as u32;
-                    font.set_size(size, dpi);
+                    font = font_from_style(fonts, &DISPLAY_STYLE.with_size(size), dpi);
                     plan = font.plan(text, None, None);
                 }
 

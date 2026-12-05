@@ -20,9 +20,10 @@ pub enum HbFont {}
 
 #[link(name = "harfbuzz")]
 unsafe extern "C" {
-    pub fn hb_ft_font_create(face: *mut FtFace, destroy: *const libc::c_void) -> *mut HbFont;
+    pub fn hb_ft_font_create_referenced(face: *mut FtFace) -> *mut HbFont;
     pub fn hb_ft_font_changed(font: *mut HbFont);
     pub fn hb_font_destroy(font: *mut HbFont);
+    pub fn hb_font_set_ptem(font: *mut HbFont, ptem: libc::c_float);
     pub fn hb_buffer_create() -> *mut HbBuffer;
     pub fn hb_buffer_destroy(buf: *mut HbBuffer);
     pub fn hb_buffer_clear_contents(buf: *mut HbBuffer);
