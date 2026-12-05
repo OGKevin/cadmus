@@ -4,6 +4,7 @@ import { Switch } from "@cloudflare/kumo/components/switch";
 import { useTranslations } from "next-intl";
 import { AutoSaveInput } from "@/components/auto-save-input";
 import { ChoiceSelect } from "@/components/choice-select";
+import { MapPickerLeaflet } from "@/components/map-picker-leaflet";
 import type { DirectoryListing, Setting, SettingInput } from "@/lib/companion";
 import { FillColorControl } from "./fill-color";
 import { ImageChoiceControl } from "./image-choice";
@@ -84,7 +85,7 @@ export function SettingControl({
 
   if (setting.kind !== "text") return null;
 
-  return (
+  const input = (
     <AutoSaveInput
       label={setting.label}
       mode={setting.mode}
@@ -93,5 +94,18 @@ export function SettingControl({
       value={setting.text}
       onUpdate={onUpdate}
     />
+  );
+
+  if (setting.mode !== "coordinates") return input;
+
+  return (
+    <div className="flex w-full items-center gap-2 sm:w-auto">
+      {input}
+      <MapPickerLeaflet
+        disabled={disabled}
+        value={setting.text}
+        onPick={onUpdate}
+      />
+    </div>
   );
 }

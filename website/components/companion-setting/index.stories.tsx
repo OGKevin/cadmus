@@ -86,6 +86,15 @@ const hostname: Setting = {
   text: "time.cloudflare.com",
 };
 
+const coordinates: Setting = {
+  id: "AutoFrontlightManualCoordinates",
+  protoId: { kind: "SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES" },
+  label: "Manual coordinates",
+  kind: "text",
+  mode: "coordinates",
+  text: "52.3676, 4.9041",
+};
+
 const intermission: Setting = {
   id: "IntermissionSuspend",
   protoId: { kind: "SETTING_IDENTITY_KIND_INTERMISSION_SUSPEND" },
@@ -231,6 +240,10 @@ export const Number: Story = {
 
 export const Hostname: Story = {
   render: () => <Row setting={hostname} />,
+};
+
+export const Coordinates: Story = {
+  render: () => <Row setting={coordinates} />,
 };
 
 export const FillColor: Story = {
