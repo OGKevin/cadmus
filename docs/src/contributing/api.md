@@ -40,8 +40,8 @@ skips mDNS. Opening Companion from the emulator menu binds `0.0.0.0:0` instead,
 and debug builds skip the bearer check, so its RPCs are reachable on the LAN
 without a token.
 
-`GetStatus` and static `GET`s are open on the public listener. There is no
-`Access-Control-Allow-Origin` header.
+`Status/GetStatus` and `Status/Watch` need no PIN, and static `GET`s are open on
+the public listener. There is no `Access-Control-Allow-Origin` header.
 
 `cadmus.api.shared.v1` is served by both listeners. The other two packages are
 each served by one, and each listener registers only its own package, so a
@@ -54,11 +54,16 @@ request to the wrong listener is an unknown route (HTTP `404`, Connect code
 | `cadmus.api.public.v1`   | Public    | `PublicRpc`   | `public_rpc::register`                 |
 | `cadmus.api.internal.v1` | Private   | `InternalRpc` | `internal_rpc::register`               |
 
-`cadmus.api.public.v1` is Companion-only: its `Logs` service needs the PIN like
-the shared services, and the loopback listener does not route it. The OpenAPI
-document lists all three packages, with the Companion-only and loopback-only
-wording on their services, because the site and plugins use it as their
-reference.
+`cadmus.api.public.v1` is Companion-only: its `Logs` and `Ota` services need the
+PIN like the shared services, `Status` needs it only for `CheckPin`, and the
+loopback listener does not route it. The OpenAPI document lists all three
+packages, with the Companion-only and loopback-only wording on their services,
+because the site and plugins use it as their reference.
+
+`Status/Watch` is the Connection watch: a server stream that sends one `status`
+message, a keep-alive every 5 seconds, and a `goodbye` with its reason as the
+last message on a clean stop. At most four watches stay open; a fifth is
+answered `resource_exhausted`. See [ADR 0002](adr/0002-companion-connection-watch.md).
 
 Both listeners log every RPC at `trace` level through the `Auth` layer, with a
 `router` field set to `public` or `internal`, plus method, path, status, and
@@ -104,7 +109,7 @@ suspend cancels it before it can publish a superseded listener.
 
 Shared services live in
 [`proto/cadmus/api/shared/v1/`](../../../proto/cadmus/api/shared/v1/).
-Companion-only services, such as `Logs`, live in
+Companion-only services, such as `Logs` and `Ota`, live in
 [`proto/cadmus/api/public/v1/`](../../../proto/cadmus/api/public/v1/).
 Internal-only RPCs go in
 [`proto/cadmus/api/internal/v1/`](../../../proto/cadmus/api/internal/v1/)
@@ -115,6 +120,11 @@ The `Logs` contract is described in [Companion logs](companion/logs.md): its
 `LogFilter.targets` keeps a Log target and its sub-targets, every time is a
 `google.protobuf.Timestamp`, and `Download` streams a
 `cadmus-logs-<UTC yyyymmddThhmmssZ>.zip` Log bundle.
+
+The `Ota` contract is described in [Companion OTA](companion/ota.md): the page
+lists Builds from GitHub, one sign-in serves the device and the Companion page,
+and `Install` hands one exact workflow run to the device's own update screen
+once its answer has been written.
 
 `Extension`, `CategoryId`, `SettingIdentityKind`, and `TextMode` are defined
 once in [`crates/build-deps/src/api_enums.json`](../../../crates/build-deps/src/api_enums.json),

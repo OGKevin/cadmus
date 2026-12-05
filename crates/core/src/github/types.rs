@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use serde::Deserialize;
 
@@ -90,12 +91,81 @@ impl From<reqwest_middleware::Error> for VerifyScopesError {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct PullRequest {
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub user: Option<PrUser>,
+    #[serde(default)]
+    pub draft: bool,
     pub head: PrHead,
+    pub base: PrBase,
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub body: Option<String>,
+    pub html_url: String,
+    pub state: String,
+    #[serde(default)]
+    pub merged_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PrUser {
+    pub login: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct PrHead {
     pub sha: String,
+    #[serde(default)]
+    pub repo: Option<PrRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PrBase {
+    #[serde(default)]
+    pub repo: Option<PrRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PrRepo {
+    pub full_name: String,
+}
+
+/// One page of open Pull requests, plus whether GitHub has another page.
+pub(crate) struct PullRequestPage {
+    pub pull_requests: Vec<PullRequest>,
+    pub has_more: bool,
+}
+
+/// Where a Pull request sits in its lifecycle, as the device reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PullRequestState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl PullRequest {
+    pub(crate) fn author(&self) -> &str {
+        self.user.as_ref().map_or("", |user| user.login.as_str())
+    }
+
+    /// The head repository differs from the base repository.
+    pub(crate) fn is_fork(&self) -> bool {
+        self.head.repo.as_ref().map(|repo| repo.full_name.as_str())
+            != self.base.repo.as_ref().map(|repo| repo.full_name.as_str())
+    }
+
+    pub(crate) fn state(&self) -> PullRequestState {
+        if self.merged_at.is_some() {
+            PullRequestState::Merged
+        } else if self.state == "open" {
+            PullRequestState::Open
+        } else {
+            PullRequestState::Closed
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +182,57 @@ pub(crate) struct WorkflowRun {
     pub conclusion: Option<String>,
     #[serde(default)]
     pub head_sha: Option<String>,
+}
+
+/// A page of workflow runs carrying the commit and completion time the Build
+/// status needs. Kept apart from [`WorkflowRun`] so the OTA download path keeps
+/// its minimal projection.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BuildRunsResponse {
+    pub workflow_runs: Vec<BuildRun>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BuildRun {
+    pub name: String,
+    pub id: u64,
+    pub status: String,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub head_commit: Option<BuildCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BuildCommit {
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WorkflowJobsResponse {
+    pub jobs: Vec<WorkflowJob>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WorkflowJob {
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub completed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub steps: Vec<WorkflowStep>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WorkflowStep {
+    pub status: String,
 }
 
 #[derive(Debug, Deserialize)]

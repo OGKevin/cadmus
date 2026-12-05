@@ -12,6 +12,7 @@ cfg_select! {
     feature = "bench" => { pub mod logs; }
     _ => { mod logs; }
 }
+mod ota;
 mod private;
 mod public;
 mod public_rpc;
@@ -39,6 +40,7 @@ use std::net::SocketAddr;
 #[cfg(test)]
 use settings::toggle_value;
 
+use cadmus_api_proto::cadmus::api::public::v1::GoodbyeReason;
 use cadmus_api_proto::cadmus::api::shared::v1 as proto;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,6 +65,8 @@ enum Command {
     Settings(settings::Command),
     /// A request presented a bearer credential the listener rejected.
     AuthFailed,
+    /// Checks and hand-off requested by the Companion `Ota` service.
+    Ota(ota::Command),
     /// The public listener finished taking Wi-Fi and binding.
     ListenerBound {
         generation: u64,
@@ -105,6 +109,9 @@ pub(crate) struct ApiSession {
     /// Port the loopback listener bound. Tests only.
     #[cfg(test)]
     private_addr: Option<SocketAddr>,
+    /// Loopback GitHub API base the Companion handlers use. Tests only.
+    #[cfg(test)]
+    github_api_base: Option<http::Uri>,
 }
 
 impl ApiSession {
@@ -124,6 +131,8 @@ impl ApiSession {
             rx,
             #[cfg(test)]
             private_addr: None,
+            #[cfg(test)]
+            github_api_base: None,
         }
     }
 
@@ -204,13 +213,13 @@ pub async fn handle_event(
         }
         Event::PrepareShare | Event::Share => {
             if context.api.is_on() {
-                public::turn_off(context).await;
+                public::turn_off(context, GoodbyeReason::UsbShare).await;
                 hub.send(Event::Close(ViewId::Companion).into()).ok();
             }
             EventOutcome::Continue
         }
         Event::Close(ViewId::Companion) => {
-            public::turn_off(context).await;
+            public::turn_off(context, GoodbyeReason::Stopped).await;
             EventOutcome::Continue
         }
         _ => EventOutcome::Continue,
@@ -319,9 +328,16 @@ pub async fn start_private(hub: &Hub, context: &mut AppContext) {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub async fn shutdown(context: &mut AppContext) {
     context.api.token = None;
-    public::stop(&mut context.api).await;
+    public::stop(&mut context.api, GoodbyeReason::Stopped).await;
     private::stop(&mut context.api).await;
     context.api.auth_failures.store(0, Ordering::Relaxed);
+}
+
+/// Stop the public listener for an OTA hand-off, so open Companion pages get a
+/// Goodbye with [`GoodbyeReason::OtaHandOff`] before the OTA view takes over.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+pub async fn hand_off(context: &mut AppContext) {
+    public::turn_off(context, GoodbyeReason::OtaHandOff).await;
 }
 
 /// Reply to queued listener commands on the main loop.
@@ -350,11 +366,14 @@ async fn drain(
                     push_companion_view(rq, context, runtime.view).await;
                 }
             }
+            Command::Ota(command) => {
+                ota::handle(command, context, runtime).await;
+            }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
                 if failures >= MAX_AUTH_FAILURES {
                     tracing::warn!(failures, "public api disabled after repeated bad tokens");
-                    public::turn_off(context).await;
+                    public::turn_off(context, GoodbyeReason::PinLockout).await;
                     hub.send((Event::Close(ViewId::Companion)).into()).ok();
                 }
             }
