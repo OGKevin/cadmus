@@ -577,7 +577,13 @@ pub enum Event {
     SelectSettingsCategory(settings_editor::Category),
     UpdateSettings(Box<settings::Settings>),
     EditLibrary(usize),
-    UpdateLibrary(usize, Box<settings::LibrarySettings>),
+    /// Commits an edited library at `index`. The optional library is the one the editor opened
+    /// for, or `None` for a new library. The update applies only while the list still holds it.
+    UpdateLibrary(
+        usize,
+        Option<Box<settings::LibrarySettings>>,
+        Box<settings::LibrarySettings>,
+    ),
     AddLibrary,
     DeleteLibrary(usize),
     /// Open the refresh rate editor (global + per-kind overrides).

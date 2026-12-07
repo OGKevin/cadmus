@@ -49,9 +49,11 @@ message Setting {
 // SettingIdentity plus index/key for library, dictionary, and per-kind rows.
 message SettingId {
   SettingIdentityKind kind = 1;
-  // LibraryInfo and related rows. Unset otherwise.
+  // LibraryInfo row position. Unset otherwise. An ID with only an index resolves by position
+  // with no path check.
   optional uint32 index = 2;
-  // DictionaryInfo language or RefreshRateByKind extension. Unset otherwise.
+  // Absolute library path for LibraryInfo rows. Language for DictionaryInfo. Extension for
+  // RefreshRateByKind. Unset otherwise. Clients should send back the full ID from List.
   optional string key = 3;
 }
 
