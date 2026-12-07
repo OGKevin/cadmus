@@ -16,14 +16,14 @@ use crate::view::common::{locate, locate_by_id};
 use crate::view::common::{toggle_battery_menu, toggle_clock_menu, toggle_main_menu};
 use crate::view::filler::Filler;
 use crate::view::image::Image;
-use crate::view::keyboard::Keyboard;
 use crate::view::menu::{Menu, MenuKind};
 use crate::view::named_input::NamedInput;
 use crate::view::search_bar::SearchBar;
+use crate::view::toggleable_keyboard::ToggleableKeyboard;
 use crate::view::top_bar::{TopBar, TopBarVariant};
-use crate::view::{BIG_BAR_HEIGHT, SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, ViewId};
+use crate::view::{SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use regex::Regex;
 use tracing::error;
 
@@ -437,64 +437,31 @@ impl Dictionary {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        if let Some(index) = locate::<Keyboard>(self) {
+        if let Some(index) = locate::<ToggleableKeyboard>(self) {
             if enable {
                 return;
             }
 
-            let mut rect = *self.child(index).rect();
-            rect.absorb(self.child(index - 1).rect());
-            self.children.drain(index - 1..=index);
-
-            context.kb_rect = Rectangle::default();
-            rq.add(RenderData::expose(rect, UpdateMode::Gui));
-            hub.send((Event::Focus(None)).into()).ok();
+            let keyboard = self.children[index]
+                .downcast_mut::<ToggleableKeyboard>()
+                .expect("locate returned a non-ToggleableKeyboard view");
+            keyboard.set_visible(false, hub, rq, context);
+            self.children.remove(index);
         } else {
             if !enable {
                 return;
             }
 
-            let dpi = context.device.dpi();
-            let (small_height, big_height) = (
-                scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-                scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-            );
-            let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
-            let (small_thickness, big_thickness) = halves(thickness);
-
-            let mut kb_rect = rect![
-                self.rect.min.x,
-                self.rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                self.rect.max.x,
-                self.rect.max.y - small_height - small_thickness
-            ];
-
-            let number = id == Some(ViewId::GoToPageInput);
             let index = locate::<BottomBar>(self).unwrap() + 1;
-
-            let keyboard = Keyboard::new(&mut kb_rect, number, context);
+            let mut keyboard = ToggleableKeyboard::new(self.rect, false);
+            keyboard.set_number_mode(id == Some(ViewId::GoToPageInput));
             self.children
                 .insert(index, Box::new(keyboard) as Box<dyn View>);
 
-            let separator = Filler::new(
-                rect![
-                    self.rect.min.x,
-                    kb_rect.min.y - thickness,
-                    self.rect.max.x,
-                    kb_rect.min.y
-                ],
-                BLACK,
-            );
-            self.children
-                .insert(index, Box::new(separator) as Box<dyn View>);
-
-            for i in index..=index + 1 {
-                rq.add(RenderData::new(
-                    self.child(i).id(),
-                    *self.child(i).rect(),
-                    UpdateMode::Gui,
-                ));
-            }
+            let keyboard = self.children[index]
+                .downcast_mut::<ToggleableKeyboard>()
+                .expect("just inserted a ToggleableKeyboard view");
+            keyboard.set_visible(true, hub, rq, context);
         }
     }
 
@@ -871,10 +838,7 @@ impl View for Dictionary {
         context: &mut AppContext,
     ) {
         let dpi = context.device.dpi();
-        let (small_height, big_height) = (
-            scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-            scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-        );
+        let small_height = scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32;
         let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
         let (small_thickness, big_thickness) = halves(thickness);
 
@@ -985,29 +949,9 @@ impl View for Dictionary {
             );
         }
         let mut index = 7;
-        if self.len() >= 9 {
-            if self.children[8].is::<Keyboard>() {
-                let kb_rect = rect![
-                    rect.min.x,
-                    rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                    rect.max.x,
-                    rect.max.y - small_height - small_thickness
-                ];
-                self.children[8].resize(kb_rect, hub, rq, context);
-                let kb_rect = *self.children[8].rect();
-                self.children[7].resize(
-                    rect![
-                        rect.min.x,
-                        kb_rect.min.y - thickness,
-                        rect.max.x,
-                        kb_rect.min.y
-                    ],
-                    hub,
-                    rq,
-                    context,
-                );
-                index = 9;
-            }
+        if let Some(keyboard_index) = locate::<ToggleableKeyboard>(self) {
+            self.children[keyboard_index].resize(rect, hub, rq, context);
+            index = keyboard_index + 1;
         }
 
         for i in index..self.children.len() {
