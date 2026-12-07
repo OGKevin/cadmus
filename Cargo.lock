@@ -693,6 +693,7 @@ dependencies = [
 name = "cadmus"
 version = "0.12.0"
 dependencies = [
+ "build-deps",
  "cadmus-core",
  "tikv-jemallocator",
  "tokio",

@@ -2,7 +2,10 @@ use std::env::{self, VarError};
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for input in build_deps::git::version_inputs(&manifest.join("../..")) {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
     let (git_version, pr_info) = get_version_info().expect("Failed to get version info");
     println!("cargo:rustc-env=GIT_VERSION={}", git_version);
     if let Some(pr) = pr_info {
