@@ -52,9 +52,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../../proto");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
 
-    let git_head = manifest.join("../../.git/HEAD");
-    if git_head.exists() {
-        println!("cargo:rerun-if-changed={}", git_head.display());
+    for input in build_deps::git::version_inputs(&manifest.join("../..")) {
+        println!("cargo:rerun-if-changed={}", input.display());
     }
 
     let mut files = cadmus_proto_files(&proto);
