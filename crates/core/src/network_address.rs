@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::str::FromStr;
 
 const NTP_CLOUDFLARE: &str = "time.cloudflare.com";
@@ -40,7 +40,7 @@ fn strip_trailing_ntp_port(s: &str) -> &str {
 
     if let Some((host, port)) = s.rsplit_once(':')
         && port == "123"
-        && (!host.contains(':') || host.parse::<IpAddr>().is_ok())
+        && (!host.contains(':') || host.parse::<IpAddr>().is_ok() || is_scoped_ipv6(host))
     {
         return host;
     }
@@ -81,7 +81,7 @@ impl FromStr for NetworkAddress {
             return Err(NetworkAddressParseError);
         }
         let host = strip_trailing_ntp_port(trimmed);
-        if host.parse::<IpAddr>().is_ok() || is_hostname(host) {
+        if host.parse::<IpAddr>().is_ok() || is_scoped_ipv6(host) || is_hostname(host) {
             return Ok(Self(host.to_string()));
         }
         Err(NetworkAddressParseError)
@@ -110,6 +110,18 @@ fn is_hostname_label(label: &str) -> bool {
     bytes
         .iter()
         .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_')
+}
+
+/// IPv6 literal with a zone index, such as `fe80::1%wlan0` or `fe80::1%2`.
+fn is_scoped_ipv6(host: &str) -> bool {
+    let Some((addr, zone)) = host.split_once('%') else {
+        return false;
+    };
+    addr.parse::<Ipv6Addr>().is_ok()
+        && !zone.is_empty()
+        && zone
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
 }
 
 impl Serialize for NetworkAddress {
@@ -240,6 +252,34 @@ mod tests {
             "-bad.example",
             "bad-.example",
             "pool.ntp.org:456",
+        ];
+        for input in cases {
+            assert!(input.parse::<NetworkAddress>().is_err(), "input: {input}");
+        }
+    }
+
+    #[test]
+    fn accepts_scoped_link_local_ipv6() {
+        let cases = ["fe80::1%wlan0", "fe80::1%2"];
+        for input in cases {
+            let addr: NetworkAddress = input.parse().unwrap();
+            assert_eq!(addr.as_str(), input, "input: {input}");
+        }
+    }
+
+    #[test]
+    fn strips_trailing_ntp_port_from_scoped_ipv6() {
+        let addr: NetworkAddress = "fe80::1%wlan0:123".parse().unwrap();
+        assert_eq!(addr.as_str(), "fe80::1%wlan0");
+    }
+
+    #[test]
+    fn rejects_zone_without_valid_ipv6() {
+        let cases = [
+            "fe80::1%",
+            "fe80::zz%wlan0",
+            "fe80::1%wlan 0",
+            "time.cloudflare.com%eth0",
         ];
         for input in cases {
             assert!(input.parse::<NetworkAddress>().is_err(), "input: {input}");
