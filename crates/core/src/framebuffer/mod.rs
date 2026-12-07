@@ -55,6 +55,13 @@ pub enum UpdateMode {
     FastMono,
 }
 
+fn clipped_rect(rect: &Rectangle, clip: Option<Rectangle>) -> Option<Rectangle> {
+    match clip {
+        Some(clip) => rect.intersection(&clip),
+        None => (!rect.is_empty()).then_some(*rect),
+    }
+}
+
 /// Drawing and e-ink update surface.
 ///
 /// Uses `#[async_trait(?Send)]` because `wait` borrows `&self`. Kobo
@@ -122,6 +129,24 @@ pub trait Framebuffer {
     fn width(&self) -> u32;
     fn height(&self) -> u32;
 
+    /// The rectangle drawing is currently clipped to, if any.
+    ///
+    /// Clipping keeps a partial repaint, such as dragging one slider, from
+    /// touching pixels outside the dirty rectangle. Ancestor components that
+    /// overlap the dirty rectangle draw their whole shape, including a panel
+    /// border; without a clip they would repaint the whole panel on every
+    /// drag event and overwrite framebuffer memory that is never sent to the
+    /// screen.
+    fn clip(&self) -> Option<Rectangle>;
+
+    /// Sets the drawing clip. `None` draws unclipped.
+    ///
+    /// [`LegacyAdapter`](crate::view::component::LegacyAdapter)'s
+    /// [`View::render`](crate::view::View::render) sets this to the dirty
+    /// rectangle while rendering the component tree and restores the previous
+    /// clip afterwards.
+    fn set_clip(&mut self, clip: Option<Rectangle>);
+
     fn toggle_inverted(&mut self) {
         self.set_inverted(!self.inverted());
     }
@@ -155,6 +180,9 @@ pub trait Framebuffer {
     }
 
     fn draw_rectangle(&mut self, rect: &Rectangle, color: Color) {
+        let Some(rect) = clipped_rect(rect, self.clip()) else {
+            return;
+        };
         for y in rect.min.y..rect.max.y {
             for x in rect.min.x..rect.max.x {
                 self.set_pixel(x as u32, y as u32, color);
@@ -163,6 +191,9 @@ pub trait Framebuffer {
     }
 
     fn draw_blended_rectangle(&mut self, rect: &Rectangle, color: Color, alpha: f32) {
+        let Some(rect) = clipped_rect(rect, self.clip()) else {
+            return;
+        };
         for y in rect.min.y..rect.max.y {
             for x in rect.min.x..rect.max.x {
                 self.set_blended_pixel(x as u32, y as u32, color, alpha);
@@ -214,23 +245,42 @@ pub trait Framebuffer {
     }
 
     fn draw_pixmap(&mut self, pixmap: &Pixmap, pt: Point) {
-        for y in 0..pixmap.height {
-            for x in 0..pixmap.width {
-                let px = x + pt.x as u32;
-                let py = y + pt.y as u32;
-                let color = pixmap.get_pixel(x, y);
-                self.set_pixel(px, py, color);
+        let dest = rect![
+            pt.x,
+            pt.y,
+            pt.x + pixmap.width as i32,
+            pt.y + pixmap.height as i32
+        ];
+        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+            return;
+        };
+        for y in dest.min.y..dest.max.y {
+            let source_y = (y - pt.y) as u32;
+            for x in dest.min.x..dest.max.x {
+                let source_x = (x - pt.x) as u32;
+                let color = pixmap.get_pixel(source_x, source_y);
+                self.set_pixel(x as u32, y as u32, color);
             }
         }
     }
 
     fn draw_framed_pixmap(&mut self, pixmap: &Pixmap, rect: &Rectangle, pt: Point) {
-        for y in rect.min.y..rect.max.y {
-            for x in rect.min.x..rect.max.x {
-                let px = x - rect.min.x + pt.x;
-                let py = y - rect.min.y + pt.y;
-                let color = pixmap.get_pixel(x as u32, y as u32);
-                self.set_pixel(px as u32, py as u32, color);
+        let dest = Rectangle::new(
+            pt,
+            Point::new(
+                pt.x + rect.max.x - rect.min.x,
+                pt.y + rect.max.y - rect.min.y,
+            ),
+        );
+        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+            return;
+        };
+        for y in dest.min.y..dest.max.y {
+            let source_y = (y - pt.y + rect.min.y) as u32;
+            for x in dest.min.x..dest.max.x {
+                let source_x = (x - pt.x + rect.min.x) as u32;
+                let color = pixmap.get_pixel(source_x, source_y);
+                self.set_pixel(x as u32, y as u32, color);
             }
         }
     }
@@ -247,13 +297,23 @@ pub trait Framebuffer {
             self.draw_framed_pixmap(pixmap, rect, pt);
             return;
         }
+        let dest = Rectangle::new(
+            pt,
+            Point::new(
+                pt.x + rect.max.x - rect.min.x,
+                pt.y + rect.max.y - rect.min.y,
+            ),
+        );
+        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+            return;
+        };
         let rem_gray = 255.0 - gray;
         let inv_exponent = 1.0 / exponent;
-        for y in rect.min.y..rect.max.y {
-            for x in rect.min.x..rect.max.x {
-                let px = x - rect.min.x + pt.x;
-                let py = y - rect.min.y + pt.y;
-                let raw_color = pixmap.get_pixel(x as u32, y as u32);
+        for y in dest.min.y..dest.max.y {
+            let source_y = (y - pt.y + rect.min.y) as u32;
+            for x in dest.min.x..dest.max.x {
+                let source_x = (x - pt.x + rect.min.x) as u32;
+                let raw_color = pixmap.get_pixel(source_x, source_y);
                 let color = raw_color.apply(|comp| {
                     let c = comp as f32;
                     if c < gray {
@@ -264,36 +324,55 @@ pub trait Framebuffer {
                         gray as u8
                     }
                 });
-                self.set_pixel(px as u32, py as u32, color);
+                self.set_pixel(x as u32, y as u32, color);
             }
         }
     }
 
     fn draw_framed_pixmap_halftone(&mut self, pixmap: &Pixmap, rect: &Rectangle, pt: Point) {
-        for y in rect.min.y..rect.max.y {
-            for x in rect.min.x..rect.max.x {
-                let px = x - rect.min.x + pt.x;
-                let py = y - rect.min.y + pt.y;
-                let source_color = pixmap.get_pixel(x as u32, y as u32);
+        let dest = Rectangle::new(
+            pt,
+            Point::new(
+                pt.x + rect.max.x - rect.min.x,
+                pt.y + rect.max.y - rect.min.y,
+            ),
+        );
+        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+            return;
+        };
+        for y in dest.min.y..dest.max.y {
+            let source_y = (y - pt.y + rect.min.y) as u32;
+            for x in dest.min.x..dest.max.x {
+                let source_x = (x - pt.x + rect.min.x) as u32;
+                let source_color = pixmap.get_pixel(source_x, source_y);
                 let color = if source_color == BLACK {
                     BLACK
                 } else if source_color == WHITE {
                     WHITE
                 } else {
-                    transform::transform_dither_g2(x as u32, y as u32, source_color)
+                    transform::transform_dither_g2(source_x, source_y, source_color)
                 };
-                self.set_pixel(px as u32, py as u32, color);
+                self.set_pixel(x as u32, y as u32, color);
             }
         }
     }
 
     fn draw_blended_pixmap(&mut self, pixmap: &Pixmap, pt: Point, color: Color) {
-        for y in 0..pixmap.height {
-            for x in 0..pixmap.width {
-                let px = x + pt.x as u32;
-                let py = y + pt.y as u32;
-                let alpha = (255.0 - pixmap.get_pixel(x, y).gray() as f32) / 255.0;
-                self.set_blended_pixel(px as u32, py as u32, color, alpha);
+        let dest = rect![
+            pt.x,
+            pt.y,
+            pt.x + pixmap.width as i32,
+            pt.y + pixmap.height as i32
+        ];
+        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+            return;
+        };
+        for y in dest.min.y..dest.max.y {
+            let source_y = (y - pt.y) as u32;
+            for x in dest.min.x..dest.max.x {
+                let source_x = (x - pt.x) as u32;
+                let alpha = (255.0 - pixmap.get_pixel(source_x, source_y).gray() as f32) / 255.0;
+                self.set_blended_pixel(x as u32, y as u32, color, alpha);
             }
         }
     }
@@ -316,8 +395,11 @@ pub trait Framebuffer {
         let ne_c = pt!(rect.max.x - ne, rect.min.y + ne);
         let se_c = rect.max - se;
         let sw_c = pt!(rect.min.x + sw, rect.max.y - sw);
-        for y in rect.min.y..rect.max.y {
-            for x in rect.min.x..rect.max.x {
+        let Some(bounds) = clipped_rect(rect, self.clip()) else {
+            return;
+        };
+        for y in bounds.min.y..bounds.max.y {
+            for x in bounds.min.x..bounds.max.x {
                 let mut alpha = 1.0;
                 let mut pole = None;
                 if x < nw_c.x && y < nw_c.y {
@@ -369,9 +451,12 @@ pub trait Framebuffer {
         let ne_c = pt!(rect.max.x - ne, rect.min.y + ne);
         let se_c = rect.max - se;
         let sw_c = pt!(rect.min.x + sw, rect.max.y - sw);
+        let Some(bounds) = clipped_rect(rect, self.clip()) else {
+            return;
+        };
 
-        for y in rect.min.y..rect.max.y {
-            for x in rect.min.x..rect.max.x {
+        for y in bounds.min.y..bounds.max.y {
+            for x in bounds.min.x..bounds.max.x {
                 let mut alpha = 1.0;
                 let mut pole = None;
                 let mut color = color.color(x, y);
@@ -435,6 +520,9 @@ pub trait Framebuffer {
 
         x_max += 1;
         y_max += 1;
+        let Some(bounds) = clipped_rect(&rect![x_min, y_min, x_max, y_max], self.clip()) else {
+            return;
+        };
 
         let mut a: Vec2 = triangle[0].into();
         let mut b: Vec2 = triangle[1].into();
@@ -448,8 +536,8 @@ pub trait Framebuffer {
         let ac = c - a;
         let bc = c - b;
 
-        for y in y_min..y_max {
-            for x in x_min..x_max {
+        for y in bounds.min.y..bounds.max.y {
+            for x in bounds.min.x..bounds.max.x {
                 let p = vec2!(x as f32 + 0.5, y as f32 + 0.5);
                 let ap = p - a;
                 let bp = p - b;
@@ -482,6 +570,9 @@ pub trait Framebuffer {
 
     fn draw_disk(&mut self, center: Point, radius: i32, color: Color) {
         let rect = Rectangle::from_disk(center, radius);
+        let Some(rect) = clipped_rect(&rect, self.clip()) else {
+            return;
+        };
 
         for y in rect.min.y..rect.max.y {
             for x in rect.min.x..rect.max.x {
@@ -508,6 +599,9 @@ pub trait Framebuffer {
             start_radius.ceil() as i32,
             end_radius.ceil() as i32,
         );
+        let Some(rect) = clipped_rect(&rect, self.clip()) else {
+            return;
+        };
         let a = vec2!(start.x as f32, start.y as f32) + 0.5;
         let b = vec2!(end.x as f32, end.y as f32) + 0.5;
 
@@ -598,6 +692,12 @@ impl<T: Framebuffer + ?Sized> Framebuffer for Box<T> {
     fn height(&self) -> u32 {
         (**self).height()
     }
+    fn clip(&self) -> Option<Rectangle> {
+        (**self).clip()
+    }
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        (**self).set_clip(clip);
+    }
 }
 
 #[cfg(test)]
@@ -613,5 +713,53 @@ mod tests {
 
         assert_ne!(pixmap.get_pixel(4, 4), WHITE);
         assert_eq!(pixmap.get_pixel(15, 15), WHITE);
+    }
+
+    #[test]
+    fn clipped_rounded_rectangle_with_border_matches_unclipped_inside_clip() {
+        let width = 64;
+        let height = 48;
+        let mut unclipped = Pixmap::new(width, height, 1);
+        let mut clipped = Pixmap::new(width, height, 1);
+        for y in 0..height {
+            for x in 0..width {
+                let shade = ((x * 3 + y * 5) % 256) as u8;
+                unclipped.set_pixel(x, y, Color::Gray(shade));
+                clipped.set_pixel(x, y, Color::Gray(shade));
+            }
+        }
+        let shape = rect![4, 4, 60, 44];
+        let clip = rect![10, 10, 40, 35];
+        let corners = CornerSpec::Uniform(8);
+        let border = BorderSpec {
+            thickness: 3,
+            color: BLACK,
+        };
+        let fill = |x: i32, y: i32| Color::Gray(((x * 7 + y * 11) % 256) as u8);
+
+        unclipped.draw_rounded_rectangle_with_border(&shape, &corners, &border, &fill);
+        let before = clipped.clone();
+        clipped.set_clip(Some(clip));
+        clipped.draw_rounded_rectangle_with_border(&shape, &corners, &border, &fill);
+
+        assert_eq!(clipped.clip(), Some(clip));
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let pixel = clipped.get_pixel(x as u32, y as u32);
+                if clip.includes(Point::new(x, y)) {
+                    assert_eq!(
+                        pixel,
+                        unclipped.get_pixel(x as u32, y as u32),
+                        "pixel ({x}, {y}) inside the clip differs"
+                    );
+                } else {
+                    assert_eq!(
+                        pixel,
+                        before.get_pixel(x as u32, y as u32),
+                        "pixel ({x}, {y}) outside the clip changed"
+                    );
+                }
+            }
+        }
     }
 }

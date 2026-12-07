@@ -45,6 +45,15 @@ same pull request or say why not.
 - [ ] Checked the demo against the changed Cadmus view or wording.
 - [ ] Updated the demo in this pull request, or explained why it stays as it is.
 
+## Legacy view gate
+
+- New or touched views are `Component`s. A PR that adds `impl View` needs `impl LegacyView`, which
+  is deprecated, so reject it unless the PR is a justified exception.
+- A migrated view deletes its `impl View` and its `#[expect(deprecated)] impl LegacyView` marker in
+  the same change. A leftover marker on a `Component` fails to compile (`E0119`).
+- A stale `#[expect(deprecated)]` fails as `unfulfilled_lint_expectations`. Remove it.
+- Guide: [`docs/src/contributing/ui.md`](docs/src/contributing/ui.md).
+
 ## DeepWiki Configuration (`.devin/wiki.json`)
 
 Review `wiki.json` when a change introduces or removes a **significant system,

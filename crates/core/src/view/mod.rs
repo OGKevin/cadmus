@@ -16,6 +16,7 @@ pub mod calculator;
 pub mod clock;
 pub mod common;
 pub(crate) mod companion;
+pub mod component;
 pub mod device_auth;
 pub mod dialog;
 pub mod dictionary;
@@ -43,8 +44,6 @@ pub mod ota;
 
 pub use self::notification::NotificationEvent;
 pub mod page_label;
-pub mod preset;
-pub mod presets_list;
 pub mod progress_bar;
 pub mod reader;
 pub mod rotation_values;
@@ -174,6 +173,30 @@ pub fn take_view_jobs(view: &mut dyn View, jobs: &mut Vec<crate::runtime::Job>) 
     }
 }
 
+/// Marks a type as a legacy [`View`].
+///
+/// This trait is deprecated on purpose and is a supertrait of [`View`]: every
+/// `impl View for X` needs an `impl LegacyView for X {}` next to it, and writing
+/// that impl triggers the deprecation warning, which fails the clippy matrix
+/// (`-D warnings`). A missing marker fails with a message that names the guide.
+///
+/// Every [`component::Component`] is a `LegacyView` through a blanket impl, so a
+/// migrated view that keeps its `impl LegacyView` marker fails to compile with
+/// conflicting implementations.
+///
+/// Write new views as [`component::Component`] instead. See
+/// `docs/src/contributing/ui.md`.
+#[deprecated(note = "implement `Component` instead; see docs/src/contributing/ui.md")]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is a new legacy view",
+    label = "new legacy views are not allowed",
+    note = "implement `Component` instead; see docs/src/contributing/ui.md"
+)]
+pub trait LegacyView {}
+
+#[expect(deprecated)]
+impl<C: component::Component> LegacyView for C {}
+
 /// A drawable, event-receiving piece of the UI tree.
 ///
 /// `#[async_trait(?Send)]` rather than `async fn`: `handle_event` holds
@@ -182,7 +205,8 @@ pub fn take_view_jobs(view: &mut dyn View, jobs: &mut Vec<crate::runtime::Job>) 
 /// also the only form that keeps the trait dyn-compatible, which the tree
 /// requires.
 #[async_trait::async_trait(?Send)]
-pub trait View: Downcast {
+#[expect(deprecated)]
+pub trait View: Downcast + LegacyView {
     /// Asks any background work this view owns to stop.
     ///
     /// Called on the whole tree during shutdown, before the hub is drained, so
@@ -236,6 +260,11 @@ pub trait View: Downcast {
 
     fn len(&self) -> usize {
         self.children().len()
+    }
+
+    /// Returns `true` when this view has no child views.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     fn might_skip(&self, _evt: &Event) -> bool {
@@ -513,6 +542,12 @@ pub enum Event {
     SelectDirectory(PathBuf),
     ToggleSelectDirectory(PathBuf),
     NavigationBarResized(i32),
+    /// Sent by a legacy adapter to itself to drive its flash sequence: once its
+    /// interactive components have been quiet for a while, and again after each
+    /// flash so the next one is queued only after the previous one was
+    /// submitted. `generation` identifies the input burst that scheduled it, so
+    /// a settle from an earlier burst is ignored.
+    InteractiveSettle(Id, u64),
     /// Manages input focus state for focusable views like [`InputField`](input_field::InputField).
     ///
     /// This event controls which view currently receives keyboard input.
@@ -561,14 +596,6 @@ pub enum Event {
     Define(String),
     Submit(ViewId, String),
     Slider(SliderId, f32, FingerStatus),
-
-    /// WARNING! For use internal to SliderWithButtons only! It doesn't
-    /// carry an identifier indicating which slider needs updating,
-    /// so if used outside this relationship, it can lead to funny behaviour.
-    /// e.g. updating all sliders in the view tree.
-    ///
-    /// Used to indicate the increment or decrement button has been pressed.
-    SliderIncrement(f32),
 
     ToggleNear(ViewId, Rectangle),
     ToggleInputHistoryMenu(ViewId, Rectangle),
@@ -624,10 +651,7 @@ pub enum Event {
     SetFrontlightLevels(LightLevels),
     UpdateAutoFrontlight,
     Load(PathBuf),
-    LoadPreset(usize),
     Scroll(i32),
-    Save,
-    Guess,
     CheckBattery,
     /// Sets the WiFi operating mode (Off / AlwaysOn / Auto).
     SetWifiMode(crate::settings::WifiMode),
@@ -901,8 +925,6 @@ pub enum ViewId {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum SliderId {
     FontSize,
-    LightIntensity,
-    LightWarmth,
     ContrastExponent,
     ContrastGray,
 }
@@ -910,8 +932,6 @@ pub enum SliderId {
 impl SliderId {
     pub fn label(self) -> String {
         match self {
-            SliderId::LightIntensity => "Intensity".to_string(),
-            SliderId::LightWarmth => "Warmth".to_string(),
             SliderId::FontSize => "Font Size".to_string(),
             SliderId::ContrastExponent => "Contrast Exponent".to_string(),
             SliderId::ContrastGray => "Contrast Gray".to_string(),

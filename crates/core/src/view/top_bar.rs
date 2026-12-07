@@ -141,6 +141,9 @@ impl TopBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for TopBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for TopBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

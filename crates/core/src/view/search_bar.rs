@@ -95,6 +95,9 @@ impl SearchBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SearchBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SearchBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

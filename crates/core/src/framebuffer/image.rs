@@ -1,6 +1,6 @@
 use super::{Framebuffer, UpdateMode};
 use crate::color::{Color, WHITE};
-use crate::geom::{Rectangle, lerp};
+use crate::geom::{Point, Rectangle, lerp};
 use anyhow::{Context, Error, format_err};
 #[cfg(all(test, target_os = "linux"))]
 use std::collections::HashMap;
@@ -40,6 +40,7 @@ pub struct Pixmap {
     pub height: u32,
     pub samples: usize,
     pub data: Vec<u8>,
+    pub(crate) clip: Option<Rectangle>,
 }
 
 impl Pixmap {
@@ -50,6 +51,7 @@ impl Pixmap {
             height,
             samples,
             data: vec![WHITE.gray(); len],
+            clip: None,
         }
     }
 
@@ -63,6 +65,7 @@ impl Pixmap {
             height,
             samples,
             data,
+            clip: None,
         })
     }
 
@@ -72,6 +75,7 @@ impl Pixmap {
             height,
             samples,
             data: Vec::new(),
+            clip: None,
         }
     }
 
@@ -155,6 +159,11 @@ impl Framebuffer for Pixmap {
         if x >= self.width || y >= self.height {
             return;
         }
+        if let Some(clip) = self.clip
+            && !clip.includes(Point::new(x as i32, y as i32))
+        {
+            return;
+        }
         if self.data.is_empty() {
             return;
         }
@@ -173,6 +182,11 @@ impl Framebuffer for Pixmap {
             return;
         }
         if x >= self.width || y >= self.height {
+            return;
+        }
+        if let Some(clip) = self.clip
+            && !clip.includes(Point::new(x as i32, y as i32))
+        {
             return;
         }
         if self.data.is_empty() {
@@ -299,6 +313,14 @@ impl Framebuffer for Pixmap {
 
     fn height(&self) -> u32 {
         self.height
+    }
+
+    fn clip(&self) -> Option<Rectangle> {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        self.clip = clip;
     }
 }
 

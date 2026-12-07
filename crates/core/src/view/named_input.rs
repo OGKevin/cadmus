@@ -99,6 +99,9 @@ impl NamedInput {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for NamedInput {}
+
 #[async_trait::async_trait(?Send)]
 impl View for NamedInput {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, _rq, context), fields(event = ?evt

@@ -40,6 +40,9 @@ impl ResultsLabel {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ResultsLabel {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ResultsLabel {
     #[cfg_attr(feature = "tracing", tracing::instrument(

@@ -451,6 +451,9 @@ impl RefreshRateByKindEditor {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for RefreshRateByKindEditor {}
+
 #[async_trait::async_trait(?Send)]
 impl View for RefreshRateByKindEditor {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
@@ -751,6 +754,9 @@ impl RefreshRateKindPairEditor {
         }
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for RefreshRateKindPairEditor {}
 
 #[async_trait::async_trait(?Send)]
 impl View for RefreshRateKindPairEditor {

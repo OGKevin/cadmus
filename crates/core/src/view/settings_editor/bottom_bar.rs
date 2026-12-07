@@ -187,6 +187,9 @@ impl SettingsEditorBottomBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SettingsEditorBottomBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SettingsEditorBottomBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, _bus, _rq, _context), fields(event = ?_evt), ret(level=tracing::Level::TRACE)))]

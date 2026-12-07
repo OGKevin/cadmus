@@ -29,6 +29,9 @@ impl Image {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Image {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Image {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _evt, _hub, _bus, _rq, _context), fields(event = ?_evt), ret(level=tracing::Level::TRACE)))]

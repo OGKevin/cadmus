@@ -43,7 +43,7 @@ use cadmus_core::view::common::{
 use cadmus_core::view::common::{toggle_input_history_menu, toggle_keyboard_layout_menu};
 use cadmus_core::view::dialog::Dialog;
 use cadmus_core::view::dictionary::Dictionary as DictionaryApp;
-use cadmus_core::view::frontlight::FrontlightWindow;
+use cadmus_core::view::frontlight::FrontlightView;
 use cadmus_core::view::home::Home;
 use cadmus_core::view::menu::{Menu, MenuKind};
 use cadmus_core::view::notification::Notification;
@@ -1137,7 +1137,7 @@ pub async fn run() -> Result<(), Error> {
                     )
                     .await;
                 }
-                let flw = FrontlightWindow::new(&mut context);
+                let flw = FrontlightView::new(&mut context);
                 rq.add(RenderData::new(flw.id(), *flw.rect(), UpdateMode::Gui));
                 view.children_mut().push(Box::new(flw) as Box<dyn View>);
             }
@@ -1148,7 +1148,7 @@ pub async fn run() -> Result<(), Error> {
                 toggle_keyboard_layout_menu(view.as_mut(), rect, None, &mut rq, &mut context);
             }
             Event::Close(ViewId::Frontlight) => {
-                if let Some(index) = locate::<FrontlightWindow>(view.as_ref()) {
+                if let Some(index) = locate::<FrontlightView>(view.as_ref()) {
                     let rect = *view.child(index).rect();
                     view.children_mut().remove(index);
                     rq.add(RenderData::expose(rect, UpdateMode::Gui));

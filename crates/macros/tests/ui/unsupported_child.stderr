@@ -1,0 +1,5 @@
+error: `#[child]` field `overlay` has unsupported type `Vec < Box < dyn std :: fmt :: Debug > >`; expected `T`, `Option<T>`, `Vec<T>`, `Vec<Box<dyn DynComponent>>`, `Element<M>`, `Option<Element<M>>` or `Vec<Element<M>>`
+ --> tests/ui/unsupported_child.rs:8:14
+  |
+8 |     overlay: Vec<Box<dyn std::fmt::Debug>>,
+  |              ^^^

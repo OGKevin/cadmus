@@ -4,7 +4,7 @@ use super::transform::*;
 use super::{Framebuffer, UpdateMode};
 use crate::color::Color;
 use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
-use crate::geom::Rectangle;
+use crate::geom::{Point, Rectangle};
 use anyhow::{Context, Error};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -66,6 +66,7 @@ pub struct KoboFramebuffer1 {
     mark: u8,
     color_samples: usize,
     model: crate::device::kobo::Model,
+    clip: Option<Rectangle>,
 }
 
 unsafe impl Send for KoboFramebuffer1 {}
@@ -138,6 +139,7 @@ impl KoboFramebuffer1 {
                 mark,
                 color_samples,
                 model,
+                clip: None,
             })
         }
     }
@@ -164,6 +166,11 @@ impl KoboFramebuffer1 {
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for KoboFramebuffer1 {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
+        if let Some(clip) = self.clip
+            && !clip.includes(Point::new(x as i32, y as i32))
+        {
+            return;
+        }
         let c = (self.transform)(x, y, color);
         (self.set_pixel_rgb)(self, x, y, c.rgb());
     }
@@ -171,6 +178,11 @@ impl Framebuffer for KoboFramebuffer1 {
     fn set_blended_pixel(&mut self, x: u32, y: u32, color: Color, alpha: f32) {
         if alpha >= 1.0 {
             self.set_pixel(x, y, color);
+            return;
+        }
+        if let Some(clip) = self.clip
+            && !clip.includes(Point::new(x as i32, y as i32))
+        {
             return;
         }
         let background = Color::from_rgb(&(self.get_pixel_rgb)(self, x, y));
@@ -567,6 +579,14 @@ impl Framebuffer for KoboFramebuffer1 {
 
     fn height(&self) -> u32 {
         self.var_info.yres
+    }
+
+    fn clip(&self) -> Option<Rectangle> {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        self.clip = clip;
     }
 }
 

@@ -287,6 +287,9 @@ impl Menu {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Menu {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Menu {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt

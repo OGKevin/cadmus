@@ -966,6 +966,9 @@ impl CategoryEditor {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for CategoryEditor {}
+
 #[async_trait::async_trait(?Send)]
 impl View for CategoryEditor {
     fn stop_jobs(&self) {
