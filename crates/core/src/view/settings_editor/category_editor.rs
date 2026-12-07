@@ -365,20 +365,24 @@ impl CategoryEditor {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        self.close_library_overlays(rq);
+        self.close_library_overlays(rq, context);
         self.rebuild_library_rows(rq, context).await;
     }
 
     /// Closes the library editor and value menu overlays, if open.
+    ///
+    /// Repaints the whole screen, because an overlay can hold a file chooser that extends past the
+    /// category area.
     #[inline]
-    fn close_library_overlays(&mut self, rq: &mut RenderQueue) {
+    fn close_library_overlays(&mut self, rq: &mut RenderQueue, context: &AppContext) {
+        let (width, height) = context.device.dims();
+        let screen = rect![0, 0, width as i32, height as i32];
         for view_id in [ViewId::LibraryEditor, ViewId::SettingsValueMenu] {
             let Some(index) = locate_by_id(self, view_id) else {
                 continue;
             };
-            let rect = *self.children[index].rect();
             self.children.remove(index);
-            rq.add(RenderData::expose(rect, UpdateMode::Gui));
+            rq.add(RenderData::expose(screen, UpdateMode::Gui));
         }
     }
 
@@ -472,7 +476,7 @@ impl CategoryEditor {
         context: &mut AppContext,
     ) -> bool {
         let library = LibrarySettings {
-            name: "untitled".to_string(),
+            name: fl!("untitled"),
             path: PathBuf::from("/mnt/onboard"),
             ..Default::default()
         };
@@ -513,20 +517,31 @@ impl CategoryEditor {
         true
     }
 
+    /// Writes a library that an overlay edited, if the list still holds the library it opened for.
+    ///
+    /// An edit that outlived a list change is dropped, so it cannot overwrite another library.
+    /// A `None` original is a new library, which is only accepted as an append.
     #[inline]
     async fn handle_update_library_event(
         &mut self,
         index: usize,
+        original: Option<&LibrarySettings>,
         library: &LibrarySettings,
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
+        let still_opened = match original {
+            Some(original) => context.settings.libraries.get(index) == Some(original),
+            None => index == context.settings.libraries.len(),
+        };
+        if !still_opened {
+            return true;
+        }
+
         if index < context.settings.libraries.len() {
             context.settings.libraries[index] = library.clone();
-        } else if index == context.settings.libraries.len() {
-            context.settings.libraries.push(library.clone());
         } else {
-            return true;
+            context.settings.libraries.push(library.clone());
         }
 
         self.rebuild_library_rows(rq, context).await;
@@ -992,8 +1007,8 @@ impl View for CategoryEditor {
             Event::OpenRefreshRateEditor => {
                 self.handle_open_refresh_rate_editor_event(hub, rq, context)
             }
-            Event::UpdateLibrary(index, library) => {
-                self.handle_update_library_event(*index, library, rq, context)
+            Event::UpdateLibrary(index, original, library) => {
+                self.handle_update_library_event(*index, original.as_deref(), library, rq, context)
                     .await
             }
             Event::Settings(SettingsEvent::LibrariesChanged) => {
@@ -1340,7 +1355,11 @@ mod tests {
 
         let handled = editor
             .handle_event(
-                &Event::UpdateLibrary(0, Box::new(updated_library.clone())),
+                &Event::UpdateLibrary(
+                    0,
+                    Some(Box::new(context.settings.libraries[0].clone())),
+                    Box::new(updated_library.clone()),
+                ),
                 &hub,
                 &mut bus,
                 &mut rq,
@@ -1356,6 +1375,69 @@ mod tests {
             PathBuf::from("/mnt/onboard/updated")
         );
         assert!(!rq.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_update_library_event_drops_update_for_a_changed_library() {
+        let mut context = create_test_context().await;
+        context.settings = create_test_settings_with_libraries(1);
+        let mut editor = create_test_category_editor_with_context(&mut context).await;
+        let (hub, _receiver) = crate::view::hub_channel();
+        let mut bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let opened_for = context.settings.libraries[0].clone();
+        context.settings.libraries[0].name = "Renamed elsewhere".to_string();
+
+        let edited = LibrarySettings {
+            name: "Edited".to_string(),
+            path: PathBuf::from("/mnt/onboard/edited"),
+            ..Default::default()
+        };
+
+        let handled = editor
+            .handle_event(
+                &Event::UpdateLibrary(0, Some(Box::new(opened_for)), Box::new(edited)),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert_eq!(context.settings.libraries.len(), 1);
+        assert_eq!(context.settings.libraries[0].name, "Renamed elsewhere");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_update_library_event_appends_a_new_library() {
+        let mut context = create_test_context().await;
+        context.settings = create_test_settings_with_libraries(1);
+        let mut editor = create_test_category_editor_with_context(&mut context).await;
+        let (hub, _receiver) = crate::view::hub_channel();
+        let mut bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let added = LibrarySettings {
+            name: "Added".to_string(),
+            path: PathBuf::from("/mnt/onboard/added"),
+            ..Default::default()
+        };
+
+        let handled = editor
+            .handle_event(
+                &Event::UpdateLibrary(1, None, Box::new(added)),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert_eq!(context.settings.libraries.len(), 2);
+        assert_eq!(context.settings.libraries[1].name, "Added");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

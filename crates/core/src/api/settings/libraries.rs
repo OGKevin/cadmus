@@ -145,7 +145,7 @@ pub(super) async fn add_library(
     let name = {
         let name = library.name.trim();
         if name.is_empty() {
-            "untitled".to_string()
+            fl!("untitled")
         } else {
             name.to_string()
         }

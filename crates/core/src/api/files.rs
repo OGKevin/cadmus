@@ -201,6 +201,9 @@ enum ChunkState {
 /// file yields one empty chunk carrying its content type, and a file that grows
 /// past the cap ends the stream with `resource_exhausted` instead of silently
 /// truncating.
+///
+/// The path checks run before the open, so a FIFO is refused without blocking on it. The type and
+/// size are checked again on the opened handle, because the path can change in between.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = path)))]
 async fn file_chunks(
     root: Option<&Path>,
@@ -234,6 +237,16 @@ async fn file_chunks(
     let file = tokio::fs::File::open(&canonical)
         .await
         .map_err(|_| ConnectError::not_found("file not found"))?;
+    let opened = file
+        .metadata()
+        .await
+        .map_err(|_| ConnectError::invalid_argument("invalid path"))?;
+    if !opened.is_file() {
+        return Err(ConnectError::invalid_argument("path is not a file"));
+    }
+    if opened.len() > MAX_FILE_BYTES {
+        return Err(ConnectError::resource_exhausted("file too large"));
+    }
     let stream = futures_lite::stream::unfold(
         ChunkState::Reading {
             file,
