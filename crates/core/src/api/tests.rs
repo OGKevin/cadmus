@@ -1406,6 +1406,67 @@ async fn bad_token_strikes_survive_suspend_and_resume() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_rebinds_the_address_the_start_asked_for() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    let requested: SocketAddr = "127.0.0.2:0".parse().unwrap();
+    start(&mut harness, requested).await.unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(harness.context.api.public_bind, Some(requested));
+    assert_eq!(
+        harness.context.api.local_addr().unwrap().ip(),
+        requested.ip()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sharing_over_usb_stops_the_private_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let private = harness.context.api.private_addr.unwrap();
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Share, hub, bus, context, runtime)
+    });
+    assert!(harness.context.api.private.is_none());
+    assert!(harness.context.api.private_addr.is_none());
+    assert!(tokio::net::TcpStream::connect(private).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_drain_answers_at_most_the_command_cap() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let sender = harness.context.api.sender();
+    let mut answers = Vec::new();
+    for _ in 0..(MAX_COMMANDS_PER_DRAIN + 4) {
+        let (reply, answer) = oneshot::channel();
+        sender
+            .send(Command::Status(status::Command::Get { reply }))
+            .unwrap();
+        answers.push(answer);
+    }
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    let answered = answers
+        .iter_mut()
+        .filter_map(|answer| answer.try_recv().ok())
+        .count();
+    assert_eq!(answered, MAX_COMMANDS_PER_DRAIN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_writes_fail_while_storage_is_shared() {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::AlwaysOn).await;

@@ -377,6 +377,9 @@ fn shared_router(handler: &Arc<PublicRpc>) -> Router {
 ///
 /// The loop outlives every request, so it carries no span of its own; the
 /// accept branch traces each connection instead.
+///
+/// On cancel, open connections are aborted and joined before this returns, so
+/// their sockets close before the caller moves on.
 pub(super) async fn listen(
     cancel: CancellationToken,
     listener: TcpListener,
@@ -456,6 +459,7 @@ pub(super) async fn listen(
         }
     }
     connections.abort_all();
+    while connections.join_next().await.is_some() {}
 }
 
 /// Serves one accepted connection until it closes, idles out, or the listener cancels.

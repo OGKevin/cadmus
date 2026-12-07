@@ -12,6 +12,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use thiserror::Error;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(any(not(debug_assertions), test))]
@@ -61,10 +62,13 @@ pub(super) struct BoundListener {
 /// Listener start that has not reported back yet.
 ///
 /// The job takes the Wi-Fi lease and binds the port. It exists only between
-/// [`turn_on`] and the [`Command::ListenerBound`] command; dropping it cancels
-/// the job, so a stop or suspend never races the start.
+/// [`turn_on`] and the [`Command::ListenerReady`] command; dropping it cancels
+/// the job, so a stop or suspend never races the start. The bound listener
+/// travels through `result`, not the command queue, so a superseded start
+/// drops its lease and listener as soon as its receiver goes away.
 pub(super) struct PendingStart {
     pub(super) job: Job<()>,
+    pub(super) result: oneshot::Receiver<Result<BoundListener, StartError>>,
 }
 
 /// Public listener job, companion Wi-Fi lease, optional mDNS, and site locale.
@@ -103,7 +107,7 @@ fn notify_not_online(hub: &Hub) {
 ///
 /// On Kobo the lease only completes once the main-loop `NetUp` handler runs the
 /// Wi-Fi bring-up, so awaiting it here would park the main loop for the whole
-/// acquire timeout. The job reports back through [`Command::ListenerBound`],
+/// acquire timeout. The job reports back through [`Command::ListenerReady`],
 /// and the loop finishes the start in [`finish_start`].
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(addr = %addr, fresh_token = fresh_token)))]
 pub(super) async fn turn_on(
@@ -126,16 +130,15 @@ pub(super) async fn turn_on(
     let tx = context.api.sender();
     let hub_for_job = hub.clone();
     let session = context.wifi_session.clone();
+    let (result_tx, result) = oneshot::channel();
     let job = Job::spawn(move |cancel| async move {
-        let result = bind_and_lease(session, addr, cancel).await;
-        if tx
-            .send(Command::ListenerBound { generation, result })
-            .is_ok()
-        {
+        let bound = bind_and_lease(session, addr, cancel).await;
+        if result_tx.send(bound).is_ok() && tx.send(Command::ListenerReady { generation }).is_ok() {
             hub_for_job.send(Event::Api.into()).ok();
         }
     });
-    context.api.pending_start = Some(PendingStart { job });
+    context.api.public_bind = Some(addr);
+    context.api.pending_start = Some(PendingStart { job, result });
     Ok(())
 }
 
@@ -161,21 +164,22 @@ async fn bind_and_lease(
     })
 }
 
-/// Finish a start reported by [`Command::ListenerBound`].
+/// Finish a start reported by [`Command::ListenerReady`].
 ///
-/// A start that a stop or suspend superseded is ignored, and its lease and
-/// listener are dropped with the message.
-pub(super) async fn finish_start(
-    hub: &Hub,
-    context: &mut AppContext,
-    generation: u64,
-    result: Result<BoundListener, StartError>,
-) {
+/// A start that a stop or suspend superseded is ignored. A missing result means
+/// the job ended without reporting, so the start counts as cancelled.
+pub(super) async fn finish_start(hub: &Hub, context: &mut AppContext, generation: u64) {
     if context.api.start_generation != generation {
         return;
     }
-    context.api.pending_start = None;
-    let bound = match result {
+    let Some(mut pending) = context.api.pending_start.take() else {
+        return;
+    };
+    let bound = match pending
+        .result
+        .try_recv()
+        .unwrap_or(Err(StartError::Cancelled))
+    {
         Ok(bound) => bound,
         Err(error) => {
             context.api.token = None;
@@ -297,7 +301,8 @@ pub(super) async fn resume(hub: &Hub, context: &mut AppContext) -> EventOutcome 
     if context.api.token.is_none() || context.api.public.is_some() {
         return EventOutcome::Handled;
     }
-    if let Err(error) = turn_on(hub, context, BIND, false).await {
+    let addr = context.api.public_bind.unwrap_or(BIND);
+    if let Err(error) = turn_on(hub, context, addr, false).await {
         context.api.token = None;
         context.api.auth_failures.store(0, Ordering::Relaxed);
         tracing::warn!(error = %error, "public api did not resume");
