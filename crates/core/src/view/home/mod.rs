@@ -25,7 +25,6 @@ use crate::unit::scale_by_dpi;
 use crate::view::common::{locate, locate_by_id, rlocate};
 use crate::view::common::{toggle_battery_menu, toggle_clock_menu, toggle_main_menu};
 use crate::view::filler::Filler;
-use crate::view::keyboard::Keyboard;
 use crate::view::menu::{Menu, MenuKind};
 use crate::view::menu_entry::MenuEntry;
 use crate::view::named_input::NamedInput;
@@ -33,6 +32,7 @@ use crate::view::navigation::StackNavigationBar;
 use crate::view::navigation::providers::directory::DirectoryNavigationProvider;
 use crate::view::notification::Notification;
 use crate::view::search_bar::SearchBar;
+use crate::view::toggleable_keyboard::ToggleableKeyboard;
 use crate::view::{BIG_BAR_HEIGHT, SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use crate::view::{Bus, Event, Hub, NotificationEvent, RenderData, RenderQueue, ToggleEvent, View};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, ViewId};
@@ -608,27 +608,22 @@ impl Home {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        let dpi = context.device.dpi();
-        let (small_height, big_height) = (
-            scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-            scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-        );
-        let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
-        let (small_thickness, big_thickness) = halves(thickness);
         let has_search_bar = self.children[self.shelf_index + 2].is::<SearchBar>();
 
-        if let Some(index) = rlocate::<Keyboard>(self) {
+        if let Some(index) = rlocate::<ToggleableKeyboard>(self) {
             if enable {
                 return;
             }
 
+            let keyboard_rect = *self.child(index).rect();
             let y_min = self.child(self.shelf_index + 1).rect().min.y;
-            let mut rect = *self.child(index).rect();
-            rect.absorb(self.child(index - 1).rect());
+            self.child_mut(index)
+                .downcast_mut::<ToggleableKeyboard>()
+                .expect("keyboard index points to non-ToggleableKeyboard view")
+                .set_visible(false, hub, rq, context);
+            self.children.remove(index);
 
-            self.children.drain(index - 1..=index);
-
-            let delta_y = rect.height() as i32;
+            let delta_y = keyboard_rect.height() as i32;
 
             if has_search_bar {
                 for i in self.shelf_index + 1..=self.shelf_index + 2 {
@@ -637,8 +632,6 @@ impl Home {
                 }
             }
 
-            context.kb_rect = Rectangle::default();
-            hub.send((Event::Focus(None)).into()).ok();
             if update {
                 let rect = rect![self.rect.min.x, y_min, self.rect.max.x, y_min + delta_y];
                 rq.add(RenderData::expose(rect, UpdateMode::Gui));
@@ -649,35 +642,18 @@ impl Home {
             }
 
             let index = rlocate::<BottomBar>(self).unwrap() - 1;
-            let mut kb_rect = rect![
-                self.rect.min.x,
-                self.rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                self.rect.max.x,
-                self.rect.max.y - small_height - small_thickness
-            ];
-
-            let number = matches!(id, Some(ViewId::GoToPageInput));
-            let keyboard = Keyboard::new(&mut kb_rect, number, context);
+            let mut keyboard = ToggleableKeyboard::new(self.rect, false);
+            keyboard.set_number_mode(matches!(id, Some(ViewId::GoToPageInput)));
+            keyboard.set_visible(true, hub, rq, context);
+            let keyboard_rect = *keyboard.rect();
             self.children
                 .insert(index, Box::new(keyboard) as Box<dyn View>);
 
-            let separator = Filler::new(
-                rect![
-                    self.rect.min.x,
-                    kb_rect.min.y - thickness,
-                    self.rect.max.x,
-                    kb_rect.min.y
-                ],
-                BLACK,
-            );
-            self.children
-                .insert(index, Box::new(separator) as Box<dyn View>);
-
-            let delta_y = kb_rect.height() as i32 + thickness;
+            let delta_y = keyboard_rect.height() as i32;
 
             if has_search_bar {
                 for i in self.shelf_index + 1..=self.shelf_index + 2 {
-                    let shifted_rect = *self.child(i).rect() + pt!(0, -delta_y);
+                    let shifted_rect = *self.child(i).rect() - pt!(0, delta_y);
                     self.child_mut(i).resize(shifted_rect, hub, rq, context);
                 }
             }
@@ -685,27 +661,22 @@ impl Home {
 
         if update {
             if enable {
-                if has_search_bar {
-                    for i in self.shelf_index + 1..=self.shelf_index + 4 {
-                        let update_mode = if (i - self.shelf_index) == 1 {
-                            UpdateMode::Partial
-                        } else {
-                            UpdateMode::Gui
-                        };
-                        rq.add(RenderData::new(
-                            self.child(i).id(),
-                            *self.child(i).rect(),
-                            update_mode,
-                        ));
-                    }
+                let end = if has_search_bar {
+                    self.shelf_index + 3
                 } else {
-                    for i in self.shelf_index + 1..=self.shelf_index + 2 {
-                        rq.add(RenderData::new(
-                            self.child(i).id(),
-                            *self.child(i).rect(),
-                            UpdateMode::Gui,
-                        ));
-                    }
+                    self.shelf_index + 1
+                };
+                for i in self.shelf_index + 1..=end {
+                    let update_mode = if has_search_bar && (i - self.shelf_index) == 1 {
+                        UpdateMode::Partial
+                    } else {
+                        UpdateMode::Gui
+                    };
+                    rq.add(RenderData::new(
+                        self.child(i).id(),
+                        *self.child(i).rect(),
+                        update_mode,
+                    ));
                 }
             } else if has_search_bar {
                 for i in self.shelf_index + 1..=self.shelf_index + 2 {
@@ -1031,7 +1002,7 @@ impl Home {
             }
 
             if self.query.is_none() {
-                if rlocate::<Keyboard>(self).is_none() {
+                if rlocate::<ToggleableKeyboard>(self).is_none() {
                     self.toggle_keyboard(
                         true,
                         false,
@@ -1076,7 +1047,7 @@ impl Home {
                 ));
                 // Render the views on top of the shelf.
                 rect.min.y = rect.max.y;
-                let end_index = self.shelf_index + if has_keyboard { 4 } else { 2 };
+                let end_index = self.shelf_index + if has_keyboard { 3 } else { 2 };
                 rect.max.y = self.child(end_index).rect().max.y;
                 rq.add(RenderData::expose(rect, UpdateMode::Partial));
             } else {
@@ -2695,42 +2666,33 @@ impl View for Home {
         self.children[index].resize(bottom_bar_rect, hub, rq, context);
 
         let mut shelf_max_y = rect.max.y - small_height - small_thickness;
+        let mut keyboard_top = None;
 
         if index - self.shelf_index > 2 {
             index -= 2;
             // Keyboard.
-            if self.children[index].is::<Keyboard>() {
-                let kb_rect = rect![
-                    rect.min.x,
-                    rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                    rect.max.x,
-                    rect.max.y - small_height - small_thickness
-                ];
-                self.children[index].resize(kb_rect, hub, rq, context);
-                let s_max_y = self.children[index].rect().min.y;
-                self.children[index - 1].resize(
-                    rect![rect.min.x, s_max_y - thickness, rect.max.x, s_max_y],
-                    hub,
-                    rq,
-                    context,
-                );
-                index -= 2;
+            if self.children[index].is::<ToggleableKeyboard>() {
+                self.children[index].resize(rect, hub, rq, context);
+                keyboard_top = Some(self.children[index].rect().min.y);
+                index -= 1;
             }
             // Search bar.
             if self.children[index].is::<SearchBar>() {
-                let sp_rect = *self.children[index + 1].rect() - pt!(0, small_height);
+                let search_bottom =
+                    keyboard_top.unwrap_or(rect.max.y - small_height - small_thickness);
+                let search_top = search_bottom - (small_height - thickness);
                 self.children[index].resize(
-                    rect![
-                        rect.min.x,
-                        sp_rect.max.y,
-                        rect.max.x,
-                        sp_rect.max.y + small_height - thickness
-                    ],
+                    rect![rect.min.x, search_top, rect.max.x, search_bottom],
                     hub,
                     rq,
                     context,
                 );
-                self.children[index - 1].resize(sp_rect, hub, rq, context);
+                self.children[index - 1].resize(
+                    rect![rect.min.x, search_top - thickness, rect.max.x, search_top],
+                    hub,
+                    rq,
+                    context,
+                );
                 shelf_max_y -= small_height;
             }
         }
@@ -2866,6 +2828,81 @@ mod tests {
             nav_bar.rect().max.y <= portrait.max.y,
             "navigation bar must fit the viewport it was laid out for"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keyboard_resize_anchors_to_new_bottom_and_stays_visible() {
+        let mut context = create_test_context().await;
+        context.load_keyboard_layouts().await;
+        let (hub, mut rx) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+
+        let portrait = rect![0, 0, 600, 800];
+        let mut home = Home::new(portrait, &mut rq, &mut context).await.unwrap();
+
+        home.toggle_keyboard(true, false, None, &hub, &mut rq, &mut context)
+            .await;
+
+        let index = locate::<ToggleableKeyboard>(&home).expect("keyboard must be shown");
+        let keyboard = home.children[index]
+            .downcast_ref::<ToggleableKeyboard>()
+            .unwrap();
+        assert!(keyboard.is_visible());
+        assert_eq!(
+            keyboard.rect().min.y,
+            portrait.max.y - keyboard.keyboard_height(&context)
+        );
+
+        while rx.try_recv().is_ok() {}
+
+        let landscape = rect![0, 0, 800, 600];
+        home.resize(landscape, &hub, &mut rq, &mut context);
+
+        let index = locate::<ToggleableKeyboard>(&home).expect("keyboard must survive resize");
+        let keyboard = home.children[index]
+            .downcast_ref::<ToggleableKeyboard>()
+            .unwrap();
+        assert!(keyboard.is_visible());
+        assert_eq!(keyboard.rect().min.x, landscape.min.x);
+        assert_eq!(keyboard.rect().max.x, landscape.max.x);
+        assert_eq!(
+            keyboard.rect().min.y,
+            landscape.max.y - keyboard.keyboard_height(&context)
+        );
+        let mut cleared_focus = false;
+        while let Ok(evt) = rx.try_recv() {
+            if matches!(evt.event, Event::Focus(None)) {
+                cleared_focus = true;
+            }
+        }
+        assert!(!cleared_focus, "resize must not hide the keyboard");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keyboard_and_search_bar_resize_keeps_search_above_keyboard() {
+        let mut context = create_test_context().await;
+        context.load_keyboard_layouts().await;
+        context.settings.home.navigation_bar = false;
+        context.settings.home.address_bar = false;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+
+        let portrait = rect![0, 0, 600, 800];
+        let mut home = Home::new(portrait, &mut rq, &mut context).await.unwrap();
+
+        home.toggle_search_bar(Some(true), false, &hub, &mut rq, &mut context)
+            .await;
+
+        let landscape = rect![0, 0, 800, 600];
+        home.resize(landscape, &hub, &mut rq, &mut context);
+
+        let keyboard_index = locate::<ToggleableKeyboard>(&home).expect("keyboard must be shown");
+        let search_index = locate::<SearchBar>(&home).expect("search bar must be shown");
+        let keyboard = &home.children[keyboard_index];
+        let search_bar = &home.children[search_index];
+
+        assert_eq!(search_bar.rect().max.y, keyboard.rect().min.y);
+        assert_eq!(keyboard.rect().max.x, landscape.max.x);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
