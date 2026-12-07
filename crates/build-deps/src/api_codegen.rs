@@ -3,8 +3,9 @@
 //!
 //! [`api_enums.json`](api_enums.json) is the single definition of every API
 //! enum that has a Rust side, validated by
-//! [`api_enums.schema.json`](api_enums.schema.json). `Locale` is generated from
-//! `docs/po/*.po` instead, because the translations on disk are its source.
+//! [`api_enums.schema.json`](api_enums.schema.json). `Locale` codes come from
+//! `docs/po/*.po`, and each code's wire number is pinned under `locales` in the
+//! same manifest.
 //! Each entry lists the
 //! Rust shape (derives, attributes, variant payloads, `cfg`) and the proto
 //! number of every variant. The generators emit the Rust enums, the `.proto`
@@ -15,6 +16,7 @@
 //! behind `docs/po`.
 
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -273,17 +275,16 @@ pub fn setting_identity_kind_proto_source() -> String {
 
 /// `Locale` proto enum from `docs/po/*.po` plus English.
 ///
-/// Numbers follow the sorted code order. Locale is read by name (`GetStatus`
-/// and the site path) and never stored as a number, so a new translation may
-/// shift the codes that sort after it.
+/// Each code keeps the wire number pinned in `api_enums.json`, so a new
+/// translation takes the next free number and never shifts an existing one.
 pub fn locale_proto_source(po_dir: &Path) -> String {
     let prefix = proto_prefix("Locale");
     let mut body = format!(
         "syntax = \"proto3\";\n\npackage cadmus.api.shared.v1;\n\n// Generated from docs/po/*.po plus en.\nenum Locale {{\n  {prefix}_UNSPECIFIED = 0;\n"
     );
-    for (index, code) in locale_codes(po_dir).iter().enumerate() {
+    for code in locale_codes(po_dir) {
         let name = code.to_ascii_uppercase().replace('-', "_");
-        let _ = writeln!(body, "  {prefix}_{name} = {};", index + 1);
+        let _ = writeln!(body, "  {prefix}_{name} = {};", locale_number(&code));
     }
     body.push_str("}\n");
     body
@@ -478,6 +479,31 @@ fn locale_codes(po_dir: &Path) -> Vec<String> {
     codes
 }
 
+/// Wire number of `code` from the `locales` map in `api_enums.json`.
+fn locale_number(code: &str) -> i32 {
+    *locale_numbers().get(code).unwrap_or_else(|| {
+        panic!("{code} has no number in api_enums.json locales; pin the next free number")
+    })
+}
+
+/// Every locale's pinned wire number from `api_enums.json`.
+fn locale_numbers() -> BTreeMap<String, i32> {
+    let raw: Value =
+        serde_json::from_str(include_str!("api_enums.json")).expect("api_enums.json is valid JSON");
+    raw["locales"]
+        .as_object()
+        .expect("api_enums.json locales")
+        .iter()
+        .map(|(code, number)| {
+            let number = number.as_i64().expect("locale number");
+            (
+                code.clone(),
+                i32::try_from(number).expect("locale number fits i32"),
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,14 +584,27 @@ mod tests {
     fn locale_generation_follows_po_files() {
         let po_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/po");
         let proto = locale_proto_source(&po_dir);
-        for (index, code) in locale_codes(&po_dir).iter().enumerate() {
+        for code in locale_codes(&po_dir) {
             let name = code.to_ascii_uppercase().replace('-', "_");
             assert!(
-                proto.contains(&format!("LOCALE_{name} = {};", index + 1)),
+                proto.contains(&format!("LOCALE_{name} = {};", locale_number(&code))),
                 "LOCALE_{name} missing from the generated Locale enum",
             );
         }
         assert!(proto.contains("LOCALE_UNSPECIFIED = 0;"));
+    }
+
+    #[test]
+    fn locale_numbers_are_unique_and_pinned_for_every_po_locale() {
+        let po_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/po");
+        let numbers = locale_numbers();
+        let mut values: Vec<i32> = numbers.values().copied().collect();
+        values.sort_unstable();
+        values.dedup();
+        assert_eq!(values.len(), numbers.len(), "locale numbers must be unique");
+        for code in locale_codes(&po_dir) {
+            locale_number(&code);
+        }
     }
 
     #[test]
