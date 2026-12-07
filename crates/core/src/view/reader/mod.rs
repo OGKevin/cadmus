@@ -53,7 +53,6 @@ use crate::unit::{mm_to_px, scale_by_dpi};
 use crate::view::common::{locate, locate_by_id, rlocate};
 use crate::view::common::{toggle_battery_menu, toggle_clock_menu, toggle_main_menu};
 use crate::view::filler::Filler;
-use crate::view::keyboard::Keyboard;
 use crate::view::menu::{Menu, MenuKind};
 use crate::view::menu_entry::MenuEntry;
 use crate::view::named_input::NamedInput;
@@ -62,6 +61,7 @@ use crate::view::reader::statistics::Statistics;
 use crate::view::reader::statistics::models::ReadingEventType;
 use crate::view::reader::statistics::should_record_page_turn;
 use crate::view::search_bar::SearchBar;
+use crate::view::toggleable_keyboard::ToggleableKeyboard;
 use crate::view::{AppCmd, Bus, Event, Hub, RenderData, RenderQueue, ToggleEvent, View};
 use crate::view::{BIG_BAR_HEIGHT, SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, SliderId, ViewId};
@@ -1713,26 +1713,24 @@ impl Reader {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        if let Some(index) = locate::<Keyboard>(self) {
+        if let Some(index) = locate::<ToggleableKeyboard>(self) {
             if enable {
                 return;
             }
 
-            let mut rect = *self.child(index).rect();
-            rect.absorb(self.child(index - 1).rect());
+            let keyboard_rect = *self.child(index).rect();
+            self.child_mut(index)
+                .downcast_mut::<ToggleableKeyboard>()
+                .expect("keyboard index points to non-ToggleableKeyboard view")
+                .set_visible(false, hub, rq, context);
+            self.children.remove(index);
 
-            if index == 1 {
-                rect.absorb(self.child(index + 1).rect());
-                self.children.drain(index - 1..=index + 1);
-                rq.add(RenderData::expose(rect, UpdateMode::Gui));
-            } else {
-                self.children.drain(index - 1..=index);
-
+            if index > 0 {
                 let start_index = locate::<TopBar>(self).map(|index| index + 2).unwrap_or(0);
                 let y_min = self.child(start_index).rect().min.y;
-                let delta_y = rect.height() as i32;
+                let delta_y = keyboard_rect.height() as i32;
 
-                for i in start_index..index - 1 {
+                for i in start_index..index {
                     let shifted_rect = *self.child(i).rect() + pt!(0, delta_y);
                     self.child_mut(i).resize(shifted_rect, hub, rq, context);
                     rq.add(RenderData::new(
@@ -1745,28 +1743,10 @@ impl Reader {
                 let rect = rect![self.rect.min.x, y_min, self.rect.max.x, y_min + delta_y];
                 rq.add(RenderData::expose(rect, UpdateMode::Gui));
             }
-
-            context.kb_rect = Rectangle::default();
-            hub.send((Event::Focus(None)).into()).ok();
         } else {
             if !enable {
                 return;
             }
-
-            let dpi = context.device.dpi();
-            let (small_height, big_height) = (
-                scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-                scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-            );
-            let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
-            let (small_thickness, big_thickness) = halves(thickness);
-
-            let mut kb_rect = rect![
-                self.rect.min.x,
-                self.rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                self.rect.max.x,
-                self.rect.max.y - small_height - small_thickness
-            ];
 
             let number = matches!(
                 id,
@@ -1776,55 +1756,19 @@ impl Reader {
             );
 
             let index = rlocate::<Filler>(self).unwrap_or(0);
-
-            if index == 0 {
-                let separator = Filler::new(
-                    rect![
-                        self.rect.min.x,
-                        kb_rect.max.y,
-                        self.rect.max.x,
-                        kb_rect.max.y + thickness
-                    ],
-                    BLACK,
-                );
-                self.children
-                    .insert(index, Box::new(separator) as Box<dyn View>);
-            }
-
-            let keyboard = Keyboard::new(&mut kb_rect, number, context);
+            let mut keyboard = if index == 0 {
+                ToggleableKeyboard::new(self.rect, false).with_bottom_bar(false)
+            } else {
+                ToggleableKeyboard::new(self.rect, false)
+            };
+            keyboard.set_number_mode(number);
+            keyboard.set_visible(true, hub, rq, context);
+            let keyboard_rect = *keyboard.rect();
             self.children
                 .insert(index, Box::new(keyboard) as Box<dyn View>);
 
-            let separator = Filler::new(
-                rect![
-                    self.rect.min.x,
-                    kb_rect.min.y - thickness,
-                    self.rect.max.x,
-                    kb_rect.min.y
-                ],
-                BLACK,
-            );
-            self.children
-                .insert(index, Box::new(separator) as Box<dyn View>);
-
-            if index == 0 {
-                for i in index..index + 3 {
-                    rq.add(RenderData::new(
-                        self.child(i).id(),
-                        *self.child(i).rect(),
-                        UpdateMode::Gui,
-                    ));
-                }
-            } else {
-                for i in index..index + 2 {
-                    rq.add(RenderData::new(
-                        self.child(i).id(),
-                        *self.child(i).rect(),
-                        UpdateMode::Gui,
-                    ));
-                }
-
-                let delta_y = kb_rect.height() as i32 + thickness;
+            if index > 0 {
+                let delta_y = keyboard_rect.height() as i32;
                 let start_index = locate::<TopBar>(self).map(|index| index + 2).unwrap_or(0);
 
                 for i in start_index..index {
@@ -5658,60 +5602,52 @@ impl View for Reader {
                 ];
                 self.children[1].resize(separator_rect, hub, rq, context);
             } else if self.children[0].is::<Filler>() {
+                let keyboard_index = self
+                    .children
+                    .iter()
+                    .position(|child| child.is::<ToggleableKeyboard>());
+                if let Some(index) = keyboard_index {
+                    self.children[index].resize(rect, hub, rq, context);
+                }
+
                 let mut index = 1;
                 if self.children[index].is::<SearchBar>() {
-                    let sb_rect = rect![
-                        rect.min.x,
-                        rect.max.y - (3 * big_height + 2 * small_height) as i32 + big_thickness,
-                        rect.max.x,
-                        rect.max.y - (3 * big_height + small_height) as i32 - small_thickness
-                    ];
-                    self.children[index].resize(sb_rect, hub, rq, context);
-                    self.children[index - 1].resize(
-                        rect![
-                            rect.min.x,
-                            sb_rect.min.y - thickness,
-                            rect.max.x,
-                            sb_rect.min.y
-                        ],
+                    let search_bottom = keyboard_index
+                        .map(|index| self.children[index].rect().min.y)
+                        .unwrap_or(rect.max.y - (3 * big_height + small_height) - small_thickness);
+                    let search_top = search_bottom - (small_height - thickness);
+                    self.children[index].resize(
+                        rect![rect.min.x, search_top, rect.max.x, search_bottom],
                         hub,
                         rq,
                         context,
                     );
-                    index += 2;
+                    self.children[index - 1].resize(
+                        rect![rect.min.x, search_top - thickness, rect.max.x, search_top],
+                        hub,
+                        rq,
+                        context,
+                    );
+                    index += 1;
                 }
-                if self.children[index].is::<Keyboard>() {
-                    let kb_rect = rect![
-                        rect.min.x,
-                        rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-                        rect.max.x,
-                        rect.max.y - small_height - small_thickness
-                    ];
-                    self.children[index].resize(kb_rect, hub, rq, context);
-                    self.children[index + 1].resize(
+
+                if let Some(keyboard_index) = keyboard_index {
+                    index = keyboard_index + 1;
+                }
+
+                if index < self.children.len() && self.children[index].is::<Filler>() {
+                    self.children[index].resize(
                         rect![
                             rect.min.x,
-                            kb_rect.max.y,
+                            rect.max.y - small_height - small_thickness,
                             rect.max.x,
-                            kb_rect.max.y + thickness
+                            rect.max.y - small_height + big_thickness
                         ],
                         hub,
                         rq,
                         context,
                     );
-                    let kb_rect = *self.children[index].rect();
-                    self.children[index - 1].resize(
-                        rect![
-                            rect.min.x,
-                            kb_rect.min.y - thickness,
-                            rect.max.x,
-                            kb_rect.min.y
-                        ],
-                        hub,
-                        rq,
-                        context,
-                    );
-                    index += 2;
+                    index += 1;
                 }
                 floating_layer_start = index;
             }
@@ -5735,14 +5671,22 @@ impl View for Reader {
 
                 index -= 2;
 
-                while index > 2 {
+                while index > 1 {
+                    let keyboard = self.children[index].is::<ToggleableKeyboard>();
+                    if keyboard {
+                        self.children[index].resize(rect, hub, rq, context);
+                    }
+
+                    if keyboard {
+                        index -= 1;
+                        continue;
+                    }
+
                     let bar_height = if self.children[index].is::<ToolBar>() {
                         2 * big_height
-                    } else if self.children[index].is::<Keyboard>() {
-                        3 * big_height
                     } else {
                         small_height
-                    } as i32;
+                    };
 
                     let y_max = self.children[index + 1].rect().min.y;
                     let bar_rect = rect![
