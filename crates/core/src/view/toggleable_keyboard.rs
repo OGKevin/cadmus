@@ -169,6 +169,11 @@ impl ToggleableKeyboard {
         self.visible
     }
 
+    /// Returns the inner keyboard rect, or `None` when the keyboard is hidden.
+    pub fn keyboard_rect(&self) -> Option<Rectangle> {
+        self.children.get(1).map(|keyboard| *keyboard.rect())
+    }
+
     /// Returns the height the keyboard will occupy when visible.
     ///
     /// This is useful for layout calculations before showing the keyboard.

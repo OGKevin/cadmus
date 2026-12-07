@@ -16,12 +16,12 @@ use crate::unit::{mm_to_px, scale_by_dpi};
 use crate::view::common::locate_by_id;
 use crate::view::common::{toggle_battery_menu, toggle_clock_menu, toggle_main_menu};
 use crate::view::filler::Filler;
-use crate::view::keyboard::Keyboard;
 use crate::view::menu::{Menu, MenuKind};
+use crate::view::toggleable_keyboard::ToggleableKeyboard;
 use crate::view::top_bar::{TopBar, TopBarVariant};
-use crate::view::{BIG_BAR_HEIGHT, SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, ViewId};
+use crate::view::{SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use anyhow::{Error, format_err};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -122,10 +122,7 @@ impl Calculator {
 
         let mut children = Vec::new();
         let dpi = context.device.dpi();
-        let (small_height, big_height) = (
-            scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-            scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-        );
+        let small_height = scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32;
         let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
         let (small_thickness, big_thickness) = halves(thickness);
         let side = small_height;
@@ -162,28 +159,19 @@ impl Calculator {
         );
         children.push(Box::new(separator) as Box<dyn View>);
 
-        let mut kb_rect = rect![
-            rect.min.x,
-            rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-            rect.max.x,
-            rect.max.y - small_height - small_thickness
-        ];
-
-        let keyboard = Keyboard::new(&mut kb_rect, true, context);
-
-        let sp_rect = rect![
-            rect.min.x,
-            kb_rect.min.y - thickness,
-            rect.max.x,
-            kb_rect.min.y
-        ];
+        let mut keyboard = ToggleableKeyboard::new(rect, true);
+        keyboard.set_visible(true, hub, rq, context);
+        let keyboard_rect = keyboard
+            .keyboard_rect()
+            .expect("visible keyboard has an inner keyboard rect");
+        let separator_top = keyboard_rect.min.y - thickness;
 
         let input_bar = InputBar::new(
             rect![
                 rect.min.x,
-                sp_rect.min.y - side + thickness,
+                separator_top - side + thickness,
                 rect.max.x,
-                sp_rect.min.y
+                separator_top
             ],
             "",
             "",
@@ -192,9 +180,9 @@ impl Calculator {
 
         let sp_rect2 = rect![
             rect.min.x,
-            sp_rect.min.y - side,
+            separator_top - side,
             rect.max.x,
-            sp_rect.min.y - side + thickness
+            separator_top - side + thickness
         ];
 
         let code_area_rect = rect![
@@ -210,9 +198,6 @@ impl Calculator {
         children.push(Box::new(separator) as Box<dyn View>);
 
         children.push(Box::new(input_bar) as Box<dyn View>);
-
-        let separator = Filler::new(sp_rect, BLACK);
-        children.push(Box::new(separator) as Box<dyn View>);
 
         children.push(Box::new(keyboard) as Box<dyn View>);
 
@@ -522,7 +507,7 @@ impl Calculator {
             self.size = (lines_count as usize, columns_count as usize);
             code_area.update(self.font_size, self.margin_width);
         }
-        if let Some(bottom_bar) = self.children[8].downcast_mut::<BottomBar>() {
+        if let Some(bottom_bar) = self.children[7].downcast_mut::<BottomBar>() {
             bottom_bar.update_font_size(self.font_size, rq);
             bottom_bar.update_margin_width(self.margin_width, rq);
         }
@@ -779,10 +764,7 @@ impl View for Calculator {
         context: &mut AppContext,
     ) {
         let dpi = context.device.dpi();
-        let (small_height, big_height) = (
-            scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32,
-            scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32,
-        );
+        let small_height = scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32;
         let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
         let (small_thickness, big_thickness) = halves(thickness);
         let side = small_height;
@@ -806,34 +788,26 @@ impl View for Calculator {
         ];
         self.children[1].resize(separator_rect, hub, rq, context);
 
-        let kb_rect = rect![
-            rect.min.x,
-            rect.max.y - (small_height + 3 * big_height) as i32 + big_thickness,
-            rect.max.x,
-            rect.max.y - small_height - small_thickness
-        ];
-        self.children[6].resize(kb_rect, hub, rq, context);
-        let kb_rect = *self.children[6].rect();
-
-        let sp_rect = rect![
-            rect.min.x,
-            kb_rect.min.y - thickness,
-            rect.max.x,
-            kb_rect.min.y
-        ];
+        self.children[5].resize(rect, hub, rq, context);
+        let keyboard_rect = self.children[5]
+            .downcast_ref::<ToggleableKeyboard>()
+            .expect("keyboard index points to non-ToggleableKeyboard view")
+            .keyboard_rect()
+            .expect("visible keyboard has an inner keyboard rect");
+        let separator_top = keyboard_rect.min.y - thickness;
 
         let sp_rect2 = rect![
             rect.min.x,
-            sp_rect.min.y - side,
+            separator_top - side,
             rect.max.x,
-            sp_rect.min.y - side + thickness
+            separator_top - side + thickness
         ];
 
         let input_bar_rect = rect![
             rect.min.x,
-            sp_rect.min.y - side + thickness,
+            separator_top - side + thickness,
             rect.max.x,
-            sp_rect.min.y
+            separator_top
         ];
 
         let code_area_rect = rect![
@@ -846,7 +820,6 @@ impl View for Calculator {
         self.children[2].resize(code_area_rect, hub, rq, context);
         self.children[3].resize(sp_rect2, hub, rq, context);
         self.children[4].resize(input_bar_rect, hub, rq, context);
-        self.children[5].resize(sp_rect, hub, rq, context);
 
         let sp_rect = rect![
             rect.min.x,
@@ -855,7 +828,7 @@ impl View for Calculator {
             rect.max.y - side + big_thickness
         ];
 
-        self.children[7].resize(sp_rect, hub, rq, context);
+        self.children[6].resize(sp_rect, hub, rq, context);
 
         let bottom_bar_rect = rect![
             rect.min.x,
@@ -864,9 +837,9 @@ impl View for Calculator {
             rect.max.y
         ];
 
-        self.children[8].resize(bottom_bar_rect, hub, rq, context);
+        self.children[7].resize(bottom_bar_rect, hub, rq, context);
 
-        for i in 9..self.children.len() {
+        for i in 8..self.children.len() {
             self.children[i].resize(rect, hub, rq, context);
         }
 
