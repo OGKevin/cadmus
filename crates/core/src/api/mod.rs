@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-#[cfg(test)]
 use std::net::SocketAddr;
 
 #[cfg(test)]
@@ -45,6 +44,12 @@ pub(crate) const LEASE_NAME: &str = "public-api";
 /// enough that guessing the whole space is hopeless.
 const MAX_AUTH_FAILURES: u32 = 3;
 
+/// Commands one [`Event::Api`] drains before yielding to the event loop.
+///
+/// A drain that stops at the cap posts another [`Event::Api`], so a burst of
+/// commands never holds up the loop.
+const MAX_COMMANDS_PER_DRAIN: usize = 16;
+
 /// Work a listener asks the main loop to do.
 enum Command {
     /// Locale, hostname, and compile-time version.
@@ -53,11 +58,8 @@ enum Command {
     Settings(settings::Command),
     /// A request presented a bearer credential the listener rejected.
     AuthFailed,
-    /// The public listener finished taking Wi-Fi and binding.
-    ListenerBound {
-        generation: u64,
-        result: Result<public::BoundListener, public::StartError>,
-    },
+    /// The public start job finished; its result waits in [`public::PendingStart`].
+    ListenerReady { generation: u64 },
 }
 
 /// Listeners, Wi-Fi lease, and in-memory token for this process.
@@ -77,6 +79,8 @@ pub(crate) struct ApiSession {
     pending_start: Option<public::PendingStart>,
     /// Bumped per start attempt so a superseded result is ignored.
     start_generation: u64,
+    /// Address the last public start asked for, so a resume rebinds it.
+    public_bind: Option<SocketAddr>,
     /// Listeners queue commands here and then wake the main loop.
     tx: mpsc::UnboundedSender<Command>,
     /// Main loop drains queued commands from here.
@@ -98,6 +102,7 @@ impl ApiSession {
             auth_failures: Arc::new(AtomicU32::new(0)),
             pending_start: None,
             start_generation: 0,
+            public_bind: None,
             tx,
             rx,
             #[cfg(test)]
@@ -166,6 +171,7 @@ pub async fn handle_event(
             EventOutcome::Continue
         }
         Event::PrepareShare | Event::Share => {
+            private::stop(&mut context.api).await;
             public::turn_off(context).await;
             EventOutcome::Continue
         }
@@ -249,7 +255,10 @@ async fn drain(
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) {
-    while let Ok(command) = context.api.rx.try_recv() {
+    for _ in 0..MAX_COMMANDS_PER_DRAIN {
+        let Ok(command) = context.api.rx.try_recv() else {
+            return;
+        };
         match command {
             Command::Status(status::Command::Get { reply }) => {
                 let _ = reply.send(Ok(status::current(context)));
@@ -258,8 +267,8 @@ async fn drain(
             Command::Settings(command) => {
                 settings::handle(command, hub, bus, context, runtime).await;
             }
-            Command::ListenerBound { generation, result } => {
-                public::finish_start(hub, context, generation, result).await;
+            Command::ListenerReady { generation } => {
+                public::finish_start(hub, context, generation).await;
             }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
@@ -270,4 +279,5 @@ async fn drain(
             }
         }
     }
+    hub.send(Event::Api.into()).ok();
 }

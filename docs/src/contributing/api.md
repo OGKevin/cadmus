@@ -16,6 +16,9 @@ The public listener accepts IPv4 and IPv6 on one socket and falls back to IPv4
 where the host has no IPv6. The private listener is loopback-only and is not
 advertised over mDNS, which cannot scope a record to loopback.
 
+The private listener also stops while a USB share is active and starts again on
+the next launch.
+
 Every build authenticates. The token is the six-digit code the user reads off
 the device and types into the companion client; it comes from the OS CSPRNG,
 lives in memory only, and survives suspend so a resume keeps the same token.
