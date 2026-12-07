@@ -40,7 +40,8 @@ ntp-server = "pool.ntp.org"
 
 <!-- i18n:skip-end -->
 
-The value is a hostname or IP address. NTP always uses port 123.
+The value is a hostname or IP address. NTP always uses port 123. If the saved
+value is not valid, Cadmus uses `time.cloudflare.com`.
 
 ## Manual sync
 

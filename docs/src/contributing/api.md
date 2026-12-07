@@ -7,10 +7,10 @@ Cadmus serves two cleartext
 `cadmus.api.shared.v1` RPCs; only the loopback listener serves
 `cadmus.api.internal.v1`.
 
-| Listener | Bind                                      | Starts                | Token                                                     | Site files |
-| -------- | ----------------------------------------- | --------------------- | --------------------------------------------------------- | ---------- |
-| Public   | `[::]:80`, dual-stack (emulator IPv4 `0`) | Companion menu switch | 6-digit `Authorization: Bearer` on settings/file RPCs     | Yes        |
-| Private  | `127.0.0.1:8474` (tests: port 0)          | Process startup       | No                                                        | No         |
+| Listener | Bind                                      | Starts           | Token                                                 | Site files |
+| -------- | ----------------------------------------- | ---------------- | ----------------------------------------------------- | ---------- |
+| Public   | `[::]:80`, dual-stack (emulator IPv4 `0`) | Companion toggle | 6-digit `Authorization: Bearer` on settings/file RPCs | Yes        |
+| Private  | `127.0.0.1:8474` (tests: port 0)          | Process startup  | No                                                    | No         |
 
 The public listener accepts IPv4 and IPv6 on one socket and falls back to IPv4
 where the host has no IPv6. The private listener is loopback-only and is not
@@ -29,7 +29,7 @@ credential is answered `401` without counting as a strike.
 
 The debug emulator never binds the LAN: its startup companion session binds
 `127.0.0.1:0`, which also skips mDNS. Opening Companion from the emulator menu
-still binds `0.0.0.0:0` and requires the token from the logs.
+still binds `0.0.0.0:0`.
 
 `GetStatus` and static `GET`s are open on the public listener. There is no
 `Access-Control-Allow-Origin` header.
