@@ -235,6 +235,9 @@ impl Key {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Key {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Key {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, _context), fields(event = ?evt

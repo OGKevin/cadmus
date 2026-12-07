@@ -393,6 +393,9 @@ fn draw_segment(
     ts.radius = end_radius;
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Sketch {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Sketch {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

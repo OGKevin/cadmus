@@ -7,6 +7,7 @@ use super::stop_metrics;
 use crate::device::AppContext;
 use crate::fl;
 use crate::geom::Rectangle;
+#[expect(deprecated)]
 use crate::view::button::Button;
 use crate::view::loading::LoadingView;
 use crate::view::{Bus, Event, Hub, ID_FEEDER, Id, RenderQueue, View, ViewId};
@@ -17,6 +18,7 @@ pub(crate) struct CompanionStartingView {
     children: Vec<Box<dyn View>>,
 }
 
+#[expect(deprecated)]
 impl CompanionStartingView {
     pub(crate) fn new(context: &mut AppContext) -> CompanionStartingView {
         let (width, height) = context.display.dims;
@@ -54,6 +56,9 @@ impl CompanionStartingView {
         ];
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for CompanionStartingView {}
 
 #[async_trait::async_trait(?Send)]
 impl View for CompanionStartingView {

@@ -1,0 +1,765 @@
+//! A container that splits its items into pages by their laid-out size.
+//!
+//! [`Paged`] owns every item and shows only the current page, plus a previous
+//! and a next control when there is more than one page. It does not guess the
+//! page size from one item: the first layout pass places all items in a row that
+//! does not shrink, [`Component::laid_out`] reads their widths against the
+//! width the container was given, and the split is fixed from those. Only the
+//! items of the current page and the controls are children afterwards, so the
+//! last page never overflows.
+//!
+//! Settings lists are the next users of this container: any item type that
+//! meets the contract on [`Paged`] can be paged.
+
+use std::ops::Range;
+
+use taffy::{AlignItems, Display, FlexDirection, JustifyContent, LengthPercentage, Size, Style};
+
+use crate::color::WHITE;
+use crate::device::AppContext;
+use crate::framebuffer::UpdateMode;
+use crate::geom::{CycleDir, Dir, Rectangle};
+use crate::gesture::GestureEvent;
+use crate::icons::IconName;
+use crate::view::Event;
+
+use super::{
+    AnyComponent, Button, Children, Component, Content, Ctx, LaidOut, Placement, dispatch,
+};
+
+const PREVIOUS_ICON: IconName = IconName::AngleLeft;
+const NEXT_ICON: IconName = IconName::AngleRight;
+
+/// The sizes read from a layout pass and the page split derived from them.
+struct Measured {
+    item_widths: Vec<i32>,
+    control_width: i32,
+    pages: Vec<Range<usize>>,
+}
+
+/// A row of items that the container pages by size.
+///
+/// The container lays its children out as a centred row: the previous control,
+/// the items of the current page, the next control. It splits the items into
+/// pages when it is laid out, in [`Component::laid_out`], from the widths the
+/// items got, and asks for another layout pass when the visible items change.
+///
+/// What an item type `T` has to satisfy:
+///
+/// - its style must not shrink (`flex_shrink: 0.0`), so that its laid-out width
+///   is its natural width even when the row overflows;
+/// - its width must not depend on the page it is on.
+///
+/// The container needs a definite width from its parent, for instance by
+/// growing (`flex_grow: 1.0`) or by a percentage size: the pages are split
+/// against it. An item wider than a page gets a page of its own.
+///
+/// The messages of the items are re-emitted as they are, so `Paged<T>` has the
+/// message type of `T`. The previous and next controls and the swipe gestures
+/// turn the page and stay inside the container: tapping a control or swiping
+/// left or right over the list repaints the container and marks the layout dirty.
+/// Whoever replaces the items with [`Paged::set_items`] must relayout.
+///
+/// A page turn by the user is reported as the message of
+/// [`Paged::with_page_message`], when one is set, so the owner can keep the page
+/// across a rebuild.
+pub struct Paged<T: Component> {
+    rect: LaidOut,
+    items: Vec<T>,
+    previous: Button<CycleDir>,
+    next: Button<CycleDir>,
+    style: Style,
+    gap: i32,
+    page: usize,
+    page_message: Option<fn(usize) -> T::Message>,
+    measured: Option<Measured>,
+    widths_stale: bool,
+}
+
+fn control_style() -> Style {
+    Style {
+        flex_shrink: 0.0,
+        ..Style::default()
+    }
+}
+
+fn control(icon: IconName, dir: CycleDir, style: Style) -> Button<CycleDir> {
+    Button::new(Content::Icon(icon), dir).with_style(Style {
+        flex_shrink: 0.0,
+        ..style
+    })
+}
+
+impl<T: Component> Paged<T> {
+    /// A container that pages `items`, starting on the first page.
+    pub fn new(items: Vec<T>) -> Self {
+        Self {
+            rect: LaidOut::default(),
+            items,
+            previous: control(PREVIOUS_ICON, CycleDir::Previous, control_style()),
+            next: control(NEXT_ICON, CycleDir::Next, control_style()),
+            style: Style::default(),
+            gap: 0,
+            page: 0,
+            page_message: None,
+            measured: None,
+            widths_stale: false,
+        }
+    }
+
+    /// Starts on `page` instead of the first page. The layout clamps it to the
+    /// pages that the items split into.
+    pub fn with_page(mut self, page: usize) -> Self {
+        self.page = page;
+        self
+    }
+
+    /// Reports each page the user turns to as `message(page)`, so the owner can
+    /// keep the page when it rebuilds the container.
+    pub fn with_page_message(mut self, message: fn(usize) -> T::Message) -> Self {
+        self.page_message = Some(message);
+        self
+    }
+
+    /// The taffy style that places the container in its parent.
+    ///
+    /// The container is always a centred flex row: `display`, `flex_direction`
+    /// and `gap` are overridden, and `align_items` and `justify_content` default
+    /// to centre when the style leaves them unset.
+    pub fn with_style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The space in pixels between items, and between the controls and the items.
+    pub fn with_gap(mut self, gap: i32) -> Self {
+        self.set_gap(gap);
+        self
+    }
+
+    /// Sets the gap on a container already in use, as [`Paged::with_gap`] does.
+    /// The caller relayouts.
+    pub fn set_gap(&mut self, gap: i32) {
+        self.gap = gap;
+    }
+
+    /// Replaces every item.
+    ///
+    /// The split is measured again on the next layout. The current page is kept
+    /// as far as the new items allow, clamped to the item count now and to the
+    /// new page count once the layout has split them. The caller relayouts and repaints.
+    pub fn set_items(&mut self, items: Vec<T>) {
+        self.page = self.page.min(items.len().saturating_sub(1));
+        self.items = items;
+        self.measured = None;
+        self.widths_stale = true;
+    }
+
+    /// The zero-based index of the current page.
+    pub fn page(&self) -> usize {
+        self.page
+    }
+
+    /// How many pages the items split into, or zero before the first layout.
+    pub fn page_count(&self) -> usize {
+        self.measured
+            .as_ref()
+            .map_or(0, |measured| measured.pages.len())
+    }
+
+    /// The items of the current page. Before the first layout, every item.
+    pub fn visible_items(&self) -> &[T] {
+        &self.items[self.visible()]
+    }
+
+    fn visible(&self) -> Range<usize> {
+        match &self.measured {
+            None => 0..self.items.len(),
+            Some(measured) => measured.pages.get(self.page).cloned().unwrap_or(0..0),
+        }
+    }
+
+    fn controls_shown(&self) -> bool {
+        self.measured
+            .as_ref()
+            .is_none_or(|measured| measured.pages.len() > 1)
+    }
+
+    fn sync_controls(&mut self) {
+        let last = self.page_count().saturating_sub(1);
+        self.previous.set_disabled(self.page == 0);
+        self.next.set_disabled(self.page >= last);
+    }
+
+    fn turn(&mut self, dir: CycleDir, ctx: &mut Ctx<T::Message>) {
+        let last = self.page_count().saturating_sub(1);
+        let target = match dir {
+            CycleDir::Next => (self.page + 1).min(last),
+            CycleDir::Previous => self.page.saturating_sub(1),
+        };
+        if target == self.page {
+            return;
+        }
+        self.page = target;
+        self.sync_controls();
+        if let Some(message) = self.page_message {
+            ctx.emit(message(self.page));
+        }
+        let mut own = ctx.child::<T::Message>(*self.rect);
+        own.request_paint(UpdateMode::Gui);
+        own.mark_layout_dirty();
+        ctx.absorb(own);
+    }
+}
+
+impl<T> Paged<T>
+where
+    T: Component + Children<T::Message>,
+{
+    fn measure_pages(&mut self) {
+        let available = self.rect.width() as i32;
+        let visible = self.visible();
+        let controls = self.controls_shown();
+        let mut measured = self.measured.take().unwrap_or_else(|| Measured {
+            item_widths: vec![0; self.items.len()],
+            control_width: 0,
+            pages: Vec::new(),
+        });
+        for index in visible {
+            measured.item_widths[index] = width_of(&self.items[index] as &dyn AnyComponent);
+        }
+        if controls {
+            measured.control_width = width_of(&self.previous);
+        }
+        measured.pages = split(
+            &measured.item_widths,
+            available,
+            measured.control_width,
+            self.gap,
+        );
+        self.page = self.page.min(measured.pages.len().saturating_sub(1));
+        self.measured = Some(measured);
+        self.sync_controls();
+    }
+
+    async fn dispatch_control(
+        &mut self,
+        dir: CycleDir,
+        evt: &Event,
+        ctx: &mut Ctx<T::Message>,
+    ) -> bool {
+        let mut child = ctx.child::<CycleDir>(*self.rect);
+        let handled = match dir {
+            CycleDir::Next => dispatch(&mut self.next, evt, &mut child).await,
+            CycleDir::Previous => dispatch(&mut self.previous, evt, &mut child).await,
+        };
+        for message in ctx.absorb(child) {
+            self.turn(message, ctx);
+        }
+        handled
+    }
+}
+
+fn width_of(node: &dyn AnyComponent) -> i32 {
+    node.rect().width() as i32
+}
+
+/// Splits items of the given widths into pages that fit `available` pixels.
+///
+/// Everything on one page when it fits without controls. Otherwise the pages
+/// fit between a control on each side, so every page holds at least one item
+/// and the last page does not overflow.
+fn split(widths: &[i32], available: i32, control: i32, gap: i32) -> Vec<Range<usize>> {
+    if widths.is_empty() {
+        return Vec::new();
+    }
+    let total = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1);
+    if total <= available {
+        return std::iter::once(0..widths.len()).collect();
+    }
+    let capacity = available - 2 * (control + gap);
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut used = 0;
+    for (index, width) in widths.iter().enumerate() {
+        let needed = if index == start {
+            *width
+        } else {
+            used + gap + width
+        };
+        if index > start && needed > capacity {
+            pages.push(start..index);
+            start = index;
+            used = *width;
+        } else {
+            used = needed;
+        }
+    }
+    pages.push(start..widths.len());
+    pages
+}
+
+impl<T> Component for Paged<T>
+where
+    T: Component + Children<T::Message>,
+{
+    type Message = T::Message;
+
+    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<T::Message>) -> bool {
+        match evt {
+            Event::Gesture(GestureEvent::Swipe { dir, .. }) => match dir {
+                Dir::West => {
+                    self.turn(CycleDir::Next, ctx);
+                    true
+                }
+                Dir::East => {
+                    self.turn(CycleDir::Previous, ctx);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn render(&self, context: &mut AppContext) {
+        let (fb, _, _) = context.framebuffer_and_fonts();
+        fb.draw_rectangle(&self.rect, WHITE);
+    }
+
+    fn opaque(&self) -> bool {
+        true
+    }
+
+    fn style(&self) -> Style {
+        let mut style = self.style.clone();
+        style.display = Display::Flex;
+        style.flex_direction = FlexDirection::Row;
+        style.gap = Size {
+            width: LengthPercentage::length(self.gap as f32),
+            height: LengthPercentage::length(0.0),
+        };
+        if style.align_items == AlignItems::NORMAL {
+            style.align_items = AlignItems::CENTER;
+        }
+        if style.justify_content == JustifyContent::NORMAL {
+            style.justify_content = JustifyContent::CENTER;
+        }
+        style
+    }
+
+    fn laid_out(&mut self, _context: &mut AppContext) -> bool {
+        if self.widths_stale {
+            self.widths_stale = false;
+            return true;
+        }
+        let before = (self.visible(), self.controls_shown());
+        self.measure_pages();
+        before != (self.visible(), self.controls_shown())
+    }
+}
+
+impl<T> Children<T::Message> for Paged<T>
+where
+    T: Component + Children<T::Message>,
+{
+    fn rect(&self) -> &Rectangle {
+        self.rect.get()
+    }
+
+    fn place(&mut self, rect: Rectangle, placement: Placement) {
+        self.rect.set(rect, placement);
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn AnyComponent)) {
+        let visible = self.visible();
+        let controls = self.controls_shown();
+        if controls {
+            f(&mut self.previous);
+        }
+        for item in &mut self.items[visible] {
+            f(item);
+        }
+        if controls {
+            f(&mut self.next);
+        }
+    }
+
+    fn for_each_child_ref(&self, f: &mut dyn FnMut(&dyn AnyComponent)) {
+        let controls = self.controls_shown();
+        if controls {
+            f(&self.previous);
+        }
+        for item in &self.items[self.visible()] {
+            f(item);
+        }
+        if controls {
+            f(&self.next);
+        }
+    }
+
+    async fn dispatch_children(&mut self, evt: &Event, ctx: &mut Ctx<T::Message>) -> bool {
+        let controls = self.controls_shown();
+        if controls && self.dispatch_control(CycleDir::Next, evt, ctx).await {
+            return true;
+        }
+        for index in self.visible().rev() {
+            let mut child = ctx.child::<T::Message>(*self.rect);
+            let handled = dispatch(&mut self.items[index], evt, &mut child).await;
+            for message in ctx.absorb(child) {
+                ctx.emit(message);
+            }
+            if handled {
+                return true;
+            }
+        }
+        controls && self.dispatch_control(CycleDir::Previous, evt, ctx).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_helpers::create_test_context;
+    use crate::geom::Point;
+    use crate::view::component::layout::Layout;
+    use crate::view::component::{KOBO_SCREENS, Paint};
+    use taffy::Dimension;
+
+    const CHIP_WIDTH: f32 = 120.0;
+    const CHIP_HEIGHT: f32 = 20.0;
+    const GAP: i32 = 10;
+    const LIST_HEIGHT: i32 = 100;
+
+    #[derive(Component)]
+    struct Chip {
+        #[rect]
+        rect: LaidOut,
+        id: usize,
+    }
+
+    impl Component for Chip {
+        type Message = usize;
+
+        async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<usize>) -> bool {
+            match evt {
+                Event::Gesture(GestureEvent::Tap(_)) => {
+                    ctx.emit(self.id);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn style(&self) -> Style {
+            Style {
+                size: Size {
+                    width: Dimension::length(CHIP_WIDTH),
+                    height: Dimension::length(CHIP_HEIGHT),
+                },
+                flex_shrink: 0.0,
+                ..Style::default()
+            }
+        }
+    }
+
+    fn chips(count: usize) -> Paged<Chip> {
+        Paged::new(
+            (0..count)
+                .map(|id| Chip {
+                    rect: LaidOut::default(),
+                    id,
+                })
+                .collect(),
+        )
+        .with_gap(GAP)
+    }
+
+    fn area(width: i32) -> Rectangle {
+        Rectangle::new(Point::new(0, 0), Point::new(width, LIST_HEIGHT))
+    }
+
+    fn relayout(paged: &mut Paged<Chip>, width: i32, context: &mut AppContext) {
+        Layout::new()
+            .compute(paged, area(width), context)
+            .expect("layout succeeds");
+    }
+
+    fn child_rects(paged: &Paged<Chip>) -> Vec<Rectangle> {
+        let mut rects = Vec::new();
+        <Paged<Chip> as AnyComponent>::for_each_child_ref(paged, &mut |child| {
+            rects.push(*child.rect());
+        });
+        rects
+    }
+
+    fn center(rect: &Rectangle) -> Point {
+        Point::new((rect.min.x + rect.max.x) / 2, (rect.min.y + rect.max.y) / 2)
+    }
+
+    fn tap(point: Point) -> Event {
+        Event::Gesture(GestureEvent::Tap(point))
+    }
+
+    fn swipe(dir: Dir, start: Point) -> Event {
+        Event::Gesture(GestureEvent::Swipe {
+            dir,
+            start,
+            end: start,
+        })
+    }
+
+    #[tokio::test]
+    async fn controls_are_shown_only_when_there_is_more_than_one_page() {
+        let mut context = create_test_context().await;
+        for (width, _) in KOBO_SCREENS {
+            let mut single = chips(1);
+            relayout(&mut single, width, &mut context);
+            assert_eq!(single.page_count(), 1, "one chip at width {width}");
+            assert!(
+                !single.controls_shown(),
+                "no controls on one page at width {width}"
+            );
+
+            let mut many = chips(20);
+            relayout(&mut many, width, &mut context);
+            assert!(
+                many.page_count() > 1,
+                "20 chips span pages at width {width}"
+            );
+            assert!(
+                many.controls_shown(),
+                "controls on many pages at width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_keeps_everything_on_one_page_when_it_fits() {
+        assert_eq!(split(&[], 100, 10, 5), Vec::<Range<usize>>::new());
+        assert_eq!(split(&[40, 40], 85, 10, 5), vec![0..2]);
+        assert_eq!(split(&[200], 100, 10, 5), vec![0..1]);
+    }
+
+    #[test]
+    fn split_fits_every_page_between_the_controls() {
+        let widths = [40; 7];
+        let pages = split(&widths, 120, 10, 5);
+        let capacity = 120 - 2 * (10 + 5);
+
+        assert_eq!(pages, vec![0..2, 2..4, 4..6, 6..7]);
+        for page in &pages {
+            let used = widths[page.clone()].iter().sum::<i32>() + 5 * (page.len() as i32 - 1);
+            assert!(used <= capacity, "page {page:?} uses {used} of {capacity}");
+        }
+    }
+
+    #[test]
+    fn split_gives_an_item_wider_than_a_page_a_page_of_its_own() {
+        assert_eq!(split(&[30, 500, 30], 120, 10, 5), vec![0..1, 1..2, 2..3]);
+    }
+
+    #[tokio::test]
+    async fn every_item_is_reachable_inside_the_list_at_every_resolution() {
+        let mut context = create_test_context().await;
+        for width in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [w, h]) {
+            for count in [1, 5, 20] {
+                let mut paged = chips(count);
+                relayout(&mut paged, width, &mut context);
+                let bounds = area(width);
+                let mut seen = Vec::new();
+
+                loop {
+                    let rects = child_rects(&paged);
+                    let multiple = paged.page_count() > 1;
+                    let visible = paged.visible_items();
+                    assert_eq!(
+                        rects.len(),
+                        visible.len() + if multiple { 2 } else { 0 },
+                        "{count} chips at {width}: controls only with more than one page"
+                    );
+                    for (index, rect) in rects.iter().enumerate() {
+                        assert!(
+                            bounds.contains(rect),
+                            "{count} chips at {width}: {rect:?} leaves {bounds:?}"
+                        );
+                        for other in &rects[index + 1..] {
+                            assert!(
+                                !rect.overlaps(other),
+                                "{count} chips at {width}: {rect:?} overlaps {other:?}"
+                            );
+                        }
+                    }
+                    seen.extend(visible.iter().map(|chip| chip.id));
+
+                    if paged.page() + 1 >= paged.page_count() {
+                        break;
+                    }
+                    let mut ctx = Ctx::new();
+                    let start = center(&bounds);
+                    assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
+                    relayout(&mut paged, width, &mut context);
+                }
+
+                assert_eq!(
+                    seen,
+                    (0..count).collect::<Vec<_>>(),
+                    "{count} chips at {width}"
+                );
+                if count == 1 {
+                    assert_eq!(paged.page_count(), 1);
+                }
+                if count == 20 {
+                    assert!(paged.page_count() > 1, "20 chips fit at {width}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn layout_settles_after_the_split() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let settled = child_rects(&paged);
+
+        assert!(!Component::laid_out(&mut paged, &mut context));
+        relayout(&mut paged, 600, &mut context);
+
+        assert_eq!(child_rects(&paged), settled);
+    }
+
+    #[tokio::test]
+    async fn tapping_the_next_control_turns_the_page() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let next = *child_rects(&paged).last().expect("next control");
+
+        let mut ctx = Ctx::new();
+        let handled = dispatch(&mut paged, &tap(center(&next)), &mut ctx).await;
+
+        assert!(handled);
+        assert_eq!(paged.page(), 1);
+        assert!(ctx.messages.is_empty());
+        assert!(ctx.pass.layout_dirty);
+        assert!(ctx.pass.paints.contains(&Paint {
+            rect: *paged.rect,
+            mode: UpdateMode::Gui,
+            wait: true,
+        }));
+    }
+
+    #[tokio::test]
+    async fn tapping_a_control_at_either_end_keeps_the_page() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let previous = child_rects(&paged)[0];
+
+        let mut ctx = Ctx::new();
+        let handled = dispatch(&mut paged, &tap(center(&previous)), &mut ctx).await;
+
+        assert!(handled);
+        assert_eq!(paged.page(), 0);
+        assert!(!ctx.pass.layout_dirty);
+        assert!(ctx.pass.paints.is_empty());
+    }
+
+    #[tokio::test]
+    async fn swiping_west_and_east_turns_the_page_and_stops_at_the_ends() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let start = center(&area(600));
+
+        let mut ctx = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::East, start), &mut ctx).await);
+        assert_eq!(paged.page(), 0);
+        assert!(!ctx.pass.layout_dirty);
+
+        let mut ctx = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
+        assert_eq!(paged.page(), 1);
+        assert!(ctx.pass.layout_dirty);
+
+        let mut ctx = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::East, start), &mut ctx).await);
+        assert_eq!(paged.page(), 0);
+
+        let mut ctx = Ctx::new();
+        assert!(!dispatch(&mut paged, &swipe(Dir::North, start), &mut ctx).await);
+    }
+
+    #[tokio::test]
+    async fn swiping_outside_the_list_is_ignored() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+
+        let mut ctx = Ctx::new();
+        let handled = dispatch(
+            &mut paged,
+            &swipe(Dir::West, Point::new(300, LIST_HEIGHT + 50)),
+            &mut ctx,
+        )
+        .await;
+
+        assert!(!handled);
+        assert_eq!(paged.page(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_item_message_reaches_the_parent() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let second = child_rects(&paged)[2];
+
+        let mut ctx = Ctx::new();
+        let handled = dispatch(&mut paged, &tap(center(&second)), &mut ctx).await;
+
+        assert!(handled);
+        assert_eq!(ctx.messages, vec![1]);
+    }
+
+    #[tokio::test]
+    async fn replacing_the_items_clamps_the_page() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let start = center(&area(600));
+        while paged.page() + 1 < paged.page_count() {
+            let mut ctx = Ctx::new();
+            dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await;
+            relayout(&mut paged, 600, &mut context);
+        }
+        assert!(paged.page() > 1);
+
+        paged.set_items(chips(5).items);
+        assert!(paged.page() < 5);
+        relayout(&mut paged, 600, &mut context);
+        assert!(paged.page() < paged.page_count());
+
+        paged.set_items(chips(1).items);
+        relayout(&mut paged, 600, &mut context);
+        assert_eq!((paged.page(), paged.page_count()), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn replacing_the_items_keeps_a_page_that_is_still_in_range() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+        relayout(&mut paged, 600, &mut context);
+        let start = center(&area(600));
+        let mut ctx = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
+        relayout(&mut paged, 600, &mut context);
+        assert_eq!(paged.page(), 1);
+
+        paged.set_items(chips(20).items);
+        assert_eq!(paged.page(), 1);
+        relayout(&mut paged, 600, &mut context);
+        assert_eq!(paged.page(), 1);
+    }
+}

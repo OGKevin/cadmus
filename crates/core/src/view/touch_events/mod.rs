@@ -50,6 +50,9 @@ impl TouchEvents {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for TouchEvents {}
+
 #[async_trait::async_trait(?Send)]
 impl View for TouchEvents {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

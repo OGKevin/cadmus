@@ -8,6 +8,7 @@
 //! On error, sends [`Event::Github`] with [`GithubEvent::DeviceAuthError`].
 //! On cancel, the polling task is stopped via a shared cancel flag.
 
+#[expect(deprecated)]
 use super::button::Button;
 use super::filler::Filler;
 use super::label::Label;
@@ -87,6 +88,7 @@ impl DeviceAuthView {
     /// * `hub` - Event hub used to send auth result events
     /// * `context` - Application context for font metrics
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[expect(deprecated)]
     pub fn new(hub: &Hub, context: &mut AppContext) -> Self {
         let id = ID_FEEDER.next();
         let view_id = ViewId::Ota(OtaViewId::DeviceAuth);
@@ -190,6 +192,9 @@ impl DeviceAuthView {
         }
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for DeviceAuthView {}
 
 #[async_trait::async_trait(?Send)]
 impl View for DeviceAuthView {

@@ -23,6 +23,9 @@ impl Filler {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Filler {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Filler {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _evt, _hub, _bus, _rq, _context), fields(event = ?_evt), ret(level=tracing::Level::TRACE)))]

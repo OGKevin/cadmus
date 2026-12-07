@@ -497,6 +497,9 @@ impl LibraryEditor {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for LibraryEditor {}
+
 #[async_trait::async_trait(?Send)]
 impl View for LibraryEditor {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

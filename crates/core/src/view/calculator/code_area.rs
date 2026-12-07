@@ -81,6 +81,9 @@ impl CodeArea {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for CodeArea {}
+
 #[async_trait::async_trait(?Send)]
 impl View for CodeArea {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, _rq, _context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

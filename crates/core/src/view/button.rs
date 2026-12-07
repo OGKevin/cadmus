@@ -9,6 +9,7 @@ use crate::gesture::GestureEvent;
 use crate::input::{DeviceEvent, FingerStatus};
 use crate::unit::scale_by_dpi;
 
+#[deprecated(note = "use view::component::Button")]
 pub struct Button {
     id: Id,
     rect: Rectangle,
@@ -19,6 +20,7 @@ pub struct Button {
     pub disabled: bool,
 }
 
+#[expect(deprecated)]
 impl Button {
     pub fn new(rect: Rectangle, event: Event, text: String) -> Button {
         Button {
@@ -48,7 +50,11 @@ impl Button {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Button {}
+
 #[async_trait::async_trait(?Send)]
+#[expect(deprecated)]
 impl View for Button {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, rq, _context), fields(event = ?evt
     ), ret(level=tracing::Level::TRACE)))]

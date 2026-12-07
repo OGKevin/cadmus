@@ -93,6 +93,9 @@ impl AddressBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for AddressBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for AddressBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

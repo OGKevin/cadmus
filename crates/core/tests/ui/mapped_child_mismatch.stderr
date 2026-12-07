@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/mapped_child_mismatch.rs:44:10
+   |
+44 | #[derive(cadmus_core::view::component::Component)]
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `String`, found `u8`
+...
+48 |     #[child(map = Msg::Slider)]
+   |                   ----------- arguments to this enum variant are incorrect
+   |
+note: tuple variant defined here
+  --> tests/ui/mapped_child_mismatch.rs:41:5
+   |
+41 |     Slider(String),
+   |     ^^^^^^
+   = note: this error originates in the derive macro `cadmus_core::view::component::Component` (in Nightly builds, run with -Z macro-backtrace for more info)

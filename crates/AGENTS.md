@@ -24,6 +24,18 @@
 - Inline expressions directly into struct fields — avoid intermediate bindings
   solely to pass them into a struct literal.
 
+## Views and Components
+
+- New and touched views are written as `Component`s. Do not add a new `impl View`. See
+  [`ui.md`](../docs/src/contributing/ui.md).
+- A new `impl View` without `impl LegacyView` fails to compile with a note that links the guide. An
+  `impl LegacyView` without `#[expect(deprecated)]` fails under `-D warnings`.
+- Migrate bottom-up. When a view migrates, delete its `impl View` and its
+  `#[expect(deprecated)] impl LegacyView` marker in the same change. A marker left on a type that
+  became a `Component` fails with `E0119`, because every `Component` is a `LegacyView` already.
+- A stale `#[expect(deprecated)]` on an item with no deprecated use fails as
+  `unfulfilled_lint_expectations`. Remove it.
+
 ## Visibility
 
 Use the most restrictive visibility that works:

@@ -276,6 +276,9 @@ impl Keyboard {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Keyboard {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Keyboard {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
