@@ -65,7 +65,9 @@ fn try_main() -> Result<()> {
     let target = env::var("TARGET").context("TARGET not set")?;
 
     println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    for input in build_deps::git::version_inputs(&workspace_root()?) {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
     println!("cargo:rerun-if-env-changed={FORCE_REBUILD_ENV}");
     println!("cargo:rerun-if-env-changed={SKIP_THIRDPARTY_DEPS_ENV}");
     println!("cargo:rerun-if-env-changed=TARGET");
