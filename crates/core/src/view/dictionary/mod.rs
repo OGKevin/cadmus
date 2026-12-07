@@ -654,6 +654,9 @@ impl Dictionary {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Dictionary {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Dictionary {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt

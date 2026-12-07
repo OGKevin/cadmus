@@ -47,6 +47,7 @@
 //!
 //! [`Event`]: super::Event
 
+#[expect(deprecated)]
 use super::button::Button;
 use super::label::Label;
 use super::{Align, Bus, Event, Hub, ID_FEEDER, Id, RenderQueue, View, ViewId};
@@ -127,6 +128,7 @@ impl DialogBuilder {
     /// A new [`Dialog`] instance ready to be displayed.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, context), fields(view_id = ?self.view_id, title = ?self.title
     )))]
+    #[expect(deprecated)]
     pub fn build(self, context: &mut AppContext) -> Dialog {
         let id = ID_FEEDER.next();
         let dpi = context.device.dpi();
@@ -318,6 +320,9 @@ impl Dialog {
         }
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for Dialog {}
 
 #[async_trait::async_trait(?Send)]
 impl View for Dialog {

@@ -41,6 +41,9 @@ impl ChapterLabel {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ChapterLabel {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ChapterLabel {
     #[cfg_attr(feature = "tracing", tracing::instrument(

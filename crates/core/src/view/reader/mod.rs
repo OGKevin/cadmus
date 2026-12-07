@@ -3901,6 +3901,9 @@ impl Reader {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Reader {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Reader {
     fn stop_jobs(&self) {

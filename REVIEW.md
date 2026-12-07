@@ -34,6 +34,15 @@ Internal-only refactors, invisible bug fixes, or pure test/CI churn with no
 user or contributor surface may skip docs updates. Silence is not a
 justification — say why in the PR.
 
+## Legacy view gate
+
+- New or touched views are `Component`s. A PR that adds `impl View` needs `impl LegacyView`, which
+  is deprecated, so reject it unless the PR is a justified exception.
+- A migrated view deletes its `impl View` and its `#[expect(deprecated)] impl LegacyView` marker in
+  the same change. A leftover marker on a `Component` fails to compile (`E0119`).
+- A stale `#[expect(deprecated)]` fails as `unfulfilled_lint_expectations`. Remove it.
+- Guide: [`docs/src/contributing/ui.md`](docs/src/contributing/ui.md).
+
 ## DeepWiki Configuration (`.devin/wiki.json`)
 
 Review `wiki.json` when a change introduces or removes a **significant system,

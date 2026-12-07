@@ -54,6 +54,7 @@ async_zip = { workspace = true }
 thiserror = "2.0.21"
 secrecy = { version = "0.10.3", features = ["serde"] }
 sysinfo = { workspace = true }
+taffy = { workspace = true }
 walkdir = "2.5.1"
 globset = "0.4.22"
 xml5ever = { version = "0.41", features = ["source-positions"] }
@@ -140,6 +141,7 @@ procfs = { version = "0.18", optional = true }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 h2 = { workspace = true }
 lzma-rust2 = { workspace = true, features = ["std", "xz", "optimization", "encoder"] }
+trybuild = { workspace = true }
 
 [[bench]]
 name = "fingerprint_bench"

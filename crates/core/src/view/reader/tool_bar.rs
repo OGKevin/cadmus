@@ -12,6 +12,7 @@ use crate::unit::scale_by_dpi;
 use crate::view::filler::Filler;
 use crate::view::icon::Icon;
 use crate::view::labeled_icon::LabeledIcon;
+#[expect(deprecated)]
 use crate::view::slider::Slider;
 use crate::view::{
     Bus, Event, Hub, ID_FEEDER, Id, RenderData, RenderQueue, SliderId, THICKNESS_MEDIUM, View,
@@ -26,6 +27,7 @@ pub struct ToolBar {
 }
 
 impl ToolBar {
+    #[expect(deprecated)]
     pub fn new(
         rect: Rectangle,
         reflowable: bool,
@@ -332,21 +334,27 @@ impl ToolBar {
         }
     }
 
+    #[expect(deprecated)]
     pub fn update_font_size_slider(&mut self, font_size: f32, rq: &mut RenderQueue) {
         let slider = self.children[6].as_mut().downcast_mut::<Slider>().unwrap();
         slider.update(font_size, rq);
     }
 
+    #[expect(deprecated)]
     pub fn update_contrast_exponent_slider(&mut self, exponent: f32, rq: &mut RenderQueue) {
         let slider = self.children[1].as_mut().downcast_mut::<Slider>().unwrap();
         slider.update(exponent, rq);
     }
 
+    #[expect(deprecated)]
     pub fn update_contrast_gray_slider(&mut self, gray: f32, rq: &mut RenderQueue) {
         let slider = self.children[3].as_mut().downcast_mut::<Slider>().unwrap();
         slider.update(gray, rq);
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for ToolBar {}
 
 #[async_trait::async_trait(?Send)]
 impl View for ToolBar {

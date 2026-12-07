@@ -469,6 +469,7 @@ impl<'a> DjvuPage<'a> {
                 height: rect.h as u32,
                 samples,
                 data,
+                clip: None,
             })
         }
     }

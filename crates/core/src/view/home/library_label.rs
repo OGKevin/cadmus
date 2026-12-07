@@ -61,6 +61,9 @@ impl LibraryLabel {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for LibraryLabel {}
+
 #[async_trait::async_trait(?Send)]
 impl View for LibraryLabel {
     #[cfg_attr(feature = "tracing", tracing::instrument(

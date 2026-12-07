@@ -47,6 +47,9 @@ impl LabeledIcon {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for LabeledIcon {}
+
 #[async_trait::async_trait(?Send)]
 impl View for LabeledIcon {
     #[cfg_attr(feature = "tracing", tracing::instrument(
