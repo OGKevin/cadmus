@@ -10,7 +10,16 @@ const procedures = new Map([
   ["/cadmus.api.shared.v1.Status/", new Set(["GetStatus"])],
   [
     "/cadmus.api.shared.v1.Settings/",
-    new Set(["List", "Update", "AddLibrary", "RemoveLibrary"]),
+    new Set([
+      "GetSettings",
+      "UpdateSettings",
+      "AddLibrary",
+      "UpdateLibrary",
+      "RemoveLibrary",
+      "SetIntermissionImage",
+      "SetRefreshRateOverride",
+      "RemoveRefreshRateOverride",
+    ]),
   ],
   ["/cadmus.api.shared.v1.FileOps/", new Set(["ListDirectory", "GetFile"])],
 ]);
@@ -487,7 +496,7 @@ async function check() {
   assert.equal(file.status, 503);
   assert.equal(fileBody.companion, "down");
   const listed = await fetch(
-    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.Settings/List`,
+    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.Settings/GetSettings`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -512,7 +521,7 @@ async function check() {
   proxy.close();
 
   const stub = createServer((_req, res) => {
-    sendJson(res, 200, { categories: [] });
+    sendJson(res, 200, { libraries: [] });
   });
   await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
   const stubPort = stub.address().port;
@@ -520,7 +529,7 @@ async function check() {
   await new Promise((resolve) => live.listen(0, "127.0.0.1", resolve));
   const liveAddress = live.address();
   const forwarded = await fetch(
-    `http://127.0.0.1:${liveAddress.port}/cadmus.api.shared.v1.Settings/List`,
+    `http://127.0.0.1:${liveAddress.port}/cadmus.api.shared.v1.Settings/GetSettings`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -528,10 +537,10 @@ async function check() {
     },
   );
   const forwardedBody = await forwarded.json();
-  assert.deepEqual(forwardedBody, { categories: [] });
+  assert.deepEqual(forwardedBody, { libraries: [] });
   const spec = await fetch(`http://127.0.0.1:${liveAddress.port}/openapi.json`);
   assert.equal(spec.status, 200);
-  assert.deepEqual(await spec.json(), { categories: [] });
+  assert.deepEqual(await spec.json(), { libraries: [] });
   const mismatch = await fetch(
     `http://127.0.0.1:${liveAddress.port}/cadmus.api.shared.v1.FileOps/GetFile`,
     {
@@ -555,7 +564,7 @@ async function check() {
   });
   await new Promise((resolve) => failover.listen(0, "127.0.0.1", resolve));
   const recovered = await fetch(
-    `http://127.0.0.1:${failover.address().port}/cadmus.api.shared.v1.Settings/List`,
+    `http://127.0.0.1:${failover.address().port}/cadmus.api.shared.v1.Settings/GetSettings`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -574,7 +583,7 @@ async function check() {
       "content-type": "application/json",
       "content-length": 100,
     });
-    res.write('{"categories"');
+    res.write('{"libraries"');
     setTimeout(() => req.socket.destroy(), 10);
   });
   await new Promise((resolve) => truncating.listen(0, "127.0.0.1", resolve));

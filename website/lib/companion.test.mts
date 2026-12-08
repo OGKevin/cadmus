@@ -1,97 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  addLibrary,
   classifyCompanionFailure,
-  fillColorChoice,
   getFile,
+  getSettings,
   isUnauthorized,
-  listSettings,
-  shouldReloadAfterLibraryChange,
-  takeQueuedUpdate,
-  updateSetting,
-  withSettingValue,
-  type Category,
-  type Setting,
-  type SettingChoice,
-  type SettingInput,
+  parseSettingsDocument,
+  removeLibrary,
+  removeRefreshRateOverride,
+  setIntermissionImage,
+  setRefreshRateOverride,
+  updateLibrary,
+  updateSettings,
 } from "./companion.ts";
 import { shouldReplaceSessionToken } from "./companion-token.ts";
-
-const whites = { id: "#ffffff", label: "White" };
-const blacks = { id: "#000000", label: "Black" };
-
-function fillSetting(choice: SettingChoice): Setting {
-  return {
-    id: "IntermissionFillColor",
-    protoId: { kind: "SETTING_IDENTITY_KIND_INTERMISSION_FILL_COLOR" },
-    label: "Fill Color",
-    kind: "choice",
-    choice,
-  };
-}
-
-test("fill color keeps White, Black, and the current hex", () => {
-  const dirty: SettingChoice = {
-    selected: "#804020",
-    options: [
-      whites,
-      blacks,
-      { id: "#aa0000", label: "#aa0000" },
-      { id: "#00aa00", label: "#00aa00" },
-      { id: "#804020", label: "#804020" },
-    ],
-  };
-
-  assert.deepEqual(fillColorChoice(dirty).options, [
-    whites,
-    blacks,
-    { id: "#804020", label: "#804020" },
-  ]);
-
-  const setting = withSettingValue(fillSetting(dirty), "#112233");
-  assert.equal(setting.kind, "choice");
-  if (setting.kind !== "choice") return;
-  assert.deepEqual(setting.choice.options, [
-    whites,
-    blacks,
-    { id: "#112233", label: "#112233" },
-  ]);
-
-  const white = withSettingValue(setting, "#ffffff");
-  assert.equal(white.kind, "choice");
-  if (white.kind !== "choice") return;
-  assert.deepEqual(white.choice.options, [whites, blacks]);
-});
-
-test("withSettingValue moves the library protoId key with its path", () => {
-  const setting: Setting = {
-    id: "LibraryInfo:0:/mnt/onboard/books",
-    protoId: {
-      kind: "SETTING_IDENTITY_KIND_LIBRARY_INFO",
-      index: 0,
-      key: "/mnt/onboard/books",
-    },
-    label: "Books",
-    kind: "library",
-    library: {
-      name: "Books",
-      path: { path: "/mnt/onboard/books" },
-      finished: { selected: "Close", options: [] },
-    },
-  };
-  const moved = withSettingValue(setting, {
-    name: "Moved",
-    path: { path: "/mnt/onboard/moved" },
-    finished: { selected: "Close", options: [] },
-  });
-  assert.equal(moved.kind, "library");
-  if (moved.kind !== "library") return;
-  assert.deepEqual(moved.protoId, {
-    kind: "SETTING_IDENTITY_KIND_LIBRARY_INFO",
-    index: 0,
-    key: "/mnt/onboard/moved",
-  });
-});
 
 type FetchCall = { url: unknown; init: RequestInit };
 
@@ -119,144 +42,76 @@ async function withStubbedFetch(
   }
 }
 
-const listSample = {
-  categories: [
-    {
-      id: "CATEGORY_ID_GENERAL",
-      label: "General",
-      settings: [
-        {
-          id: { kind: "SETTING_IDENTITY_KIND_LOCALE" },
-          label: "Language",
-          value: {
-            choice: {
-              selected: "en-GB",
-              options: [
-                { id: "en-GB", label: "en-GB" },
-                { id: "fr", label: "fr" },
-              ],
-            },
-          },
-        },
-        {
-          id: { kind: "SETTING_IDENTITY_KIND_NTP_SERVER" },
-          label: "NTP Server",
-          value: {
-            text: {
-              text: "time.cloudflare.com",
-              mode: "TEXT_MODE_HOSTNAME",
-            },
-          },
-        },
-      ],
-    },
-    {
-      id: "CATEGORY_ID_LIBRARIES",
-      label: "Libraries",
-      settings: [
-        {
-          id: {
-            kind: "SETTING_IDENTITY_KIND_LIBRARY_INFO",
-            index: 0,
-            key: "/mnt/onboard/books",
-          },
-          label: "Books",
-          value: {
-            library: {
-              name: "Books",
-              path: { path: "/mnt/onboard/books" },
-              finished: { selected: "Close" },
-            },
-          },
-        },
-      ],
-    },
-    {
-      id: "CATEGORY_ID_READER",
-      label: "Reader",
-      settings: [
-        {
-          id: {
-            kind: "SETTING_IDENTITY_KIND_REFRESH_RATE_BY_KIND",
-            key: "EXTENSION_PDF",
-          },
-          label: "PDF",
-          value: {
-            refreshRate: {
-              regular: 8,
-              inverted: 2,
-              byKind: [],
-              available: ["EXTENSION_PDF"],
-            },
-          },
-        },
-      ],
-    },
-  ],
-};
+function requestBody(call: FetchCall | undefined): unknown {
+  assert.ok(call);
+  assert.equal(typeof call.init.body, "string");
+  return JSON.parse(String(call.init.body));
+}
 
-test("settings rows parse into friendly ids and category ids", async () => {
-  await withStubbedFetch(
-    () => jsonResponse(listSample),
-    async (calls) => {
-      assert.equal(calls.length, 0);
-      const categories = await listSettings("1234");
-      assert.equal(calls.length, 1);
-      const [general, libraries, reader] = categories;
-      assert.ok(general && libraries && reader);
-      assert.equal(general.id, "general");
-      const [locale, ntp] = general.settings;
-      assert.ok(locale && ntp);
-      assert.equal(locale.id, "Locale");
-      assert.equal(locale.kind, "choice");
-      assert.equal(ntp.id, "NtpServer");
-      assert.equal(ntp.kind, "text");
-      assert.equal(ntp.mode, "hostname");
-      assert.equal(ntp.protoId.kind, "SETTING_IDENTITY_KIND_NTP_SERVER");
-      assert.equal(libraries.id, "libraries");
-      const [library] = libraries.settings;
-      assert.ok(library);
-      assert.equal(library.id, "LibraryInfo:0:/mnt/onboard/books");
-      assert.equal(library.kind, "library");
-      assert.deepEqual(library.protoId, {
-        kind: "SETTING_IDENTITY_KIND_LIBRARY_INFO",
-        index: 0,
-        key: "/mnt/onboard/books",
-      });
-      const [byKind] = reader.settings;
-      assert.ok(byKind);
-      assert.equal(byKind.id, "RefreshRateByKind:EXTENSION_PDF");
-      assert.equal(byKind.kind, "refreshRate");
+function fullDocument() {
+  return {
+    general: {
+      locale: "en_US",
+      autoShare: true,
+      autoTime: false,
+      ntpServer: "pool.ntp.org",
+      autoFrontlight: true,
+      autoFrontlightNightBrightness: 10,
+      autoFrontlightManualCoordinates: { latitude: 52.5, longitude: 13.4 },
+      wifiIdleTimeout: 30,
+      buttonScheme: "BUTTON_SCHEME_NATURAL",
+      keyboardLayout: "English",
+      settingsRetention: 5,
+      dbBackupRetention: 3,
+      startupMode: "STARTUP_MODE_HOME",
     },
-  );
-});
-
-test("updateSetting sends the id message with the text mode", async () => {
-  const setting: Setting = {
-    id: "NtpServer",
-    protoId: { kind: "SETTING_IDENTITY_KIND_NTP_SERVER" },
-    label: "NTP Server",
-    kind: "text",
-    mode: "hostname",
-    text: "time.cloudflare.com",
+    power: {
+      autoSuspend: 15,
+      autoPowerOff: 3,
+      sleepCover: true,
+    },
+    reader: {
+      fontFamily: "Libertinus Serif",
+      finished: "FINISHED_ACTION_NOTIFY",
+      ditheredKinds: ["EXTENSION_PNG", "EXTENSION_JPG"],
+      refreshRateRegular: 8,
+      refreshRateInverted: 4,
+      refreshRateOverrides: [
+        { extension: "EXTENSION_PDF", regular: 2, inverted: 1 },
+      ],
+    },
+    intermissions: {
+      suspend: { builtin: "BUILTIN_IMAGE_LOGO" },
+      powerOff: { path: "/mnt/onboard/off.png" },
+      share: { builtin: "BUILTIN_IMAGE_BLANK" },
+      fillColor: "#ffffff",
+    },
+    telemetry: {
+      loggingEnabled: true,
+      logLevel: "LOG_LEVEL_INFO",
+      enableThirdPartyLog: false,
+    },
+    import: {
+      syncMetadata: true,
+      metadataKinds: ["EXTENSION_EPUB"],
+      allowedKinds: ["EXTENSION_EPUB", "EXTENSION_PDF"],
+    },
+    libraries: [
+      {
+        name: "Books",
+        path: "/mnt/onboard/books",
+        finished: "LIBRARY_FINISHED_ACTION_INHERIT",
+      },
+    ],
+    selectedLibrary: 0,
+    available: {
+      fontFamilies: ["Libertinus Serif"],
+      keyboardLayouts: ["English"],
+      locales: ["en_US"],
+      autosleepModes: ["AUTOSLEEP_MODE_OFF", "AUTOSLEEP_MODE_MEM"],
+    },
   };
-  await withStubbedFetch(
-    () => jsonResponse({}),
-    async (calls) => {
-      await updateSetting("1234", setting, "pool.ntp.test");
-      const [call] = calls;
-      assert.ok(call);
-      assert.equal(
-        new Headers(call.init.headers).get("content-type"),
-        "application/json",
-      );
-      assert.deepEqual(JSON.parse(String(call.init.body)), {
-        id: { kind: "SETTING_IDENTITY_KIND_NTP_SERVER" },
-        value: { text: { text: "pool.ntp.test", mode: "TEXT_MODE_HOSTNAME" } },
-      });
-    },
-  );
-});
+}
 
 function connectFrame(flags: number, payload: string): Uint8Array {
   const bytes = new TextEncoder().encode(payload);
@@ -273,6 +128,217 @@ function streamResponse(frames: Uint8Array[]): Response {
     headers: { "content-type": "application/connect+json" },
   });
 }
+
+test("parseSettingsDocument accepts a full document", () => {
+  const document = parseSettingsDocument(fullDocument());
+  assert.equal(document.general.locale, "en_US");
+  assert.deepEqual(document.general.autoFrontlightManualCoordinates, {
+    latitude: 52.5,
+    longitude: 13.4,
+  });
+  assert.equal(document.power.autoSuspend, 15);
+  assert.deepEqual(document.reader.ditheredKinds, [
+    "EXTENSION_PNG",
+    "EXTENSION_JPG",
+  ]);
+  assert.deepEqual(document.reader.refreshRateOverrides, [
+    { extension: "EXTENSION_PDF", regular: 2, inverted: 1 },
+  ]);
+  assert.deepEqual(document.intermissions.suspend, {
+    kind: "builtin",
+    builtin: "BUILTIN_IMAGE_LOGO",
+  });
+  assert.deepEqual(document.intermissions.powerOff, {
+    kind: "path",
+    path: "/mnt/onboard/off.png",
+  });
+  assert.equal(document.telemetry.logLevel, "LOG_LEVEL_INFO");
+  assert.deepEqual(document.import.allowedKinds, [
+    "EXTENSION_EPUB",
+    "EXTENSION_PDF",
+  ]);
+  assert.deepEqual(document.libraries, [
+    {
+      name: "Books",
+      path: "/mnt/onboard/books",
+      finished: "LIBRARY_FINISHED_ACTION_INHERIT",
+    },
+  ]);
+  assert.equal(document.selectedLibrary, 0);
+  assert.deepEqual(document.available.autosleepModes, [
+    "AUTOSLEEP_MODE_OFF",
+    "AUTOSLEEP_MODE_MEM",
+  ]);
+});
+
+test("parseSettingsDocument rejects a wrong-typed field with an error", () => {
+  const document = fullDocument();
+  const wrong = {
+    ...document,
+    general: { ...document.general, autoShare: "yes" },
+  };
+  assert.throws(() => parseSettingsDocument(wrong), /autoShare/);
+  assert.throws(() => parseSettingsDocument("nope"), /invalid/);
+});
+
+test("an absent optional field stays undefined", () => {
+  const document = parseSettingsDocument(fullDocument());
+  assert.equal(document.power.autosleepMode, undefined);
+  assert.equal(document.power.indicateAutosleepLed, undefined);
+  assert.equal(document.power.autosleepGrace, undefined);
+  assert.equal(document.telemetry.otlpEndpoint, undefined);
+});
+
+test("updateSettings wraps extension sets and omits absent fields", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(fullDocument()),
+    async (calls) => {
+      const document = await updateSettings("1234", {
+        reader: { ditheredKinds: ["EXTENSION_PNG"], refreshRateRegular: 6 },
+        import: {
+          metadataKinds: ["EXTENSION_EPUB"],
+          allowedKinds: ["EXTENSION_EPUB", "EXTENSION_PDF"],
+        },
+      });
+      assert.equal(document.reader.fontFamily, "Libertinus Serif");
+      const [call] = calls;
+      assert.ok(call);
+      assert.equal(call.url, "/cadmus.api.shared.v1.Settings/UpdateSettings");
+      assert.deepEqual(requestBody(call), {
+        reader: {
+          ditheredKinds: { extensions: ["EXTENSION_PNG"] },
+          refreshRateRegular: 6,
+        },
+        import: {
+          metadataKinds: { extensions: ["EXTENSION_EPUB"] },
+          allowedKinds: { extensions: ["EXTENSION_EPUB", "EXTENSION_PDF"] },
+        },
+      });
+    },
+  );
+
+  await withStubbedFetch(
+    () => jsonResponse(fullDocument()),
+    async (calls) => {
+      await updateSettings("1234", {
+        reader: { fontFamily: "Serif" },
+        import: { syncMetadata: false },
+      });
+      assert.deepEqual(requestBody(calls[0]), {
+        reader: { fontFamily: "Serif" },
+        import: { syncMetadata: false },
+      });
+    },
+  );
+});
+
+test("setIntermissionImage sends builtin or path", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(fullDocument()),
+    async (calls) => {
+      await setIntermissionImage("1234", "INTERMISSION_KIND_SUSPEND", {
+        kind: "builtin",
+        builtin: "BUILTIN_IMAGE_COVER",
+      });
+      await setIntermissionImage("1234", "INTERMISSION_KIND_SHARE", {
+        kind: "path",
+        path: "/mnt/onboard/share.png",
+      });
+      const [first, second] = calls;
+      assert.ok(first);
+      assert.equal(
+        first.url,
+        "/cadmus.api.shared.v1.Settings/SetIntermissionImage",
+      );
+      assert.deepEqual(requestBody(first), {
+        kind: "INTERMISSION_KIND_SUSPEND",
+        builtin: "BUILTIN_IMAGE_COVER",
+      });
+      assert.deepEqual(requestBody(second), {
+        kind: "INTERMISSION_KIND_SHARE",
+        path: "/mnt/onboard/share.png",
+      });
+    },
+  );
+});
+
+test("refresh rate override calls return the parsed document", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(fullDocument()),
+    async (calls) => {
+      const set = await setRefreshRateOverride("1234", {
+        extension: "EXTENSION_PDF",
+        regular: 2,
+        inverted: 1,
+      });
+      const removed = await removeRefreshRateOverride("1234", "EXTENSION_PDF");
+      assert.equal(set.reader.refreshRateRegular, 8);
+      assert.equal(removed.reader.refreshRateInverted, 4);
+      const [first, second] = calls;
+      assert.ok(first);
+      assert.ok(second);
+      assert.equal(
+        first.url,
+        "/cadmus.api.shared.v1.Settings/SetRefreshRateOverride",
+      );
+      assert.deepEqual(requestBody(first), {
+        extension: "EXTENSION_PDF",
+        regular: 2,
+        inverted: 1,
+      });
+      assert.equal(
+        second.url,
+        "/cadmus.api.shared.v1.Settings/RemoveRefreshRateOverride",
+      );
+      assert.deepEqual(requestBody(second), { extension: "EXTENSION_PDF" });
+    },
+  );
+});
+
+test("library calls send index and pathKey and return the document", async () => {
+  await withStubbedFetch(
+    () => jsonResponse(fullDocument()),
+    async (calls) => {
+      const added = await addLibrary("1234", {
+        name: "Comics",
+        path: "/mnt/onboard/comics",
+      });
+      const updated = await updateLibrary(
+        "1234",
+        { index: 0, pathKey: "/mnt/onboard/books" },
+        { name: "Novels", finished: "LIBRARY_FINISHED_ACTION_CLOSE" },
+      );
+      const removed = await removeLibrary("1234", {
+        index: 0,
+        pathKey: "/mnt/onboard/books",
+      });
+      for (const document of [added, updated, removed]) {
+        assert.equal(document.libraries[0]?.name, "Books");
+      }
+      const [add, update, remove] = calls;
+      assert.ok(add);
+      assert.ok(update);
+      assert.ok(remove);
+      assert.equal(add.url, "/cadmus.api.shared.v1.Settings/AddLibrary");
+      assert.deepEqual(requestBody(add), {
+        name: "Comics",
+        path: "/mnt/onboard/comics",
+      });
+      assert.equal(update.url, "/cadmus.api.shared.v1.Settings/UpdateLibrary");
+      assert.deepEqual(requestBody(update), {
+        index: 0,
+        pathKey: "/mnt/onboard/books",
+        name: "Novels",
+        finished: "LIBRARY_FINISHED_ACTION_CLOSE",
+      });
+      assert.equal(remove.url, "/cadmus.api.shared.v1.Settings/RemoveLibrary");
+      assert.deepEqual(requestBody(remove), {
+        index: 0,
+        pathKey: "/mnt/onboard/books",
+      });
+    },
+  );
+});
 
 test("getFile decodes framed connect streaming chunks", async () => {
   const response = streamResponse([
@@ -295,7 +361,8 @@ test("getFile decodes framed connect streaming chunks", async () => {
         new Headers(call.init.headers).get("content-type"),
         "application/connect+json",
       );
-      const request = call.init.body as Uint8Array;
+      assert.ok(call.init.body instanceof Uint8Array);
+      const request = call.init.body;
       const length = new DataView(request.buffer).getUint32(1);
       assert.deepEqual(
         JSON.parse(new TextDecoder().decode(request.subarray(5, 5 + length))),
@@ -322,63 +389,17 @@ test("getFile surfaces in-stream connect errors", async () => {
   );
 });
 
-test("settings rows with unparseable ids fail loudly", async () => {
+test("getFile keeps the content type of a zero-byte chunk", async () => {
+  const response = streamResponse([
+    connectFrame(0, JSON.stringify({ contentType: "image/png" })),
+    connectFrame(2, "{}"),
+  ]);
   await withStubbedFetch(
-    () =>
-      jsonResponse({
-        categories: [
-          {
-            id: "CATEGORY_ID_GENERAL",
-            label: "General",
-            settings: [
-              {
-                id: "Locale",
-                label: "Language",
-                value: { choice: { selected: "en-GB", options: [] } },
-              },
-            ],
-          },
-        ],
-      }),
+    () => response,
     async () => {
-      await assert.rejects(listSettings("1234"), /SettingId/);
-    },
-  );
-});
-
-test("settings categories with unparseable ids fail loudly", async () => {
-  await withStubbedFetch(
-    () =>
-      jsonResponse({
-        categories: [{ id: "libraries", label: "Libraries", settings: [] }],
-      }),
-    async () => {
-      await assert.rejects(listSettings("1234"), /CategoryId/);
-    },
-  );
-});
-
-test("settings rows with unknown kinds are skipped with a warning", async () => {
-  await withStubbedFetch(
-    () =>
-      jsonResponse({
-        categories: [
-          {
-            id: "CATEGORY_ID_GENERAL",
-            label: "General",
-            settings: [
-              {
-                id: { kind: "SETTING_IDENTITY_KIND_TIME_MACHINE" },
-                label: "Time Machine",
-                value: { toggle: true },
-              },
-            ],
-          },
-        ],
-      }),
-    async () => {
-      const categories = await listSettings("1234");
-      assert.deepEqual(categories[0]?.settings, []);
+      const blob = await getFile("1234", "empty.png");
+      assert.equal(blob.size, 0);
+      assert.equal(blob.type, "image/png");
     },
   );
 });
@@ -394,7 +415,7 @@ test("requests keep the Connect error message and status", async () => {
         { status: 500, headers: { "content-type": "application/json" } },
       ),
     async () => {
-      await assert.rejects(listSettings("1234"), {
+      await assert.rejects(getSettings("1234"), {
         message: "library path is missing",
         status: 500,
       });
@@ -411,7 +432,7 @@ test("401 responses keep the message and are reported as unauthorized", async ()
       ),
     async () => {
       await assert.rejects(
-        listSettings("1234"),
+        getSettings("1234"),
         (error: unknown) =>
           isUnauthorized(error) &&
           error instanceof Error &&
@@ -419,45 +440,6 @@ test("401 responses keep the message and are reported as unauthorized", async ()
       );
     },
   );
-});
-
-test("getFile keeps the content type of a zero-byte chunk", async () => {
-  const response = streamResponse([
-    connectFrame(0, JSON.stringify({ contentType: "image/png" })),
-    connectFrame(2, "{}"),
-  ]);
-  await withStubbedFetch(
-    () => response,
-    async () => {
-      const blob = await getFile("1234", "empty.png");
-      assert.equal(blob.size, 0);
-      assert.equal(blob.type, "image/png");
-    },
-  );
-});
-
-test("queued updates skip settings that no longer exist", () => {
-  const choice: SettingChoice = {
-    selected: "#ffffff",
-    options: [whites, blacks],
-  };
-  const categories: Category[] = [
-    {
-      id: "CATEGORY_ID_GENERAL",
-      label: "General",
-      settings: [{ ...fillSetting(choice), id: "kept" }],
-    },
-  ];
-  const queue = new Map<string, SettingInput>([
-    ["removed", true],
-    ["kept", false],
-    ["later", true],
-  ]);
-
-  assert.deepEqual(takeQueuedUpdate(queue, categories), ["kept", false]);
-  assert.deepEqual([...queue.keys()], ["later"]);
-  assert.equal(takeQueuedUpdate(queue, null), undefined);
-  assert.equal(queue.size, 0);
 });
 
 test("playground token replaces blank and previously prefilled values only", () => {
@@ -487,9 +469,4 @@ test("401 failures are unauthorized and other failures keep their message", () =
     kind: "visible",
     message: "Companion is offline",
   });
-});
-
-test("only removing a library reloads the settings view", () => {
-  assert.equal(shouldReloadAfterLibraryChange("remove"), true);
-  assert.equal(shouldReloadAfterLibraryChange("update"), false);
 });

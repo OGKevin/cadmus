@@ -1,71 +1,203 @@
-export type SettingChoice = {
-  selected: string;
-  options: { id: string; label: string }[];
+export const EXTENSIONS = [
+  "EXTENSION_CBR",
+  "EXTENSION_CBZ",
+  "EXTENSION_DJVU",
+  "EXTENSION_EPUB",
+  "EXTENSION_FB2",
+  "EXTENSION_HTML",
+  "EXTENSION_JPEG",
+  "EXTENSION_JPG",
+  "EXTENSION_MOBI",
+  "EXTENSION_OXPS",
+  "EXTENSION_PDF",
+  "EXTENSION_PNG",
+  "EXTENSION_SVG",
+  "EXTENSION_TXT",
+  "EXTENSION_WEBP",
+  "EXTENSION_XPS",
+] as const;
+export type Extension = (typeof EXTENSIONS)[number];
+
+export const BUTTON_SCHEMES = [
+  "BUTTON_SCHEME_NATURAL",
+  "BUTTON_SCHEME_INVERTED",
+] as const;
+export type ButtonScheme = (typeof BUTTON_SCHEMES)[number];
+
+export const STARTUP_MODES = [
+  "STARTUP_MODE_HOME",
+  "STARTUP_MODE_LAST_FILE",
+] as const;
+export type StartupMode = (typeof STARTUP_MODES)[number];
+
+export const AUTOSLEEP_MODES = [
+  "AUTOSLEEP_MODE_OFF",
+  "AUTOSLEEP_MODE_FREEZE",
+  "AUTOSLEEP_MODE_MEM",
+] as const;
+export type AutosleepMode = (typeof AUTOSLEEP_MODES)[number];
+
+export const FINISHED_ACTIONS = [
+  "FINISHED_ACTION_NOTIFY",
+  "FINISHED_ACTION_CLOSE",
+  "FINISHED_ACTION_GO_TO_NEXT",
+] as const;
+export type FinishedAction = (typeof FINISHED_ACTIONS)[number];
+
+export const LIBRARY_FINISHED_ACTIONS = [
+  "LIBRARY_FINISHED_ACTION_INHERIT",
+  "LIBRARY_FINISHED_ACTION_NOTIFY",
+  "LIBRARY_FINISHED_ACTION_CLOSE",
+  "LIBRARY_FINISHED_ACTION_GO_TO_NEXT",
+] as const;
+export type LibraryFinishedAction = (typeof LIBRARY_FINISHED_ACTIONS)[number];
+
+export const LOG_LEVELS = [
+  "LOG_LEVEL_TRACE",
+  "LOG_LEVEL_DEBUG",
+  "LOG_LEVEL_INFO",
+  "LOG_LEVEL_WARN",
+  "LOG_LEVEL_ERROR",
+] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export const INTERMISSION_KINDS = [
+  "INTERMISSION_KIND_SUSPEND",
+  "INTERMISSION_KIND_POWER_OFF",
+  "INTERMISSION_KIND_SHARE",
+] as const;
+export type IntermissionKind = (typeof INTERMISSION_KINDS)[number];
+
+export const BUILTIN_IMAGES = [
+  "BUILTIN_IMAGE_LOGO",
+  "BUILTIN_IMAGE_COVER",
+  "BUILTIN_IMAGE_CALENDAR",
+  "BUILTIN_IMAGE_BLANK",
+  "BUILTIN_IMAGE_BLANK_INVERTED",
+] as const;
+export type BuiltinImage = (typeof BUILTIN_IMAGES)[number];
+
+export type Coordinates = {
+  latitude: number;
+  longitude: number;
 };
 
-export type RefreshRateByKind = {
-  extension: string;
+export type GeneralSettings = {
+  locale: string;
+  autoShare: boolean;
+  autoTime: boolean;
+  ntpServer: string;
+  autoFrontlight: boolean;
+  autoFrontlightNightBrightness: number;
+  autoFrontlightManualCoordinates?: Coordinates;
+  wifiIdleTimeout: number;
+  buttonScheme: ButtonScheme;
+  keyboardLayout: string;
+  settingsRetention: number;
+  dbBackupRetention: number;
+  startupMode: StartupMode;
+};
+
+export type PowerSettings = {
+  autoSuspend: number;
+  autoPowerOff: number;
+  sleepCover: boolean;
+  autosleepMode?: AutosleepMode;
+  indicateAutosleepLed?: boolean;
+  autosleepGrace?: number;
+};
+
+export type RefreshRateOverride = {
+  extension: Extension;
   regular: number;
   inverted: number;
 };
 
-export type RefreshRateValue = {
-  regular: number;
-  inverted: number;
-  byKind: RefreshRateByKind[];
-  available: string[];
+export type ReaderSettings = {
+  fontFamily: string;
+  finished: FinishedAction;
+  ditheredKinds: Extension[];
+  refreshRateRegular: number;
+  refreshRateInverted: number;
+  refreshRateOverrides: RefreshRateOverride[];
 };
 
-export type CheckItem = {
-  id: string;
-  label: string;
-  on: boolean;
+export type IntermissionImage =
+  { kind: "builtin"; builtin: BuiltinImage } | { kind: "path"; path: string };
+
+export type IntermissionSettings = {
+  suspend: IntermissionImage;
+  powerOff: IntermissionImage;
+  share: IntermissionImage;
+  fillColor: string;
 };
 
-export type ChecksValue = {
-  items: CheckItem[];
+export type TelemetrySettings = {
+  loggingEnabled: boolean;
+  logLevel: LogLevel;
+  enableThirdPartyLog: boolean;
+  otlpEndpoint?: string;
+  pyroscopeEndpoint?: string;
+  enableKernLog?: boolean;
+  enableDbusLog?: boolean;
 };
 
-export type PathValue = {
-  path: string;
+export type ImportSettings = {
+  syncMetadata: boolean;
+  metadataKinds: Extension[];
+  allowedKinds: Extension[];
 };
 
-export type LibraryValue = {
+export type Library = {
   name: string;
-  path: PathValue;
-  finished: SettingChoice;
-  remove?: boolean;
+  path: string;
+  finished: LibraryFinishedAction;
 };
 
-export type SettingInput =
-  boolean | string | RefreshRateValue | ChecksValue | PathValue | LibraryValue;
-
-export type TextMode =
-  "text" | "integer" | "number" | "hostname" | "coordinates";
-export type ProtoSettingId = {
-  kind: string;
-  index?: number;
-  key?: string;
+export type AvailableOptions = {
+  fontFamilies: string[];
+  keyboardLayouts: string[];
+  locales: string[];
+  autosleepModes: AutosleepMode[];
 };
 
-export type Setting = {
-  id: string;
-  protoId: ProtoSettingId;
-  label: string;
-} & (
-  | { kind: "toggle"; toggle: boolean }
-  | { kind: "choice"; choice: SettingChoice }
-  | { kind: "text"; mode: TextMode; text: string }
-  | { kind: "refreshRate"; refreshRate: RefreshRateValue }
-  | { kind: "checks"; items: CheckItem[] }
-  | { kind: "path"; path: string }
-  | { kind: "library"; library: LibraryValue }
-);
+export type SettingsDocument = {
+  general: GeneralSettings;
+  power: PowerSettings;
+  reader: ReaderSettings;
+  intermissions: IntermissionSettings;
+  telemetry: TelemetrySettings;
+  import: ImportSettings;
+  libraries: Library[];
+  selectedLibrary: number;
+  available: AvailableOptions;
+};
 
-export type Category = {
-  id: string;
-  label: string;
-  settings: Setting[];
+/** Every field is optional; absent fields are left unchanged on the device. */
+export type SettingsPatch = {
+  general?: Partial<GeneralSettings> & {
+    clearAutoFrontlightManualCoordinates?: boolean;
+  };
+  power?: Partial<PowerSettings>;
+  reader?: Partial<
+    Pick<
+      ReaderSettings,
+      | "fontFamily"
+      | "finished"
+      | "ditheredKinds"
+      | "refreshRateRegular"
+      | "refreshRateInverted"
+    >
+  >;
+  intermissions?: Partial<Pick<IntermissionSettings, "fillColor">>;
+  telemetry?: Partial<TelemetrySettings>;
+  import?: Partial<ImportSettings>;
+};
+
+export type LibraryUpdate = {
+  name?: string;
+  path?: string;
+  finished?: LibraryFinishedAction;
 };
 
 export type DirectoryEntry = {
@@ -80,14 +212,8 @@ export type DirectoryListing = {
   entries: DirectoryEntry[];
 };
 
-const HIDDEN_SETTING_IDS = new Set(["ForceFullImport"]);
-const SETTING_KIND_PREFIX = "SETTING_IDENTITY_KIND_";
-const CATEGORY_ID_PREFIX = "CATEGORY_ID_";
-
-const listUrl = "/cadmus.api.shared.v1.Settings/List";
-const updateUrl = "/cadmus.api.shared.v1.Settings/Update";
-const addLibraryUrl = "/cadmus.api.shared.v1.Settings/AddLibrary";
-const removeLibraryUrl = "/cadmus.api.shared.v1.Settings/RemoveLibrary";
+const settingsUrl = (method: string) =>
+  `/cadmus.api.shared.v1.Settings/${method}`;
 const statusUrl = "/cadmus.api.shared.v1.Status/GetStatus";
 const listDirectoryUrl = "/cadmus.api.shared.v1.FileOps/ListDirectory";
 const getFileUrl = "/cadmus.api.shared.v1.FileOps/GetFile";
@@ -96,331 +222,325 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const KNOWN_SETTING_KINDS: Record<string, true> = {
-  SETTING_IDENTITY_KIND_KEYBOARD_LAYOUT: true,
-  SETTING_IDENTITY_KIND_LOCALE: true,
-  SETTING_IDENTITY_KIND_AUTO_SUSPEND: true,
-  SETTING_IDENTITY_KIND_WIFI_IDLE_TIMEOUT: true,
-  SETTING_IDENTITY_KIND_AUTO_POWER_OFF: true,
-  SETTING_IDENTITY_KIND_SLEEP_COVER: true,
-  SETTING_IDENTITY_KIND_AUTO_SHARE: true,
-  SETTING_IDENTITY_KIND_AUTO_TIME: true,
-  SETTING_IDENTITY_KIND_NTP_SERVER: true,
-  SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT: true,
-  SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_BRIGHTNESS: true,
-  SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES: true,
-  SETTING_IDENTITY_KIND_BUTTON_SCHEME: true,
-  SETTING_IDENTITY_KIND_LOGGING_ENABLED: true,
-  SETTING_IDENTITY_KIND_FONT_FAMILY: true,
-  SETTING_IDENTITY_KIND_FINISHED_ACTION: true,
-  SETTING_IDENTITY_KIND_LIBRARY_INFO: true,
-  SETTING_IDENTITY_KIND_LIBRARY_NAME: true,
-  SETTING_IDENTITY_KIND_LIBRARY_PATH: true,
-  SETTING_IDENTITY_KIND_LIBRARY_FINISHED_ACTION: true,
-  SETTING_IDENTITY_KIND_INTERMISSION_SUSPEND: true,
-  SETTING_IDENTITY_KIND_INTERMISSION_POWER_OFF: true,
-  SETTING_IDENTITY_KIND_INTERMISSION_SHARE: true,
-  SETTING_IDENTITY_KIND_INTERMISSION_FILL_COLOR: true,
-  SETTING_IDENTITY_KIND_ENABLE_THIRD_PARTY_LOG: true,
-  SETTING_IDENTITY_KIND_SETTINGS_RETENTION: true,
-  SETTING_IDENTITY_KIND_DB_BACKUP_RETENTION: true,
-  SETTING_IDENTITY_KIND_LOG_LEVEL: true,
-  SETTING_IDENTITY_KIND_IMPORT_SYNC_METADATA: true,
-  SETTING_IDENTITY_KIND_METADATA_KINDS: true,
-  SETTING_IDENTITY_KIND_ALLOWED_KINDS: true,
-  SETTING_IDENTITY_KIND_FORCE_FULL_IMPORT: true,
-  SETTING_IDENTITY_KIND_OTLP_ENDPOINT: true,
-  SETTING_IDENTITY_KIND_PYROSCOPE_ENDPOINT: true,
-  SETTING_IDENTITY_KIND_ENABLE_KERN_LOG: true,
-  SETTING_IDENTITY_KIND_ENABLE_DBUS_LOG: true,
-  SETTING_IDENTITY_KIND_DICTIONARY_INFO: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE_REGULAR: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE_INVERTED: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE_BY_KIND: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE_BY_KIND_REGULAR: true,
-  SETTING_IDENTITY_KIND_REFRESH_RATE_BY_KIND_INVERTED: true,
-  SETTING_IDENTITY_KIND_DITHERED_KINDS: true,
-  SETTING_IDENTITY_KIND_STARTUP_MODE: true,
-  SETTING_IDENTITY_KIND_AUTOSLEEP_MODE: true,
-  SETTING_IDENTITY_KIND_INDICATE_AUTOSLEEP_LED: true,
-  SETTING_IDENTITY_KIND_AUTOSLEEP_GRACE: true,
-};
-
-function hiddenSetting(id: string): boolean {
-  return HIDDEN_SETTING_IDS.has(id);
-}
-
-function parseOptions(value: unknown): SettingChoice["options"] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (!isRecord(item)) return [];
-    if (typeof item.id !== "string" || typeof item.label !== "string") {
-      return [];
-    }
-    return [{ id: item.id, label: item.label }];
-  });
-}
-
-function parseChoiceValue(value: unknown): SettingChoice {
-  if (!isRecord(value)) {
-    return { selected: "", options: [] };
-  }
-  return {
-    selected: typeof value.selected === "string" ? value.selected : "",
-    options: parseOptions(value.options),
-  };
-}
-
-function parseCheckItems(value: unknown): CheckItem[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (!isRecord(item)) return [];
-    if (typeof item.id !== "string" || typeof item.label !== "string") {
-      return [];
-    }
-    return [{ id: item.id, label: item.label, on: item.on === true }];
-  });
-}
-
-function parsePathString(value: unknown): string | null {
-  if (typeof value === "string") return value;
-  if (isRecord(value) && typeof value.path === "string") return value.path;
-  return null;
-}
-
-function parseLibrary(value: unknown): LibraryValue | null {
-  if (!isRecord(value)) return null;
-  const path = parsePathString(value.path);
-  if (path === null) return null;
-  return {
-    name: typeof value.name === "string" ? value.name : "",
-    path: { path },
-    finished: parseChoiceValue(value.finished),
-  };
-}
-
-function parseSettingId(value: unknown): {
-  id: string;
-  protoId: ProtoSettingId;
-} | null {
-  const expected =
-    'a SettingId message {"kind": "SETTING_IDENTITY_KIND_...", "index"?, "key"?}';
-  if (!isRecord(value) || typeof value.kind !== "string") {
-    throw new Error(
-      `Companion settings row id is ${JSON.stringify(value)}; expected ${expected}`,
-    );
-  }
-  const suffix = value.kind.slice(SETTING_KIND_PREFIX.length);
-  if (
-    !value.kind.startsWith(SETTING_KIND_PREFIX) ||
-    !/^[A-Z][A-Z0-9_]*$/.test(suffix)
-  ) {
-    throw new Error(
-      `Companion settings row id kind ${JSON.stringify(value.kind)} is not a SettingIdentityKind name; expected ${expected}`,
-    );
-  }
-  const protoId: ProtoSettingId = { kind: value.kind };
-  if (value.index !== undefined) {
-    if (typeof value.index !== "number" || !Number.isInteger(value.index)) {
-      throw new Error(
-        `Companion settings row id is ${JSON.stringify(value)}; expected ${expected}`,
-      );
-    }
-    protoId.index = value.index;
-  }
-  if (value.key !== undefined) {
-    if (typeof value.key !== "string") {
-      throw new Error(
-        `Companion settings row id is ${JSON.stringify(value)}; expected ${expected}`,
-      );
-    }
-    protoId.key = value.key;
-  }
-  if (!KNOWN_SETTING_KINDS[value.kind]) {
-    console.warn(
-      `Companion settings row kind ${value.kind} is not known to the frontend; skipping it. Add it to KNOWN_SETTING_KINDS in lib/companion.ts to render it.`,
-    );
-    return null;
-  }
-  const parts = [
-    suffix
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-      .join(""),
-  ];
-  if (protoId.index !== undefined) parts.push(String(protoId.index));
-  if (protoId.key !== undefined) parts.push(protoId.key);
-  return { id: parts.join(":"), protoId };
-}
-
-function parseCategoryId(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    !value.startsWith(CATEGORY_ID_PREFIX) ||
-    !/^[A-Z][A-Z0-9_]*$/.test(value.slice(CATEGORY_ID_PREFIX.length))
-  ) {
-    throw new Error(
-      `Companion settings category id is ${JSON.stringify(value)}; expected a CategoryId name like "CATEGORY_ID_LIBRARIES"`,
-    );
-  }
-  return value.slice(CATEGORY_ID_PREFIX.length).toLowerCase();
-}
-
-function parseSetting(value: unknown): Setting | null {
-  if (!isRecord(value)) {
-    throw new Error(
-      `Companion settings row is ${JSON.stringify(value)}; expected a Setting message {"id", "label", "value"}`,
-    );
-  }
-  const parsedId = parseSettingId(value.id);
-  if (!parsedId) return null;
-  if (hiddenSetting(parsedId.id)) return null;
-
-  const base = {
-    id: parsedId.id,
-    protoId: parsedId.protoId,
-    label: typeof value.label === "string" ? value.label : "",
-  };
-  const payload = isRecord(value.value) ? value.value : value;
-
-  if (typeof payload.toggle === "boolean") {
-    return { ...base, kind: "toggle", toggle: payload.toggle };
-  }
-
-  if (isRecord(payload.choice)) {
-    return {
-      ...base,
-      kind: "choice",
-      choice: parseChoiceValue(payload.choice),
-    };
-  }
-
-  const refresh = payload.refreshRate ?? payload.refresh_rate;
-  if (refresh !== undefined) {
-    const parsed = parseRefreshRate(refresh);
-    if (!parsed) return null;
-    return { ...base, kind: "refreshRate", refreshRate: parsed };
-  }
-
-  if (payload.checks !== undefined) {
-    const checks = payload.checks;
-    const items = isRecord(checks)
-      ? parseCheckItems(checks.items)
-      : parseCheckItems(checks);
-    return { ...base, kind: "checks", items };
-  }
-
-  if (payload.library !== undefined) {
-    const library = parseLibrary(payload.library);
-    if (!library) return null;
-    return { ...base, kind: "library", library };
-  }
-
-  if (payload.path !== undefined) {
-    const path = parsePathString(payload.path);
-    if (path === null) return null;
-    return { ...base, kind: "path", path };
-  }
-
-  if (isRecord(payload.text)) {
-    return {
-      ...base,
-      kind: "text",
-      mode: parseTextMode(payload.text.mode),
-      text: typeof payload.text.text === "string" ? payload.text.text : "",
-    };
-  }
-
-  if (typeof payload.text === "string") {
-    return { ...base, kind: "text", mode: "text", text: payload.text };
-  }
-
-  console.warn(
-    `Companion settings row ${base.id} has no recognized value; expected one of toggle, text, choice, refreshRate, checks, path, library`,
+function invalidField(
+  path: string,
+  key: string,
+  value: unknown,
+  expected: string,
+): Error {
+  return new Error(
+    `Companion settings ${path} field ${key} is ${JSON.stringify(value)}; expected ${expected}`,
   );
-  return null;
 }
 
-function parseSettings(value: unknown): Category[] {
-  if (!isRecord(value)) {
-    throw new Error("Companion settings response is invalid");
-  }
-  if (value.categories === undefined) return [];
-  if (!Array.isArray(value.categories)) {
-    throw new Error("Companion settings response is invalid");
-  }
+function wireMessage(
+  parent: Record<string, unknown>,
+  key: string,
+  path: string,
+): Record<string, unknown> {
+  const value = parent[key];
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw invalidField(path, key, value, "an object");
+  return value;
+}
 
-  return value.categories.flatMap((category) => {
-    if (!isRecord(category)) {
-      throw new Error(
-        `Companion settings category is ${JSON.stringify(category)}; expected a SettingsCategory message {"id", "label", "settings"}`,
-      );
+function wireBool(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): boolean {
+  const value = record[key];
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") {
+    throw invalidField(path, key, value, "a boolean");
+  }
+  return value;
+}
+
+function wireNumber(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number {
+  const value = record[key];
+  if (value === undefined) return 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw invalidField(path, key, value, "a number");
+  }
+  return value;
+}
+
+function wireString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const value = record[key];
+  if (value === undefined) return "";
+  if (typeof value !== "string") {
+    throw invalidField(path, key, value, "a string");
+  }
+  return value;
+}
+
+function wireOptionalBool(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): boolean | undefined {
+  return record[key] === undefined ? undefined : wireBool(record, key, path);
+}
+
+function wireEnumValue<T extends string>(
+  value: unknown,
+  values: readonly T[],
+  path: string,
+  key: string,
+): T {
+  const match = values.find((candidate) => candidate === value);
+  if (match === undefined) {
+    throw invalidField(path, key, value, `one of ${values.join(", ")}`);
+  }
+  return match;
+}
+
+function wireEnum<T extends string>(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  values: readonly T[],
+): T {
+  return wireEnumValue(record[key], values, path, key);
+}
+
+function wireList<T>(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  item: (value: unknown) => T,
+): T[] {
+  const value = record[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw invalidField(path, key, value, "a list");
+  return value.map((entry: unknown) => item(entry));
+}
+
+function wireExtensions(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): Extension[] {
+  return wireList(record, key, path, (value) =>
+    wireEnumValue(value, EXTENSIONS, path, key),
+  );
+}
+
+function wireStrings(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string[] {
+  return wireList(record, key, path, (value) => {
+    if (typeof value !== "string") {
+      throw invalidField(path, key, value, "a list of strings");
     }
-    const settings = Array.isArray(category.settings)
-      ? category.settings.flatMap((setting) => {
-          const parsed = parseSetting(setting);
-          return parsed ? [parsed] : [];
-        })
-      : [];
-    return [
-      {
-        id: parseCategoryId(category.id),
-        label: typeof category.label === "string" ? category.label : "",
-        settings,
-      },
-    ];
+    return value;
   });
 }
 
-function parseTextMode(value: unknown): TextMode {
-  if (value === 2 || value === "TEXT_MODE_INTEGER") return "integer";
-  if (value === 3 || value === "TEXT_MODE_NUMBER") return "number";
-  if (value === 4 || value === "TEXT_MODE_HOSTNAME") return "hostname";
-  if (value === 5 || value === "TEXT_MODE_COORDINATES") return "coordinates";
-  return "text";
-}
-
-function parseRate(value: unknown): number | null {
-  if (value === undefined) return 0;
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 255
-  ) {
-    return value;
+function parseGeneral(parent: Record<string, unknown>): GeneralSettings {
+  const path = "general";
+  const record = wireMessage(parent, path, "root");
+  const coordinates = record.autoFrontlightManualCoordinates;
+  let manualCoordinates: Coordinates | undefined;
+  if (coordinates !== undefined) {
+    if (!isRecord(coordinates)) {
+      throw invalidField(
+        path,
+        "autoFrontlightManualCoordinates",
+        coordinates,
+        "an object",
+      );
+    }
+    manualCoordinates = {
+      latitude: wireNumber(coordinates, "latitude", path),
+      longitude: wireNumber(coordinates, "longitude", path),
+    };
   }
-  return null;
+  return {
+    locale: wireString(record, "locale", path),
+    autoShare: wireBool(record, "autoShare", path),
+    autoTime: wireBool(record, "autoTime", path),
+    ntpServer: wireString(record, "ntpServer", path),
+    autoFrontlight: wireBool(record, "autoFrontlight", path),
+    autoFrontlightNightBrightness: wireNumber(
+      record,
+      "autoFrontlightNightBrightness",
+      path,
+    ),
+    autoFrontlightManualCoordinates: manualCoordinates,
+    wifiIdleTimeout: wireNumber(record, "wifiIdleTimeout", path),
+    buttonScheme: wireEnum(record, "buttonScheme", path, BUTTON_SCHEMES),
+    keyboardLayout: wireString(record, "keyboardLayout", path),
+    settingsRetention: wireNumber(record, "settingsRetention", path),
+    dbBackupRetention: wireNumber(record, "dbBackupRetention", path),
+    startupMode: wireEnum(record, "startupMode", path, STARTUP_MODES),
+  };
 }
 
-function parseRefreshRate(value: unknown): RefreshRateValue | null {
-  if (!isRecord(value)) return null;
-  const regular = parseRate(value.regular);
-  const inverted = parseRate(value.inverted);
-  if (regular === null || inverted === null) return null;
-  const byKindRaw = value.byKind ?? value.by_kind;
-  const byKind = Array.isArray(byKindRaw)
-    ? byKindRaw.flatMap((item) => {
-        if (!isRecord(item) || typeof item.extension !== "string") return [];
-        const itemRegular = parseRate(item.regular);
-        const itemInverted = parseRate(item.inverted);
-        if (itemRegular === null || itemInverted === null) return [];
-        return [
-          {
-            extension: item.extension,
-            regular: itemRegular,
-            inverted: itemInverted,
-          },
-        ];
-      })
-    : [];
-  const available = Array.isArray(value.available)
-    ? value.available.flatMap((item) =>
-        typeof item === "string" ? [item] : [],
-      )
-    : [];
-  return { regular, inverted, byKind, available };
+function parsePower(parent: Record<string, unknown>): PowerSettings {
+  const path = "power";
+  const record = wireMessage(parent, path, "root");
+  return {
+    autoSuspend: wireNumber(record, "autoSuspend", path),
+    autoPowerOff: wireNumber(record, "autoPowerOff", path),
+    sleepCover: wireBool(record, "sleepCover", path),
+    autosleepMode:
+      record.autosleepMode === undefined
+        ? undefined
+        : wireEnum(record, "autosleepMode", path, AUTOSLEEP_MODES),
+    indicateAutosleepLed: wireOptionalBool(
+      record,
+      "indicateAutosleepLed",
+      path,
+    ),
+    autosleepGrace:
+      record.autosleepGrace === undefined
+        ? undefined
+        : wireNumber(record, "autosleepGrace", path),
+  };
+}
+
+function parseRefreshRateOverride(value: unknown): RefreshRateOverride {
+  const path = "reader.refreshRateOverrides";
+  if (!isRecord(value)) {
+    throw invalidField(path, "entry", value, "an object");
+  }
+  return {
+    extension: wireEnum(value, "extension", path, EXTENSIONS),
+    regular: wireNumber(value, "regular", path),
+    inverted: wireNumber(value, "inverted", path),
+  };
+}
+
+function parseReader(parent: Record<string, unknown>): ReaderSettings {
+  const path = "reader";
+  const record = wireMessage(parent, path, "root");
+  return {
+    fontFamily: wireString(record, "fontFamily", path),
+    finished: wireEnum(record, "finished", path, FINISHED_ACTIONS),
+    ditheredKinds: wireExtensions(record, "ditheredKinds", path),
+    refreshRateRegular: wireNumber(record, "refreshRateRegular", path),
+    refreshRateInverted: wireNumber(record, "refreshRateInverted", path),
+    refreshRateOverrides: wireList(
+      record,
+      "refreshRateOverrides",
+      path,
+      parseRefreshRateOverride,
+    ),
+  };
+}
+
+function parseIntermissionImage(
+  parent: Record<string, unknown>,
+  key: string,
+  path: string,
+): IntermissionImage {
+  const record = parent[key];
+  const where = `${path}.${key}`;
+  if (!isRecord(record)) {
+    throw invalidField(path, key, record, "an object with builtin or path");
+  }
+  if (record.path !== undefined) {
+    return { kind: "path", path: wireString(record, "path", where) };
+  }
+  return {
+    kind: "builtin",
+    builtin: wireEnum(record, "builtin", where, BUILTIN_IMAGES),
+  };
+}
+
+function parseIntermissions(
+  parent: Record<string, unknown>,
+): IntermissionSettings {
+  const path = "intermissions";
+  const record = wireMessage(parent, path, "root");
+  return {
+    suspend: parseIntermissionImage(record, "suspend", path),
+    powerOff: parseIntermissionImage(record, "powerOff", path),
+    share: parseIntermissionImage(record, "share", path),
+    fillColor: wireString(record, "fillColor", path),
+  };
+}
+
+function parseTelemetry(parent: Record<string, unknown>): TelemetrySettings {
+  const path = "telemetry";
+  const record = wireMessage(parent, path, "root");
+  return {
+    loggingEnabled: wireBool(record, "loggingEnabled", path),
+    logLevel: wireEnum(record, "logLevel", path, LOG_LEVELS),
+    enableThirdPartyLog: wireBool(record, "enableThirdPartyLog", path),
+    otlpEndpoint:
+      record.otlpEndpoint === undefined
+        ? undefined
+        : wireString(record, "otlpEndpoint", path),
+    pyroscopeEndpoint:
+      record.pyroscopeEndpoint === undefined
+        ? undefined
+        : wireString(record, "pyroscopeEndpoint", path),
+    enableKernLog: wireOptionalBool(record, "enableKernLog", path),
+    enableDbusLog: wireOptionalBool(record, "enableDbusLog", path),
+  };
+}
+
+function parseImport(parent: Record<string, unknown>): ImportSettings {
+  const path = "import";
+  const record = wireMessage(parent, path, "root");
+  return {
+    syncMetadata: wireBool(record, "syncMetadata", path),
+    metadataKinds: wireExtensions(record, "metadataKinds", path),
+    allowedKinds: wireExtensions(record, "allowedKinds", path),
+  };
+}
+
+function parseLibrary(value: unknown): Library {
+  const path = "libraries";
+  if (!isRecord(value)) throw invalidField(path, "entry", value, "an object");
+  return {
+    name: wireString(value, "name", path),
+    path: wireString(value, "path", path),
+    finished: wireEnum(value, "finished", path, LIBRARY_FINISHED_ACTIONS),
+  };
+}
+
+function parseAvailable(parent: Record<string, unknown>): AvailableOptions {
+  const path = "available";
+  const record = wireMessage(parent, path, "root");
+  return {
+    fontFamilies: wireStrings(record, "fontFamilies", path),
+    keyboardLayouts: wireStrings(record, "keyboardLayouts", path),
+    locales: wireStrings(record, "locales", path),
+    autosleepModes: wireList(record, "autosleepModes", path, (value) =>
+      wireEnumValue(value, AUTOSLEEP_MODES, path, "autosleepModes"),
+    ),
+  };
+}
+
+export function parseSettingsDocument(value: unknown): SettingsDocument {
+  if (!isRecord(value)) {
+    throw new Error("Companion settings response is invalid");
+  }
+  return {
+    general: parseGeneral(value),
+    power: parsePower(value),
+    reader: parseReader(value),
+    intermissions: parseIntermissions(value),
+    telemetry: parseTelemetry(value),
+    import: parseImport(value),
+    libraries: wireList(value, "libraries", "root", parseLibrary),
+    selectedLibrary: wireNumber(value, "selectedLibrary", "root"),
+    available: parseAvailable(value),
+  };
 }
 
 function parseDirectoryListing(value: unknown): DirectoryListing {
@@ -571,209 +691,6 @@ async function parseFileChunks(response: Response): Promise<Blob> {
   return new Blob(parts, { type: contentType || "application/octet-stream" });
 }
 
-function isRefreshRate(value: SettingInput): value is RefreshRateValue {
-  return (
-    typeof value === "object" &&
-    "regular" in value &&
-    "inverted" in value &&
-    "byKind" in value
-  );
-}
-
-function isChecksValue(value: SettingInput): value is ChecksValue {
-  return typeof value === "object" && "items" in value;
-}
-
-function isPathValue(value: SettingInput): value is PathValue {
-  return (
-    typeof value === "object" &&
-    "path" in value &&
-    typeof value.path === "string"
-  );
-}
-
-function isLibraryValue(value: SettingInput): value is LibraryValue {
-  return (
-    typeof value === "object" &&
-    "name" in value &&
-    "path" in value &&
-    typeof value.path === "object" &&
-    "finished" in value
-  );
-}
-
-export function isLibraryRemove(value: SettingInput): boolean {
-  return isLibraryValue(value) && value.remove === true;
-}
-
-const FILL_COLOR_WHITE = "#ffffff";
-const FILL_COLOR_BLACK = "#000000";
-
-export function fillColorChoice(
-  choice: SettingChoice,
-  selected = choice.selected,
-): SettingChoice {
-  const options = choice.options.filter(
-    (option) =>
-      option.id === FILL_COLOR_WHITE || option.id === FILL_COLOR_BLACK,
-  );
-  if (
-    selected !== FILL_COLOR_WHITE &&
-    selected !== FILL_COLOR_BLACK &&
-    selected !== ""
-  ) {
-    options.push({ id: selected, label: selected });
-  }
-  return { selected, options };
-}
-
-export function withSettingValue(
-  setting: Setting,
-  value: SettingInput,
-): Setting {
-  if (setting.kind === "toggle" && typeof value === "boolean") {
-    return { ...setting, toggle: value };
-  }
-  if (setting.kind === "choice" && typeof value === "string") {
-    if (setting.id === "IntermissionFillColor") {
-      return { ...setting, choice: fillColorChoice(setting.choice, value) };
-    }
-    const options = setting.choice.options.some((option) => option.id === value)
-      ? setting.choice.options
-      : [...setting.choice.options, { id: value, label: value }];
-    return { ...setting, choice: { selected: value, options } };
-  }
-  if (setting.kind === "text" && typeof value === "string") {
-    return { ...setting, text: value };
-  }
-  if (setting.kind === "refreshRate" && isRefreshRate(value)) {
-    return { ...setting, refreshRate: value };
-  }
-  if (setting.kind === "checks" && isChecksValue(value)) {
-    return { ...setting, items: value.items };
-  }
-  if (setting.kind === "path" && isPathValue(value)) {
-    return { ...setting, path: value.path };
-  }
-  if (setting.kind === "library" && isLibraryValue(value)) {
-    return {
-      ...setting,
-      label: value.name || setting.label,
-      protoId: { ...setting.protoId, key: value.path.path },
-      library: value,
-    };
-  }
-  return setting;
-}
-
-export function applySetting(
-  categories: Category[],
-  id: string,
-  value: SettingInput,
-): Category[] {
-  if (isLibraryRemove(value)) {
-    return categories.map((category) => ({
-      ...category,
-      settings: category.settings.filter((setting) => setting.id !== id),
-    }));
-  }
-  return categories.map((category) => ({
-    ...category,
-    settings: category.settings.map((setting) =>
-      setting.id === id ? withSettingValue(setting, value) : setting,
-    ),
-  }));
-}
-
-export function takeQueuedUpdate(
-  queue: Map<string, SettingInput>,
-  categories: Category[] | null,
-): [string, SettingInput] | undefined {
-  const known = new Set(
-    (categories ?? []).flatMap((category) =>
-      category.settings.map((setting) => setting.id),
-    ),
-  );
-  for (const [id, value] of queue) {
-    queue.delete(id);
-    if (known.has(id)) return [id, value];
-  }
-  return undefined;
-}
-
-function updateBody(setting: Setting, value: SettingInput) {
-  if (setting.kind === "toggle" && typeof value === "boolean") {
-    return { id: setting.protoId, value: { toggle: value } };
-  }
-  if (setting.kind === "choice" && typeof value === "string") {
-    return { id: setting.protoId, value: { choice: { selected: value } } };
-  }
-  if (setting.kind === "text" && typeof value === "string") {
-    return {
-      id: setting.protoId,
-      value: {
-        text: { text: value, mode: TEXT_MODE_NAMES[setting.mode] },
-      },
-    };
-  }
-  if (setting.kind === "refreshRate" && isRefreshRate(value)) {
-    return {
-      id: setting.protoId,
-      value: {
-        refreshRate: {
-          regular: value.regular,
-          inverted: value.inverted,
-          byKind: value.byKind.map((entry) => ({
-            extension: entry.extension,
-            regular: entry.regular,
-            inverted: entry.inverted,
-          })),
-        },
-      },
-    };
-  }
-  if (setting.kind === "checks" && isChecksValue(value)) {
-    return {
-      id: setting.protoId,
-      value: { checks: { items: value.items } },
-    };
-  }
-  if (setting.kind === "path" && isPathValue(value)) {
-    return { id: setting.protoId, value: { path: { path: value.path } } };
-  }
-  if (setting.kind === "library" && isLibraryValue(value)) {
-    return {
-      id: setting.protoId,
-      value: {
-        library: {
-          name: value.name,
-          path: { path: value.path.path },
-          finished: { selected: value.finished.selected },
-        },
-      },
-    };
-  }
-  throw new Error("Companion setting value does not match its kind");
-}
-
-const TEXT_MODE_NAMES: Record<TextMode, string> = {
-  text: "TEXT_MODE_TEXT",
-  integer: "TEXT_MODE_INTEGER",
-  number: "TEXT_MODE_NUMBER",
-  hostname: "TEXT_MODE_HOSTNAME",
-  coordinates: "TEXT_MODE_COORDINATES",
-};
-
-function libraryBody(value: LibraryValue) {
-  return {
-    library: {
-      name: value.name,
-      path: { path: value.path.path },
-      finished: { selected: value.finished.selected },
-    },
-  };
-}
-
 async function requestError(response: Response): Promise<Error> {
   const body: unknown = await response.json().catch(() => null);
   const message =
@@ -806,12 +723,10 @@ async function postJson(
 }
 
 export function isUnauthorized(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error as { status: unknown }).status === 401
-  );
+  if (typeof error !== "object" || error === null || !("status" in error)) {
+    return false;
+  }
+  return error.status === 401;
 }
 
 export type CompanionFailure =
@@ -825,15 +740,87 @@ export function classifyCompanionFailure(error: unknown): CompanionFailure {
   };
 }
 
-/** Removing a library renumbers the server's rows, so the view must reload. */
-export function shouldReloadAfterLibraryChange(
-  change: "remove" | "update",
-): boolean {
-  return change === "remove";
+async function callSettings(
+  token: string,
+  method: string,
+  body: unknown,
+): Promise<SettingsDocument> {
+  return parseSettingsDocument(
+    await postJson(token, settingsUrl(method), body),
+  );
 }
 
-export async function listSettings(token: string): Promise<Category[]> {
-  return parseSettings(await postJson(token, listUrl, {}));
+export function getSettings(token: string): Promise<SettingsDocument> {
+  return callSettings(token, "GetSettings", {});
+}
+
+export function updateSettings(
+  token: string,
+  patch: SettingsPatch,
+): Promise<SettingsDocument> {
+  const { ditheredKinds, ...reader } = patch.reader ?? {};
+  const { metadataKinds, allowedKinds, ...importPatch } = patch.import ?? {};
+  return callSettings(token, "UpdateSettings", {
+    ...patch,
+    reader: patch.reader && {
+      ...reader,
+      ditheredKinds: ditheredKinds && { extensions: ditheredKinds },
+    },
+    import: patch.import && {
+      ...importPatch,
+      metadataKinds: metadataKinds && { extensions: metadataKinds },
+      allowedKinds: allowedKinds && { extensions: allowedKinds },
+    },
+  });
+}
+
+export function addLibrary(
+  token: string,
+  library: { name: string; path: string; finished?: LibraryFinishedAction },
+): Promise<SettingsDocument> {
+  return callSettings(token, "AddLibrary", library);
+}
+
+/** A library is addressed by its position and the path read for it. */
+export function updateLibrary(
+  token: string,
+  target: { index: number; pathKey: string },
+  update: LibraryUpdate,
+): Promise<SettingsDocument> {
+  return callSettings(token, "UpdateLibrary", { ...target, ...update });
+}
+
+export function removeLibrary(
+  token: string,
+  target: { index: number; pathKey: string },
+): Promise<SettingsDocument> {
+  return callSettings(token, "RemoveLibrary", target);
+}
+
+export function setIntermissionImage(
+  token: string,
+  kind: IntermissionKind,
+  image: IntermissionImage,
+): Promise<SettingsDocument> {
+  const choice =
+    image.kind === "builtin"
+      ? { builtin: image.builtin }
+      : { path: image.path };
+  return callSettings(token, "SetIntermissionImage", { kind, ...choice });
+}
+
+export function setRefreshRateOverride(
+  token: string,
+  override: RefreshRateOverride,
+): Promise<SettingsDocument> {
+  return callSettings(token, "SetRefreshRateOverride", override);
+}
+
+export function removeRefreshRateOverride(
+  token: string,
+  extension: Extension,
+): Promise<SettingsDocument> {
+  return callSettings(token, "RemoveRefreshRateOverride", { extension });
 }
 
 export async function listDirectory(
@@ -866,20 +853,6 @@ export async function getFile(token: string, path: string): Promise<Blob> {
     );
   }
   return parseFileChunks(response);
-}
-
-export async function addLibrary(
-  token: string,
-  value: LibraryValue,
-): Promise<void> {
-  await postJson(token, addLibraryUrl, libraryBody(value));
-}
-
-export async function removeLibrary(
-  token: string,
-  setting: Setting,
-): Promise<void> {
-  await postJson(token, removeLibraryUrl, { id: setting.protoId });
 }
 
 export type CompanionStatus = {
@@ -949,12 +922,4 @@ export async function probeCompanion(): Promise<CompanionProbe> {
     hostname: statusText(body, "hostname"),
     locale: localeText(body),
   };
-}
-
-export async function updateSetting(
-  token: string,
-  setting: Setting,
-  value: SettingInput,
-): Promise<void> {
-  await postJson(token, updateUrl, updateBody(setting, value));
 }

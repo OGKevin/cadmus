@@ -1,8 +1,11 @@
 import type { ClipboardEvent, FormEvent, KeyboardEvent } from "react";
-import type { TextMode } from "@/lib/companion";
+
+export type TextMode =
+  "text" | "integer" | "number" | "hostname" | "coordinates" | "rate";
 
 export function draftAllowed(mode: TextMode, value: string) {
   if (mode === "integer") return /^\d*$/.test(value);
+  if (mode === "rate") return rateAllowed(value);
   if (mode === "number") return /^-?\d*\.?\d*$/.test(value);
   if (mode === "hostname") return hostnameDraftAllowed(value);
   if (mode === "coordinates") return coordinateDraftAllowed(value);
@@ -11,6 +14,7 @@ export function draftAllowed(mode: TextMode, value: string) {
 
 export function draftReady(mode: TextMode, value: string) {
   if (mode === "integer") return /^\d+$/.test(value);
+  if (mode === "rate") return rateAllowed(value) && /^\d+$/.test(value);
   if (mode === "number") return /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value);
   if (mode === "hostname") return hostnameDraftReady(value);
   if (mode === "coordinates") return coordinateDraftReady(value);
@@ -152,7 +156,7 @@ function partialInRange(raw: string, min: number, max: number) {
 }
 
 export function fieldMode(mode: TextMode) {
-  if (mode === "integer") return "numeric" as const;
+  if (mode === "integer" || mode === "rate") return "numeric" as const;
   if (mode === "number") return "decimal" as const;
   return "text" as const;
 }

@@ -62,15 +62,12 @@
     "saved": "Saved",
     "empty": "No settings to change.",
     "choose": "Choose",
-    "rgb": "RGB",
     "home": "Home",
     "menu": "Menu",
     "settings": "Settings",
     "deviceName": "Device name",
     "deviceLanguage": "Device language",
     "version": "Version",
-    "regular": "Regular",
-    "inverted": "Inverted",
     "addFileType": "Add file type",
     "addLibrary": "Add library",
     "browse": "Browse",
@@ -88,6 +85,7 @@
       "next": "Go to Next: open the next book in this library."
     },
     "removeLibrary": "Remove {name}",
+    "removeRefreshRate": "Remove the {name} refresh rate override",
     "browseFolder": "Choose a folder",
     "browseImage": "Choose image",
     "cancel": "Cancel",
@@ -104,8 +102,95 @@
     "previewError": "Could not load this image.",
     "selectImage": "Choose an image",
     "remove": "Remove",
-    "refreshHint": "0 never fully refreshes.",
-    "selectFolder": "Select this folder"
+    "selectFolder": "Select this folder",
+    "pages": {
+      "general": "General",
+      "power": "Power",
+      "reader": "Reader",
+      "libraries": "Libraries",
+      "intermissions": "Intermissions",
+      "telemetry": "Telemetry",
+      "import": "Import"
+    },
+    "labels": {
+      "language": "Language",
+      "autoTime": "Automatic Time Sync",
+      "ntpServer": "NTP Server (hostname or IP)",
+      "autoShare": "Enable Auto Share",
+      "autoFrontlight": "Automatic Frontlight",
+      "nightBrightness": "Night Brightness (% 0-100)",
+      "manualCoordinates": "Location",
+      "keyboardLayout": "Keyboard Layout",
+      "startupMode": "Startup Mode",
+      "settingsRetention": "Settings Retention",
+      "dbBackupRetention": "DB Backup Retention (number of backups)",
+      "buttonScheme": "Button Scheme",
+      "wifiIdleTimeout": "WiFi Idle Timeout (minutes, 0 = Immediate)",
+      "autoSuspend": "Auto Suspend (minutes, 0 = never)",
+      "autoPowerOff": "Auto Power Off (days, 0 = never)",
+      "sleepCover": "Enable Sleep Cover",
+      "autosleepMode": "Soft Suspend",
+      "indicateAutosleepLed": "Use LED to Indicate Soft Suspend",
+      "autosleepGrace": "Soft Suspend Release Grace (seconds, 0 = immediate)",
+      "endOfBookAction": "End of Book Action",
+      "ditheredFileTypes": "Dithered File Types",
+      "fontFamily": "Font Family",
+      "refreshRateRegular": "Regular refresh rate (0 = never)",
+      "refreshRateInverted": "Inverted refresh rate (0 = never)",
+      "extensionRegularRate": "{name} regular refresh rate (0 = never)",
+      "extensionInvertedRate": "{name} inverted refresh rate (0 = never)",
+      "suspendScreen": "Suspend Screen",
+      "powerOffScreen": "Power Off Screen",
+      "shareScreen": "Share Screen",
+      "fillColor": "Fill Color",
+      "loggingEnabled": "Enable Logging",
+      "logLevel": "Log Level",
+      "thirdPartyLog": "Enable Third-Party Log",
+      "otlpEndpoint": "OTLP Endpoint",
+      "pyroscopeEndpoint": "Pyroscope Endpoint",
+      "kernLog": "Enable Kernel Log",
+      "dbusLog": "Enable D-Bus Log",
+      "syncMetadata": "Sync Metadata",
+      "metadataFileTypes": "Metadata File Types",
+      "indexedFileTypes": "Indexed File Types"
+    },
+    "options": {
+      "buttonScheme": {
+        "natural": "Natural",
+        "inverted": "Inverted"
+      },
+      "startupMode": {
+        "home": "Home",
+        "lastFile": "Last file"
+      },
+      "autosleep": {
+        "off": "Off",
+        "freeze": "Freeze",
+        "mem": "Suspend to memory"
+      },
+      "finished": {
+        "notify": "Notify",
+        "close": "Close",
+        "goToNext": "Go to next"
+      },
+      "libraryFinished": {
+        "inherit": "Default (inherit)"
+      },
+      "logLevel": {
+        "trace": "Trace",
+        "debug": "Debug",
+        "info": "Info",
+        "warn": "Warn",
+        "error": "Error"
+      },
+      "builtinImage": {
+        "logo": "Logo",
+        "cover": "Cover",
+        "calendar": "Calendar",
+        "blank": "Blank",
+        "blankInverted": "Blank inverted"
+      }
+    }
   },
   "apiExplorer": {
     "title": "API explorer",

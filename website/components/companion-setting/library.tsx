@@ -1,71 +1,60 @@
 "use client";
 
 import { Button } from "@cloudflare/kumo/components/button";
-import { Text } from "@cloudflare/kumo/components/text";
 import { useTranslations } from "next-intl";
 import { AutoSaveInput } from "@/components/auto-save-input";
-import { ChoiceSelect } from "@/components/choice-select";
+import { ChoiceSelect, type ChoiceOption } from "@/components/choice-select";
 import { PathBrowser } from "@/components/file-browser";
 import { LabeledField } from "@/components/labeled-field";
 import { Panel } from "@/components/panel";
 import type {
   DirectoryListing,
-  LibraryValue,
-  Setting,
-  SettingInput,
+  Library,
+  LibraryFinishedAction,
+  LibraryUpdate,
 } from "@/lib/companion";
 import { FinishedHelp } from "./finished-help";
 
-export function LibrarySetting({
-  setting,
-  pending,
-  savedTick,
+export function LibraryPanel({
+  library,
+  finishedOptions,
+  disabled,
   onListDirectory,
   onUpdate,
+  onRemove,
 }: {
-  setting: Extract<Setting, { kind: "library" }>;
-  pending: boolean;
-  savedTick?: number;
+  library: Library;
+  finishedOptions: ChoiceOption<LibraryFinishedAction>[];
+  disabled: boolean;
   onListDirectory?: (
     path: string,
     extensions?: string[],
   ) => Promise<DirectoryListing>;
-  onUpdate: (value: SettingInput) => void;
+  onUpdate: (update: LibraryUpdate) => void;
+  onRemove: () => void;
 }) {
   const t = useTranslations("companion");
-  const library = setting.library;
-  const disabled = pending;
-  const name = library.name || library.path.path;
-
-  function updateLibrary(next: LibraryValue) {
-    onUpdate(next);
-  }
+  const name = library.name || library.path;
 
   return (
     <Panel className="flex flex-col gap-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <Text aria-hidden as="span">
-          {setting.label}
-        </Text>
-      </div>
       <LabeledField caption={t("libraryNameField")}>
         <AutoSaveInput
           label={t("libraryName", { name })}
           mode="text"
           disabled={disabled}
           savedLabel={t("saved")}
-          savedTick={savedTick}
           value={library.name}
-          onUpdate={(name) => updateLibrary({ ...library, name })}
+          onUpdate={(next) => onUpdate({ name: next })}
         />
       </LabeledField>
       <LabeledField caption={t("libraryPathField")}>
         <PathBrowser
           disabled={disabled}
-          path={library.path.path}
+          path={library.path}
           onListDirectory={onListDirectory}
           browseLabel={t("browseLibrary", { name })}
-          onSelect={(path) => updateLibrary({ ...library, path: { path } })}
+          onSelect={(path) => onUpdate({ path })}
         />
       </LabeledField>
       <LabeledField
@@ -73,25 +62,21 @@ export function LibrarySetting({
         help={<FinishedHelp inherit />}
       >
         <ChoiceSelect
-          choice={library.finished}
           disabled={disabled}
           label={t("libraryFinished", { name })}
+          options={finishedOptions}
           placeholder={t("choose")}
-          onUpdate={(selected) =>
-            updateLibrary({
-              ...library,
-              finished: { ...library.finished, selected },
-            })
-          }
+          value={library.finished}
+          onUpdate={(finished) => onUpdate({ finished })}
         />
       </LabeledField>
       <Button
+        aria-label={t("removeLibrary", { name })}
         disabled={disabled}
         size="sm"
         type="button"
         variant="secondary-destructive"
-        aria-label={t("removeLibrary", { name })}
-        onClick={() => updateLibrary({ ...library, remove: true })}
+        onClick={onRemove}
       >
         {t("remove")}
       </Button>

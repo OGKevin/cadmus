@@ -1,56 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import type { Category } from "@/lib/companion";
+import { settingsFixture } from "@/components/companion-categories/fixture";
 import { CompanionPage } from "./companion";
-
-const fixture: Category[] = [
-  {
-    id: "reading",
-    label: "Reading",
-    settings: [
-      {
-        id: "page-turn",
-        protoId: { kind: "SETTING_IDENTITY_KIND_PAGE_TURN" },
-        label: "Show page turns",
-        kind: "toggle",
-        toggle: true,
-      },
-      {
-        id: "theme",
-        protoId: { kind: "SETTING_IDENTITY_KIND_THEME" },
-        label: "Theme",
-        kind: "choice",
-        choice: {
-          selected: "light",
-          options: [
-            { id: "light", label: "Light" },
-            { id: "dark", label: "Dark" },
-          ],
-        },
-      },
-      {
-        id: "device-name",
-        protoId: { kind: "SETTING_IDENTITY_KIND_DEVICE_NAME" },
-        label: "Device name",
-        kind: "text",
-        mode: "text",
-        text: "Cadmus",
-      },
-    ],
-  },
-  {
-    id: "display",
-    label: "Display",
-    settings: [
-      {
-        id: "frontlight",
-        protoId: { kind: "SETTING_IDENTITY_KIND_FRONTLIGHT" },
-        label: "Frontlight",
-        kind: "toggle",
-        toggle: false,
-      },
-    ],
-  },
-];
 
 const meta: Meta<typeof CompanionPage> = {
   title: "Pages/Companion",
@@ -75,5 +25,5 @@ export const Home: Story = {
 };
 
 export const Editor: Story = {
-  args: { categories: fixture, view: "settings" },
+  args: { settings: settingsFixture, view: "settings" },
 };

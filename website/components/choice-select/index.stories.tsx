@@ -1,43 +1,44 @@
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { ChoiceSelect } from "./index";
+import { ChoiceSelect, type ChoiceOption } from "./index";
 
-const options = [
+type Theme = "light" | "dark";
+
+const options: ChoiceOption<Theme>[] = [
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
 ];
 
-function Controlled(
-  props: Omit<ComponentProps<typeof ChoiceSelect>, "onUpdate">,
-) {
-  const [selected, setSelected] = useState(props.choice.selected);
+function Controlled({
+  value,
+  disabled,
+}: {
+  value: Theme | "";
+  disabled: boolean;
+}) {
+  const [selected, setSelected] = useState<Theme | "">(value);
   return (
     <ChoiceSelect
-      {...props}
-      choice={{ ...props.choice, selected }}
+      label="Theme"
+      placeholder="Choose"
+      disabled={disabled}
+      options={options}
+      value={selected}
       onUpdate={setSelected}
     />
   );
 }
 
-const meta: Meta<typeof ChoiceSelect> = {
+const meta: Meta<typeof Controlled> = {
   title: "Components/ChoiceSelect",
-  component: ChoiceSelect,
+  component: Controlled,
   parameters: { layout: "centered" },
-  args: {
-    label: "Theme",
-    placeholder: "Choose",
-    disabled: false,
-    choice: { selected: "light", options },
-  },
-  render: (args) => <Controlled {...args} />,
+  args: { value: "light", disabled: false },
 };
 
 export default meta;
-type Story = StoryObj<typeof ChoiceSelect>;
+type Story = StoryObj<typeof Controlled>;
 
 export const WithSelection: Story = {};
-export const Placeholder: Story = {
-  args: { choice: { selected: "", options } },
-};
+export const Placeholder: Story = { args: { value: "" } };
 export const Disabled: Story = { args: { disabled: true } };

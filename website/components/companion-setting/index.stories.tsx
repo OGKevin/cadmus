@@ -1,275 +1,259 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
+import { ChoiceSelect, type ChoiceOption } from "@/components/choice-select";
+import { mockListDirectory } from "@/components/companion-categories/fixture";
 import {
-  mockGetFile,
-  mockListDirectory,
-} from "@/components/file-browser/fixtures";
-import {
-  isLibraryRemove,
-  withSettingValue,
-  type Setting,
+  type BuiltinImage,
+  type Extension,
+  type IntermissionImage,
+  type Library,
+  type LibraryFinishedAction,
+  type RefreshRateOverride,
 } from "@/lib/companion";
+import { ExtensionChecks } from "./checks";
+import { CoordinatesField } from "./coordinates";
+import { FillColorControl } from "./fill-color";
+import { FinishedHelp } from "./finished-help";
+import { IntermissionImageControl } from "./image-choice";
 import { SettingRow } from "./index";
+import { LibraryPanel } from "./library";
+import { NumberField } from "./number";
+import { RefreshRateOverrides } from "./refresh-rate";
+import { ToggleRow } from "./toggle";
 
-function Row({ setting }: { setting: Setting }) {
-  const [current, setCurrent] = useState(setting);
-  return (
-    <div className="w-full max-w-xl">
-      <SettingRow
-        setting={current}
-        onGetFile={mockGetFile}
-        onListDirectory={mockListDirectory}
-        onUpdate={(value) => {
-          if (isLibraryRemove(value)) return;
-          setCurrent(withSettingValue(current, value));
-        }}
-      />
-    </div>
-  );
-}
-
-const toggle: Setting = {
-  id: "page-turn",
-  protoId: { kind: "SETTING_IDENTITY_KIND_PAGE_TURN" },
-  label: "Show page turns",
-  kind: "toggle",
-  toggle: true,
-};
-
-const choice: Setting = {
-  id: "theme",
-  protoId: { kind: "SETTING_IDENTITY_KIND_THEME" },
-  label: "Theme",
-  kind: "choice",
-  choice: {
-    selected: "light",
-    options: [
-      { id: "light", label: "Light" },
-      { id: "dark", label: "Dark" },
-    ],
-  },
-};
-
-const text: Setting = {
-  id: "device-name",
-  protoId: { kind: "SETTING_IDENTITY_KIND_DEVICE_NAME" },
-  label: "Device name",
-  kind: "text",
-  mode: "text",
-  text: "Cadmus",
-};
-
-const integer: Setting = {
-  id: "retention",
-  protoId: { kind: "SETTING_IDENTITY_KIND_RETENTION" },
-  label: "Settings to keep",
-  kind: "text",
-  mode: "integer",
-  text: "3",
-};
-
-const number: Setting = {
-  id: "idle",
-  protoId: { kind: "SETTING_IDENTITY_KIND_IDLE" },
-  label: "Wi-Fi idle",
-  kind: "text",
-  mode: "number",
-  text: "5.0",
-};
-
-const hostname: Setting = {
-  id: "NtpServer",
-  protoId: { kind: "SETTING_IDENTITY_KIND_NTP_SERVER" },
-  label: "NTP server",
-  kind: "text",
-  mode: "hostname",
-  text: "time.cloudflare.com",
-};
-
-const coordinates: Setting = {
-  id: "AutoFrontlightManualCoordinates",
-  protoId: { kind: "SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES" },
-  label: "Manual coordinates",
-  kind: "text",
-  mode: "coordinates",
-  text: "52.3676, 4.9041",
-};
-
-const intermission: Setting = {
-  id: "IntermissionSuspend",
-  protoId: { kind: "SETTING_IDENTITY_KIND_INTERMISSION_SUSPEND" },
-  label: "Suspend screen",
-  kind: "choice",
-  choice: {
-    selected: "/mnt/onboard/cover.png",
-    options: [
-      { id: "Logo", label: "Logo" },
-      { id: "Cover", label: "Cover" },
-      { id: "Blank", label: "Blank" },
-      { id: "/mnt/onboard/cover.png", label: "cover.png" },
-    ],
-  },
-};
-
-const fillColor: Setting = {
-  id: "IntermissionFillColor",
-  protoId: { kind: "SETTING_IDENTITY_KIND_INTERMISSION_FILL_COLOR" },
-  label: "Fill Color",
-  kind: "choice",
-  choice: {
-    selected: "#804020",
-    options: [
-      { id: "#ffffff", label: "White" },
-      { id: "#000000", label: "Black" },
-      { id: "#aa0000", label: "#aa0000" },
-      { id: "#00aa00", label: "#00aa00" },
-      { id: "#804020", label: "#804020" },
-    ],
-  },
-};
-
-const checks: Setting = {
-  id: "DitheredKinds",
-  protoId: { kind: "SETTING_IDENTITY_KIND_DITHERED_KINDS" },
-  label: "Dithered File Types",
-  kind: "checks",
-  items: [
-    { id: "epub", label: "EPUB", on: true },
-    { id: "pdf", label: "PDF", on: false },
-    { id: "cbz", label: "CBZ", on: true },
-    { id: "png", label: "PNG", on: false },
-  ],
-};
-
-const keyboard: Setting = {
-  id: "KeyboardLayout",
-  protoId: { kind: "SETTING_IDENTITY_KIND_KEYBOARD_LAYOUT" },
-  label: "Keyboard",
-  kind: "choice",
-  choice: {
-    selected: "English",
-    options: [
-      { id: "English", label: "English" },
-      { id: "German", label: "German" },
-    ],
-  },
-};
-
-const finished: Setting = {
-  id: "FinishedAction",
-  protoId: { kind: "SETTING_IDENTITY_KIND_FINISHED_ACTION" },
-  label: "End of Book Action",
-  kind: "choice",
-  choice: {
-    selected: "Close",
-    options: [
-      { id: "Notify", label: "Notify" },
-      { id: "Close", label: "Close" },
-      { id: "Go to Next", label: "Go to Next" },
-    ],
-  },
-};
-
-const library: Setting = {
-  id: "Library(0)",
-  protoId: {
-    kind: "SETTING_IDENTITY_KIND_LIBRARY_INFO",
-    index: 0,
-    key: "/mnt/onboard/books",
-  },
-  label: "Library",
-  kind: "library",
-  library: {
-    name: "Books",
-    path: { path: "/mnt/onboard/books" },
-    finished: {
-      selected: "Default",
-      options: [
-        { id: "Default", label: "Default" },
-        { id: "Notify", label: "Notify" },
-        { id: "Close", label: "Close" },
-        { id: "Go to Next", label: "Go to Next" },
-      ],
-    },
-  },
-};
-
-const refreshRate: Setting = {
-  id: "RefreshRate",
-  protoId: { kind: "SETTING_IDENTITY_KIND_REFRESH_RATE" },
-  label: "Refresh Rate",
-  kind: "refreshRate",
-  refreshRate: {
-    regular: 8,
-    inverted: 2,
-    byKind: [{ extension: "EXTENSION_EPUB", regular: 12, inverted: 4 }],
-    available: ["EXTENSION_CBZ", "EXTENSION_PDF"],
-  },
-};
-
-const meta: Meta<typeof SettingRow> = {
+const meta: Meta = {
   title: "Components/CompanionSetting",
-  component: SettingRow,
-  parameters: {
-    nextjs: { appDirectory: false },
-  },
+  parameters: { layout: "padded" },
 };
 
 export default meta;
-type Story = StoryObj<typeof SettingRow>;
+type Story = StoryObj<typeof meta>;
 
-export const Toggle: Story = {
-  render: () => <Row setting={toggle} />,
+const finishedOptions: ChoiceOption<LibraryFinishedAction>[] = [
+  { id: "LIBRARY_FINISHED_ACTION_INHERIT", label: "Inherit" },
+  { id: "LIBRARY_FINISHED_ACTION_NOTIFY", label: "Notify" },
+  { id: "LIBRARY_FINISHED_ACTION_CLOSE", label: "Close" },
+  { id: "LIBRARY_FINISHED_ACTION_GO_TO_NEXT", label: "Go to next" },
+];
+
+const builtinOptions: ChoiceOption<BuiltinImage>[] = [
+  { id: "BUILTIN_IMAGE_LOGO", label: "Logo" },
+  { id: "BUILTIN_IMAGE_COVER", label: "Cover" },
+  { id: "BUILTIN_IMAGE_CALENDAR", label: "Calendar" },
+  { id: "BUILTIN_IMAGE_BLANK", label: "Blank" },
+  { id: "BUILTIN_IMAGE_BLANK_INVERTED", label: "Blank (inverted)" },
+];
+
+function StatefulToggle({
+  initial,
+  disabled,
+}: {
+  initial: boolean;
+  disabled: boolean;
+}) {
+  const [checked, setChecked] = useState(initial);
+  return (
+    <ToggleRow
+      label="Sleep cover"
+      checked={checked}
+      disabled={disabled}
+      onUpdate={setChecked}
+    />
+  );
+}
+
+export const ToggleOn: Story = {
+  render: () => <StatefulToggle initial disabled={false} />,
 };
 
-export const Choice: Story = {
-  render: () => <Row setting={choice} />,
+export const ToggleDisabled: Story = {
+  render: () => <StatefulToggle initial={false} disabled />,
 };
 
-export const Text: Story = {
-  render: () => <Row setting={text} />,
+function StatefulNumber({
+  mode,
+  initial,
+}: {
+  mode: "integer" | "number" | "rate";
+  initial: number;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <SettingRow label="Auto power off (hours)">
+      <NumberField
+        label="Auto power off (hours)"
+        mode={mode}
+        value={value}
+        disabled={false}
+        onUpdate={setValue}
+      />
+    </SettingRow>
+  );
+}
+
+export const IntegerField: Story = {
+  render: () => <StatefulNumber mode="integer" initial={3} />,
 };
 
-export const Integer: Story = {
-  render: () => <Row setting={integer} />,
+export const NumberFieldStory: Story = {
+  name: "Number field",
+  render: () => <StatefulNumber mode="number" initial={2.5} />,
 };
 
-export const Number: Story = {
-  render: () => <Row setting={number} />,
-};
-
-export const Hostname: Story = {
-  render: () => <Row setting={hostname} />,
+export const RateField: Story = {
+  render: () => <StatefulNumber mode="rate" initial={50} />,
 };
 
 export const Coordinates: Story = {
-  render: () => <Row setting={coordinates} />,
+  render: () => (
+    <SettingRow label="Frontlight coordinates">
+      <CoordinatesField
+        label="Frontlight coordinates"
+        value={{ latitude: 52.3676, longitude: 4.9041 }}
+        disabled={false}
+        onUpdate={() => undefined}
+      />
+    </SettingRow>
+  ),
+};
+
+export const CoordinatesUnset: Story = {
+  render: () => (
+    <SettingRow label="Frontlight coordinates">
+      <CoordinatesField
+        label="Frontlight coordinates"
+        value={undefined}
+        disabled={false}
+        onUpdate={() => undefined}
+      />
+    </SettingRow>
+  ),
 };
 
 export const FillColor: Story = {
-  render: () => <Row setting={fillColor} />,
+  render: () => (
+    <SettingRow label="Fill color">
+      <FillColorControl
+        label="Fill color"
+        value="#ffffff"
+        disabled={false}
+        onUpdate={() => undefined}
+      />
+    </SettingRow>
+  ),
 };
 
-export const IntermissionImage: Story = {
-  render: () => <Row setting={intermission} />,
+function StatefulChecks({ initial }: { initial: Extension[] }) {
+  const [selected, setSelected] = useState(initial);
+  return (
+    <ExtensionChecks
+      label="Metadata kinds"
+      selected={selected}
+      disabled={false}
+      onUpdate={setSelected}
+    />
+  );
+}
+
+export const ExtensionChecksStory: Story = {
+  name: "Extension checks",
+  render: () => (
+    <StatefulChecks initial={["EXTENSION_EPUB", "EXTENSION_PDF"]} />
+  ),
 };
 
-export const RefreshRate: Story = {
-  render: () => <Row setting={refreshRate} />,
+export const IntermissionImageStory: Story = {
+  render: () => {
+    const image: IntermissionImage = {
+      kind: "path",
+      path: "/mnt/onboard/.adds/cadmus/share.png",
+    };
+    return (
+      <IntermissionImageControl
+        label="Share intermission"
+        image={image}
+        options={builtinOptions}
+        disabled={false}
+        onListDirectory={mockListDirectory}
+        onUpdate={() => undefined}
+      />
+    );
+  },
 };
 
-export const Checks: Story = {
-  render: () => <Row setting={checks} />,
+const library: Library = {
+  name: "Books",
+  path: "/mnt/onboard/books",
+  finished: "LIBRARY_FINISHED_ACTION_INHERIT",
 };
 
-export const ChoiceEnglish: Story = {
-  render: () => <Row setting={keyboard} />,
+export const LibraryPanelStory: Story = {
+  name: "Library panel",
+  render: () => (
+    <LibraryPanel
+      library={library}
+      finishedOptions={finishedOptions}
+      disabled={false}
+      onListDirectory={mockListDirectory}
+      onUpdate={() => undefined}
+      onRemove={() => undefined}
+    />
+  ),
 };
 
-export const Library: Story = {
-  render: () => <Row setting={library} />,
+function StatefulOverrides({ initial }: { initial: RefreshRateOverride[] }) {
+  const [overrides, setOverrides] = useState(initial);
+  return (
+    <RefreshRateOverrides
+      overrides={overrides}
+      defaults={{ regular: 50, inverted: 10 }}
+      disabled={false}
+      onSet={(next) =>
+        setOverrides((current) => [
+          ...current.filter((item) => item.extension !== next.extension),
+          next,
+        ])
+      }
+      onRemove={(extension) =>
+        setOverrides((current) =>
+          current.filter((item) => item.extension !== extension),
+        )
+      }
+    />
+  );
+}
+
+export const RefreshRateOverridesStory: Story = {
+  name: "Refresh rate overrides",
+  render: () => (
+    <StatefulOverrides
+      initial={[{ extension: "EXTENSION_PDF", regular: 40, inverted: 20 }]}
+    />
+  ),
 };
 
-export const FinishedAction: Story = {
-  render: () => <Row setting={finished} />,
+function StatefulChoice() {
+  const [value, setValue] = useState<LibraryFinishedAction | "">(
+    "LIBRARY_FINISHED_ACTION_NOTIFY",
+  );
+  return (
+    <SettingRow
+      label="When a book finishes"
+      help={<FinishedHelp inherit={false} />}
+    >
+      <ChoiceSelect
+        label="When a book finishes"
+        value={value}
+        options={finishedOptions}
+        disabled={false}
+        placeholder="Choose"
+        onUpdate={setValue}
+      />
+    </SettingRow>
+  );
+}
+
+export const FinishedChoice: Story = {
+  name: "Finished action choice",
+  render: () => <StatefulChoice />,
 };
