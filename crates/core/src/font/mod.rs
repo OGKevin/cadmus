@@ -86,10 +86,19 @@ pub const MD_SIZE: Style = Style {
     ..Style::new()
 };
 
+// Registered OpenType design-variation axis tags. These are four-byte arrays
+// that can be interpreted as a string of four ASCII characters. All OpenType
+// tags use big-endian byte order.
+
+/// Italic axis: controls the transition between upright and italic forms.
 const TAG_ITAL: u32 = tag(b'i', b't', b'a', b'l');
+/// Optical size axis: adjusts glyph designs for the intended point size.
 const TAG_OPSZ: u32 = tag(b'o', b'p', b's', b'z');
+/// Slant axis: varies between upright and slanted text.
 const TAG_SLNT: u32 = tag(b's', b'l', b'n', b't');
+/// Width axis: controls glyph width.
 const TAG_WDTH: u32 = tag(b'w', b'd', b't', b'h');
+/// Weight axis: controls stroke thickness and varies from lighter to blacker.
 const TAG_WGHT: u32 = tag(b'w', b'g', b'h', b't');
 
 #[cfg(any(not(target_os = "linux"), target_arch = "arm"))]
@@ -2059,6 +2068,10 @@ impl FontOpener {
 }
 
 impl Font {
+    /// Returns the font face’s family name as an ASCII string.
+    ///
+    /// The returned string is borrowed from the FT_Face and is valid while
+    /// this `Font` is alive.
     pub fn family_name(&self) -> Option<&str> {
         unsafe {
             let ptr = (*self.face).family_name;
@@ -2069,6 +2082,10 @@ impl Font {
         }
     }
 
+    /// Returns the font face’s style name as an ASCII string.
+    ///
+    /// The returned string is borrowed from the FT_Face and is valid while
+    /// this `Font` is alive.
     pub fn style_name(&self) -> Option<&str> {
         unsafe {
             let ptr = (*self.face).style_name;
@@ -2079,10 +2096,19 @@ impl Font {
         }
     }
 
+    /// Returns the number of faces in the font file. This `Font` represents
+    /// only one of the faces in the font file.
     pub fn num_faces(&self) -> usize {
         unsafe { (*self.face).num_faces as usize }
     }
 
+    /// Returns a reference to the font face’s [OS/2 table](https://learn.microsoft.com/en-us/typography/opentype/spec/os2).
+    ///
+    /// Returns `None` if there is no OS/2 table or if there is an error when
+    /// FreeType gets the table,
+    ///
+    /// The returned table data is owned by the underlying FT_Face and
+    /// disappears with this `Font`.
     fn os2(&self) -> Option<&FtSfntOs2> {
         unsafe {
             let os2 = FT_Get_Sfnt_Table(self.face, FT_SFNT_OS2) as *const FtSfntOs2;
@@ -2097,10 +2123,12 @@ impl Font {
         }
     }
 
+    /// Returns whether FreeType identifies this font face as bold.
     pub fn is_bold(&self) -> bool {
         unsafe { (*self.face).style_flags & FT_STYLE_FLAG_BOLD != 0 }
     }
 
+    /// Returns whether FreeType identifies this font face as italic.
     pub fn is_italic(&self) -> bool {
         unsafe { (*self.face).style_flags & FT_STYLE_FLAG_ITALIC != 0 }
     }
@@ -2125,6 +2153,15 @@ impl Font {
             .unwrap_or(FontWidth::NORMAL)
     }
 
+    /// Returns the supported ranges of the face’s registered variation axes.
+    ///
+    /// Unregistered axes are not included.
+    ///
+    /// Returns `None` if there is an error when FreeType retrieves the
+    /// variation data.
+    ///
+    /// The returned VariationAxes value is independent of FreeType-owned
+    /// memory, which is released before returning.
     fn variation_axes(&self) -> Option<VariationAxes> {
         unsafe {
             let mut mm_var = ptr::null_mut();
@@ -2162,6 +2199,16 @@ impl Font {
         }
     }
 
+    /// Configures the font face for the requested spec and resolution.
+    ///
+    /// The provided spec and resolution are passed to FreeType and HarfBuzz.
+    /// This updates the FT_Size, HarfBuzz ptem, variable design
+    /// coordinates for both FreeType and HarfBuzz, and the cached plans and
+    /// metrics.
+    ///
+    /// Calling this method repeatedly with identical values is not expensive.
+    ///
+    /// Errors are handled internally.
     pub fn configure(&mut self, spec: FontSpec, dpi: u16) {
         if self.spec == Some(spec) && self.dpi == dpi {
             return;
@@ -2208,6 +2255,18 @@ impl Font {
         self.spec = Some(spec);
     }
 
+    /// Applies the requested coordinates to the font face’s variation axes.
+    ///
+    /// Each spec entry consists of an OpenType axis tag and the design
+    /// coordinate for that axis, which will be clamped if not in the range
+    /// supported by the font face.
+    ///
+    /// Axes not specified retain their default coordinates; values set
+    /// previously are not preserved. Axes not present in the font are ignored.
+    /// Unrecognized tags are ignored and axes not specified retain
+    /// their default coordinates. Values set previously are not preserved.
+    ///
+    /// Errors are handled internally.
     fn set_variations(&mut self, specs: &[(u32, f32)]) {
         unsafe {
             let mut varia = ptr::null_mut();
