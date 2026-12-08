@@ -1,6 +1,6 @@
 use crate::color::BLACK;
 use crate::color::Color;
-use crate::font::{Font, FontFamily, FontSpec, FontStyle, RenderPlan};
+use crate::font::{Font, FontFamily, FontSpec, FontStyle, FontWeight, FontWidth, RenderPlan};
 use crate::geom::{Edge, Point, Rectangle};
 pub use crate::metadata::TextAlign;
 use kl_hyphenate::{Language, Load, Standard};
@@ -62,8 +62,8 @@ pub struct StyleData {
     pub language: Option<String>,
     pub font_kind: FontKind,
     pub font_style: FontStyle,
-    pub font_weight: f32,
-    pub font_width: f32,
+    pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: f32,
     pub font_features: Option<Vec<String>>,
     pub color: Color,
@@ -187,8 +187,8 @@ impl Default for StyleData {
             language: None,
             font_kind: FontKind::Serif,
             font_style: FontStyle::Normal,
-            font_weight: 400.0,
-            font_width: 100.0,
+            font_weight: FontWeight::default(),
+            font_width: FontWidth::default(),
             font_size: 0.0,
             font_features: None,
             color: BLACK,
@@ -301,8 +301,8 @@ pub struct TextElement {
     pub font_features: Option<Vec<String>>,
     pub font_kind: FontKind,
     pub font_style: FontStyle,
-    pub font_weight: f32,
-    pub font_width: f32,
+    pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: u32,
     pub letter_spacing: i32,
     pub vertical_align: i32,
@@ -340,8 +340,8 @@ pub struct TextCommand {
     pub plan: RenderPlan,
     pub font_kind: FontKind,
     pub font_style: FontStyle,
-    pub font_weight: f32,
-    pub font_width: f32,
+    pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: u32,
     pub color: Color,
     pub uri: Option<String>,

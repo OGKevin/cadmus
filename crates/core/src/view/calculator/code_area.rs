@@ -3,7 +3,7 @@ use crate::color::TEXT_NORMAL;
 use crate::device::AppContext;
 use crate::device::DeviceHardware as _;
 use crate::device::DeviceIdentity as _;
-use crate::font::{FontSpec, FontStyle};
+use crate::font::{FontSpec, FontStyle, FontWeight};
 use crate::framebuffer::Framebuffer as _;
 use crate::framebuffer::UpdateMode;
 use crate::geom::{CycleDir, Dir, Rectangle};
@@ -153,7 +153,7 @@ impl View for CodeArea {
             let spec = match line.origin {
                 LineOrigin::Input => FontSpec {
                     size,
-                    weight: 700.0,
+                    weight: FontWeight::BOLD,
                     ..Default::default()
                 },
                 LineOrigin::Output => FontSpec {

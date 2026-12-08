@@ -2,7 +2,7 @@ use super::layout::{Display, Float, ListStyleType, TextAlign};
 use super::layout::{FontKind, WordSpacing};
 use super::layout::{GlueMaterial, InlineMaterial, PenaltyMaterial};
 use crate::color::{BLACK, Color, WHITE};
-use crate::font::FontStyle;
+use crate::font::{FontStyle, FontWeight, FontWidth};
 use crate::geom::Edge;
 use crate::unit::{CENTIMETERS_PER_INCH, MILLIMETERS_PER_INCH, PICAS_PER_INCH, POINTS_PER_INCH};
 use crate::unit::{in_to_px, mm_to_px, pc_to_px, pt_to_px};
@@ -184,33 +184,74 @@ pub fn parse_vertical_align(
     }
 }
 
-pub fn parse_font_weight(value: &str) -> Option<f32> {
+pub fn parse_font_weight(value: &str) -> Option<FontWeight> {
     match value {
-        "normal" => Some(400.0),
-        "bold" => Some(700.0),
+        "normal" => Some(FontWeight::NORMAL),
+        "bold" => Some(FontWeight::BOLD),
         _ => value
             .parse::<f32>()
             .ok()
-            .filter(|&weight| (1.0..=1000.0).contains(&weight)),
+            .and_then(|weight| FontWeight::new(weight).ok()),
     }
 }
 
-pub fn parse_font_width(value: &str) -> Option<f32> {
-    match value {
-        "ultra-condensed" => Some(50.0),
-        "extra-condensed" => Some(62.5),
-        "condensed" => Some(75.0),
-        "semi-condensed" => Some(87.5),
-        "normal" => Some(100.0),
-        "semi-expanded" => Some(112.5),
-        "expanded" => Some(125.0),
-        "extra-expanded" => Some(150.0),
-        "ultra-expanded" => Some(200.0),
-        _ => value
-            .strip_suffix('%')
-            .and_then(|value| value.parse::<f32>().ok())
-            .filter(|width| width.is_finite() && *width > 0.0),
+/// A font-width keyword from [CSS Fonts Level 4](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-width-prop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FontWidthKeyword {
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    Normal,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+}
+
+impl FontWidthKeyword {
+    fn as_font_width(self) -> FontWidth {
+        let value = match self {
+            Self::UltraCondensed => 50.0,
+            Self::ExtraCondensed => 62.5,
+            Self::Condensed => 75.0,
+            Self::SemiCondensed => 87.5,
+            Self::Normal => 100.0,
+            Self::SemiExpanded => 112.5,
+            Self::Expanded => 125.0,
+            Self::ExtraExpanded => 150.0,
+            Self::UltraExpanded => 200.0,
+        };
+        FontWidth::new(value).unwrap()
     }
+}
+
+impl std::str::FromStr for FontWidthKeyword {
+    type Err = ();
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "ultra-condensed" => Ok(Self::UltraCondensed),
+            "extra-condensed" => Ok(Self::ExtraCondensed),
+            "condensed" => Ok(Self::Condensed),
+            "semi-condensed" => Ok(Self::SemiCondensed),
+            "normal" => Ok(Self::Normal),
+            "semi-expanded" => Ok(Self::SemiExpanded),
+            "expanded" => Ok(Self::Expanded),
+            "extra-expanded" => Ok(Self::ExtraExpanded),
+            "ultra-expanded" => Ok(Self::UltraExpanded),
+            _ => Err(()),
+        }
+    }
+}
+
+pub fn parse_font_width(value: &str) -> Option<FontWidth> {
+    if let Ok(keyword) = value.parse::<FontWidthKeyword>() {
+        return Some(keyword.as_font_width());
+    }
+    value
+        .strip_suffix('%')
+        .and_then(|value| value.parse::<f32>().ok())
+        .and_then(|width| FontWidth::new(width).ok())
 }
 
 pub fn parse_font_style(value: &str) -> Option<FontStyle> {
@@ -494,26 +535,26 @@ mod tests {
 
     #[test]
     fn test_parse_font_weight_keywords() {
-        assert_eq!(parse_font_weight("normal"), Some(400.0));
-        assert_eq!(parse_font_weight("bold"), Some(700.0));
+        assert_eq!(parse_font_weight("normal"), Some(FontWeight::NORMAL));
+        assert_eq!(parse_font_weight("bold"), Some(FontWeight::BOLD));
     }
 
     #[test]
     fn test_parse_font_weight_numbers() {
         let cases = [
-            ("1", Some(1.0)),
-            ("100", Some(100.0)),
-            ("400", Some(400.0)),
-            ("500", Some(500.0)),
-            ("550.5", Some(550.5)),
-            ("700", Some(700.0)),
-            ("900", Some(900.0)),
-            ("1000", Some(1000.0)),
+            ("1", 1.0),
+            ("100", 100.0),
+            ("400", 400.0),
+            ("500", 500.0),
+            ("550.5", 550.5),
+            ("700", 700.0),
+            ("900", 900.0),
+            ("1000", 1000.0),
         ];
         for (input, expected) in cases {
             assert_eq!(
                 parse_font_weight(input),
-                expected,
+                Some(FontWeight::new(expected).unwrap()),
                 "unexpected result for {input:?}"
             );
         }
@@ -549,7 +590,7 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(
                 parse_font_width(input),
-                Some(expected),
+                Some(FontWidth::new(expected).unwrap()),
                 "unexpected result for {input:?}"
             );
         }
@@ -571,7 +612,7 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(
                 parse_font_width(input),
-                Some(expected),
+                Some(FontWidth::new(expected).unwrap()),
                 "unexpected result for {input:?}"
             );
         }

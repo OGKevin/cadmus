@@ -592,16 +592,24 @@ fn style_distance(face: &FontFace, spec: FontSpec) -> f32 {
 
 fn face_distance(face: &FontFace, spec: FontSpec) -> f32 {
     let axes = face.variations;
-    let weight = axis_distance(axes.and_then(|a| a.wght), spec.weight, face.weight);
-    let width = axis_distance(axes.and_then(|a| a.wdth), spec.width, face.width);
+    let weight = axis_distance(
+        axes.and_then(|a| a.wght),
+        spec.weight.into(),
+        face.weight.into(),
+    );
+    let width = axis_distance(
+        axes.and_then(|a| a.wdth),
+        spec.width.into(),
+        face.width.into(),
+    );
     style_distance(face, spec) + weight + width
 }
 
 pub struct FontFace {
     pub font: Font,
     pub italic: bool,
-    pub weight: f32,
-    pub width: f32,
+    pub weight: FontWeight,
+    pub width: FontWidth,
     pub variations: Option<VariationAxes>,
 }
 
@@ -899,8 +907,8 @@ pub fn font_from_style<'a>(fonts: &'a mut Fonts, style: &Style, dpi: u16) -> &'a
     let spec = FontSpec {
         size: style.size,
         style: style.style,
-        weight: style.weight,
-        width: style.width,
+        weight: FontWeight(style.weight),
+        width: FontWidth(style.width),
     };
     let font = match style.family {
         Family::SansSerif => &mut fonts.sans_serif.select_mut(spec).font,
@@ -1737,12 +1745,212 @@ fn script_from_code(code: u32) -> HbScript {
     }
 }
 
+/// A font weight compatible with CSS [font-weight](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-weight-prop)
+/// and the OpenType [weight axis](https://learn.microsoft.com/en-us/typography/opentype/spec/dvaraxistag_wght).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct FontWeight(f32);
+
+/// An error returned when a font weight is outside the valid range.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[error("font weight must be in the range 1 to 1000 (got {0})")]
+pub struct FontWeightOutOfRange(pub f32);
+
+impl FontWeight {
+    pub const MIN: f32 = 1.0;
+    pub const MAX: f32 = 1000.0;
+    pub const NORMAL: Self = Self(400.0);
+    pub const BOLD: Self = Self(700.0);
+    pub fn new(value: f32) -> Result<Self, FontWeightOutOfRange> {
+        if (Self::MIN..=Self::MAX).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(FontWeightOutOfRange(value))
+        }
+    }
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+    /// Creates a font weight from a font style name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// assert_eq!(FontWeight::from_style_name("Extra Bold").unwrap().get(), 800.0);
+    /// assert_eq!(FontWeight::from_style_name("Semi-Bold").unwrap().get(), 600.0);
+    /// assert_eq!(FontWeight::from_style_name("Semicondensed"), None);
+    /// ```
+    pub fn from_style_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase().replace([' ', '-'], "");
+        let value = if name.contains("thin") {
+            100.0
+        } else if name.contains("extralight") || name.contains("ultralight") {
+            200.0
+        } else if name.contains("light") {
+            300.0
+        } else if name.contains("medium") {
+            500.0
+        } else if name.contains("semibold") || name.contains("demibold") {
+            600.0
+        } else if name.contains("extrabold") || name.contains("ultrabold") {
+            800.0
+        } else if name.contains("black") || name.contains("heavy") {
+            900.0
+        } else {
+            return None;
+        };
+        Some(Self(value))
+    }
+}
+
+impl Default for FontWeight {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
+impl TryFrom<f32> for FontWeight {
+    type Error = FontWeightOutOfRange;
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<u16> for FontWeight {
+    type Error = FontWeightOutOfRange;
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        Self::new(value as f32)
+    }
+}
+
+impl From<FontWeight> for f32 {
+    fn from(weight: FontWeight) -> Self {
+        weight.0
+    }
+}
+
+/// A font width compatible with CSS [font-width](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-width-prop)
+/// and the OpenType [width axis](https://learn.microsoft.com/en-us/typography/opentype/spec/dvaraxistag_wdth).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct FontWidth(f32);
+
+/// An error returned when a font width is invalid.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[error("font width must be finite and strictly greater than zero (got {0})")]
+pub struct InvalidFontWidth(pub f32);
+
+impl FontWidth {
+    pub const NORMAL: Self = Self(100.0);
+    pub fn new(value: f32) -> Result<Self, InvalidFontWidth> {
+        if value.is_finite() && value > 0.0 {
+            Ok(Self(value))
+        } else {
+            Err(InvalidFontWidth(value))
+        }
+    }
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+    /// Creates a font width from OS/2 [usWidthClass](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#uswidthclass).
+    ///
+    /// OpenType defines nine width classes:
+    ///
+    /// | Class | Width |
+    /// |------:|------:|
+    /// | 1 | 50.0 |
+    /// | 2 | 62.5 |
+    /// | 3 | 75.0 |
+    /// | 4 | 87.5 |
+    /// | 5 | 100.0 |
+    /// | 6 | 112.5 |
+    /// | 7 | 125.0 |
+    /// | 8 | 150.0 |
+    /// | 9 | 200.0 |
+    ///
+    /// Returns `None` for invalid values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// assert_eq!(FontWidth::from_us_width_class(5).unwrap().get(), 100.0);
+    /// assert_eq!(FontWidth::from_us_width_class(1).unwrap().get(), 50.0);
+    /// assert_eq!(FontWidth::from_us_width_class(10), None);
+    /// ```
+    pub fn from_us_width_class(class: u16) -> Option<Self> {
+        let value = match class {
+            1 => 50.0,
+            2 => 62.5,
+            3 => 75.0,
+            4 => 87.5,
+            5 => 100.0,
+            6 => 112.5,
+            7 => 125.0,
+            8 => 150.0,
+            9 => 200.0,
+            _ => return None,
+        };
+        Some(Self(value))
+    }
+    /// Creates a font width from a font style name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// assert_eq!(FontWidth::from_style_name("Ultra Condensed").unwrap().get(), 50.0);
+    /// assert_eq!(FontWidth::from_style_name("Semi-Expanded").unwrap().get(), 112.5);
+    /// assert_eq!(FontWidth::from_style_name("Semibold"), None);
+    /// ```
+    pub fn from_style_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase().replace([' ', '-'], "");
+        let value = if name.contains("ultracondensed") {
+            50.0
+        } else if name.contains("extracondensed") {
+            62.5
+        } else if name.contains("semicondensed") {
+            87.5
+        } else if name.contains("condensed") {
+            75.0
+        } else if name.contains("semiexpanded") {
+            112.5
+        } else if name.contains("extraexpanded") {
+            150.0
+        } else if name.contains("ultraexpanded") {
+            200.0
+        } else if name.contains("expanded") {
+            125.0
+        } else {
+            return None;
+        };
+        Some(Self(value))
+    }
+}
+
+impl Default for FontWidth {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
+impl TryFrom<f32> for FontWidth {
+    type Error = InvalidFontWidth;
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<FontWidth> for f32 {
+    fn from(width: FontWidth) -> Self {
+        width.0
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct FontSpec {
     pub size: u32,
     pub style: FontStyle,
-    pub weight: f32,
-    pub width: f32,
+    pub weight: FontWeight,
+    pub width: FontWidth,
 }
 
 impl Default for FontSpec {
@@ -1750,8 +1958,8 @@ impl Default for FontSpec {
         Self {
             style: FontStyle::default(),
             size: FONT_SIZES[1],
-            weight: 400.0,
-            width: 100.0,
+            weight: FontWeight::default(),
+            width: FontWidth::default(),
         }
     }
 }
@@ -1889,18 +2097,6 @@ impl Font {
         }
     }
 
-    pub fn us_weight_class(&self) -> Option<u16> {
-        self.os2()
-            .map(|os2| os2.us_weight_class)
-            .filter(|weight| (1..=1000).contains(weight))
-    }
-
-    pub fn us_width_class(&self) -> Option<u16> {
-        self.os2()
-            .map(|os2| os2.us_width_class)
-            .filter(|width| (1..=9).contains(width))
-    }
-
     pub fn is_bold(&self) -> bool {
         unsafe { (*self.face).style_flags & FT_STYLE_FLAG_BOLD != 0 }
     }
@@ -1909,78 +2105,24 @@ impl Font {
         unsafe { (*self.face).style_flags & FT_STYLE_FLAG_ITALIC != 0 }
     }
 
-    pub fn weight(&self) -> f32 {
-        self.us_weight_class()
-            .map(|weight| weight as f32)
+    pub fn weight(&self) -> FontWeight {
+        self.os2()
+            .and_then(|os2| FontWeight::new(os2.us_weight_class as f32).ok())
+            .or_else(|| self.style_name().and_then(FontWeight::from_style_name))
             .unwrap_or_else(|| {
-                let name = self
-                    .style_name()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .replace([' ', '-'], "");
-                if name.contains("thin") {
-                    100.0
-                } else if name.contains("extralight") || name.contains("ultralight") {
-                    200.0
-                } else if name.contains("light") {
-                    300.0
-                } else if name.contains("medium") {
-                    500.0
-                } else if name.contains("semibold") || name.contains("demibold") {
-                    600.0
-                } else if name.contains("extrabold") || name.contains("ultrabold") {
-                    800.0
-                } else if name.contains("black") || name.contains("heavy") {
-                    900.0
-                } else if self.is_bold() {
-                    700.0
+                if self.is_bold() {
+                    FontWeight::BOLD
                 } else {
-                    400.0
+                    FontWeight::NORMAL
                 }
             })
     }
 
-    pub fn width(&self) -> f32 {
-        self.us_width_class()
-            .and_then(|class| match class {
-                1 => Some(50.0),
-                2 => Some(62.5),
-                3 => Some(75.0),
-                4 => Some(87.5),
-                5 => Some(100.0),
-                6 => Some(112.5),
-                7 => Some(125.0),
-                8 => Some(150.0),
-                9 => Some(200.0),
-                _ => None,
-            })
-            .or_else(|| {
-                let name = self
-                    .style_name()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .replace([' ', '-'], "");
-                if name.contains("ultracondensed") {
-                    Some(50.0)
-                } else if name.contains("extracondensed") {
-                    Some(62.5)
-                } else if name.contains("semicondensed") {
-                    Some(87.5)
-                } else if name.contains("condensed") {
-                    Some(75.0)
-                } else if name.contains("semiexpanded") {
-                    Some(112.5)
-                } else if name.contains("extraexpanded") {
-                    Some(150.0)
-                } else if name.contains("ultraexpanded") {
-                    Some(200.0)
-                } else if name.contains("expanded") {
-                    Some(125.0)
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(100.0)
+    pub fn width(&self) -> FontWidth {
+        self.os2()
+            .and_then(|os2| FontWidth::from_us_width_class(os2.us_width_class))
+            .or_else(|| self.style_name().and_then(FontWidth::from_style_name))
+            .unwrap_or(FontWidth::NORMAL)
     }
 
     fn variation_axes(&self) -> Option<VariationAxes> {
@@ -2057,8 +2199,8 @@ impl Font {
                     -12.0
                 },
             ),
-            (TAG_WDTH, spec.width),
-            (TAG_WGHT, spec.weight),
+            (TAG_WDTH, spec.width.into()),
+            (TAG_WGHT, spec.weight.into()),
         ]);
         self.ellipsis = self.plan("…", None, None);
         self.x_heights = (self.height('x'), self.height('X'));
