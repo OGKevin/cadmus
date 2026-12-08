@@ -54,9 +54,11 @@ pub fn git_version(root: &Path) -> String {
     version
 }
 
-/// Files whose change can alter [`git_version`]: `HEAD`, the ref it names, and
-/// `packed-refs`. Cargo reruns a build script on every invocation when a
-/// `rerun-if-changed` path is missing, so absent paths are left out.
+/// Files whose change can alter [`git_version`]: `HEAD`, the ref it names,
+/// `packed-refs`, and the `refs/tags` directory, whose mtime changes when a
+/// loose tag is created or removed. Cargo reruns a build script on every
+/// invocation when a `rerun-if-changed` path is missing, so absent paths are
+/// left out.
 pub fn version_inputs(root: &Path) -> Vec<PathBuf> {
     let Some(repo) = open_repo(root) else {
         return Vec::new();
@@ -64,6 +66,7 @@ pub fn version_inputs(root: &Path) -> Vec<PathBuf> {
     let mut paths = vec![
         repo.git_dir().join("HEAD"),
         repo.common_dir().join("packed-refs"),
+        repo.common_dir().join("refs").join("tags"),
     ];
     if let Ok(Some(name)) = repo.head_name() {
         paths.push(repo.common_dir().join(name.to_string()));
@@ -87,7 +90,7 @@ fn parse_tag(name: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{git_version, parse_tag};
+    use super::{git_version, parse_tag, version_inputs};
     use std::path::Path;
 
     #[test]
@@ -106,6 +109,15 @@ mod tests {
         let version = git_version(&root);
         assert!(version.starts_with("v0."), "{version}");
         assert!(version.split('.').count() >= 3, "{version}");
+    }
+
+    #[test]
+    fn version_inputs_include_the_loose_tag_directory() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        gix::init(dir.path()).expect("init repository");
+        let tags = dir.path().join(".git").join("refs").join("tags");
+        std::fs::create_dir_all(&tags).expect("tags dir");
+        assert!(version_inputs(dir.path()).contains(&tags));
     }
 
     #[test]
