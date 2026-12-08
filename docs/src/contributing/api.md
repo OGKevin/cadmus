@@ -27,7 +27,7 @@ switch has to be turned on again. The count is enforced in the listener
 synchronously and survives suspend/resume, and a request without a `Bearer`
 credential is answered `401` without counting as a strike.
 
-The debug emulator never binds the LAN: its startup companion session binds
+The debug emulator's startup companion session binds
 `127.0.0.1:0`, which also skips mDNS. Opening Companion from the emulator menu
 still binds `0.0.0.0:0`.
 
