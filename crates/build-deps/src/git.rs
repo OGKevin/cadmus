@@ -16,7 +16,7 @@ pub fn open_repo(path: &Path) -> Option<gix::Repository> {
 /// `-dirty`.
 ///
 /// `root` is the repository root. A repository that cannot be read, or a
-/// `HEAD` without a `vX.Y.Z` tag, yields `v0.0.0`.
+/// `HEAD` without a `[v]X.Y.Z` tag yields `v0.0.0`.
 pub fn git_version(root: &Path) -> String {
     let Some(repo) = open_repo(root) else {
         return "v0.0.0".to_string();
@@ -75,9 +75,10 @@ pub fn version_inputs(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Split `vX.Y.Z` into its three numbers. Extra components are rejected.
+/// Split `vX.Y.Z` or `X.Y.Z` into its three numbers. Extra components are
+/// rejected.
 fn parse_tag(name: &str) -> Option<(u64, u64, u64)> {
-    let rest = name.strip_prefix('v')?;
+    let rest = name.strip_prefix('v').unwrap_or(name);
     let mut parts = rest.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
@@ -97,7 +98,7 @@ mod tests {
     fn parse_tag_accepts_exactly_three_numbers() {
         assert_eq!(parse_tag("v0.12.0"), Some((0, 12, 0)));
         assert_eq!(parse_tag("v1.2.3"), Some((1, 2, 3)));
-        assert_eq!(parse_tag("0.12.0"), None);
+        assert_eq!(parse_tag("0.12.0"), Some((0, 12, 0)));
         assert_eq!(parse_tag("v0.12"), None);
         assert_eq!(parse_tag("v0.12.0.1"), None);
         assert_eq!(parse_tag("v0.12.0-rc1"), None);
