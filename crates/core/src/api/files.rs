@@ -202,8 +202,10 @@ enum ChunkState {
 /// past the cap ends the stream with `resource_exhausted` instead of silently
 /// truncating.
 ///
-/// The path checks run before the open, so a FIFO is refused without blocking on it. The type and
-/// size are checked again on the opened handle, because the path can change in between.
+/// The path checks run before the open. The open uses `O_NONBLOCK` so a FIFO
+/// swapped in after those checks cannot block it, and `O_NOFOLLOW` so a symlink
+/// swapped in cannot redirect it. The type and size are checked again on the
+/// opened handle, because the path can change in between.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = path)))]
 async fn file_chunks(
     root: Option<&Path>,
@@ -234,7 +236,10 @@ async fn file_chunks(
     if metadata.len() > MAX_FILE_BYTES {
         return Err(ConnectError::resource_exhausted("file too large"));
     }
-    let file = tokio::fs::File::open(&canonical)
+    let file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&canonical)
         .await
         .map_err(|_| ConnectError::not_found("file not found"))?;
     let opened = file
