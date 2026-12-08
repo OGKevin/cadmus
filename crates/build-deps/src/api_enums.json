@@ -240,9 +240,5 @@
         { "rust": "EnableThirdPartyLog", "number": 48 }
       ]
     }
-  ],
-  "locales": {
-    "en": 1,
-    "fr": 2
-  }
+  ]
 }

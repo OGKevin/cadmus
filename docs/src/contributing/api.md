@@ -101,11 +101,6 @@ variant is one manifest entry with the next free number. Removed variants keep
 their number and name in `reserved_numbers` / `reserved_names`, which the
 generator emits as proto `reserved` statements and never reuses.
 
-`Locale` is not in the manifest: `api-proto` generates it from `docs/po/*.po`
-plus English, the same source as `website/scripts/generate-locales.mjs`.
-Numbers follow the sorted code order; `Locale` is read by name and never
-stored as a number.
-
 Library rows use dedicated operations: `Settings.AddLibrary` takes an
 `AddLibraryRequest { LibraryValue library }` and appends the row,
 `Settings.RemoveLibrary` takes a `LIBRARY_INFO` `SettingId` and removes it, and

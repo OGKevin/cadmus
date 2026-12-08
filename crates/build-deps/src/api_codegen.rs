@@ -4,19 +4,16 @@
 //! [`api_enums.json`](api_enums.json) is the single definition of every API
 //! enum that has a Rust side, validated by
 //! [`api_enums.schema.json`](api_enums.schema.json). `Locale` codes come from
-//! `docs/po/*.po`, and each code's wire number is pinned under `locales` in the
-//! same manifest.
+//! `docs/po/*.po`, and each code's wire number is derived from the code.
 //! Each entry lists the
 //! Rust shape (derives, attributes, variant payloads, `cfg`) and the proto
 //! number of every variant. The generators emit the Rust enums, the `.proto`
 //! enums, and the mapping code from that one file, so a variant is written
 //! once. The manifest is append-only: a new variant takes the next free
 //! number, and the unit tests fail when a list is not strictly increasing, a
-//! name repeats, a reserved number or name is reused, or the locale list falls
-//! behind `docs/po`.
+//! name repeats, or a reserved number or name is reused.
 
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -275,8 +272,8 @@ pub fn setting_identity_kind_proto_source() -> String {
 
 /// `Locale` proto enum from `docs/po/*.po` plus English.
 ///
-/// Each code keeps the wire number pinned in `api_enums.json`, so a new
-/// translation takes the next free number and never shifts an existing one.
+/// Each code's wire number comes from [`locale_number`], so a new
+/// translation never shifts an existing number.
 pub fn locale_proto_source(po_dir: &Path) -> String {
     let prefix = proto_prefix("Locale");
     let mut body = format!(
@@ -479,29 +476,38 @@ fn locale_codes(po_dir: &Path) -> Vec<String> {
     codes
 }
 
-/// Wire number of `code` from the `locales` map in `api_enums.json`.
+/// Longest `Locale` code [`locale_number`] accepts. Six characters of at most
+/// five bits each fit an `i32`.
+const LOCALE_CODE_MAX_CHARS: usize = 6;
+
+/// Wire number of `code`.
+///
+/// Each character adds five bits, first character most significant. ASCII
+/// letters are 1 to 26 (case-insensitive), `-` is 27 and `_` is 28. The number
+/// depends only on the code, so adding a locale never changes an existing one.
+///
+/// # Panics
+///
+/// Panics when `code` is longer than six characters or contains a character
+/// other than an ASCII letter, `-` or `_`.
 fn locale_number(code: &str) -> i32 {
-    *locale_numbers().get(code).unwrap_or_else(|| {
-        panic!("{code} has no number in api_enums.json locales; pin the next free number")
-    })
+    assert!(
+        code.chars().count() <= LOCALE_CODE_MAX_CHARS,
+        "locale code {code:?} is longer than {LOCALE_CODE_MAX_CHARS} characters",
+    );
+    code.chars()
+        .fold(0, |number, c| number * 32 + locale_digit(code, c))
 }
 
-/// Every locale's pinned wire number from `api_enums.json`.
-fn locale_numbers() -> BTreeMap<String, i32> {
-    let raw: Value =
-        serde_json::from_str(include_str!("api_enums.json")).expect("api_enums.json is valid JSON");
-    raw["locales"]
-        .as_object()
-        .expect("api_enums.json locales")
-        .iter()
-        .map(|(code, number)| {
-            let number = number.as_i64().expect("locale number");
-            (
-                code.clone(),
-                i32::try_from(number).expect("locale number fits i32"),
-            )
-        })
-        .collect()
+fn locale_digit(code: &str, c: char) -> i32 {
+    match c {
+        'a'..='z' | 'A'..='Z' => i32::from(c.to_ascii_lowercase() as u8 - b'a' + 1),
+        '-' => 27,
+        '_' => 28,
+        _ => panic!(
+            "locale code {code:?} contains {c:?}, but only ASCII letters, '-' and '_' have wire numbers"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -595,16 +601,46 @@ mod tests {
     }
 
     #[test]
-    fn locale_numbers_are_unique_and_pinned_for_every_po_locale() {
-        let po_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/po");
-        let numbers = locale_numbers();
-        let mut values: Vec<i32> = numbers.values().copied().collect();
-        values.sort_unstable();
-        values.dedup();
-        assert_eq!(values.len(), numbers.len(), "locale numbers must be unique");
-        for code in locale_codes(&po_dir) {
-            locale_number(&code);
-        }
+    fn locale_numbers_match_the_documented_values() {
+        assert_eq!(locale_number("en"), 174);
+        assert_eq!(locale_number("fr"), 210);
+        assert_eq!(locale_number("pt-br"), 17_460_306);
+    }
+
+    #[test]
+    fn locale_numbers_ignore_ascii_case() {
+        assert_eq!(locale_number("pt-BR"), locale_number("pt-br"));
+        assert_eq!(locale_number("EN"), locale_number("en"));
+    }
+
+    #[test]
+    fn two_letter_locale_numbers_are_distinct() {
+        let mut numbers: Vec<i32> = ('a'..='z')
+            .flat_map(|first| {
+                ('a'..='z').map(move |second| locale_number(&format!("{first}{second}")))
+            })
+            .collect();
+        let count = numbers.len();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), count);
+    }
+
+    #[test]
+    fn six_character_locale_numbers_are_positive() {
+        assert!(locale_number("zzzzzz") > 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "is longer than 6 characters")]
+    fn locale_number_rejects_codes_longer_than_six_characters() {
+        locale_number("abcdefg");
+    }
+
+    #[test]
+    #[should_panic(expected = "contains '.'")]
+    fn locale_number_rejects_characters_without_a_number() {
+        locale_number("en.US");
     }
 
     #[test]
