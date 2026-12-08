@@ -151,8 +151,8 @@ pub(super) async fn add_library(
         }
     };
     let path = {
-        let text = path_text(library).trim();
-        if text.is_empty() {
+        let text = path_text(library);
+        if text.trim().is_empty() {
             LibrarySettings::default().path
         } else {
             PathBuf::from(text)
@@ -223,7 +223,7 @@ pub(super) async fn update_library(
     if name.is_empty() {
         return Err(ConnectError::invalid_argument("library name is empty"));
     }
-    let path = PathBuf::from(path_text(payload).trim());
+    let path = PathBuf::from(path_text(payload));
     require_directory(&path).await?;
     let selected = finished_selected(payload);
     let finished = if selected.is_empty() {
