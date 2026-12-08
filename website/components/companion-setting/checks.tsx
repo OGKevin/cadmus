@@ -1,45 +1,55 @@
+"use client";
+
 import { Switch } from "@cloudflare/kumo/components/switch";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Panel } from "@/components/panel";
-import type { CheckItem, Setting, SettingInput } from "@/lib/companion";
+import { EXTENSIONS, type Extension } from "@/lib/companion";
 
-function flipCheckItem(items: CheckItem[], id: string): CheckItem[] {
-  return items.map((item) =>
-    item.id === id ? { ...item, on: !item.on } : item,
-  );
+export function extensionLabel(extension: Extension) {
+  return extension.replace(/^EXTENSION_/, "").toUpperCase();
 }
 
-export function ChecksSetting({
-  setting,
-  pending,
+export function ExtensionChecks({
+  label,
+  selected,
+  disabled,
   onUpdate,
 }: {
-  setting: Extract<Setting, { kind: "checks" }>;
-  pending: boolean;
-  onUpdate: (value: SettingInput) => void;
+  label: string;
+  selected: Extension[];
+  disabled: boolean;
+  onUpdate: (next: Extension[]) => void;
 }) {
-  const disabled = pending;
-
   return (
     <Panel className="flex flex-col gap-3">
-      <div className="flex min-w-0 flex-col gap-1">
-        <Text aria-hidden as="span">
-          {setting.label}
-        </Text>
+      <Text aria-hidden as="span">
+        {label}
+      </Text>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+        {EXTENSIONS.map((extension) => {
+          const on = selected.includes(extension);
+          return (
+            <div key={extension} className="flex items-center gap-3">
+              <Switch
+                aria-label={extensionLabel(extension)}
+                checked={on}
+                disabled={disabled}
+                onCheckedChange={(checked) =>
+                  onUpdate(
+                    checked
+                      ? EXTENSIONS.filter(
+                          (item) =>
+                            item === extension || selected.includes(item),
+                        )
+                      : selected.filter((item) => item !== extension),
+                  )
+                }
+              />
+              <Text>{extensionLabel(extension)}</Text>
+            </div>
+          );
+        })}
       </div>
-      {setting.items.map((item) => (
-        <div key={item.id} className="flex items-center justify-between gap-3">
-          <Text>{item.label}</Text>
-          <Switch
-            aria-label={item.label}
-            checked={item.on}
-            disabled={disabled}
-            onCheckedChange={() =>
-              onUpdate({ items: flipCheckItem(setting.items, item.id) })
-            }
-          />
-        </div>
-      ))}
     </Panel>
   );
 }

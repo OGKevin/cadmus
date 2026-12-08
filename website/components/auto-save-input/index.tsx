@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SavedInput } from "@/components/saved-input";
-import type { TextMode } from "@/lib/companion";
 import {
   blockDisallowedBeforeInput,
   blockDisallowedKey,
@@ -10,6 +9,7 @@ import {
   draftAllowed,
   draftReady,
   fieldMode,
+  type TextMode,
 } from "@/lib/input-mask";
 
 export const SAVE_DELAY_MS = 500;

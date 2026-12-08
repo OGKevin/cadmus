@@ -1,16 +1,22 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useTranslations } from "next-intl";
-import { ChoiceSelect } from "@/components/choice-select";
+import { ChoiceSelect, type ChoiceOption } from "@/components/choice-select";
 import { DirectoryBrowser } from "@/components/file-browser";
 import { useFilePreview } from "@/components/file-browser/preview";
-import type { DirectoryListing, SettingChoice } from "@/lib/companion";
+import type {
+  BuiltinImage,
+  DirectoryListing,
+  Extension,
+  IntermissionImage,
+} from "@/lib/companion";
 
-const IMAGE_EXTENSIONS = [
+const IMAGE_EXTENSIONS: Extension[] = [
   "EXTENSION_PNG",
   "EXTENSION_JPG",
   "EXTENSION_JPEG",
@@ -18,47 +24,53 @@ const IMAGE_EXTENSIONS = [
   "EXTENSION_SVG",
 ];
 
-function isDevicePath(value: string) {
-  return value.startsWith("/") || value.includes("/");
-}
-
 function parentDir(path: string) {
   const index = path.lastIndexOf("/");
   if (index <= 0) return path.startsWith("/") ? "/" : "";
   return path.slice(0, index);
 }
 
-export function ImageChoiceControl({
+/**
+ * Picks an intermission image: one of the device's built-in images, or a file
+ * browsed from the device. Custom paths are previewed below the picker.
+ */
+export function IntermissionImageControl({
   label,
-  choice,
+  image,
+  options,
   disabled,
   onGetFile,
   onListDirectory,
   onUpdate,
 }: {
   label: string;
-  choice: SettingChoice;
+  image: IntermissionImage;
+  options: ChoiceOption<BuiltinImage>[];
   disabled: boolean;
   onGetFile?: (path: string) => Promise<Blob>;
   onListDirectory?: (
     path: string,
     extensions?: string[],
   ) => Promise<DirectoryListing>;
-  onUpdate: (value: string) => void;
+  onUpdate: (image: IntermissionImage) => void;
 }) {
   const t = useTranslations("companion");
   const [open, setOpen] = useState(false);
-  const custom = isDevicePath(choice.selected);
+  const custom = image.kind === "path" ? image.path : null;
 
   return (
     <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto">
       <div className="flex w-full items-center gap-2">
         <ChoiceSelect
-          choice={choice}
           disabled={disabled}
           label={label}
-          placeholder={t("choose")}
-          onUpdate={onUpdate}
+          options={options}
+          placeholder={custom ?? t("choose")}
+          value={image.kind === "builtin" ? image.builtin : ""}
+          onUpdate={(id) => {
+            const picked = options.find((option) => option.id === id);
+            if (picked) onUpdate({ kind: "builtin", builtin: picked.id });
+          }}
         />
         <Button
           disabled={disabled || !onListDirectory}
@@ -71,23 +83,19 @@ export function ImageChoiceControl({
         </Button>
       </div>
       {custom ? (
-        <ImagePreview
-          key={choice.selected}
-          path={choice.selected}
-          onGetFile={onGetFile}
-        />
+        <ImagePreview key={custom} path={custom} onGetFile={onGetFile} />
       ) : null}
       {open && onListDirectory ? (
         <DirectoryBrowser
           extensions={IMAGE_EXTENSIONS}
-          initialPath={custom ? parentDir(choice.selected) : ""}
+          initialPath={custom ? parentDir(custom) : ""}
           listDirectory={onListDirectory}
           mode="file"
           onClose={() => setOpen(false)}
           onGetFile={onGetFile}
           onSelect={(path) => {
             setOpen(false);
-            onUpdate(path);
+            onUpdate({ kind: "path", path });
           }}
         />
       ) : null}
@@ -121,11 +129,15 @@ function ImagePreview({
     );
   }
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      alt={t("preview")}
-      className="max-h-40 max-w-full rounded-lg border border-kumo-line object-contain"
-      src={src}
-    />
+    <div className="relative h-40 w-full overflow-hidden rounded-lg border border-kumo-line">
+      <Image
+        alt={t("preview")}
+        className="object-contain"
+        fill
+        sizes="100vw"
+        src={src}
+        unoptimized
+      />
+    </div>
   );
 }

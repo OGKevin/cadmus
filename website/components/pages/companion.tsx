@@ -11,29 +11,23 @@ import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useLocale, useTranslations } from "next-intl";
-import { CategoryList } from "@/components/companion-categories/index";
+import { SettingsSections } from "@/components/companion-categories/index";
 import { CompanionInstructions } from "@/components/companion-instructions/index";
 import { LanguageSwitcher } from "@/components/language-switcher/index";
 import { apiHref, guideHref, rustApiHref } from "@/lib/doc-hrefs";
 import { DocsMenu } from "@/components/docs-menu/index";
 import {
-  addLibrary,
-  applySetting,
   classifyCompanionFailure,
   getFile,
-  isLibraryRemove,
-  listDirectory,
+  getSettings,
   isUnauthorized,
-  listSettings,
+  listDirectory,
   probeCompanion,
-  removeLibrary,
-  shouldReloadAfterLibraryChange,
-  takeQueuedUpdate,
-  updateSetting,
-  type Category,
+  updateSettings,
   type CompanionProbe,
   type CompanionStatus,
-  type SettingInput,
+  type SettingsDocument,
+  type SettingsPatch,
 } from "@/lib/companion";
 import { TOKEN_KEY } from "@/lib/companion-token";
 
@@ -50,7 +44,7 @@ function hashView(): CompanionView | null {
 
 export function CompanionPage({
   token,
-  categories,
+  settings,
   status,
   view: initialView = "home",
   onToken,
@@ -58,7 +52,7 @@ export function CompanionPage({
   tokenRejected,
 }: {
   token?: string;
-  categories?: Category[];
+  settings?: SettingsDocument;
   status?: CompanionStatus;
   view?: CompanionView;
   onToken?: (token: string) => void;
@@ -80,7 +74,7 @@ export function CompanionPage({
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
         <CompanionBody
-          categories={categories}
+          settings={settings}
           probe={shown}
           token={token}
           view={view}
@@ -200,7 +194,7 @@ function CompanionTopBar({
 
 function CompanionBody({
   token,
-  categories,
+  settings,
   probe,
   view,
   onSettings,
@@ -209,7 +203,7 @@ function CompanionBody({
   tokenRejected,
 }: {
   token?: string;
-  categories?: Category[];
+  settings?: SettingsDocument;
   probe: CompanionProbe | null;
   view: "home" | "settings";
   onSettings: () => void;
@@ -219,8 +213,8 @@ function CompanionBody({
 }) {
   const t = useTranslations("companion");
   let body;
-  if (view === "settings" && categories) {
-    body = <CompanionEditor categories={categories} />;
+  if (view === "settings" && settings) {
+    body = <CompanionEditor settings={settings} />;
   } else if (!probe) {
     body = <Text variant="secondary">{t("loading")}</Text>;
   } else if (probe.state === "down") {
@@ -388,27 +382,24 @@ function TokenPrompt({
 
 function CompanionEditor({
   token,
-  categories: initialCategories,
+  settings: initialSettings,
   onTokenRejected,
 }: {
   token?: string;
-  categories?: Category[];
+  settings?: SettingsDocument;
   onTokenRejected?: () => void;
 }) {
   const t = useTranslations("companion");
-  const live = initialCategories === undefined;
-  const [categories, setCategories] = useState<Category[] | null>(
-    initialCategories ?? null,
+  const live = initialSettings === undefined;
+  const [settings, setSettings] = useState<SettingsDocument | null>(
+    initialSettings ?? null,
   );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [attempt, setAttempt] = useState(0);
-  const saving = useRef(false);
-  const queued = useRef(new Map<string, SettingInput>());
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const alive = useRef(true);
-  const categoriesRef = useRef(initialCategories ?? null);
-  const [saved, setSaved] = useState<{ id: string; tick: number } | null>(null);
 
   useEffect(() => {
     alive.current = true;
@@ -420,11 +411,10 @@ function CompanionEditor({
   useEffect(() => {
     if (!live || !token) return;
     let cancelled = false;
-    listSettings(token)
+    getSettings(token)
       .then((next) => {
         if (cancelled) return;
-        categoriesRef.current = next;
-        setCategories(next);
+        setSettings(next);
       })
       .catch((error) => {
         if (cancelled) return;
@@ -441,42 +431,9 @@ function CompanionEditor({
   }, [live, token, attempt, onTokenRejected]);
 
   function retry() {
-    categoriesRef.current = null;
-    setCategories(null);
+    setSettings(null);
     setLoadError(null);
     setAttempt((value) => value + 1);
-  }
-
-  function noteSaved(id: string) {
-    setSaved((current) => ({
-      id,
-      tick: current?.id === id ? current.tick + 1 : 1,
-    }));
-  }
-
-  function showCategories(next: Category[]) {
-    let view = next;
-    for (const [id, value] of queued.current) {
-      view = applySetting(view, id, value);
-    }
-    setCategories(view);
-  }
-
-  function finishSave(id: string, failed: boolean) {
-    if (!alive.current) return;
-    saving.current = false;
-    setPendingId(null);
-    if (!failed) noteSaved(id);
-    const follow = takeQueuedUpdate(queued.current, categoriesRef.current);
-    if (follow) onUpdate(follow[0], follow[1]);
-  }
-
-  async function reloadSettings() {
-    if (!token) return;
-    const next = await listSettings(token);
-    if (!alive.current) return;
-    categoriesRef.current = next;
-    showCategories(next);
   }
 
   const rejectUnauthorized = useCallback(
@@ -503,78 +460,49 @@ function CompanionEditor({
     [token, rejectUnauthorized],
   );
 
-  function onAddLibrary(path: string) {
-    if (saving.current || !token) return;
-    saving.current = true;
-    setPendingId("AddLibrary");
-    setSaveError(null);
-    addLibrary(token, {
-      name: "",
-      path: { path },
-      finished: { selected: "", options: [] },
-    })
-      .then(() => reloadSettings())
-      .then(() => finishSave("AddLibrary", false))
-      .catch((error) => {
-        const failure = classifyCompanionFailure(error);
-        if (failure.kind === "unauthorized") {
-          onTokenRejected?.();
-          return;
-        }
-        if (alive.current) setSaveError(failure.message);
-        finishSave("AddLibrary", true);
-      });
-  }
+  const enqueue = useCallback(
+    (key: string, run: (current: string) => Promise<SettingsDocument>) => {
+      if (!token) return;
+      setPending((current) => new Set(current).add(key));
+      setSaveError(null);
+      queue.current = queue.current
+        .then(() => run(token))
+        .then(
+          (next) => {
+            if (alive.current) setSettings(next);
+          },
+          (error: unknown) => {
+            if (!alive.current) return;
+            const failure = classifyCompanionFailure(error);
+            if (failure.kind === "unauthorized") {
+              onTokenRejected?.();
+              return;
+            }
+            setSaveError(failure.message);
+          },
+        )
+        .finally(() => {
+          if (!alive.current) return;
+          setPending((current) => {
+            const next = new Set(current);
+            next.delete(key);
+            return next;
+          });
+        });
+    },
+    [token, onTokenRejected],
+  );
 
-  function onUpdate(id: string, value: SettingInput) {
-    const current = categoriesRef.current;
-    if (!current) return;
-    if (saving.current) {
-      queued.current.set(id, value);
-      showCategories(current);
-      return;
-    }
-    const setting = current
-      .flatMap((category) => category.settings)
-      .find((item) => item.id === id);
-    if (!setting) return;
+  const onPatch = useCallback(
+    (key: string, patch: SettingsPatch) =>
+      enqueue(key, (current) => updateSettings(current, patch)),
+    [enqueue],
+  );
 
-    const previous = current;
-    const next = applySetting(current, id, value);
-    categoriesRef.current = next;
-    saving.current = true;
-    setPendingId(id);
-    setSaveError(null);
-    showCategories(next);
-
-    if (!token) {
-      finishSave(id, false);
-      return;
-    }
-
-    const change = isLibraryRemove(value) ? "remove" : "update";
-    const request =
-      change === "remove"
-        ? removeLibrary(token, setting)
-        : updateSetting(token, setting, value);
-    request
-      .then(() =>
-        shouldReloadAfterLibraryChange(change) ? reloadSettings() : undefined,
-      )
-      .then(() => finishSave(id, false))
-      .catch((error) => {
-        if (!alive.current) return;
-        const failure = classifyCompanionFailure(error);
-        if (failure.kind === "unauthorized") {
-          onTokenRejected?.();
-          return;
-        }
-        categoriesRef.current = previous;
-        showCategories(previous);
-        setSaveError(failure.message);
-        finishSave(id, true);
-      });
-  }
+  const busy = useCallback(
+    (key: string) => !token || pending.has(key),
+    [token, pending],
+  );
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-6 overflow-hidden">
@@ -587,10 +515,10 @@ function CompanionEditor({
           </Button>
         </div>
       ) : null}
-      {!loadError && !categories ? (
+      {!loadError && !settings ? (
         <Text variant="secondary">{t("loading")}</Text>
       ) : null}
-      {categories ? (
+      {settings ? (
         <>
           {saveError ? (
             <>
@@ -598,14 +526,13 @@ function CompanionEditor({
               <Text variant="secondary">{saveError}</Text>
             </>
           ) : null}
-          <CategoryList
-            categories={categories}
-            pendingId={pendingId}
-            saved={saved}
-            onAddLibrary={token ? onAddLibrary : undefined}
+          <SettingsSections
+            settings={settings}
+            busy={busy}
             onGetFile={token ? onGetFile : undefined}
             onListDirectory={token ? onListDirectory : undefined}
-            onUpdate={onUpdate}
+            onPatch={onPatch}
+            onRequest={enqueue}
           />
         </>
       ) : null}

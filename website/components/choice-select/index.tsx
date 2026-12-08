@@ -1,23 +1,29 @@
 import { Select } from "@cloudflare/kumo/components/select";
-import type { SettingChoice } from "@/lib/companion";
 
-function choiceLabel(choice: SettingChoice, value: unknown) {
+export type ChoiceOption<T extends string = string> = { id: T; label: string };
+
+function choiceLabel<T extends string>(
+  options: ChoiceOption<T>[],
+  value: unknown,
+) {
   if (typeof value !== "string" || value === "") return null;
-  return choice.options.find((option) => option.id === value)?.label ?? value;
+  return options.find((option) => option.id === value)?.label ?? value;
 }
 
-export function ChoiceSelect({
+export function ChoiceSelect<T extends string>({
   label,
-  choice,
+  value,
+  options,
   disabled,
   placeholder,
   onUpdate,
 }: {
   label: string;
-  choice: SettingChoice;
+  value: T | "";
+  options: ChoiceOption<T>[];
   disabled: boolean;
   placeholder: string;
-  onUpdate: (value: string) => void;
+  onUpdate: (value: T) => void;
 }) {
   return (
     <Select
@@ -25,13 +31,14 @@ export function ChoiceSelect({
       className="w-full sm:w-64"
       disabled={disabled}
       placeholder={placeholder}
-      renderValue={(value) => choiceLabel(choice, value)}
-      value={choice.selected}
-      onValueChange={(value) => {
-        if (typeof value === "string") onUpdate(value);
+      renderValue={(selected) => choiceLabel(options, selected)}
+      value={value === "" ? null : value}
+      onValueChange={(next) => {
+        const option = options.find((item) => item.id === next);
+        if (option) onUpdate(option.id);
       }}
     >
-      {choice.options.map((option) => (
+      {options.map((option) => (
         <Select.Option key={option.id} value={option.id}>
           {option.label}
         </Select.Option>
