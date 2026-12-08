@@ -2463,7 +2463,7 @@ impl Engine {
                     ..
                 }) => {
                     let spec = FontSpec {
-                        size: (scale_factor * *font_size as f32) as u32,
+                        size: *font_size,
                         style: *font_style,
                         weight: *font_weight,
                         width: *font_width,
@@ -2471,7 +2471,7 @@ impl Engine {
                     let font = self.fonts.as_mut().unwrap().get_mut(*font_kind, spec);
                     let position = Point::from(scale_factor * Vec2::from(*position));
                     let plan = plan.scale(scale_factor);
-                    font.configure(spec, self.dpi);
+                    font.configure(spec, self.dpi * scale_factor as u16);
                     font.render(&mut fb, *color, &plan, position);
                 }
                 DrawCommand::Image(ImageCommand {
