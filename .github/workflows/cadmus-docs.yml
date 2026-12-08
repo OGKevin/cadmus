@@ -13,7 +13,6 @@ on:
       - docs/**
       - website/**
       - "crates/**/*.rs"
-      - "crates/build-deps/src/api_enums*.json"
       - proto/**
       - .github/actions/install-doc-tools/**
       - .github/actions/install-proto-tools/**
@@ -53,7 +52,6 @@ jobs:
               - 'docs/**'
               - 'website/**'
               - 'crates/**/*.rs'
-              - 'crates/build-deps/src/api_enums*.json'
               - 'proto/**'
               - '.github/actions/install-doc-tools/**'
               - '.github/actions/install-proto-tools/**'

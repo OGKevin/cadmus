@@ -35,16 +35,8 @@
 //!
 //! ### 1. Add a variant to `SettingIdentity`
 //!
-//! Add a variant to the `SettingIdentityKind` entry in
-//! `crates/build-deps/src/api_enums.json`. The build generates the Rust
-//! [`SettingIdentity`] enum, the proto enum, and the mapping from that file:
-//!
-//! ```json
-//! { "rust": "MyNewSetting", "number": 49 }
-//! ```
-//!
-//! Numbers are append-only; take the next free one. `api_enums.schema.json`
-//! validates the entry.
+//! Add a variant to the enum in `kinds/identity.rs`. The compiler then flags
+//! every `match` on it that needs an arm.
 //!
 //! ### 2. Implement `SettingKind`
 //!
