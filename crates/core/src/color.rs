@@ -50,6 +50,12 @@ impl Color {
         })
     }
 
+    /// Formats the color as `#rrggbb`, the inverse of [`Color::from_hex`].
+    pub fn to_hex(self) -> String {
+        let [red, green, blue] = self.rgb();
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    }
+
     pub fn apply<F>(&self, f: F) -> Color
     where
         F: Fn(u8) -> u8,

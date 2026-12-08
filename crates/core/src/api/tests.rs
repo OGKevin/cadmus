@@ -5,10 +5,6 @@ use super::*;
 use crate::device::DevicePaths;
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::device::wifi::{Essid, NetworkInfo};
-use crate::document::file_extension::FileExtension;
-use crate::fl;
-use crate::i18n::DEFAULT_LOCALE;
-use crate::i18n::I18nDisplay;
 use crate::settings::WifiMode;
 #[cfg(feature = "emulator")]
 use crate::view::EntryId;
@@ -223,116 +219,382 @@ async fn suspend_and_resume_keep_the_token() {
     tokio::net::TcpStream::connect(again).await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn settings_update_applies_on_the_main_loop_and_leaves_wifi_alone() {
+type DocumentReply = oneshot::Sender<Result<proto::SettingsDocument, ConnectError>>;
+
+async fn settings_harness() -> DeviceRuntimeHarness {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
     start(&mut harness, "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
-    assert!(harness.context.settings.sleep_cover);
-    let (tx, rx) = oneshot::channel();
     harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::List { reply: tx }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    let catalog = rx.await.unwrap().expect("list");
-    assert!(catalog.categories.iter().all(|category| {
-        category.id.as_known() != Some(proto::CategoryId::CATEGORY_ID_DICTIONARIES)
-    }));
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id: sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SLEEP_COVER),
-            value: toggle_value(false),
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap().expect("update applied");
-    assert!(!harness.context.settings.sleep_cover);
+}
 
-    let catalog = send_list(&mut harness).await;
-    let wifi_labels = [
-        fl!("settings-wifi-mode-off"),
-        fl!("settings-wifi-mode-always-on"),
-        fl!("settings-wifi-mode-auto"),
-    ];
-    assert!(
-        catalog
-            .categories
-            .iter()
-            .flat_map(|category| &category.settings)
-            .all(|setting| !wifi_labels.contains(&setting.label)),
-        "the settings catalog must not expose the Wi-Fi mode row"
+async fn settings_call(
+    harness: &mut DeviceRuntimeHarness,
+    command: impl FnOnce(DocumentReply) -> settings::Command,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    let (tx, rx) = oneshot::channel();
+    harness
+        .context
+        .api
+        .tx
+        .send(Command::Settings(command(tx)))
+        .unwrap();
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    rx.await.unwrap()
+}
+
+async fn get_settings(
+    harness: &mut DeviceRuntimeHarness,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::Get { reply }).await
+}
+
+async fn update_settings(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::UpdateSettingsRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::Update {
+        request: Box::new(request),
+        reply,
+    })
+    .await
+}
+
+async fn add_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::AddLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::AddLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn update_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::UpdateLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::UpdateLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn remove_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::RemoveLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::RemoveLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn set_intermission_image(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::SetIntermissionImageRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::SetIntermissionImage {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn set_refresh_override(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::SetRefreshRateOverrideRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::SetRefreshRateOverride {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn remove_refresh_override(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::RemoveRefreshRateOverrideRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| {
+        settings::Command::RemoveRefreshRateOverride { request, reply }
+    })
+    .await
+}
+
+fn sleep_cover_update(sleep_cover: bool) -> proto::UpdateSettingsRequest {
+    proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            sleep_cover: Some(sleep_cover),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn general_of(doc: &proto::SettingsDocument) -> &proto::GeneralSettings {
+    doc.general.as_option().expect("general section")
+}
+
+fn power_of(doc: &proto::SettingsDocument) -> &proto::PowerSettings {
+    doc.power.as_option().expect("power section")
+}
+
+fn reader_of(doc: &proto::SettingsDocument) -> &proto::ReaderSettings {
+    doc.reader.as_option().expect("reader section")
+}
+
+fn intermissions_of(doc: &proto::SettingsDocument) -> &proto::IntermissionSettings {
+    doc.intermissions
+        .as_option()
+        .expect("intermissions section")
+}
+
+fn override_of(doc: &proto::SettingsDocument, extension: proto::Extension) -> Option<(u32, u32)> {
+    reader_of(doc)
+        .refresh_rate_overrides
+        .iter()
+        .find(|rate| rate.extension.as_known() == Some(extension))
+        .map(|rate| (rate.regular, rate.inverted))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reading_the_settings_returns_typed_values() {
+    let mut harness = settings_harness().await;
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert_eq!(
+        power_of(&doc).sleep_cover,
+        harness.context.settings.sleep_cover
     );
+    assert_eq!(
+        power_of(&doc).auto_suspend,
+        harness.context.settings.auto_suspend
+    );
+    assert_eq!(
+        general_of(&doc).ntp_server,
+        harness.context.settings.ntp_server.to_string()
+    );
+    assert_eq!(
+        reader_of(&doc).font_family,
+        harness.context.settings.reader.font_family
+    );
+    assert_eq!(
+        doc.libraries.len(),
+        harness.context.settings.libraries.len()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn font_family_the_device_does_not_have_is_rejected() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            font_family: Some("No Such Font".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("unknown font family");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partial_update_changes_only_auto_suspend() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let after = update_settings(&mut harness, request)
+        .await
+        .expect("partial update");
+    assert_eq!(power_of(&after).auto_suspend, 7.0);
+    assert_eq!(harness.context.settings.auto_suspend, 7.0);
+    assert_eq!(power_of(&after).sleep_cover, power_of(&before).sleep_cover);
+    assert_eq!(general_of(&after), general_of(&before));
+    assert_eq!(reader_of(&after), reader_of(&before));
     assert_eq!(harness.context.settings.wifi, WifiMode::AlwaysOn);
     assert!(holds_public_api_lease(&harness));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn intermission_screens_are_editable_and_fill_color_accepts_rgb() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+async fn one_invalid_field_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            ntp_server: Some("not a host!".into()),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(9.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
         .await
-        .unwrap();
+        .expect_err("invalid hostname rejects the request");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+    assert_ne!(harness.context.settings.auto_suspend, 9.0);
+}
 
-    let catalog = send_list(&mut harness).await;
-    assert_eq!(
-        listed_choice(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_INTERMISSION_FILL_COLOR,
-        )
-        .selected,
-        "#ffffff"
-    );
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn negative_durations_are_rejected_without_writing() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            wifi_idle_timeout: Some(-1.0),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_grace: Some(-1.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("negative durations are rejected");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+}
 
-    let cover = crate::settings::IntermissionDisplay::Cover.to_i18n_string();
-    send_update(
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_rate_override_leaves_other_file_types_alone() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let doc = set_refresh_override(
         &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_INTERMISSION_SUSPEND),
-        settings::choice_value(&cover, &[]),
+        proto::SetRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            regular: 3,
+            inverted: 4,
+            ..Default::default()
+        },
     )
     .await
-    .expect("suspend screen");
+    .expect("cbz override");
     assert_eq!(
-        harness.context.settings.intermissions[crate::settings::IntermKind::Suspend],
-        crate::settings::IntermissionDisplay::Cover
+        override_of(&doc, proto::Extension::EXTENSION_CBZ),
+        Some((3, 4))
     );
+    for extension in [
+        proto::Extension::EXTENSION_PDF,
+        proto::Extension::EXTENSION_EPUB,
+    ] {
+        assert_eq!(
+            override_of(&doc, extension),
+            override_of(&before, extension)
+        );
+    }
 
+    let doc = remove_refresh_override(
+        &mut harness,
+        proto::RemoveRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove cbz override");
+    assert_eq!(override_of(&doc, proto::Extension::EXTENSION_CBZ), None);
+    remove_refresh_override(
+        &mut harness,
+        proto::RemoveRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("removing a missing override is idempotent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_rate_update_sets_the_global_pair() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            refresh_rate_regular: Some(5),
+            refresh_rate_inverted: Some(6),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let doc = update_settings(&mut harness, request)
+        .await
+        .expect("global refresh rate");
+    assert_eq!(reader_of(&doc).refresh_rate_regular, 5);
+    assert_eq!(reader_of(&doc).refresh_rate_inverted, 6);
+    assert_eq!(
+        harness.context.settings.reader.refresh_rate.global.regular,
+        5
+    );
+    assert_eq!(
+        harness.context.settings.reader.refresh_rate.global.inverted,
+        6
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_intermission_image_for_suspend_uses_still_image_path() {
+    let mut harness = settings_harness().await;
     let image_dir = tempfile::tempdir().unwrap();
     let image = image_dir.path().join("photo.png");
     std::fs::write(&image, b"png-bytes").unwrap();
-    send_update(
+    let doc = set_intermission_image(
         &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_INTERMISSION_SUSPEND),
-        settings::path_value(image.to_str().unwrap()),
+        proto::SetIntermissionImageRequest {
+            kind: proto::IntermissionKind::INTERMISSION_KIND_SUSPEND.into(),
+            image: Some(proto::set_intermission_image_request::Image::Path(
+                image.to_string_lossy().into_owned(),
+            )),
+            ..Default::default()
+        },
     )
     .await
     .expect("custom image");
+    assert!(intermissions_of(&doc).suspend.as_option().is_some());
     assert_eq!(
         harness.context.settings.intermissions[crate::settings::IntermKind::Suspend],
         crate::settings::IntermissionDisplay::Image(image)
     );
+}
 
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_INTERMISSION_FILL_COLOR),
-        settings::choice_value("#804020", &[]),
-    )
-    .await
-    .expect("fill color");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn intermission_fill_color_accepts_rgb() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        intermissions: buffa::MessageField::some(proto::IntermissionUpdate {
+            fill_color: Some("#804020".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let doc = update_settings(&mut harness, request)
+        .await
+        .expect("fill color");
+    assert_eq!(intermissions_of(&doc).fill_color, "#804020");
     assert_eq!(
         harness.context.settings.intermissions.fill_color(),
         crate::color::Color::Rgb(128, 64, 32)
@@ -340,960 +602,273 @@ async fn intermission_screens_are_editable_and_fill_color_accepts_rgb() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn text_update_rejects_values_the_setting_cannot_store() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::List { reply: tx }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    let catalog = rx.await.unwrap().expect("list");
-    assert_eq!(
-        listed_text(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SETTINGS_RETENTION,
-        )
-        .mode,
-        proto::TextMode::TEXT_MODE_INTEGER
-    );
-    assert_eq!(
-        listed_text(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_WIFI_IDLE_TIMEOUT,
-        )
-        .mode,
-        proto::TextMode::TEXT_MODE_NUMBER
-    );
-    assert_eq!(
-        listed_text(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_NTP_SERVER,
-        )
-        .mode,
-        proto::TextMode::TEXT_MODE_HOSTNAME
-    );
-    assert_eq!(
-        listed_text(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES,
-        )
-        .mode,
-        proto::TextMode::TEXT_MODE_COORDINATES
-    );
-
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SETTINGS_RETENTION,
-            "nope"
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SETTINGS_RETENTION,
-            "7.5"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.settings_retention, 3);
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SETTINGS_RETENTION,
-        "7",
-    )
-    .await
-    .expect("integer saved");
-    assert_eq!(harness.context.settings.settings_retention, 7);
-
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_WIFI_IDLE_TIMEOUT,
-            "later"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.wifi_idle_timeout, 5.0);
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_WIFI_IDLE_TIMEOUT,
-        "15.5",
-    )
-    .await
-    .expect("number saved");
-    assert_eq!(harness.context.settings.wifi_idle_timeout, 15.5);
-
-    let auto_suspend = harness.context.settings.auto_suspend;
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_AUTO_SUSPEND,
-            "1e30"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
-
-    let auto_power_off = harness.context.settings.auto_power_off;
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_AUTO_POWER_OFF,
-            "1e30"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.auto_power_off, auto_power_off);
-
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_WIFI_IDLE_TIMEOUT,
-            "1e30"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.wifi_idle_timeout, 15.5);
-
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES,
-            "91, 0"
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        harness
-            .context
-            .settings
-            .auto_frontlight_manual_coordinates
-            .is_none()
-    );
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_AUTO_FRONTLIGHT_MANUAL_COORDINATES,
-        "10, 20",
-    )
-    .await
-    .expect("coordinates saved");
-    assert_eq!(
-        harness.context.settings.auto_frontlight_manual_coordinates,
-        Some(crate::geolocation::Coordinates::new(10.0, 20.0).unwrap())
-    );
-
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_NTP_SERVER,
-        "pool.ntp.org",
-    )
-    .await
-    .expect("hostname saved");
-    assert_eq!(harness.context.settings.ntp_server.as_str(), "pool.ntp.org");
-    assert!(
-        update_text(
-            &mut harness,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_NTP_SERVER,
-            "!!!"
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(harness.context.settings.ntp_server.as_str(), "pool.ntp.org");
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_NTP_SERVER,
-        "192.168.1.1",
-    )
-    .await
-    .expect("ipv4 saved");
-    assert_eq!(harness.context.settings.ntp_server.as_str(), "192.168.1.1");
-    update_text(
-        &mut harness,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_NTP_SERVER,
-        "",
-    )
-    .await
-    .expect("empty restores default");
-    assert_eq!(
-        harness.context.settings.ntp_server.as_str(),
-        "time.cloudflare.com"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn locale_choice_selects_display_tag_not_debug_ids() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-    assert!(harness.context.settings.locale.is_none());
-
-    let catalog = send_list(&mut harness).await;
-    let locale = listed_choice(
-        &catalog,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LOCALE,
-    );
-    assert_eq!(locale.selected, DEFAULT_LOCALE);
-    assert!(!locale.selected.is_empty());
-    assert!(
-        locale
-            .options
-            .iter()
-            .any(|option| option.id == DEFAULT_LOCALE && option.label == DEFAULT_LOCALE)
-    );
-    assert!(
-        locale
-            .options
-            .iter()
-            .all(|option| option.id == option.label && !option.id.contains("SetLocale"))
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn choice_option_ids_are_labels() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    let layouts = harness.context.device.install_path("keyboard-layouts");
-    tokio::fs::create_dir_all(&layouts).await.unwrap();
-    tokio::fs::write(layouts.join("english.json"), b"{}")
-        .await
-        .unwrap();
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let catalog = send_list(&mut harness).await;
-    for kind in [
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_KEYBOARD_LAYOUT,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_STARTUP_MODE,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_FONT_FAMILY,
-    ] {
-        let choice = listed_choice(&catalog, kind);
-        assert!(!choice.options.is_empty(), "{kind:?} should list options");
-        assert!(
-            choice
-                .options
-                .iter()
-                .all(|option| option.id == option.label),
-            "{kind:?} option ids must equal labels: {:?}",
-            choice.options
-        );
-        assert!(
-            choice
-                .options
-                .iter()
-                .all(|option| !option.id.contains("SetKeyboardLayout")
-                    && !option.id.contains("SetStartupMode")
-                    && !option.id.contains("SetDefaultFontFamily")),
-            "{kind:?} must not use EntryId Debug as option id"
-        );
-    }
-    let keyboard = listed_choice(
-        &catalog,
-        proto::SettingIdentityKind::SETTING_IDENTITY_KIND_KEYBOARD_LAYOUT,
-    );
-    assert!(keyboard.options.iter().any(|option| option.id == "English"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dithered_and_allowed_kinds_list_all_extensions_and_update() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let catalog = send_list(&mut harness).await;
-    assert_checks_cover_all(
-        &listed_checks(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_DITHERED_KINDS,
-        ),
-        &harness.context.settings.reader.dithered_kinds,
-    );
-    assert_checks_cover_all(
-        &listed_checks(
-            &catalog,
-            proto::SettingIdentityKind::SETTING_IDENTITY_KIND_ALLOWED_KINDS,
-        ),
-        &harness.context.settings.import.allowed_kinds,
-    );
-
-    assert!(
-        !harness
-            .context
-            .settings
-            .reader
-            .dithered_kinds
-            .contains(&FileExtension::Pdf)
-    );
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_DITHERED_KINDS),
-        settings::checks_value(&[("pdf", "PDF", true)]),
-    )
-    .await
-    .expect("toggle pdf on");
-    assert!(
-        harness
-            .context
-            .settings
-            .reader
-            .dithered_kinds
-            .contains(&FileExtension::Pdf)
-    );
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_DITHERED_KINDS),
-        settings::checks_value(&[("pdf", "PDF", false)]),
-    )
-    .await
-    .expect("toggle pdf off");
-    assert!(
-        !harness
-            .context
-            .settings
-            .reader
-            .dithered_kinds
-            .contains(&FileExtension::Pdf)
-    );
-
-    let before = harness.context.settings.reader.dithered_kinds.clone();
-    let error = send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_DITHERED_KINDS),
-        settings::checks_value(&[("not-a-type", "NOPE", true)]),
-    )
-    .await
-    .expect_err("unknown extension");
-    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
-    assert_eq!(harness.context.settings.reader.dithered_kinds, before);
-
-    assert!(
-        harness
-            .context
-            .settings
-            .import
-            .allowed_kinds
-            .contains(&FileExtension::Pdf)
-    );
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_ALLOWED_KINDS),
-        settings::checks_value(&[("pdf", "PDF", false)]),
-    )
-    .await
-    .expect("toggle allowed pdf off");
-    assert!(
-        !harness
-            .context
-            .settings
-            .import
-            .allowed_kinds
-            .contains(&FileExtension::Pdf)
-    );
-    let allowed_before = harness.context.settings.import.allowed_kinds.clone();
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_ALLOWED_KINDS),
-        settings::checks_value(&[("zzz", "ZZZ", true)]),
-    )
-    .await
-    .expect_err("unknown allowed kind");
-    assert_eq!(
-        harness.context.settings.import.allowed_kinds,
-        allowed_before
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn force_full_import_is_omitted_from_the_catalog() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let catalog = send_list(&mut harness).await;
-    let import = catalog
-        .categories
-        .iter()
-        .find(|category| category.id.as_known() == Some(proto::CategoryId::CATEGORY_ID_IMPORT))
-        .expect("import category");
-    assert!(import.settings.iter().all(|setting| {
-        setting.id.kind.as_known()
-            != Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_FORCE_FULL_IMPORT)
-    }));
-    assert!(import.settings.iter().any(|setting| {
-        setting.id.kind.as_known()
-            == Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_ALLOWED_KINDS)
-    }));
-    assert!(import.settings.iter().any(|setting| {
-        setting.id.kind.as_known()
-            == Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_IMPORT_SYNC_METADATA)
-    }));
-
-    let error = send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_FORCE_FULL_IMPORT),
-        toggle_value(true),
-    )
-    .await
-    .expect_err("force import is not in the catalog");
-    assert_eq!(error.code, connectrpc::ErrorCode::NotFound);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn libraries_list_as_library_value_and_add_remove_paths() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let (first_name, first_path, library_count) = {
-        let first = &harness.context.settings.libraries[0];
-        (
-            first.name.clone(),
-            std::path::absolute(&first.path).expect("absolute library path"),
-            harness.context.settings.libraries.len(),
-        )
-    };
-
-    let catalog = send_list(&mut harness).await;
-    let listed = listed_setting(&catalog, lid(0));
-    let value = listed.value.clone().into_option().unwrap_or_default();
-    let proto::setting_value::Kind::Library(library) = value.kind.as_ref().expect("library kind")
-    else {
-        panic!("LibraryInfo listed as {:?}", value.kind);
-    };
-    assert_eq!(library.name, first_name);
-    let listed_path = std::path::Path::new(library.path.path.as_str());
-    assert!(listed_path.is_absolute(), "{}", library.path.path);
-    assert_eq!(listed_path, first_path.as_path());
-
-    let added_dir = tempfile::tempdir().unwrap();
-    let added_path = added_dir.path().to_string_lossy().into_owned();
-    send_add_library(&mut harness, library_payload("Books", &added_path, ""))
-        .await
-        .expect("add library");
-    assert_eq!(harness.context.settings.libraries.len(), library_count + 1);
-    assert_eq!(
-        harness.context.settings.libraries[library_count].name,
-        "Books"
-    );
-    assert_eq!(
-        harness.context.settings.libraries[library_count].path,
-        added_dir.path()
-    );
-
-    let updated_dir = tempfile::tempdir().unwrap();
-    let updated_path = updated_dir.path().to_string_lossy().into_owned();
-    send_update(
-        &mut harness,
-        lid(0),
-        library_update(&first_name, &updated_path, ""),
-    )
-    .await
-    .expect("path update");
-    assert_eq!(
-        harness.context.settings.libraries[0].path,
-        updated_dir.path()
-    );
-
-    let file = tempfile::NamedTempFile::new().unwrap();
-    send_update(
-        &mut harness,
-        lid(0),
-        library_update(&first_name, file.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect_err("file path rejected");
-    assert_eq!(
-        harness.context.settings.libraries[0].path,
-        updated_dir.path()
-    );
-
-    send_remove_library(&mut harness, lid(library_count as u32))
-        .await
-        .expect("remove library");
-    assert_eq!(harness.context.settings.libraries.len(), library_count);
-    assert_eq!(harness.context.settings.libraries[0].name, first_name);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn duplicate_library_paths_reject_stale_row_ids() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
+async fn stale_library_reference_is_rejected() {
+    let mut harness = settings_harness().await;
     let books = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
-    let books_path = books.path().to_str().unwrap().to_string();
-    let library = |name: &str, path: &std::path::Path| crate::settings::LibrarySettings {
-        name: name.to_string(),
-        path: path.to_path_buf(),
-        ..Default::default()
-    };
     harness.context.settings.libraries = vec![
-        library("Alpha", books.path()),
-        library("Beta", other.path()),
-        library("Gamma", books.path()),
+        crate::settings::LibrarySettings {
+            name: "Alpha".to_string(),
+            path: books.path().to_path_buf(),
+            ..Default::default()
+        },
+        crate::settings::LibrarySettings {
+            name: "Beta".to_string(),
+            path: other.path().to_path_buf(),
+            ..Default::default()
+        },
     ];
-    harness.context.settings.selected_library = 0;
+    let before = get_settings(&mut harness).await.expect("read");
+    let alpha_path = before.libraries[0].path.clone();
 
-    let catalog = send_list(&mut harness).await;
-    let beta = listed_setting(&catalog, lid(1))
-        .id
-        .clone()
-        .into_option()
-        .unwrap();
-    let gamma = listed_setting(&catalog, lid(2))
-        .id
-        .clone()
-        .into_option()
-        .unwrap();
-    send_remove_library(&mut harness, beta)
-        .await
-        .expect("remove beta");
-
-    send_update(
+    let error = update_library(
         &mut harness,
-        proto::SettingId {
-            index: Some(2),
-            ..gamma.clone()
-        },
-        library_update("Stale", &books_path, ""),
-    )
-    .await
-    .expect_err("stale row id is rejected");
-    assert_eq!(harness.context.settings.libraries[0].name, "Alpha");
-    assert_eq!(harness.context.settings.libraries[1].name, "Gamma");
-
-    send_update(
-        &mut harness,
-        proto::SettingId {
-            index: Some(1),
-            ..gamma
-        },
-        library_update("Gamma renamed", &books_path, ""),
-    )
-    .await
-    .expect("current row id updates");
-    assert_eq!(harness.context.settings.libraries[0].name, "Alpha");
-    assert_eq!(harness.context.settings.libraries[1].name, "Gamma renamed");
-}
-
-fn listed_text(
-    catalog: &proto::SettingsCatalog,
-    id: proto::SettingIdentityKind,
-) -> proto::TextValue {
-    let setting = listed_setting(catalog, sid(id));
-    let value = setting.value.clone().into_option().unwrap_or_default();
-    match value.kind {
-        Some(proto::setting_value::Kind::Text(text)) => *text,
-        other => panic!("{id:?} listed as {other:?}"),
-    }
-}
-
-async fn update_text(
-    harness: &mut DeviceRuntimeHarness,
-    id: proto::SettingIdentityKind,
-    text: &str,
-) -> Result<proto::Setting, ConnectError> {
-    send_update(
-        harness,
-        sid(id),
-        proto::SettingValue {
-            kind: Some(proto::setting_value::Kind::Text(Box::new(
-                proto::TextValue {
-                    text: text.to_string(),
-                    ..Default::default()
-                },
-            ))),
+        proto::UpdateLibraryRequest {
+            index: 0,
+            path_key: "/stale/path".to_string(),
+            name: Some("Stale".to_string()),
             ..Default::default()
         },
     )
     .await
-}
+    .expect_err("stale path key");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
 
-async fn send_add_library(
-    harness: &mut DeviceRuntimeHarness,
-    library: proto::LibraryValue,
-) -> Result<proto::Setting, ConnectError> {
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::AddLibrary {
-            library,
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap()
-}
-
-async fn send_remove_library(
-    harness: &mut DeviceRuntimeHarness,
-    id: proto::SettingId,
-) -> Result<(), ConnectError> {
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::RemoveLibrary {
-            id,
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap()
-}
-
-async fn send_list(harness: &mut DeviceRuntimeHarness) -> proto::SettingsCatalog {
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::List { reply: tx }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap().expect("list")
-}
-
-fn sid(kind: proto::SettingIdentityKind) -> proto::SettingId {
-    proto::SettingId {
-        kind: kind.into(),
-        ..Default::default()
-    }
-}
-
-fn lid(index: u32) -> proto::SettingId {
-    proto::SettingId {
-        kind: proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO.into(),
-        index: Some(index),
-        ..Default::default()
-    }
-}
-
-async fn send_update(
-    harness: &mut DeviceRuntimeHarness,
-    id: proto::SettingId,
-    value: proto::SettingValue,
-) -> Result<proto::Setting, ConnectError> {
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id,
-            value,
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap()
-}
-
-fn listed_setting(catalog: &proto::SettingsCatalog, id: proto::SettingId) -> &proto::Setting {
-    catalog
-        .categories
-        .iter()
-        .flat_map(|category| &category.settings)
-        .find(|setting| {
-            setting.id.kind == id.kind
-                && setting.id.index == id.index
-                && (id.key.is_none() || setting.id.key == id.key)
-        })
-        .unwrap_or_else(|| panic!("missing {id:?}"))
-}
-
-fn listed_choice(
-    catalog: &proto::SettingsCatalog,
-    kind: proto::SettingIdentityKind,
-) -> proto::ChoiceValue {
-    let value = listed_setting(catalog, sid(kind))
-        .value
-        .clone()
-        .into_option()
-        .unwrap_or_default();
-    match value.kind {
-        Some(proto::setting_value::Kind::Choice(choice)) => *choice,
-        other => panic!("{kind:?} listed as {other:?}"),
-    }
-}
-
-fn listed_checks(
-    catalog: &proto::SettingsCatalog,
-    kind: proto::SettingIdentityKind,
-) -> proto::ChecksValue {
-    let value = listed_setting(catalog, sid(kind))
-        .value
-        .clone()
-        .into_option()
-        .unwrap_or_default();
-    match value.kind {
-        Some(proto::setting_value::Kind::Checks(checks)) => *checks,
-        other => panic!("{kind:?} listed as {other:?}"),
-    }
-}
-
-fn assert_checks_cover_all(checks: &proto::ChecksValue, on: &rustc_hash::FxHashSet<FileExtension>) {
-    assert_eq!(checks.items.len(), FileExtension::all().len());
-    for kind in FileExtension::all() {
-        let item = checks
-            .items
-            .iter()
-            .find(|item| item.id == kind.as_str())
-            .unwrap_or_else(|| panic!("missing {}", kind.as_str()));
-        assert_eq!(item.on, on.contains(kind));
-        assert_eq!(item.label, kind.as_str().to_uppercase());
-    }
-}
-
-fn library_update(name: &str, path: &str, finished: &str) -> proto::SettingValue {
-    settings::library_value(
-        name,
-        path,
-        proto::ChoiceValue {
-            selected: finished.to_string(),
+    let error = update_library(
+        &mut harness,
+        proto::UpdateLibraryRequest {
+            index: 99,
+            path_key: alpha_path.clone(),
+            name: Some("Stale".to_string()),
             ..Default::default()
         },
     )
-}
+    .await
+    .expect_err("index out of range");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
 
-fn library_payload(name: &str, path: &str, finished: &str) -> proto::LibraryValue {
-    match library_update(name, path, finished).kind {
-        Some(proto::setting_value::Kind::Library(library)) => *library,
-        _ => panic!("library value expected"),
-    }
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: "/stale/path".to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("stale remove");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+
+    assert_eq!(harness.context.settings.libraries.len(), 2);
+    assert_eq!(harness.context.settings.libraries[0].name, "Alpha");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn refresh_rate_update_sets_global_and_per_file_type() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
+async fn library_add_rejects_files_and_removes_by_index_and_path() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let error = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "File".to_string(),
+            path: file.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a file is not a library");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
 
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::List { reply: tx }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    let catalog = rx.await.unwrap().expect("list");
-    let listed = catalog
-        .categories
-        .iter()
-        .flat_map(|category| &category.settings)
-        .find(|setting| {
-            setting.id.kind.as_known()
-                == Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_REFRESH_RATE)
-        })
-        .expect("refresh rate row");
-    let listed = listed.value.clone().into_option().unwrap_or_default();
-    match listed.kind {
-        Some(proto::setting_value::Kind::RefreshRate(rate)) => {
-            assert_eq!(rate.regular, 8);
-            assert_eq!(rate.inverted, 2);
-            assert!(rate.by_kind.is_empty());
-            assert!(
-                rate.available
-                    .iter()
-                    .any(|extension| extension.as_known()
-                        == Some(proto::Extension::EXTENSION_EPUB))
-            );
-        }
-        other => panic!("refresh rate listed as {other:?}"),
-    }
+    let count = harness.context.settings.libraries.len();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Books".to_string(),
+            path: dir.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    assert_eq!(doc.libraries.len(), count + 1);
+    let added = doc.libraries[count].clone();
+    assert_eq!(added.name, "Books");
 
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id: sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_REFRESH_RATE),
-            value: refresh_rate_update(4, 1, &[("epub", 2, 3)]),
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    let updated = rx.await.unwrap().expect("update applied");
+    let doc = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: count as u32,
+            path_key: added.path,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove library");
+    assert_eq!(doc.libraries.len(), count);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_library_finished_override_inherits_global() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Books".to_string(),
+            path: dir.path().to_string_lossy().into_owned(),
+            finished: Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_CLOSE.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    let index = doc.libraries.len() - 1;
     assert_eq!(
-        harness.context.settings.reader.refresh_rate.global.regular,
-        4
+        doc.libraries[index].finished.as_known(),
+        Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_CLOSE)
     );
-    assert_eq!(
-        harness.context.settings.reader.refresh_rate.global.inverted,
-        1
-    );
-    let epub = harness
-        .context
-        .settings
-        .reader
-        .refresh_rate
-        .by_kind
-        .get(&crate::document::file_extension::FileExtension::Epub)
-        .expect("epub pair");
-    assert_eq!(epub.regular, 2);
-    assert_eq!(epub.inverted, 3);
-    let updated = updated.value.into_option().unwrap_or_default();
-    match updated.kind {
-        Some(proto::setting_value::Kind::RefreshRate(rate)) => {
-            assert_eq!(rate.by_kind.len(), 1);
-            assert!(
-                !rate
-                    .available
-                    .iter()
-                    .any(|extension| extension.as_known()
-                        == Some(proto::Extension::EXTENSION_EPUB))
-            );
-        }
-        other => panic!("refresh rate updated as {other:?}"),
-    }
+    let path_key = doc.libraries[index].path.clone();
 
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id: sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_REFRESH_RATE),
-            value: refresh_rate_update(4, 1, &[("not-a-type", 1, 1)]),
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    assert!(rx.await.unwrap().is_err());
+    let doc = update_library(
+        &mut harness,
+        proto::UpdateLibraryRequest {
+            index: index as u32,
+            path_key,
+            finished: Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_INHERIT.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("inherit the global finished action");
+    assert_eq!(
+        doc.libraries[index].finished.as_known(),
+        Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_INHERIT)
+    );
+    assert!(harness.context.settings.libraries[index].finished.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn autosleep_fields_are_absent_without_soft_suspend() {
+    let mut harness = settings_harness().await;
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert!(power_of(&doc).autosleep_mode.is_none());
+    assert!(power_of(&doc).indicate_autosleep_led.is_none());
+    assert!(power_of(&doc).autosleep_grace.is_none());
     assert!(
-        harness
-            .context
-            .settings
-            .reader
-            .refresh_rate
-            .by_kind
-            .contains_key(&crate::document::file_extension::FileExtension::Epub)
-    );
-
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id: sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_REFRESH_RATE),
-            value: refresh_rate_update(256, 1, &[]),
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    assert!(rx.await.unwrap().is_err());
-    assert_eq!(
-        harness.context.settings.reader.refresh_rate.global.regular,
-        4
-    );
-
-    let (tx, rx) = oneshot::channel();
-    harness
-        .context
-        .api
-        .tx
-        .send(Command::Settings(settings::Command::Update {
-            id: sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_REFRESH_RATE),
-            value: refresh_rate_update(4, 1, &[]),
-            reply: tx,
-        }))
-        .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
-    });
-    rx.await.unwrap().expect("cleared file types");
-    assert!(
-        harness
-            .context
-            .settings
-            .reader
-            .refresh_rate
-            .by_kind
+        doc.available
+            .as_option()
+            .expect("available section")
+            .autosleep_modes
             .is_empty()
+    );
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_mode: Some(proto::AutosleepMode::AUTOSLEEP_MODE_FREEZE.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("autosleep is not supported here");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_update_notifies_open_editor() {
+    let mut harness = settings_harness().await;
+    update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect("update");
+    let notified = harness.drain_hub().into_iter().any(|event| {
+        matches!(
+            event,
+            crate::view::Event::Settings(
+                crate::view::settings_editor::SettingsEvent::UpdateValue {
+                    kind: crate::view::settings_editor::SettingIdentity::SleepCover,
+                    ..
+                }
+            )
+        )
+    });
+    assert!(
+        notified,
+        "the open settings editor must receive UpdateValue"
     );
 }
 
-fn refresh_rate_update(
-    regular: u32,
-    inverted: u32,
-    by_kind: &[(&str, u32, u32)],
-) -> proto::SettingValue {
-    proto::SettingValue {
-        kind: Some(proto::setting_value::Kind::RefreshRate(Box::new(
-            proto::RefreshRateValue {
-                regular,
-                inverted,
-                by_kind: by_kind
-                    .iter()
-                    .map(|(extension, regular, inverted)| proto::RefreshRateByKind {
-                        extension: match (*extension).parse::<FileExtension>() {
-                            Ok(known) => proto::Extension::from(known).into(),
-                            Err(_) => 999.into(),
-                        },
-                        regular: *regular,
-                        inverted: *inverted,
-                        ..Default::default()
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-        ))),
-        ..Default::default()
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_device_editor_row_maps_to_a_document_field() {
+    use crate::view::settings_editor::{SettingIdentity, SettingKind};
+    let harness = settings_harness().await;
+    #[allow(unused_mut)]
+    let mut fields = vec![
+        SettingIdentity::Locale,
+        SettingIdentity::KeyboardLayout,
+        SettingIdentity::WifiIdleTimeout,
+        SettingIdentity::AutoShare,
+        SettingIdentity::AutoTime,
+        SettingIdentity::NtpServer,
+        SettingIdentity::ButtonScheme,
+        SettingIdentity::AutoFrontlight,
+        SettingIdentity::AutoFrontlightBrightness,
+        SettingIdentity::AutoFrontlightManualCoordinates,
+        SettingIdentity::SettingsRetention,
+        SettingIdentity::DbBackupRetention,
+        SettingIdentity::StartupMode,
+        SettingIdentity::AutoSuspend,
+        SettingIdentity::AutoPowerOff,
+        SettingIdentity::SleepCover,
+        SettingIdentity::AutosleepMode,
+        SettingIdentity::IndicateAutosleepLed,
+        SettingIdentity::AutosleepGrace,
+        SettingIdentity::DitheredKinds,
+        SettingIdentity::FontFamily,
+        SettingIdentity::FinishedAction,
+        SettingIdentity::RefreshRate,
+        SettingIdentity::RefreshRateRegular,
+        SettingIdentity::RefreshRateInverted,
+        SettingIdentity::IntermissionSuspend,
+        SettingIdentity::IntermissionPowerOff,
+        SettingIdentity::IntermissionShare,
+        SettingIdentity::IntermissionFillColor,
+        SettingIdentity::LoggingEnabled,
+        SettingIdentity::LogLevel,
+        SettingIdentity::EnableThirdPartyLog,
+        SettingIdentity::ImportSyncMetadata,
+        SettingIdentity::MetadataKinds,
+        SettingIdentity::AllowedKinds,
+    ];
+    #[cfg(feature = "tracing")]
+    fields.push(SettingIdentity::OtlpEndpoint);
+    #[cfg(feature = "profiling")]
+    fields.push(SettingIdentity::PyroscopeEndpoint);
+    #[cfg(all(feature = "test", feature = "kobo"))]
+    fields.extend([
+        SettingIdentity::EnableKernLog,
+        SettingIdentity::EnableDbusLog,
+    ]);
+    for row in settings::editor_rows(&harness.context).await {
+        let identity = row.identity();
+        if matches!(
+            identity,
+            SettingIdentity::ForceFullImport
+                | SettingIdentity::DictionaryInfo(_)
+                | SettingIdentity::LibraryInfo(_)
+                | SettingIdentity::LibraryName(_)
+                | SettingIdentity::LibraryPath(_)
+                | SettingIdentity::LibraryFinishedAction(_)
+                | SettingIdentity::RefreshRateByKind(_)
+                | SettingIdentity::RefreshRateByKindRegular(_)
+                | SettingIdentity::RefreshRateByKindInverted(_)
+        ) {
+            continue;
+        }
+        assert!(
+            fields.contains(&identity),
+            "{identity:?} has no document field"
+        );
     }
 }
 
@@ -1468,32 +1043,21 @@ async fn one_drain_answers_at_most_the_command_cap() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_writes_fail_while_storage_is_shared() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
+    let mut harness = settings_harness().await;
     assert!(harness.context.settings.sleep_cover);
     harness.context.shared = true;
-    let catalog = send_list(&mut harness).await;
-    assert!(!catalog.categories.is_empty(), "listing still works");
-    let error = send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SLEEP_COVER),
-        toggle_value(false),
-    )
-    .await
-    .expect_err("shared storage refuses writes");
+    get_settings(&mut harness)
+        .await
+        .expect("reads still work while storage is shared");
+    let error = update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect_err("shared storage refuses writes");
     assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
     assert!(harness.context.settings.sleep_cover);
     harness.context.shared = false;
-    send_update(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SLEEP_COVER),
-        toggle_value(false),
-    )
-    .await
-    .expect("writes resume after the share ends");
+    update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect("writes resume after the share ends");
     assert!(!harness.context.settings.sleep_cover);
 }
 
@@ -1596,7 +1160,7 @@ async fn openapi_json_is_served_without_a_token() {
     let document: serde_json::Value = serde_json::from_str(body).expect("openapi json");
     assert!(
         document["paths"]
-            .get("/cadmus.api.shared.v1.Settings/List")
+            .get("/cadmus.api.shared.v1.Settings/GetSettings")
             .is_some(),
         "{body}"
     );
@@ -1772,7 +1336,7 @@ async fn http_status(addr: SocketAddr, authorization: Option<&str>) -> String {
     http_exchange(
         addr,
         &format!(
-            "POST /cadmus.api.shared.v1.Settings/List HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            "POST /cadmus.api.shared.v1.Settings/GetSettings HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
         ),
     )
     .await
@@ -1792,203 +1356,95 @@ async fn http_exchange(addr: SocketAddr, req: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn library_removal_keeps_the_selection_valid() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
+    let mut harness = settings_harness().await;
 
     while harness.context.settings.libraries.len() > 1 {
-        let last = harness.context.settings.libraries.len() - 1;
-        send_remove_library(&mut harness, lid(last as u32))
-            .await
-            .expect("trim extra library");
+        let doc = get_settings(&mut harness).await.expect("read");
+        let last = doc.libraries.len() - 1;
+        remove_library(
+            &mut harness,
+            proto::RemoveLibraryRequest {
+                index: last as u32,
+                path_key: doc.libraries[last].path.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("trim extra library");
     }
 
-    let error = send_remove_library(&mut harness, lid(0))
-        .await
-        .expect_err("removing the only library is rejected");
+    let doc = get_settings(&mut harness).await.expect("read");
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: doc.libraries[0].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("removing the only library is rejected");
     assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert_eq!(harness.context.settings.libraries.len(), 1);
 
-    let extra_a = tempfile::tempdir().unwrap();
-    send_add_library(
-        &mut harness,
-        library_payload("Alpha", extra_a.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("add alpha");
-    let extra_b = tempfile::tempdir().unwrap();
-    send_add_library(
-        &mut harness,
-        library_payload("Beta", extra_b.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("add beta");
+    let alpha_dir = tempfile::tempdir().unwrap();
+    let beta_dir = tempfile::tempdir().unwrap();
+    for (name, dir) in [("Alpha", &alpha_dir), ("Beta", &beta_dir)] {
+        add_library(
+            &mut harness,
+            proto::AddLibraryRequest {
+                name: name.to_string(),
+                path: dir.path().to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("add library");
+    }
 
     harness.context.settings.selected_library = 2;
-    send_remove_library(&mut harness, lid(0))
-        .await
-        .expect("remove library below the selection");
+    let doc = get_settings(&mut harness).await.expect("read");
+    remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: doc.libraries[0].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove library below the selection");
     assert_eq!(harness.context.settings.selected_library, 1);
 
     let library_home = harness.context.library.home.clone();
-    let error = send_remove_library(&mut harness, lid(1))
-        .await
-        .expect_err("the selected library cannot be removed");
+    let doc = get_settings(&mut harness).await.expect("read");
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 1,
+            path_key: doc.libraries[1].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("the selected library cannot be removed");
     assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert_eq!(harness.context.settings.selected_library, 1);
     assert_eq!(harness.context.settings.libraries.len(), 2);
     assert_eq!(harness.context.library.home, library_home);
 
     harness.context.settings.selected_library = 0;
-    send_remove_library(&mut harness, lid(1))
-        .await
-        .expect("remove a library below the selection");
+    let doc = get_settings(&mut harness).await.expect("read");
+    remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 1,
+            path_key: doc.libraries[1].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove a library below the selection");
     assert_eq!(harness.context.settings.selected_library, 0);
     assert_eq!(harness.context.settings.libraries.len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn library_updates_resolve_by_path_key() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let alpha_dir = tempfile::tempdir().unwrap();
-    send_add_library(
-        &mut harness,
-        library_payload("Alpha", alpha_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("add alpha");
-
-    let catalog = send_list(&mut harness).await;
-    let alpha_key = catalog
-        .categories
-        .iter()
-        .flat_map(|category| &category.settings)
-        .find(|setting| {
-            setting.id.kind.as_known()
-                == Some(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO)
-                && setting.label == "Alpha"
-        })
-        .and_then(|setting| setting.id.key.clone())
-        .expect("library row keyed by path");
-    assert_eq!(
-        std::path::Path::new(&alpha_key),
-        std::path::absolute(alpha_dir.path()).unwrap().as_path()
-    );
-
-    harness.context.settings.selected_library = 1;
-    send_remove_library(&mut harness, lid(0))
-        .await
-        .expect("remove the library before alpha");
-    assert_eq!(harness.context.settings.selected_library, 0);
-
-    let alpha_id = proto::SettingId {
-        kind: proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO.into(),
-        key: Some(alpha_key),
-        ..Default::default()
-    };
-    let renamed_dir = tempfile::tempdir().unwrap();
-    send_update(
-        &mut harness,
-        alpha_id,
-        library_update("Renamed", renamed_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("update by key after index shift");
-    let alpha = harness
-        .context
-        .settings
-        .libraries
-        .iter()
-        .find(|library| library.name == "Renamed")
-        .expect("alpha renamed by key");
-    assert_eq!(alpha.path, renamed_dir.path());
-
-    let stale_id = proto::SettingId {
-        kind: proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO.into(),
-        key: Some("/gone".to_string()),
-        ..Default::default()
-    };
-    let error = send_update(
-        &mut harness,
-        stale_id,
-        library_update("Renamed", renamed_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect_err("stale key rejected");
-    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remove_library_requires_a_library_setting_id() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-    let before = harness.context.settings.libraries.len();
-    let error = send_remove_library(
-        &mut harness,
-        sid(proto::SettingIdentityKind::SETTING_IDENTITY_KIND_SLEEP_COVER),
-    )
-    .await
-    .expect_err("a non-library setting id is refused");
-    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
-    assert_eq!(harness.context.settings.libraries.len(), before);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn duplicate_library_paths_resolve_by_index_and_key() {
-    let mut harness = DeviceRuntimeHarness::new().await;
-    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
-    start(&mut harness, "127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-
-    let shared_dir = tempfile::tempdir().unwrap();
-    send_add_library(
-        &mut harness,
-        library_payload("Alpha", shared_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("add alpha");
-    send_add_library(
-        &mut harness,
-        library_payload("Beta", shared_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("add beta");
-    let key = std::path::absolute(shared_dir.path())
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let beta_index = harness.context.settings.libraries.len() - 1;
-
-    let beta_id = proto::SettingId {
-        kind: proto::SettingIdentityKind::SETTING_IDENTITY_KIND_LIBRARY_INFO.into(),
-        index: Some(u32::try_from(beta_index).unwrap()),
-        key: Some(key),
-        ..Default::default()
-    };
-    send_update(
-        &mut harness,
-        beta_id,
-        library_update("Second", shared_dir.path().to_str().unwrap(), ""),
-    )
-    .await
-    .expect("update the library the id addresses");
-    assert_eq!(
-        harness.context.settings.libraries[beta_index].name,
-        "Second"
-    );
-    assert_eq!(
-        harness.context.settings.libraries[beta_index - 1].name,
-        "Alpha"
-    );
 }

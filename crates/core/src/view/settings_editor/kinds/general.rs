@@ -1,20 +1,19 @@
 //! Setting kinds for the General category.
 
 use super::{
-    InputSettingKind, SettingData, SettingIdentity, SettingKind, SettingsFetchData, TextMode,
-    ToggleSettings, WidgetKind, parse_number,
+    InputSettingKind, SettingData, SettingIdentity, SettingKind, SettingsFetchData, ToggleSettings,
+    WidgetKind,
 };
 use crate::device::AppContext;
 use crate::fl;
 use crate::frontlight::LightLevel;
-use crate::geolocation::Coordinates;
 use crate::i18n::I18nDisplay;
+use crate::settings::validate;
 use crate::settings::{Settings, StartupMode};
 use crate::view::{Bus, EntryId, EntryKind, Event, ToggleEvent, ViewId};
 use anyhow::Error;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 /// Language and locale selection setting
 pub struct Locale;
@@ -172,10 +171,6 @@ impl InputSettingKind for WifiIdleTimeout {
         10
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Number
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         if settings.wifi_idle_timeout == 0.0 {
             "0".to_string()
@@ -184,19 +179,11 @@ impl InputSettingKind for WifiIdleTimeout {
         }
     }
 
-    /// `parse_number` admits values outside the `Duration` range, which would
-    /// panic on the Wi-Fi idle poll, so reject them here.
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        let value = parse_number(text)?;
-        Duration::try_from_secs_f32((value * 60.0).max(0.0))
-            .map(|_| ())
-            .map_err(|_| "value out of range")
-    }
-
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>()
-            && value.is_finite()
-            && Duration::try_from_secs_f32((value * 60.0).max(0.0)).is_ok()
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::wifi_idle_timeout_minutes(value).ok())
         {
             settings.wifi_idle_timeout = value;
             settings.sanitize_wifi_idle_timeout();
@@ -332,25 +319,11 @@ impl InputSettingKind for NtpServer {
         settings.ntp_server.to_string()
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Hostname
-    }
-
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            settings.ntp_server = crate::network_address::NetworkAddress::ntp_cloudflare();
-        } else if let Ok(addr) = trimmed.parse() {
+        if let Ok(addr) = validate::ntp_server(text) {
             settings.ntp_server = addr;
         }
         settings.ntp_server.to_string()
-    }
-
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        if text.trim().is_empty() {
-            return Ok(());
-        }
-        super::validate_hostname(text)
     }
 }
 
@@ -522,10 +495,6 @@ impl InputSettingKind for AutoFrontlightBrightness {
         3
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Number
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         settings
             .auto_frontlight_night_brightness
@@ -534,8 +503,13 @@ impl InputSettingKind for AutoFrontlightBrightness {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.trim().parse::<f32>() {
-            settings.auto_frontlight_night_brightness = Some(value.into());
+        if let Some(level) = text
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::night_brightness(value).ok())
+        {
+            settings.auto_frontlight_night_brightness = Some(level);
         }
         self.display_value(settings)
     }
@@ -618,10 +592,6 @@ impl InputSettingKind for AutoFrontlightManualCoordinates {
         32
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Coordinates
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         settings
             .auto_frontlight_manual_coordinates
@@ -637,47 +607,20 @@ impl InputSettingKind for AutoFrontlightManualCoordinates {
         }
 
         let mut parts = trimmed.split(',').map(str::trim);
-        let parsed_coordinates =
-            parts
-                .next()
-                .zip(parts.next())
-                .and_then(|(latitude, longitude)| {
-                    let latitude = latitude.parse::<f64>().ok()?;
-                    let longitude = longitude.parse::<f64>().ok()?;
-                    Coordinates::new(latitude, longitude).ok()
-                });
-
-        if parsed_coordinates.is_some() && parts.next().is_none() {
-            settings.auto_frontlight_manual_coordinates = parsed_coordinates;
+        let parsed = match (parts.next(), parts.next(), parts.next()) {
+            (Some(latitude), Some(longitude), None) => latitude
+                .parse::<f64>()
+                .ok()
+                .zip(longitude.parse::<f64>().ok()),
+            _ => None,
+        };
+        if let Some(coordinates) =
+            parsed.and_then(|(latitude, longitude)| validate::coordinates(latitude, longitude).ok())
+        {
+            settings.auto_frontlight_manual_coordinates = Some(coordinates);
         }
 
         self.display_value(settings)
-    }
-
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return Ok(());
-        }
-        let mut parts = trimmed.split(',').map(str::trim);
-        let Some(latitude) = parts.next() else {
-            return Err("expected latitude, longitude");
-        };
-        let Some(longitude) = parts.next() else {
-            return Err("expected latitude, longitude");
-        };
-        if parts.next().is_some() {
-            return Err("expected latitude, longitude");
-        }
-        let latitude = latitude
-            .parse::<f64>()
-            .map_err(|_| "expected latitude, longitude")?;
-        let longitude = longitude
-            .parse::<f64>()
-            .map_err(|_| "expected latitude, longitude")?;
-        Coordinates::new(latitude, longitude)
-            .map(|_| ())
-            .map_err(|_| "expected latitude, longitude")
     }
 }
 
@@ -720,10 +663,6 @@ impl InputSettingKind for SettingsRetention {
 
     fn input_max_chars(&self) -> usize {
         3
-    }
-
-    fn text_mode(&self) -> TextMode {
-        TextMode::Integer
     }
 
     fn current_text(&self, settings: &Settings) -> String {
@@ -777,10 +716,6 @@ impl InputSettingKind for DbBackupRetentionSetting {
 
     fn input_max_chars(&self) -> usize {
         3
-    }
-
-    fn text_mode(&self) -> TextMode {
-        TextMode::Integer
     }
 
     fn current_text(&self, settings: &Settings) -> String {
@@ -1016,6 +951,7 @@ mod tests {
 
     mod auto_frontlight {
         use super::*;
+        use crate::geolocation::Coordinates;
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn brightness_apply_text_parses_and_updates() {
@@ -1262,17 +1198,15 @@ mod tests {
         }
 
         #[test]
-        fn validate_text_rejects_garbage_and_accepts_empty_host_and_ip() {
-            let setting = NtpServer;
-
-            assert!(setting.validate_text("!!!").is_err());
-            assert!(setting.validate_text("not a host").is_err());
-            assert!(setting.validate_text("time..cloudflare.com").is_err());
-            assert!(setting.validate_text("").is_ok());
-            assert!(setting.validate_text("   ").is_ok());
-            assert!(setting.validate_text("time.cloudflare.com").is_ok());
-            assert!(setting.validate_text("192.168.1.1").is_ok());
-            assert!(setting.validate_text("pool.ntp.org").is_ok());
+        fn ntp_server_rejects_garbage_and_accepts_empty_host_and_ip() {
+            assert!(validate::ntp_server("!!!").is_err());
+            assert!(validate::ntp_server("not a host").is_err());
+            assert!(validate::ntp_server("time..cloudflare.com").is_err());
+            assert!(validate::ntp_server("").is_ok());
+            assert!(validate::ntp_server("   ").is_ok());
+            assert!(validate::ntp_server("time.cloudflare.com").is_ok());
+            assert!(validate::ntp_server("192.168.1.1").is_ok());
+            assert!(validate::ntp_server("pool.ntp.org").is_ok());
         }
     }
 

@@ -101,11 +101,6 @@ variant is one manifest entry with the next free number. Removed variants keep
 their number and name in `reserved_numbers` / `reserved_names`, which the
 generator emits as proto `reserved` statements and never reuses.
 
-Library rows use dedicated operations: `Settings.AddLibrary` takes an
-`AddLibraryRequest { LibraryValue library }` and appends the row,
-`Settings.RemoveLibrary` takes a `LIBRARY_INFO` `SettingId` and removes it, and
-`Settings.Update` only edits an existing row. `LibraryValue` has no `remove`
-flag; the field number is reserved.
 `google.protobuf.Timestamp` comes from `buffa-types`
 (`protos/google/protobuf/timestamp.proto`).
 

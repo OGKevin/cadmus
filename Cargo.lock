@@ -723,6 +723,7 @@ dependencies = [
  "async_zip",
  "bitflags 2.13.2",
  "blake3",
+ "buffa",
  "buffa-types",
  "build-deps",
  "byteorder",

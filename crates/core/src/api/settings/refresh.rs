@@ -1,82 +1,61 @@
+//! Refresh-rate values and per-file-type overrides.
+
+use super::convert::file_extension;
+use super::rows;
 use crate::api::proto;
 use crate::document::file_extension::FileExtension;
 use crate::settings::{RefreshRatePair, Settings};
+use crate::view::Hub;
+use crate::view::settings_editor::SettingIdentity;
 use connectrpc::ConnectError;
-use std::collections::HashMap;
 
-/// Global pair plus per-file-type pairs. `available` lists unused extensions.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-pub(super) fn refresh_rate_value(settings: &Settings) -> proto::SettingValue {
-    let rate = &settings.reader.refresh_rate;
-    let mut pairs: Vec<_> = rate.by_kind.iter().collect();
-    pairs.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
-    proto::SettingValue {
-        kind: Some(proto::setting_value::Kind::RefreshRate(Box::new(
-            proto::RefreshRateValue {
-                regular: u32::from(rate.global.regular),
-                inverted: u32::from(rate.global.inverted),
-                by_kind: pairs
-                    .into_iter()
-                    .map(|(extension, pair)| proto::RefreshRateByKind {
-                        extension: proto::Extension::from(*extension).into(),
-                        regular: u32::from(pair.regular),
-                        inverted: u32::from(pair.inverted),
-                        ..Default::default()
-                    })
-                    .collect(),
-                available: FileExtension::all()
-                    .iter()
-                    .filter(|extension| !rate.by_kind.contains_key(*extension))
-                    .map(|extension| proto::Extension::from(*extension).into())
-                    .collect(),
-                ..Default::default()
-            },
-        ))),
-        ..Default::default()
+pub(super) fn refresh_rate_u8(value: u32) -> Result<u8, ConnectError> {
+    u8::try_from(value)
+        .map_err(|_| ConnectError::invalid_argument("refresh rate must be between 0 and 255"))
+}
+
+pub(super) fn apply_global(settings: &mut Settings, regular: Option<u8>, inverted: Option<u8>) {
+    let global = &mut settings.reader.refresh_rate.global;
+    if let Some(regular) = regular {
+        global.regular = regular;
+    }
+    if let Some(inverted) = inverted {
+        global.inverted = inverted;
     }
 }
 
-/// Write the RefreshRateValue onto Settings. Unknown extensions are invalid_argument.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-pub(super) fn apply_refresh_rate(
+pub(super) fn set_override(
+    request: &proto::SetRefreshRateOverrideRequest,
+    hub: &Hub,
     settings: &mut Settings,
-    value: &proto::SettingValue,
 ) -> Result<(), ConnectError> {
-    let proto::setting_value::Kind::RefreshRate(rate) = value
-        .kind
-        .as_ref()
-        .ok_or_else(|| ConnectError::invalid_argument("missing value"))?
-    else {
-        return Err(ConnectError::invalid_argument(
-            "setting is not a refresh rate",
-        ));
+    let extension = file_extension(request.extension)?;
+    let pair = RefreshRatePair {
+        regular: refresh_rate_u8(request.regular)?,
+        inverted: refresh_rate_u8(request.inverted)?,
     };
-    let regular = refresh_rate_u8(rate.regular)?;
-    let inverted = refresh_rate_u8(rate.inverted)?;
-    let mut by_kind = HashMap::new();
-    for entry in &rate.by_kind {
-        let extension = entry
-            .extension
-            .as_known()
-            .and_then(|extension| FileExtension::try_from(extension).ok())
-            .ok_or_else(|| ConnectError::invalid_argument("unknown file type"))?;
-        by_kind.insert(
-            extension,
-            RefreshRatePair {
-                regular: refresh_rate_u8(entry.regular)?,
-                inverted: refresh_rate_u8(entry.inverted)?,
-            },
-        );
-    }
-    settings.reader.refresh_rate.global.regular = regular;
-    settings.reader.refresh_rate.global.inverted = inverted;
-    settings.reader.refresh_rate.by_kind = by_kind;
+    let value = format!("{} / {}", pair.regular, pair.inverted);
+    settings.reader.refresh_rate.by_kind.insert(extension, pair);
+    notify(extension, value, hub);
     Ok(())
 }
 
-/// Proto u32 into the on-device u8 range.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-fn refresh_rate_u8(value: u32) -> Result<u8, ConnectError> {
-    u8::try_from(value)
-        .map_err(|_| ConnectError::invalid_argument("refresh rate must be between 0 and 255"))
+/// Removing an override that does not exist succeeds.
+pub(super) fn remove_override(
+    request: &proto::RemoveRefreshRateOverrideRequest,
+    hub: &Hub,
+    settings: &mut Settings,
+) -> Result<(), ConnectError> {
+    let extension = file_extension(request.extension)?;
+    settings.reader.refresh_rate.by_kind.remove(&extension);
+    notify(extension, "0 / 0".to_owned(), hub);
+    Ok(())
+}
+
+fn notify(extension: FileExtension, value: String, hub: &Hub) {
+    rows::notify(
+        SettingIdentity::RefreshRateByKind(extension.as_str().to_owned()),
+        value,
+        hub,
+    );
 }
