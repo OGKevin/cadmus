@@ -298,9 +298,11 @@ impl ConnectionActivity {
         self.progress_ms.store(now_ms(), Ordering::Relaxed);
     }
 
+    /// Records the finish time before releasing the in-flight count, so a reader
+    /// that acquires `active == 0` also sees the matching `finished_ms`.
     fn request_finished(&self) {
-        self.active.fetch_sub(1, Ordering::Relaxed);
         self.finished_ms.store(now_ms(), Ordering::Relaxed);
+        self.active.fetch_sub(1, Ordering::Release);
     }
 
     /// Whether the connection outlived its deadline with nothing in flight, or
@@ -315,7 +317,7 @@ impl ConnectionActivity {
                 >= HEADER_READ_TIMEOUT.as_millis() as u64;
         }
         let idle = IDLE_CONNECTION_TIMEOUT.as_millis() as u64;
-        if self.active.load(Ordering::Relaxed) > 0 {
+        if self.active.load(Ordering::Acquire) > 0 {
             return now.saturating_sub(self.progress_ms.load(Ordering::Relaxed)) >= idle;
         }
         let finished = self.finished_ms.load(Ordering::Relaxed);
