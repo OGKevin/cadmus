@@ -1135,9 +1135,9 @@ impl Engine {
                     let space_plan = {
                         let spec = FontSpec {
                             size: font_size,
-                            style: parent_style.font_style,
-                            weight: parent_style.font_weight,
-                            width: parent_style.font_width,
+                            style: style.font_style,
+                            weight: style.font_weight,
+                            width: style.font_width,
                         };
                         let font = self
                             .fonts
