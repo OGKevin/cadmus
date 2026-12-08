@@ -87,19 +87,7 @@ Shared services live in
 Internal-only RPCs go in
 [`proto/cadmus/api/internal/v1/`](../../../proto/cadmus/api/internal/v1/)
 when those callers exist. `crates/api-proto/build.rs` compiles every Cadmus
-`.proto` plus generated enums.
-
-`Extension`, `CategoryId`, `SettingIdentityKind`, and `TextMode` are defined
-once in [`crates/build-deps/src/api_enums.json`](../../../crates/build-deps/src/api_enums.json),
-validated by `api_enums.schema.json`. That manifest carries the Rust shape
-(derives, attributes, payload types, `cfg`) and the proto number of every
-variant. The `crates/core/build.rs` script generates the Rust enums and the
-Rust ↔ proto mapping files (`api_extension_impls.rs`, `api_identity_id.rs`,
-`api_category_id.rs`, `api_text_mode.rs`); the `crates/api-proto/build.rs`
-script generates the `.proto` enums and the ConnectRPC types, so adding a
-variant is one manifest entry with the next free number. Removed variants keep
-their number and name in `reserved_numbers` / `reserved_names`, which the
-generator emits as proto `reserved` statements and never reuses.
+`.proto`.
 
 `google.protobuf.Timestamp` comes from `buffa-types`
 (`protos/google/protobuf/timestamp.proto`).

@@ -15,7 +15,56 @@ use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 use tokio::sync::OwnedSemaphorePermit;
 
-include!(concat!(env!("OUT_DIR"), "/api_extension_impls.rs"));
+impl TryFrom<Extension> for FileExtension {
+    type Error = UnknownFileExtension;
+
+    fn try_from(value: Extension) -> Result<Self, Self::Error> {
+        Ok(match value {
+            Extension::EXTENSION_UNSPECIFIED => {
+                return Err(UnknownFileExtension("unspecified".into()));
+            }
+            Extension::EXTENSION_CBR => FileExtension::Cbr,
+            Extension::EXTENSION_CBZ => FileExtension::Cbz,
+            Extension::EXTENSION_DJVU => FileExtension::Djvu,
+            Extension::EXTENSION_EPUB => FileExtension::Epub,
+            Extension::EXTENSION_FB2 => FileExtension::Fb2,
+            Extension::EXTENSION_HTML => FileExtension::Html,
+            Extension::EXTENSION_JPEG => FileExtension::Jpeg,
+            Extension::EXTENSION_JPG => FileExtension::Jpg,
+            Extension::EXTENSION_MOBI => FileExtension::Mobi,
+            Extension::EXTENSION_OXPS => FileExtension::Oxps,
+            Extension::EXTENSION_PDF => FileExtension::Pdf,
+            Extension::EXTENSION_PNG => FileExtension::Png,
+            Extension::EXTENSION_SVG => FileExtension::Svg,
+            Extension::EXTENSION_TXT => FileExtension::Txt,
+            Extension::EXTENSION_WEBP => FileExtension::Webp,
+            Extension::EXTENSION_XPS => FileExtension::Xps,
+        })
+    }
+}
+
+impl From<FileExtension> for Extension {
+    fn from(value: FileExtension) -> Self {
+        match value {
+            FileExtension::Cbr => Extension::EXTENSION_CBR,
+            FileExtension::Cbz => Extension::EXTENSION_CBZ,
+            FileExtension::Djvu => Extension::EXTENSION_DJVU,
+            FileExtension::Epub => Extension::EXTENSION_EPUB,
+            FileExtension::Fb2 => Extension::EXTENSION_FB2,
+            FileExtension::Html => Extension::EXTENSION_HTML,
+            FileExtension::Jpeg => Extension::EXTENSION_JPEG,
+            FileExtension::Jpg => Extension::EXTENSION_JPG,
+            FileExtension::Mobi => Extension::EXTENSION_MOBI,
+            FileExtension::Oxps => Extension::EXTENSION_OXPS,
+            FileExtension::Pdf => Extension::EXTENSION_PDF,
+            FileExtension::Png => Extension::EXTENSION_PNG,
+            FileExtension::Svg => Extension::EXTENSION_SVG,
+            FileExtension::Txt => Extension::EXTENSION_TXT,
+            FileExtension::Webp => Extension::EXTENSION_WEBP,
+            FileExtension::Xps => Extension::EXTENSION_XPS,
+        }
+    }
+}
 
 /// Largest payload `GetFile` returns: 32 MiB (33,554,432 bytes), the same
 /// limit the static site uses.

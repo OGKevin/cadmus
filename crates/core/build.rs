@@ -102,7 +102,6 @@ fn try_main() -> Result<()> {
 
     generate_migration_hash()?;
     generate_locales()?;
-    generate_api_mappings()?;
     generate_keyboard_layouts(&root)?;
     generate_bundled_assets()?;
     generate_cadmus_log_targets(&root)?;
@@ -199,31 +198,6 @@ fn emit_common_link_directives() {
     println!("cargo:rustc-link-lib=webp");
     println!("cargo:rustc-link-lib=sharpyuv");
     println!("cargo:rustc-link-lib=webpdemux");
-}
-
-fn generate_api_mappings() -> Result<()> {
-    use build_deps::api_codegen::{
-        category_id_impl_rust, enum_rust, extension_impls_rust, identity_id_impl_rust,
-    };
-
-    let out_dir = env::var("OUT_DIR").context("OUT_DIR not set")?;
-    let out = Path::new(&out_dir);
-
-    for (file, enum_name) in [
-        ("api_extension_enum.rs", "Extension"),
-        ("api_category_enum.rs", "CategoryId"),
-        ("api_identity_enum.rs", "SettingIdentityKind"),
-    ] {
-        fs::write(out.join(file), enum_rust(enum_name)).with_context(|| format!("write {file}"))?;
-    }
-
-    fs::write(out.join("api_extension_impls.rs"), extension_impls_rust())
-        .context("write api_extension_impls.rs")?;
-    fs::write(out.join("api_identity_id.rs"), identity_id_impl_rust())
-        .context("write api_identity_id.rs")?;
-    fs::write(out.join("api_category_id.rs"), category_id_impl_rust())
-        .context("write api_category_id.rs")?;
-    Ok(())
 }
 
 fn generate_locales() -> Result<()> {

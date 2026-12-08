@@ -1,7 +1,4 @@
-use build_deps::api_codegen::{
-    category_id_proto_source, extension_proto_source, locale_impls_rust, locale_proto_source,
-    setting_identity_kind_proto_source, text_mode_proto_source,
-};
+use build_deps::api_codegen::{locale_impls_rust, locale_proto_source};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,22 +29,6 @@ fn main() {
     )
     .expect("write locale_impls.rs");
 
-    let extension_proto = locale_dir.join("extension.proto");
-    fs::write(&extension_proto, extension_proto_source()).expect("write extension.proto");
-
-    let category_proto = locale_dir.join("category_id.proto");
-    fs::write(&category_proto, category_id_proto_source()).expect("write category_id.proto");
-
-    let text_mode_proto = locale_dir.join("text_mode.proto");
-    fs::write(&text_mode_proto, text_mode_proto_source()).expect("write text_mode.proto");
-
-    let setting_identity_proto = locale_dir.join("setting_identity_kind.proto");
-    fs::write(
-        &setting_identity_proto,
-        setting_identity_kind_proto_source(),
-    )
-    .expect("write setting_identity_kind.proto");
-
     println!("cargo:rerun-if-changed=../../docs/po");
     println!("cargo:rerun-if-changed=../../proto");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
@@ -58,10 +39,6 @@ fn main() {
 
     let mut files = cadmus_proto_files(&proto);
     files.push(locale_proto);
-    files.push(extension_proto);
-    files.push(category_proto);
-    files.push(text_mode_proto);
-    files.push(setting_identity_proto);
     files.sort();
 
     connectrpc_build::Config::new()
