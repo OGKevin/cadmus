@@ -48,7 +48,7 @@
         "reserved_numbers": {
           "description": "Protobuf numbers kept reserved; no active variant may use them.",
           "type": "array",
-          "items": { "type": "integer", "minimum": 1 }
+          "items": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
         },
         "reserved_names": {
           "description": "Rust variant names kept reserved; emitted as `{PREFIX}_{SCREAMING_SNAKE}` proto names, and no active variant may use them.",
@@ -68,14 +68,15 @@
       "additionalProperties": false,
       "properties": {
         "rust": {
-          "description": "Rust variant name (or locale code for proto-only Locale).",
+          "description": "Rust variant name.",
           "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
         "number": {
           "description": "Protobuf number. Append-only and strictly increasing.",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 2147483647
         },
         "doc": { "type": "string" },
         "type": {
