@@ -29,9 +29,6 @@ use tokio::sync::mpsc;
 
 use std::net::SocketAddr;
 
-#[cfg(test)]
-use settings::toggle_value;
-
 use cadmus_api_proto::cadmus::api::shared::v1 as proto;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);

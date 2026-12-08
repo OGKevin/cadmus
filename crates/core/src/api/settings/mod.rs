@@ -1,63 +1,76 @@
-//! Settings catalog and Settings RPCs.
+//! Typed settings RPCs. Every RPC drains on the main loop.
 
-mod catalog;
-mod ident;
+mod convert;
+mod document;
 mod intermission;
 mod libraries;
 mod refresh;
-mod values;
+mod rows;
+mod update;
+
+#[cfg(test)]
+pub(crate) use rows::kinds as editor_rows;
 
 use super::handler::{PublicRpc, ask};
 use crate::device::{AppContext, DeviceRuntime};
 use crate::view::{Bus, Hub};
 use cadmus_api_proto::cadmus::api::shared::v1::{
-    AddLibraryRequest, LibraryValue, ListSettingsRequest, RemoveLibraryRequest, Setting, SettingId,
-    SettingValue, Settings, SettingsCatalog, UpdateSettingRequest,
+    AddLibraryRequest, GetSettingsRequest, RemoveLibraryRequest, RemoveRefreshRateOverrideRequest,
+    SetIntermissionImageRequest, SetRefreshRateOverrideRequest, Settings, SettingsDocument,
+    UpdateLibraryRequest, UpdateSettingsRequest,
 };
-use catalog::{list, remove_library, update};
 use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
-use libraries::add_library;
-use std::future::Future;
 use tokio::sync::oneshot;
 
-#[cfg(test)]
-pub(super) use values::{checks_value, choice_value, library_value, path_value, toggle_value};
+type Reply = oneshot::Sender<Result<SettingsDocument, ConnectError>>;
 
 /// Settings work a listener asks the main loop to do.
 pub(super) enum Command {
-    /// Return the companion settings catalog.
-    List {
-        reply: oneshot::Sender<Result<SettingsCatalog, ConnectError>>,
+    Get {
+        reply: Reply,
     },
-    /// Apply one setting change on the main loop.
     Update {
-        id: SettingId,
-        value: SettingValue,
-        reply: oneshot::Sender<Result<Setting, ConnectError>>,
+        request: Box<UpdateSettingsRequest>,
+        reply: Reply,
     },
-    /// Append a library and return its row.
     AddLibrary {
-        library: LibraryValue,
-        reply: oneshot::Sender<Result<Setting, ConnectError>>,
+        request: AddLibraryRequest,
+        reply: Reply,
     },
-    /// Remove a library addressed by `id`.
+    UpdateLibrary {
+        request: UpdateLibraryRequest,
+        reply: Reply,
+    },
     RemoveLibrary {
-        id: SettingId,
-        reply: oneshot::Sender<Result<(), ConnectError>>,
+        request: RemoveLibraryRequest,
+        reply: Reply,
+    },
+    SetIntermissionImage {
+        request: SetIntermissionImageRequest,
+        reply: Reply,
+    },
+    SetRefreshRateOverride {
+        request: SetRefreshRateOverrideRequest,
+        reply: Reply,
+    },
+    RemoveRefreshRateOverride {
+        request: RemoveRefreshRateOverrideRequest,
+        reply: Reply,
     },
 }
 
 impl Command {
     /// True when the caller stopped waiting for the reply.
-    ///
-    /// The main loop runs on the device thread, so a command whose requester
-    /// timed out must not touch settings or the editor.
     pub(super) fn reply_is_closed(&self) -> bool {
         match self {
-            Self::List { reply } => reply.is_closed(),
-            Self::Update { reply, .. } => reply.is_closed(),
-            Self::AddLibrary { reply, .. } => reply.is_closed(),
-            Self::RemoveLibrary { reply, .. } => reply.is_closed(),
+            Command::Get { reply }
+            | Command::Update { reply, .. }
+            | Command::AddLibrary { reply, .. }
+            | Command::UpdateLibrary { reply, .. }
+            | Command::RemoveLibrary { reply, .. }
+            | Command::SetIntermissionImage { reply, .. }
+            | Command::SetRefreshRateOverride { reply, .. }
+            | Command::RemoveRefreshRateOverride { reply, .. } => reply.is_closed(),
         }
     }
 }
@@ -71,7 +84,24 @@ fn unavailable_shared() -> ConnectError {
     ConnectError::unavailable(STORAGE_SHARED)
 }
 
-/// Drain one List or Update on the main loop.
+/// Saves and reads back the document after a write.
+///
+/// A write can fail after some settings already changed (the soft-suspend
+/// backend refusing the autosleep mode), so the settings are saved whenever
+/// storage is not shared, and the error is returned afterwards.
+async fn finish(
+    result: Result<(), ConnectError>,
+    context: &AppContext,
+    runtime: &DeviceRuntime<'_>,
+) -> Result<SettingsDocument, ConnectError> {
+    if !context.shared {
+        save(context, runtime).await;
+    }
+    result?;
+    Ok(document::read(context).await)
+}
+
+/// Drain one settings command on the main loop.
 ///
 /// USB mass storage unmounts `/mnt/onboard`, so a settings write would land on
 /// the rootfs mountpoint; mutating commands fail while the storage is shared.
@@ -84,44 +114,75 @@ pub(super) async fn handle(
     runtime: &mut DeviceRuntime<'_>,
 ) {
     match command {
-        Command::List { reply } => {
-            let catalog = list(context).await;
-            let _ = reply.send(Ok(catalog));
+        Command::Get { reply } => {
+            let _ = reply.send(Ok(document::read(context).await));
         }
-        Command::Update { id, value, reply } => {
+        Command::Update { request, reply } => {
             let result = if context.shared {
                 Err(unavailable_shared())
             } else {
-                update(&id, &value, hub, bus, context, runtime).await
+                update::update(*request, hub, bus, context).await
             };
-            let _ = reply.send(result);
+            let _ = reply.send(finish(result, context, runtime).await);
         }
-        Command::AddLibrary { library, reply } => {
+        Command::AddLibrary { request, reply } => {
             let result = if context.shared {
                 Err(unavailable_shared())
             } else {
-                add_library(&library, hub, context, runtime).await
+                libraries::add(&request, hub, &mut context.settings)
             };
-            let _ = reply.send(result);
+            let _ = reply.send(finish(result, context, runtime).await);
         }
-        Command::RemoveLibrary { id, reply } => {
+        Command::UpdateLibrary { request, reply } => {
             let result = if context.shared {
                 Err(unavailable_shared())
             } else {
-                remove_library(&id, hub, context, runtime).await
+                libraries::update(&request, hub, &mut context.settings)
             };
-            let _ = reply.send(result);
+            let _ = reply.send(finish(result, context, runtime).await);
+        }
+        Command::RemoveLibrary { request, reply } => {
+            let result = if context.shared {
+                Err(unavailable_shared())
+            } else {
+                libraries::remove(&request, hub, &mut context.settings)
+            };
+            let _ = reply.send(finish(result, context, runtime).await);
+        }
+        Command::SetIntermissionImage { request, reply } => {
+            let result = if context.shared {
+                Err(unavailable_shared())
+            } else {
+                update::set_intermission_image(request, hub, bus, context).await
+            };
+            let _ = reply.send(finish(result, context, runtime).await);
+        }
+        Command::SetRefreshRateOverride { request, reply } => {
+            let result = if context.shared {
+                Err(unavailable_shared())
+            } else {
+                refresh::set_override(&request, hub, &mut context.settings)
+            };
+            let _ = reply.send(finish(result, context, runtime).await);
+        }
+        Command::RemoveRefreshRateOverride { request, reply } => {
+            let result = if context.shared {
+                Err(unavailable_shared())
+            } else {
+                refresh::remove_override(&request, hub, &mut context.settings)
+            };
+            let _ = reply.send(finish(result, context, runtime).await);
         }
     }
 }
 
 impl Settings for PublicRpc {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn list<'a>(
+    fn get_settings<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ListSettingsRequest>,
-    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsCatalog> + Send + use<'a>>> + Send
+        request: ServiceRequest<'_, GetSettingsRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
     {
         let _ = request.to_owned_message();
         let tx = self.tx.clone();
@@ -129,7 +190,7 @@ impl Settings for PublicRpc {
         let inhibitor = std::sync::Arc::clone(&self.inhibitor);
         async move {
             ask(&tx, &hub, &inhibitor, |reply| {
-                super::Command::Settings(Command::List { reply })
+                super::Command::Settings(Command::Get { reply })
             })
             .await
             .and_then(connectrpc::Response::ok)
@@ -137,20 +198,22 @@ impl Settings for PublicRpc {
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn update<'a>(
+    fn update_settings<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, UpdateSettingRequest>,
-    ) -> impl Future<Output = ServiceResult<impl Encodable<Setting> + Send + use<'a>>> + Send {
-        let owned = request.to_owned_message();
+        request: ServiceRequest<'_, UpdateSettingsRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
         let tx = self.tx.clone();
         let hub = self.hub.clone();
         let inhibitor = std::sync::Arc::clone(&self.inhibitor);
-        let id = owned.id.into_option().unwrap_or_default();
-        let value = owned.value.into_option().unwrap_or_default();
         async move {
             ask(&tx, &hub, &inhibitor, |reply| {
-                super::Command::Settings(Command::Update { id, value, reply })
+                super::Command::Settings(Command::Update {
+                    request: Box::new(request),
+                    reply,
+                })
             })
             .await
             .and_then(connectrpc::Response::ok)
@@ -162,15 +225,35 @@ impl Settings for PublicRpc {
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, AddLibraryRequest>,
-    ) -> impl Future<Output = ServiceResult<impl Encodable<Setting> + Send + use<'a>>> + Send {
-        let owned = request.to_owned_message();
-        let library = owned.library.into_option().unwrap_or_default();
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
         let tx = self.tx.clone();
         let hub = self.hub.clone();
         let inhibitor = std::sync::Arc::clone(&self.inhibitor);
         async move {
             ask(&tx, &hub, &inhibitor, |reply| {
-                super::Command::Settings(Command::AddLibrary { library, reply })
+                super::Command::Settings(Command::AddLibrary { request, reply })
+            })
+            .await
+            .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    fn update_library<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, UpdateLibraryRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
+        let tx = self.tx.clone();
+        let hub = self.hub.clone();
+        let inhibitor = std::sync::Arc::clone(&self.inhibitor);
+        async move {
+            ask(&tx, &hub, &inhibitor, |reply| {
+                super::Command::Settings(Command::UpdateLibrary { request, reply })
             })
             .await
             .and_then(connectrpc::Response::ok)
@@ -182,24 +265,78 @@ impl Settings for PublicRpc {
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, RemoveLibraryRequest>,
-    ) -> impl Future<
-        Output = ServiceResult<
-            impl Encodable<buffa_types::google::protobuf::Empty> + Send + use<'a>,
-        >,
-    > + Send {
-        let owned = request.to_owned_message();
-        let id = owned.id.into_option().unwrap_or_default();
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
         let tx = self.tx.clone();
         let hub = self.hub.clone();
         let inhibitor = std::sync::Arc::clone(&self.inhibitor);
         async move {
             ask(&tx, &hub, &inhibitor, |reply| {
-                super::Command::Settings(Command::RemoveLibrary { id, reply })
+                super::Command::Settings(Command::RemoveLibrary { request, reply })
             })
             .await
-            .and_then(|()| {
-                connectrpc::Response::ok(buffa_types::google::protobuf::Empty::default())
+            .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    fn set_intermission_image<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, SetIntermissionImageRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
+        let tx = self.tx.clone();
+        let hub = self.hub.clone();
+        let inhibitor = std::sync::Arc::clone(&self.inhibitor);
+        async move {
+            ask(&tx, &hub, &inhibitor, |reply| {
+                super::Command::Settings(Command::SetIntermissionImage { request, reply })
             })
+            .await
+            .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    fn set_refresh_rate_override<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, SetRefreshRateOverrideRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
+        let tx = self.tx.clone();
+        let hub = self.hub.clone();
+        let inhibitor = std::sync::Arc::clone(&self.inhibitor);
+        async move {
+            ask(&tx, &hub, &inhibitor, |reply| {
+                super::Command::Settings(Command::SetRefreshRateOverride { request, reply })
+            })
+            .await
+            .and_then(connectrpc::Response::ok)
+        }
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    fn remove_refresh_rate_override<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, RemoveRefreshRateOverrideRequest>,
+    ) -> impl Future<Output = ServiceResult<impl Encodable<SettingsDocument> + Send + use<'a>>> + Send
+    {
+        let request = request.to_owned_message();
+        let tx = self.tx.clone();
+        let hub = self.hub.clone();
+        let inhibitor = std::sync::Arc::clone(&self.inhibitor);
+        async move {
+            ask(&tx, &hub, &inhibitor, |reply| {
+                super::Command::Settings(Command::RemoveRefreshRateOverride { request, reply })
+            })
+            .await
+            .and_then(connectrpc::Response::ok)
         }
     }
 }

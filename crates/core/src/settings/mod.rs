@@ -1,5 +1,6 @@
 mod migrations;
 mod preset;
+pub(crate) mod validate;
 pub mod versioned;
 
 use crate::color::{BLACK, Color, WHITE};

@@ -2,165 +2,350 @@ syntax = "proto3";
 
 package cadmus.api.shared.v1;
 
-import "cadmus/api/shared/v1/category_id.proto";
 import "cadmus/api/shared/v1/extension.proto";
-import "cadmus/api/shared/v1/setting_identity_kind.proto";
-import "cadmus/api/shared/v1/text_mode.proto";
-import "google/protobuf/empty.proto";
 
-// Settings catalog shared by the public companion listener and the private
-// loopback API. Updates run on the main loop through the on-device handlers.
+// Typed device settings shared by the public companion listener and the
+// private loopback API. Every method returns the full updated document.
+// Writes run on the main loop and fail with `unavailable` while USB storage is
+// shared.
 service Settings {
-  // Categories and rows from the on-device editor, minus Dictionaries and
-  // Force Full Import.
-  rpc List(ListSettingsRequest) returns (SettingsCatalog);
-  // Apply one setting. Id is SettingId, e.g. SLEEP_COVER or LIBRARY_INFO plus index.
-  rpc Update(UpdateSettingRequest) returns (Setting);
-  // Append a library to the Libraries category and return its new row.
-  rpc AddLibrary(AddLibraryRequest) returns (Setting);
-  // Remove a library from the Libraries category.
-  rpc RemoveLibrary(RemoveLibraryRequest) returns (google.protobuf.Empty);
+  // Every exposed setting, grouped by the page the device shows it on.
+  rpc GetSettings(GetSettingsRequest) returns (SettingsDocument);
+  // Change only the fields that are set. All fields are validated before any
+  // is applied, so one invalid field rejects the whole request.
+  rpc UpdateSettings(UpdateSettingsRequest) returns (SettingsDocument);
+  // Append a library.
+  rpc AddLibrary(AddLibraryRequest) returns (SettingsDocument);
+  // Edit a library addressed by index and path.
+  rpc UpdateLibrary(UpdateLibraryRequest) returns (SettingsDocument);
+  // Remove a library addressed by index and path.
+  rpc RemoveLibrary(RemoveLibraryRequest) returns (SettingsDocument);
+  // Choose a built-in image or a custom file for one intermission screen.
+  rpc SetIntermissionImage(SetIntermissionImageRequest) returns (SettingsDocument);
+  // Set the refresh rate for one file type, leaving other file types alone.
+  rpc SetRefreshRateOverride(SetRefreshRateOverrideRequest) returns (SettingsDocument);
+  // Drop the refresh rate override of one file type.
+  rpc RemoveRefreshRateOverride(RemoveRefreshRateOverrideRequest) returns (SettingsDocument);
 }
 
-// Empty. List has no query parameters.
-message ListSettingsRequest {}
+message GetSettingsRequest {}
 
-// Grouped settings as shown on the device.
-message SettingsCatalog {
-  repeated SettingsCategory categories = 1;
+// Current value of every exposed setting. Dictionaries and Force Full Import
+// are device-only and not part of the document.
+message SettingsDocument {
+  GeneralSettings general = 1;
+  PowerSettings power = 2;
+  ReaderSettings reader = 3;
+  IntermissionSettings intermissions = 4;
+  TelemetrySettings telemetry = 5;
+  ImportSettings import = 6;
+  repeated Library libraries = 7;
+  // Index into `libraries` of the library the device has open.
+  uint32 selected_library = 8;
+  AvailableOptions available = 9;
 }
 
-// One editor page, e.g. General or Reader.
-message SettingsCategory {
-  CategoryId id = 1;
-  // Translated label.
-  string label = 2;
-  repeated Setting settings = 3;
+// What this device offers for settings whose values depend on the device.
+message AvailableOptions {
+  // Font families installed on this device, e.g. ["Bitter", "Literata"].
+  repeated string font_families = 1;
+  // Keyboard layout codes, e.g. ["english", "russian", "terminal"].
+  repeated string keyboard_layouts = 2;
+  // UI language tags this build ships, e.g. ["en-GB", "fr", "it"].
+  repeated string locales = 3;
+  // Autosleep targets this device can arm. Empty when soft suspend is unsupported.
+  repeated AutosleepMode autosleep_modes = 4;
 }
 
-// One row in a category.
-message Setting {
-  SettingId id = 1;
-  // Translated label.
-  string label = 2;
-  SettingValue value = 3;
+enum ButtonScheme {
+  BUTTON_SCHEME_UNSPECIFIED = 0;
+  BUTTON_SCHEME_NATURAL = 1;
+  BUTTON_SCHEME_INVERTED = 2;
 }
 
-// SettingIdentity plus index/key for library, dictionary, and per-kind rows.
-message SettingId {
-  SettingIdentityKind kind = 1;
-  // LibraryInfo row position. Unset otherwise. An ID with only an index resolves by position
-  // with no path check.
-  optional uint32 index = 2;
-  // Absolute library path for LibraryInfo rows. Language for DictionaryInfo. Extension for
-  // RefreshRateByKind. Unset otherwise. Clients should send back the full ID from List.
-  optional string key = 3;
+enum StartupMode {
+  STARTUP_MODE_UNSPECIFIED = 0;
+  STARTUP_MODE_HOME = 1;
+  STARTUP_MODE_LAST_FILE = 2;
 }
 
-// Current value. Exactly one kind is set.
-message SettingValue {
-  oneof kind {
-    bool toggle = 1;
-    TextValue text = 2;
-    ChoiceValue choice = 3;
-    RefreshRateValue refresh_rate = 4;
-    ChecksValue checks = 5;
-    PathValue path = 6;
-    LibraryValue library = 7;
-  }
+enum AutosleepMode {
+  AUTOSLEEP_MODE_UNSPECIFIED = 0;
+  AUTOSLEEP_MODE_OFF = 1;
+  AUTOSLEEP_MODE_FREEZE = 2;
+  AUTOSLEEP_MODE_MEM = 3;
 }
 
-// Pages between full refreshes. Zero never fully refreshes.
-message RefreshRateValue {
-  uint32 regular = 1;
-  uint32 inverted = 2;
-  repeated RefreshRateByKind by_kind = 3;
-  // File types that still use the global pair.
-  repeated Extension available = 4;
+enum FinishedAction {
+  FINISHED_ACTION_UNSPECIFIED = 0;
+  FINISHED_ACTION_NOTIFY = 1;
+  FINISHED_ACTION_CLOSE = 2;
+  FINISHED_ACTION_GO_TO_NEXT = 3;
 }
 
-// Per-extension refresh pair.
-message RefreshRateByKind {
-  // File type, e.g. EXTENSION_PDF.
+// Action when a book finishes, per library. `INHERIT` uses the reader-wide
+// `FinishedAction`.
+enum LibraryFinishedAction {
+  LIBRARY_FINISHED_ACTION_UNSPECIFIED = 0;
+  LIBRARY_FINISHED_ACTION_INHERIT = 1;
+  LIBRARY_FINISHED_ACTION_NOTIFY = 2;
+  LIBRARY_FINISHED_ACTION_CLOSE = 3;
+  LIBRARY_FINISHED_ACTION_GO_TO_NEXT = 4;
+}
+
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  LOG_LEVEL_TRACE = 1;
+  LOG_LEVEL_DEBUG = 2;
+  LOG_LEVEL_INFO = 3;
+  LOG_LEVEL_WARN = 4;
+  LOG_LEVEL_ERROR = 5;
+}
+
+enum IntermissionKind {
+  INTERMISSION_KIND_UNSPECIFIED = 0;
+  INTERMISSION_KIND_SUSPEND = 1;
+  INTERMISSION_KIND_POWER_OFF = 2;
+  INTERMISSION_KIND_SHARE = 3;
+}
+
+enum BuiltinImage {
+  BUILTIN_IMAGE_UNSPECIFIED = 0;
+  BUILTIN_IMAGE_LOGO = 1;
+  BUILTIN_IMAGE_COVER = 2;
+  // Suspend screen only.
+  BUILTIN_IMAGE_CALENDAR = 3;
+  BUILTIN_IMAGE_BLANK = 4;
+  BUILTIN_IMAGE_BLANK_INVERTED = 5;
+}
+
+message Coordinates {
+  // Degrees, -90 to 90.
+  double latitude = 1;
+  // Degrees, -180 to 180.
+  double longitude = 2;
+}
+
+// A set of file types. Wraps the list so an update can tell "empty set" from
+// "leave unchanged".
+message ExtensionSet {
+  repeated Extension extensions = 1;
+}
+
+message GeneralSettings {
+  // UI language tag from `AvailableOptions.locales`.
+  string locale = 1;
+  bool auto_share = 2;
+  bool auto_time = 3;
+  // NTP hostname or IP address. Port 123 is fixed.
+  string ntp_server = 4;
+  bool auto_frontlight = 5;
+  // Percent, 0 to 100, used between sunset and sunrise.
+  float auto_frontlight_night_brightness = 6;
+  // Unset when the device derives its location from time sync.
+  optional Coordinates auto_frontlight_manual_coordinates = 7;
+  // Minutes. Zero disables the radio as soon as the last lease drops.
+  float wifi_idle_timeout = 8;
+  ButtonScheme button_scheme = 9;
+  // Keyboard layout code from `AvailableOptions.keyboard_layouts`.
+  string keyboard_layout = 10;
+  uint32 settings_retention = 11;
+  uint32 db_backup_retention = 12;
+  StartupMode startup_mode = 13;
+}
+
+message PowerSettings {
+  // Minutes. Zero never suspends.
+  float auto_suspend = 1;
+  // Days. Zero never powers off.
+  float auto_power_off = 2;
+  bool sleep_cover = 3;
+  // The three fields below are absent when the device has no soft suspend.
+  optional AutosleepMode autosleep_mode = 4;
+  optional bool indicate_autosleep_led = 5;
+  // Seconds.
+  optional float autosleep_grace = 6;
+}
+
+message ReaderSettings {
+  // Font family from `AvailableOptions.font_families`.
+  string font_family = 1;
+  // Action when a book finishes, unless the library overrides it.
+  FinishedAction finished = 2;
+  repeated Extension dithered_kinds = 3;
+  // Pages between full refreshes. Zero never fully refreshes.
+  uint32 refresh_rate_regular = 4;
+  uint32 refresh_rate_inverted = 5;
+  // Per-file-type pairs, managed by SetRefreshRateOverride and
+  // RemoveRefreshRateOverride. File types without an entry use the pair above.
+  repeated RefreshRateOverride refresh_rate_overrides = 6;
+}
+
+message RefreshRateOverride {
   Extension extension = 1;
   uint32 regular = 2;
   uint32 inverted = 3;
 }
 
-// Free-text setting plus how the editor should constrain input.
-message TextValue {
-  string text = 1;
-  TextMode mode = 2;
+// What an intermission screen shows.
+message IntermissionImage {
+  oneof image {
+    BuiltinImage builtin = 1;
+    // Path of a still image file.
+    string path = 2;
+  }
 }
 
-// Single selection from a list of options.
-message ChoiceValue {
-  // Id of the chosen option, matching one of `options[].id`, e.g. "Close".
-  // Empty when no option is selected.
-  string selected = 1;
-  // Allowed options.
-  repeated ChoiceOption options = 2;
+message IntermissionSettings {
+  IntermissionImage suspend = 1;
+  IntermissionImage power_off = 2;
+  IntermissionImage share = 3;
+  // `#rrggbb` background behind logo, cover, and custom images.
+  string fill_color = 4;
 }
 
-// One radio option.
-message ChoiceOption {
-  // Value to send back in ChoiceValue.selected, e.g. "Close". Usually the
-  // same as the label, which is the translated text shown on the device.
-  string id = 1;
-  // Translated label.
-  string label = 2;
+message TelemetrySettings {
+  bool logging_enabled = 1;
+  LogLevel log_level = 2;
+  bool enable_third_party_log = 3;
+  // Empty when unset. Absent when this build has no tracing support.
+  optional string otlp_endpoint = 4;
+  // Empty when unset. Absent when this build has no profiling support.
+  optional string pyroscope_endpoint = 5;
+  // Absent unless this is a Kobo test build.
+  optional bool enable_kern_log = 6;
+  // Absent unless this is a Kobo test build.
+  optional bool enable_dbus_log = 7;
 }
 
-// Independent on/off items, used for file-type sets.
-message ChecksValue {
-  // One item per file type or similar.
-  repeated CheckOption items = 1;
+message ImportSettings {
+  bool sync_metadata = 1;
+  repeated Extension metadata_kinds = 2;
+  repeated Extension allowed_kinds = 3;
 }
 
-message CheckOption {
-  // FileExtension::as_str(), e.g. "pdf".
-  string id = 1;
-  // "PDF"
-  string label = 2;
-  // True when this item is enabled.
-  bool on = 3;
-}
-
-// Filesystem path. Used for library directories and custom intermission
-// images.
-message PathValue {
-  // Absolute or process-cwd-relative path.
-  string path = 1;
-}
-
-// One library in the Libraries category.
-message LibraryValue {
-  // Removal uses Settings.RemoveLibrary; the old flag field stays reserved.
-  reserved 4;
-  reserved "remove";
-  // Display name.
+message Library {
   string name = 1;
-  // Directory that holds books.
-  PathValue path = 2;
-  // Action when a book finishes. On update, an empty selection keeps the
-  // current action. On AddLibrary, an empty selection inherits the global
-  // action.
-  ChoiceValue finished = 3;
+  // Absolute directory path. Send it back as `path_key` to address this library.
+  string path = 2;
+  LibraryFinishedAction finished = 3;
 }
 
-message UpdateSettingRequest {
-  SettingId id = 1;
-  // New value. Kind must match the listed row, except that an intermission
-  // image row also accepts a PathValue.
-  SettingValue value = 2;
+// Patch for `SettingsDocument`. Only fields that are set change.
+message UpdateSettingsRequest {
+  GeneralUpdate general = 1;
+  PowerUpdate power = 2;
+  ReaderUpdate reader = 3;
+  IntermissionUpdate intermissions = 4;
+  TelemetryUpdate telemetry = 5;
+  ImportUpdate import = 6;
+}
+
+message GeneralUpdate {
+  optional string locale = 1;
+  optional bool auto_share = 2;
+  optional bool auto_time = 3;
+  // Empty restores the default server.
+  optional string ntp_server = 4;
+  optional bool auto_frontlight = 5;
+  optional float auto_frontlight_night_brightness = 6;
+  optional Coordinates auto_frontlight_manual_coordinates = 7;
+  // True forgets the manual coordinates. Not valid together with
+  // `auto_frontlight_manual_coordinates`.
+  optional bool clear_auto_frontlight_manual_coordinates = 14;
+  optional float wifi_idle_timeout = 8;
+  optional ButtonScheme button_scheme = 9;
+  optional string keyboard_layout = 10;
+  optional uint32 settings_retention = 11;
+  optional uint32 db_backup_retention = 12;
+  optional StartupMode startup_mode = 13;
+}
+
+message PowerUpdate {
+  optional float auto_suspend = 1;
+  optional float auto_power_off = 2;
+  optional bool sleep_cover = 3;
+  // Rejected with `failed_precondition` when the device has no soft suspend.
+  optional AutosleepMode autosleep_mode = 4;
+  optional bool indicate_autosleep_led = 5;
+  optional float autosleep_grace = 6;
+}
+
+message ReaderUpdate {
+  optional string font_family = 1;
+  optional FinishedAction finished = 2;
+  ExtensionSet dithered_kinds = 3;
+  optional uint32 refresh_rate_regular = 4;
+  optional uint32 refresh_rate_inverted = 5;
+}
+
+message IntermissionUpdate {
+  optional string fill_color = 4;
+}
+
+message TelemetryUpdate {
+  optional bool logging_enabled = 1;
+  optional LogLevel log_level = 2;
+  optional bool enable_third_party_log = 3;
+  // Empty clears the endpoint. Rejected with `failed_precondition` when this
+  // build has no tracing support.
+  optional string otlp_endpoint = 4;
+  // Empty clears the endpoint. Rejected with `failed_precondition` when this
+  // build has no profiling support.
+  optional string pyroscope_endpoint = 5;
+  optional bool enable_kern_log = 6;
+  optional bool enable_dbus_log = 7;
+}
+
+message ImportUpdate {
+  optional bool sync_metadata = 1;
+  ExtensionSet metadata_kinds = 2;
+  ExtensionSet allowed_kinds = 3;
 }
 
 message AddLibraryRequest {
-  // New library.
-  LibraryValue library = 1;
+  // Empty uses "Untitled".
+  string name = 1;
+  // Existing directory. Empty uses the process working directory.
+  string path = 2;
+  // Unset inherits the reader-wide finished action.
+  optional LibraryFinishedAction finished = 3;
+}
+
+// A library is addressed by position and path together, so a request built from
+// stale data is rejected with `failed_precondition` instead of landing on
+// another library.
+message UpdateLibraryRequest {
+  uint32 index = 1;
+  // `Library.path` as read.
+  string path_key = 2;
+  optional string name = 3;
+  // Existing directory.
+  optional string path = 4;
+  // `INHERIT` clears the override. Unset keeps the current value.
+  optional LibraryFinishedAction finished = 5;
 }
 
 message RemoveLibraryRequest {
-  // Id of the library to remove.
-  SettingId id = 1;
+  uint32 index = 1;
+  string path_key = 2;
+}
+
+message SetIntermissionImageRequest {
+  IntermissionKind kind = 1;
+  oneof image {
+    BuiltinImage builtin = 2;
+    // Existing still image file.
+    string path = 3;
+  }
+}
+
+message SetRefreshRateOverrideRequest {
+  Extension extension = 1;
+  uint32 regular = 2;
+  uint32 inverted = 3;
+}
+
+message RemoveRefreshRateOverrideRequest {
+  Extension extension = 1;
 }

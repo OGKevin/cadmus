@@ -1,31 +1,18 @@
 //! Setting kinds for the Power category.
 
 use super::{
-    InputSettingKind, SettingData, SettingIdentity, SettingKind, SettingsFetchData, TextMode,
-    ToggleSettings, WidgetKind, parse_number,
+    InputSettingKind, SettingData, SettingIdentity, SettingKind, SettingsFetchData, ToggleSettings,
+    WidgetKind,
 };
-use crate::chrono::Duration as ChronoDuration;
 use crate::device::AppContext;
 use crate::device::reschedule_auto_suspend_alarm;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
 use crate::device::soft_suspend::mode::AutosleepMode;
 use crate::fl;
 use crate::i18n::I18nDisplay;
-use crate::settings::{MAX_TIMEOUT_SECONDS, Settings};
+use crate::settings::Settings;
+use crate::settings::validate;
 use crate::view::{Bus, EntryId, EntryKind, Event, NotificationEvent, ToggleEvent, ViewId};
-use std::time::Duration;
-
-/// Scaled timeout within the range the RTC and wake lock can add to a clock.
-///
-/// `Duration::from_secs_f32` panics outside its range, and the RTC alarm adds
-/// the duration to the current wall clock, so accept at most
-/// [`MAX_TIMEOUT_SECONDS`].
-fn chrono_timeout(seconds: f32) -> Option<ChronoDuration> {
-    if !(0.0..=MAX_TIMEOUT_SECONDS).contains(&seconds) {
-        return None;
-    }
-    ChronoDuration::from_std(Duration::try_from_secs_f32(seconds).ok()?).ok()
-}
 
 /// Auto suspend timeout setting
 pub struct AutoSuspend;
@@ -90,10 +77,6 @@ impl InputSettingKind for AutoSuspend {
         10
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Number
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         if settings.auto_suspend == 0.0 {
             "0".to_string()
@@ -102,19 +85,11 @@ impl InputSettingKind for AutoSuspend {
         }
     }
 
-    /// `parse_number` admits values outside the `Duration` and RTC ranges,
-    /// which would panic once saved, so reject them here.
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        let value = parse_number(text)?;
-        chrono_timeout(value * 60.0)
-            .map(|_| ())
-            .ok_or("value out of range")
-    }
-
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>()
-            && value.is_finite()
-            && chrono_timeout(value * 60.0).is_some()
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::auto_suspend_minutes(value).ok())
         {
             settings.auto_suspend = value;
         }
@@ -173,10 +148,6 @@ impl InputSettingKind for AutoPowerOff {
         10
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Number
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         if settings.auto_power_off == 0.0 {
             "0".to_string()
@@ -185,19 +156,11 @@ impl InputSettingKind for AutoPowerOff {
         }
     }
 
-    /// `parse_number` admits values outside the `Duration` and RTC ranges,
-    /// which would panic once saved, so reject them here.
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        let value = parse_number(text)?;
-        chrono_timeout(value * 86_400.0)
-            .map(|_| ())
-            .ok_or("value out of range")
-    }
-
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>()
-            && value.is_finite()
-            && chrono_timeout(value * 86_400.0).is_some()
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::auto_power_off_days(value).ok())
         {
             settings.auto_power_off = value;
         }
@@ -271,8 +234,9 @@ fn resolve_autosleep_mode(saved: AutosleepMode, available: &[AutosleepMode]) -> 
 ///
 /// A failed write leaves the backend on its previous configuration. The setting is
 /// reverted to the mode actually in effect and the failure is reported, so the
-/// screen never shows a mode the device refused.
-async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
+/// screen never shows a mode the device refused. Returns whether the backend
+/// accepted the settings.
+pub(crate) async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) -> bool {
     let result = context
         .inhibitor
         .apply_settings(
@@ -288,7 +252,9 @@ async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
         bus.push_back(Event::Notification(NotificationEvent::Show(fl!(
             "soft-suspend-mode-failed"
         ))));
+        return false;
     }
+    true
 }
 
 #[async_trait::async_trait(?Send)]
@@ -438,32 +404,17 @@ impl InputSettingKind for AutosleepGrace {
         10
     }
 
-    fn text_mode(&self) -> TextMode {
-        TextMode::Number
-    }
-
     fn current_text(&self, settings: &Settings) -> String {
         format!("{:.1}", settings.autosleep_grace)
     }
 
-    /// `parse_number` admits values above what the wake lock can add to an
-    /// instant, which would panic once saved, so reject them here. Negative
-    /// values clamp to zero.
-    fn validate_text(&self, text: &str) -> Result<(), &'static str> {
-        let value = parse_number(text)?;
-        if value <= MAX_TIMEOUT_SECONDS {
-            Ok(())
-        } else {
-            Err("value out of range")
-        }
-    }
-
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>()
-            && value.is_finite()
-            && value <= MAX_TIMEOUT_SECONDS
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::autosleep_grace_seconds(value).ok())
         {
-            settings.autosleep_grace = value.max(0.0);
+            settings.autosleep_grace = value;
         }
         format!("{:.1}", settings.autosleep_grace)
     }
@@ -951,6 +902,7 @@ mod tests {
         use super::*;
         use crate::context::test_helpers::create_test_context;
         use crate::view::settings_editor::kinds::{InputSettingKind, SettingsFetchData};
+        use std::time::Duration;
 
         #[test]
         fn identity_and_label() {
@@ -1013,14 +965,17 @@ mod tests {
         }
 
         #[test]
-        fn apply_text_clamps_negative_to_zero() {
+        fn apply_text_ignores_negative_input() {
             let setting = AutosleepGrace;
-            let mut settings = Settings::default();
+            let mut settings = Settings {
+                autosleep_grace: 5.0,
+                ..Default::default()
+            };
 
             let display = setting.apply_text("-1", &mut settings);
 
-            assert_eq!(display, "0.0");
-            assert_eq!(settings.autosleep_grace, 0.0);
+            assert_eq!(display, "5.0");
+            assert_eq!(settings.autosleep_grace, 5.0);
         }
 
         #[test]
@@ -1076,11 +1031,10 @@ mod tests {
         }
 
         #[test]
-        fn validate_text_rejects_unrepresentable_durations() {
-            let setting = AutosleepGrace;
-            assert!(setting.validate_text("1e30").is_err());
-            assert!(setting.validate_text("NaN").is_err());
-            assert!(setting.validate_text("2.5").is_ok());
+        fn validation_rejects_unrepresentable_durations() {
+            assert!(validate::autosleep_grace_seconds(1e30).is_err());
+            assert!(validate::autosleep_grace_seconds(f32::NAN).is_err());
+            assert!(validate::autosleep_grace_seconds(2.5).is_ok());
         }
 
         #[test]

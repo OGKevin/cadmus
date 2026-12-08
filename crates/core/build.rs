@@ -204,7 +204,6 @@ fn emit_common_link_directives() {
 fn generate_api_mappings() -> Result<()> {
     use build_deps::api_codegen::{
         category_id_impl_rust, enum_rust, extension_impls_rust, identity_id_impl_rust,
-        text_mode_impl_rust,
     };
 
     let out_dir = env::var("OUT_DIR").context("OUT_DIR not set")?;
@@ -213,7 +212,6 @@ fn generate_api_mappings() -> Result<()> {
     for (file, enum_name) in [
         ("api_extension_enum.rs", "Extension"),
         ("api_category_enum.rs", "CategoryId"),
-        ("api_text_mode_enum.rs", "TextMode"),
         ("api_identity_enum.rs", "SettingIdentityKind"),
     ] {
         fs::write(out.join(file), enum_rust(enum_name)).with_context(|| format!("write {file}"))?;
@@ -225,8 +223,6 @@ fn generate_api_mappings() -> Result<()> {
         .context("write api_identity_id.rs")?;
     fs::write(out.join("api_category_id.rs"), category_id_impl_rust())
         .context("write api_category_id.rs")?;
-    fs::write(out.join("api_text_mode.rs"), text_mode_impl_rust())
-        .context("write api_text_mode.rs")?;
     Ok(())
 }
 
