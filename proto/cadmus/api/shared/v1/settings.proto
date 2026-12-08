@@ -126,7 +126,8 @@ message CheckOption {
   bool on = 3;
 }
 
-// Filesystem path. Used for custom intermission images.
+// Filesystem path. Used for library directories and custom intermission
+// images.
 message PathValue {
   // Absolute or process-cwd-relative path.
   string path = 1;
@@ -141,13 +142,16 @@ message LibraryValue {
   string name = 1;
   // Directory that holds books.
   PathValue path = 2;
-  // Action when a book finishes.
+  // Action when a book finishes. On update, an empty selection keeps the
+  // current action. On AddLibrary, an empty selection inherits the global
+  // action.
   ChoiceValue finished = 3;
 }
 
 message UpdateSettingRequest {
   SettingId id = 1;
-  // New value. Kind must match the listed row.
+  // New value. Kind must match the listed row, except that an intermission
+  // image row also accepts a PathValue.
   SettingValue value = 2;
 }
 
