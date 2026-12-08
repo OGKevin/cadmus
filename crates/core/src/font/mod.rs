@@ -3246,19 +3246,22 @@ mod tests {
 
     /// Fail loudly when the bundled fonts are missing: CI restores `fonts/`, so
     /// a silent skip would hide a broken restore.
-    fn assert_libron_bundled(fonts: &Path) {
-        let regular = fonts.join("Libron-Regular.ttf");
-        assert!(
-            regular.exists(),
-            "bundled font {} is missing; CI restores fonts/",
-            regular.display()
-        );
+    fn assert_bundled_fonts_present(fonts: &Path) {
+        let required_fonts = ["Libron-Regular.ttf", "Cormorant-Regular.ttf"];
+        for font in required_fonts {
+            let path = fonts.join(font);
+            assert!(
+                path.exists(),
+                "bundled font {} is missing; CI restores fonts/",
+                path.display()
+            );
+        }
     }
 
     #[test]
     fn from_name_in_paths_finds_family_in_later_path() {
         let fonts = workspace_fonts_dir();
-        assert_libron_bundled(&fonts);
+        assert_bundled_fonts_present(&fonts);
         let empty = tempfile::tempdir().unwrap();
         let family = FontFamily::from_name_in_paths("Libron", &[empty.path(), fonts.as_path()])
             .expect("Libron must be found in the later search path");
@@ -3276,8 +3279,40 @@ mod tests {
     #[test]
     fn from_name_delegates_to_from_name_in_paths() {
         let fonts = workspace_fonts_dir();
-        assert_libron_bundled(&fonts);
+        assert_bundled_fonts_present(&fonts);
         let family = FontFamily::from_name("Libron", &fonts).expect("from_name must find Libron");
         assert_eq!(family.faces[0].font.family_name(), Some("Libron"));
+    }
+
+    #[test]
+    fn configure_affects_variable_weight() {
+        let fonts = workspace_fonts_dir();
+        assert_bundled_fonts_present(&fonts);
+        let mut family =
+            FontFamily::from_name("Cormorant", &fonts).expect("from_name must find Cormorant");
+        let face = &mut family.faces[0];
+        let font = &mut face.font;
+        let spec_light = FontSpec {
+            weight: FontWeight::new(300.0).unwrap(),
+            ..Default::default()
+        };
+        let spec_normal = FontSpec {
+            weight: FontWeight::NORMAL,
+            ..Default::default()
+        };
+        let spec_bold = FontSpec {
+            weight: FontWeight::BOLD,
+            ..Default::default()
+        };
+        let text = "abcdefghijklmnopqrstuvwxyz";
+        font.configure(spec_light, 300);
+        let width_light = font.plan(text, None, None).width;
+        assert!(width_light > 0);
+        font.configure(spec_normal, 300);
+        let width_normal = font.plan(text, None, None).width;
+        assert!(width_normal > width_light);
+        font.configure(spec_bold, 300);
+        let width_bold = font.plan(text, None, None).width;
+        assert!(width_bold > width_normal);
     }
 }
