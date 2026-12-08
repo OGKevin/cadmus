@@ -769,10 +769,10 @@ impl FontFamily {
                 continue;
             }
             let entry = entry.unwrap();
-            if !entry.file_type().is_file() {
+            let path = entry.path();
+            if !path.is_file() {
                 continue;
             }
-            let path = entry.path();
             let is_font = path
                 .extension()
                 .and_then(|ext| ext.to_str())
