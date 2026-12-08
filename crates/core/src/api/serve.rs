@@ -776,15 +776,15 @@ fn report_auth_failure(tx: &mpsc::UnboundedSender<Command>, hub: &Hub) {
 
 /// Bearer credential a request presents, when it presents one at all.
 ///
-/// A missing header, a non-`Bearer` scheme, or an empty `Bearer ` credential
-/// all return `None`, so only real guesses count as strikes.
+/// A missing header, a scheme other than `Bearer` (matched case-insensitively),
+/// or an empty credential all return `None`, so only real guesses count as
+/// strikes.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 fn presented_bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|token| !token.is_empty())
+    let value = headers.get(http::header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, credential) = value.split_once(' ')?;
+    let credential = credential.trim_start_matches(' ');
+    (scheme.eq_ignore_ascii_case("Bearer") && !credential.is_empty()).then_some(credential)
 }
 
 /// Constant-time Bearer compare. Every build authenticates.
@@ -1095,6 +1095,15 @@ mod tests {
         assert_eq!(presented_bearer(&authorization("Bearer123456")), None);
         assert_eq!(presented_bearer(&authorization("Bearer ")), None);
         assert_eq!(presented_bearer(&authorization("Basic 123456")), None);
+        assert_eq!(
+            presented_bearer(&authorization("bearer 123456")),
+            Some("123456")
+        );
+        assert_eq!(
+            presented_bearer(&authorization("BEARER   123456")),
+            Some("123456")
+        );
+        assert_eq!(presented_bearer(&authorization("Bearer   ")), None);
     }
 
     #[test]
