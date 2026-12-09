@@ -679,14 +679,43 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
         if !glob.is_match(path) {
             continue;
         }
-        if let Ok(font) = opener
-            .open(path)
-            .map_err(|e| error!("Can't open '{}': {:#}.", path.display(), e))
-        {
+        let first = match opener.open_face(path, 0) {
+            Ok(font) => font,
+            Err(err) => {
+                error!("Can't open '{}': {:#}.", path.display(), err);
+                continue;
+            }
+        };
+        let num_faces = first.num_faces();
+        if let Some(family_name) = first.family_name() {
+            families.insert(family_name.to_string());
+        } else {
+            warn!(
+                "Can't get the family name of face 0 in '{}'.",
+                path.display()
+            );
+        }
+        for face_index in 1..num_faces {
+            let font = match opener.open_face(path, face_index) {
+                Ok(font) => font,
+                Err(err) => {
+                    warn!(
+                        "Can't open face {} of '{}': {:#}.",
+                        face_index,
+                        path.display(),
+                        err
+                    );
+                    continue;
+                }
+            };
             if let Some(family_name) = font.family_name() {
                 families.insert(family_name.to_string());
             } else {
-                warn!("Can't get the family name of '{}'.", path.display());
+                warn!(
+                    "Can't get the family name of face {} in '{}'.",
+                    face_index,
+                    path.display()
+                );
             }
         }
     }
