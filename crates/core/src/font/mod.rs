@@ -2221,7 +2221,6 @@ impl Font {
         unsafe {
             let ret =
                 FT_Set_Char_Size(self.face, spec.size as FtF26Dot6, 0, dpi as libc::c_uint, 0);
-
             if ret != FT_ERR_OK {
                 return;
             }
@@ -2232,7 +2231,7 @@ impl Font {
             }
             hb_font_set_ptem(self.font, ptem);
         }
-        self.set_variations(&[
+        let variations_result = self.set_variations(&[
             (
                 TAG_ITAL,
                 if spec.style == FontStyle::Normal {
@@ -2255,8 +2254,10 @@ impl Font {
         ]);
         self.ellipsis = self.plan("…", None, None);
         self.x_heights = (self.height('x'), self.height('X'));
-        self.dpi = dpi;
-        self.spec = Some(spec);
+        if variations_result {
+            self.dpi = dpi;
+            self.spec = Some(spec);
+        }
     }
 
     /// Applies the requested coordinates to the font face’s variation axes.
@@ -2270,14 +2271,14 @@ impl Font {
     /// Unrecognized tags are ignored and axes not specified retain
     /// their default coordinates. Values set previously are not preserved.
     ///
-    /// Errors are handled internally.
-    fn set_variations(&mut self, specs: &[(u32, f32)]) {
+    /// Returns `false` if FreeType fails to retrieve or apply variation data.
+    fn set_variations(&mut self, specs: &[(u32, f32)]) -> bool {
         unsafe {
             let mut varia = ptr::null_mut();
             let ret = FT_Get_MM_Var(self.face, &mut varia);
 
             if ret != FT_ERR_OK {
-                return;
+                return false;
             }
 
             let axes_count = (*varia).num_axis as usize;
@@ -2288,6 +2289,7 @@ impl Font {
             for &(tag, value) in specs {
                 for (i, coord) in coords.iter_mut().enumerate() {
                     let axis = &*(*varia).axis.add(i);
+
                     if axis.tag == tag as libc::c_ulong {
                         *coord = ((value * 65536.0) as FtFixed).clamp(axis.minimum, axis.maximum);
                         break;
@@ -2306,6 +2308,8 @@ impl Font {
             }
 
             FT_Done_MM_Var(self.lib.0, varia);
+
+            ret == FT_ERR_OK
         }
     }
 
