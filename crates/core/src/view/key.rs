@@ -227,6 +227,12 @@ impl Key {
     pub fn lock(&mut self) {
         self.pressure = 2;
     }
+
+    /// Whether the key was engaged via [`Key::lock`].
+    #[cfg(test)]
+    pub fn is_locked(&self) -> bool {
+        self.pressure == 2
+    }
 }
 
 #[async_trait::async_trait(?Send)]
