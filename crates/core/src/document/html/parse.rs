@@ -223,7 +223,7 @@ impl FontWidthKeyword {
             Self::UltraExpanded => 200.0,
         };
         FontWidth::new(value).unwrap_or_else(|_| {
-            tracing::debug!("failed to construct FontWidth from keyword {:?}", self);
+            tracing::debug!(keyword = ?self, "Failed to construct FontWidth from keyword");
             FontWidth::default()
         })
     }

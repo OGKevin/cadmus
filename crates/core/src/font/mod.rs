@@ -682,7 +682,11 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
         let first = match opener.open_face(path, 0) {
             Ok(font) => font,
             Err(err) => {
-                error!("Can't open '{}': {:#}.", path.display(), err);
+                error!(
+                    path = %path.display(),
+                    error = %err,
+                    "Can’t open font"
+                );
                 continue;
             }
         };
@@ -691,8 +695,9 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
             families.insert(family_name.to_string());
         } else {
             warn!(
-                "Can't get the family name of face 0 in '{}'.",
-                path.display()
+                path = %path.display(),
+                face_index = 0,
+                "Can’t get the family name"
             );
         }
         for face_index in 1..num_faces {
@@ -700,10 +705,10 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
                 Ok(font) => font,
                 Err(err) => {
                     warn!(
-                        "Can't open face {} of '{}': {:#}.",
+                        path = %path.display(),
                         face_index,
-                        path.display(),
-                        err
+                        error = %err,
+                        "Can’t open font face"
                     );
                     continue;
                 }
@@ -712,9 +717,9 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
                 families.insert(family_name.to_string());
             } else {
                 warn!(
-                    "Can't get the family name of face {} in '{}'.",
+                    path = %path.display(),
                     face_index,
-                    path.display()
+                    "Can’t get the family name"
                 );
             }
         }
@@ -817,7 +822,7 @@ impl FontFamily {
             let first = match opener.open_face(path, 0) {
                 Ok(font) => font,
                 Err(err) => {
-                    warn!("Can't open '{}': {:#}.", path.display(), err);
+                    warn!(path = %path.display(), error = %err, "Can’t open font");
                     continue;
                 }
             };
@@ -830,10 +835,10 @@ impl FontFamily {
                     Ok(font) => font,
                     Err(err) => {
                         warn!(
-                            "Can't open face {} of '{}': {:#}.",
+                            path = %path.display(),
                             face_index,
-                            path.display(),
-                            err
+                            error = %err,
+                            "Can’t open font face"
                         );
                         continue;
                     }
