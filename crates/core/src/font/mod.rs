@@ -1785,6 +1785,7 @@ impl FontWeight {
     /// # Examples
     ///
     /// ```
+    /// # use cadmus_core::font::FontWeight;
     /// assert_eq!(FontWeight::from_style_name("Extra Bold").unwrap().get(), 800.0);
     /// assert_eq!(FontWeight::from_style_name("Semi-Bold").unwrap().get(), 600.0);
     /// assert_eq!(FontWeight::from_style_name("Semicondensed"), None);
@@ -1882,6 +1883,7 @@ impl FontWidth {
     /// # Examples
     ///
     /// ```
+    /// # use cadmus_core::font::FontWidth;
     /// assert_eq!(FontWidth::from_us_width_class(5).unwrap().get(), 100.0);
     /// assert_eq!(FontWidth::from_us_width_class(1).unwrap().get(), 50.0);
     /// assert_eq!(FontWidth::from_us_width_class(10), None);
@@ -1906,6 +1908,7 @@ impl FontWidth {
     /// # Examples
     ///
     /// ```
+    /// # use cadmus_core::font::FontWidth;
     /// assert_eq!(FontWidth::from_style_name("Ultra Condensed").unwrap().get(), 50.0);
     /// assert_eq!(FontWidth::from_style_name("Semi-Expanded").unwrap().get(), 112.5);
     /// assert_eq!(FontWidth::from_style_name("Semibold"), None);
