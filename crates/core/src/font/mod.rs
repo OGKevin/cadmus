@@ -558,7 +558,7 @@ unsafe extern "C" {
 pub const SLIDER_VALUE: Style = MD_SIZE;
 
 pub struct FontFamily {
-    pub faces: Vec<FontFace>,
+    faces: Vec<FontFace>,
 }
 
 fn axis_distance(axis: Option<Axis>, requested: f32, fallback: f32) -> f32 {
