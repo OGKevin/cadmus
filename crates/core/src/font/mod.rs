@@ -797,7 +797,7 @@ impl FontFamily {
                 faces.push(FontFace::new(first));
             }
             for face_index in 1..num_faces {
-                let font = match opener.open_face(path, face_index as libc::c_long) {
+                let font = match opener.open_face(path, face_index) {
                     Ok(font) => font,
                     Err(err) => {
                         warn!(
@@ -2102,8 +2102,8 @@ impl Font {
 
     /// Returns the number of faces in the font file. This `Font` represents
     /// only one of the faces in the font file.
-    pub fn num_faces(&self) -> usize {
-        unsafe { (*self.face).num_faces as usize }
+    pub fn num_faces(&self) -> u16 {
+        unsafe { (*self.face).num_faces.clamp(0, u16::MAX as libc::c_long) as u16 }
     }
 
     /// Returns a reference to the font face’s [OS/2 table](https://learn.microsoft.com/en-us/typography/opentype/spec/os2).
