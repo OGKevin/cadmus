@@ -222,12 +222,15 @@ impl FontWidthKeyword {
             Self::ExtraExpanded => 150.0,
             Self::UltraExpanded => 200.0,
         };
-        FontWidth::new(value).unwrap()
+        FontWidth::new(value).unwrap_or_else(|_| {
+            tracing::debug!("failed to construct FontWidth from keyword {:?}", self);
+            FontWidth::default()
+        })
     }
 }
 
 impl std::str::FromStr for FontWidthKeyword {
-    type Err = ();
+    type Err = String;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "ultra-condensed" => Ok(Self::UltraCondensed),
@@ -239,7 +242,7 @@ impl std::str::FromStr for FontWidthKeyword {
             "expanded" => Ok(Self::Expanded),
             "extra-expanded" => Ok(Self::ExtraExpanded),
             "ultra-expanded" => Ok(Self::UltraExpanded),
-            _ => Err(()),
+            _ => Err(format!("not a valid font-width keyword: {value:?}")),
         }
     }
 }
