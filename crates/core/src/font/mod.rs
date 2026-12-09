@@ -2006,15 +2006,16 @@ impl FontOpener {
         }
     }
 
-    pub fn open_face<P: AsRef<Path>>(
-        &self,
-        path: P,
-        face_index: libc::c_long,
-    ) -> Result<Font, Error> {
+    pub fn open_face<P: AsRef<Path>>(&self, path: P, face_index: u16) -> Result<Font, Error> {
         unsafe {
             let mut face = ptr::null_mut();
             let c_path = CString::new(path.as_ref().as_os_str().as_bytes()).unwrap();
-            let ret = FT_New_Face((self.0).0, c_path.as_ptr(), face_index, &mut face);
+            let ret = FT_New_Face(
+                (self.0).0,
+                c_path.as_ptr(),
+                face_index as libc::c_long,
+                &mut face,
+            );
             if ret != FT_ERR_OK {
                 return Err(Error::from(FreetypeError::from(ret)));
             }
