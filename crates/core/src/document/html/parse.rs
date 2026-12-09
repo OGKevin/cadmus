@@ -232,18 +232,22 @@ impl FontWidthKeyword {
 impl std::str::FromStr for FontWidthKeyword {
     type Err = String;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "ultra-condensed" => Ok(Self::UltraCondensed),
-            "extra-condensed" => Ok(Self::ExtraCondensed),
-            "condensed" => Ok(Self::Condensed),
-            "semi-condensed" => Ok(Self::SemiCondensed),
-            "normal" => Ok(Self::Normal),
-            "semi-expanded" => Ok(Self::SemiExpanded),
-            "expanded" => Ok(Self::Expanded),
-            "extra-expanded" => Ok(Self::ExtraExpanded),
-            "ultra-expanded" => Ok(Self::UltraExpanded),
-            _ => Err(format!("not a valid font-width keyword: {value:?}")),
-        }
+        let keywords = [
+            ("ultra-condensed", Self::UltraCondensed),
+            ("extra-condensed", Self::ExtraCondensed),
+            ("condensed", Self::Condensed),
+            ("semi-condensed", Self::SemiCondensed),
+            ("normal", Self::Normal),
+            ("semi-expanded", Self::SemiExpanded),
+            ("expanded", Self::Expanded),
+            ("extra-expanded", Self::ExtraExpanded),
+            ("ultra-expanded", Self::UltraExpanded),
+        ];
+        keywords
+            .iter()
+            .find(|(keyword, _)| value.eq_ignore_ascii_case(keyword))
+            .map(|(_, variant)| *variant)
+            .ok_or_else(|| format!("not a valid font-width keyword: {value:?}"))
     }
 }
 
@@ -258,11 +262,11 @@ pub fn parse_font_width(value: &str) -> Option<FontWidth> {
 }
 
 pub fn parse_font_style(value: &str) -> Option<FontStyle> {
-    if value == "normal" {
+    if value.eq_ignore_ascii_case("normal") {
         Some(FontStyle::Normal)
-    } else if value == "italic" {
+    } else if value.eq_ignore_ascii_case("italic") {
         Some(FontStyle::Italic)
-    } else if value == "oblique" {
+    } else if value.eq_ignore_ascii_case("oblique") {
         Some(FontStyle::Oblique)
     } else {
         None
@@ -583,6 +587,7 @@ mod tests {
             ("ultra-condensed", 50.0),
             ("extra-condensed", 62.5),
             ("condensed", 75.0),
+            ("CONDENSED", 75.0),
             ("semi-condensed", 87.5),
             ("normal", 100.0),
             ("semi-expanded", 112.5),
