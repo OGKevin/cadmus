@@ -297,6 +297,7 @@ impl Engine {
 
         style.font_width = props
             .get("font-width")
+            .or_else(|| props.get("font-stretch"))
             .and_then(|value| parse_font_width(value))
             .unwrap_or(parent_style.font_width);
 
@@ -925,6 +926,7 @@ impl Engine {
 
                 style.font_width = props
                     .get("font-width")
+                    .or_else(|| props.get("font-stretch"))
                     .and_then(|value| parse_font_width(value))
                     .unwrap_or(parent_style.font_width);
 
