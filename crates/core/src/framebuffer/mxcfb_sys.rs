@@ -27,3 +27,9 @@ ioctl_readwrite_bad!(
     MXCFB_WAIT_FOR_UPDATE_COMPLETE,
     mxcfb_update_marker_data
 );
+#[cfg(feature = "bench")]
+ioctl_write_ptr_bad!(
+    wait_for_update_submission,
+    HWTCON_WAIT_FOR_UPDATE_SUBMISSION,
+    u32
+);

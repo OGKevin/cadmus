@@ -159,6 +159,11 @@ required-features = ["bench"]
 name = "dictionary_bench"
 harness = false
 
+[[bench]]
+name = "eink_update"
+harness = false
+required-features = ["kobo", "bench"]
+
 [build-dependencies]
 anyhow = "1.0.105"
 blake3 = "1.8.9"

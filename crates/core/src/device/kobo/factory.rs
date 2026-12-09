@@ -5,8 +5,10 @@ use crate::device::linux::LinuxRtc;
 use crate::device::metadata::DeviceMetadata;
 use crate::device::{DeviceCapabilities, DeviceIdentity, DeviceRotation, FrontlightKind};
 use crate::framebuffer::Framebuffer;
+#[cfg(any(not(test), feature = "bench"))]
+use crate::framebuffer::KoboFramebuffer1;
 #[cfg(not(test))]
-use crate::framebuffer::{KoboFramebuffer1, KoboFramebuffer2};
+use crate::framebuffer::KoboFramebuffer2;
 use crate::frontlight::{Frontlight, NaturalFrontlight, PremixedFrontlight, StandardFrontlight};
 use anyhow::Context;
 use std::sync::Arc;
@@ -23,12 +25,30 @@ const RTC_DEVICE: &str = "/dev/rtc0";
 }
 
 impl Model {
+    /// Opens `/dev/fb0` as a KoboFramebuffer1 for this model.
+    #[cfg(any(not(test), feature = "bench"))]
+    pub(super) fn kobo_framebuffer1(self, mark: u8) -> anyhow::Result<KoboFramebuffer1> {
+        KoboFramebuffer1::new("/dev/fb0", mark, self.color_samples(), self)
+            .context("failed to create framebuffer")
+    }
+
+    /// Applies the startup rotation to a framebuffer when the model has no gyroscope.
+    ///
+    /// Returns the rotation transformed from the framebuffer's rotation.
+    pub(super) fn configure_framebuffer<F: Framebuffer + ?Sized>(&self, framebuffer: &mut F) -> i8 {
+        let startup_rotation = self.startup_rotation();
+        let initial_rotation = self.transformed_rotation(framebuffer.rotation());
+        if !self.has_gyroscope() && initial_rotation != startup_rotation {
+            framebuffer.set_rotation(startup_rotation).ok();
+        }
+        initial_rotation
+    }
+
     /// Creates a `KoboDevice` for this model with the correct hardware properties.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub async fn device(self) -> anyhow::Result<Device> {
         let mark = self.mark();
         let startup_rotation = self.startup_rotation();
-        let has_gyroscope = self.has_gyroscope();
         let has_power_cover = self.has_power_cover();
         let has_lightsensor = self.has_lightsensor();
         let frontlight_kind = self.frontlight_kind();
@@ -43,10 +63,7 @@ impl Model {
             }
             _ => {
                 if mark != 8 {
-                    Box::new(
-                        KoboFramebuffer1::new("/dev/fb0", mark, self.color_samples(), self)
-                            .context("failed to create framebuffer")?,
-                    )
+                    Box::new(self.kobo_framebuffer1(mark)?)
                 } else {
                     Box::new(
                         KoboFramebuffer2::new("/dev/fb0", startup_rotation)
@@ -55,11 +72,7 @@ impl Model {
                 }
             }
         };
-        let fb_rotation = framebuffer.rotation();
-        let initial_rotation = self.transformed_rotation(fb_rotation);
-        if !has_gyroscope && initial_rotation != startup_rotation {
-            framebuffer.set_rotation(startup_rotation).ok();
-        }
+        let initial_rotation = self.configure_framebuffer(framebuffer.as_mut());
 
         let battery = Arc::new(crate::device::kobo::battery::KoboBattery::new(
             has_power_cover,

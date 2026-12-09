@@ -1,9 +1,13 @@
 use super::input::InputSource;
 use super::model::{DeviceTreeCompatible, Model, parse_device_tree_compatible_bytes};
+#[cfg(feature = "bench")]
+use crate::device::DeviceCapabilities;
 use crate::device::linux::LinuxRtc;
 use crate::device::metadata::DeviceMetadata;
 use crate::device::{DeviceIdentity, DevicePaths};
 use crate::encryption::KeySource;
+#[cfg(feature = "bench")]
+use crate::framebuffer::KoboFramebuffer1;
 use std::env;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -161,11 +165,6 @@ impl Device {
         device
     }
 
-    /// Creates a device from product and model number strings.
-    async fn from_product(product: &str, model_number: &str) -> anyhow::Result<Self> {
-        Model::new(product, model_number).device().await
-    }
-
     fn model_number_from_environment() -> String {
         match env::var("MODEL_NUMBER") {
             Ok(number) => number,
@@ -176,12 +175,7 @@ impl Device {
         }
     }
 
-    /// Builds a device from the device tree, falling back to environment variables.
-    ///
-    /// Runs before [`crate::logging::init_logging`] because the log path depends on the
-    /// device, so `tracing` has no subscriber yet. Diagnostics therefore go to stderr,
-    /// which `cadmus.sh` redirects into `info.log`.
-    pub async fn from_environment() -> anyhow::Result<Self> {
+    async fn resolve_model() -> Model {
         let model_number = match DeviceMetadata::read().await {
             Ok(metadata) => metadata.model_number,
             Err(error) => {
@@ -192,10 +186,51 @@ impl Device {
             }
         };
         if let Some(model) = Self::detect_model(&model_number).await {
-            return model.device().await;
+            return model;
         }
         let product = env::var("PRODUCT").unwrap_or_default();
-        Self::from_product(&product, &model_number).await
+        Model::new(&product, &model_number)
+    }
+
+    /// Builds a device from the device tree, falling back to environment variables.
+    ///
+    /// Runs before [`crate::logging::init_logging`] because the log path depends on the
+    /// device, so `tracing` has no subscriber yet. Diagnostics therefore go to stderr,
+    /// which `cadmus.sh` redirects into `info.log`.
+    pub async fn from_environment() -> anyhow::Result<Self> {
+        Self::resolve_model().await.device().await
+    }
+
+    /// Builds the hardware subset the e-ink update benchmark needs.
+    ///
+    /// Benchmark-only entry point. It detects the model exactly like
+    /// [`Device::from_environment`], including the device-tree and `PRODUCT`
+    /// fallbacks, then opens only the framebuffer through the same path,
+    /// mark, colour samples and model setup [`Model::device`] uses.
+    ///
+    /// The benchmark runs while Cadmus may be frozen with `SIGSTOP`, so it
+    /// must not open devices the frozen app already holds: constructing the
+    /// full device would fail opening the RTC with `EBUSY`.
+    #[cfg(feature = "bench")]
+    pub async fn bench_panel() -> anyhow::Result<BenchPanel> {
+        let model = Self::resolve_model().await;
+        let mark = model.mark();
+        if mark == 8 {
+            anyhow::bail!("eink_update does not support mark 8 framebuffers");
+        }
+        if mark < 11 {
+            anyhow::bail!(
+                "eink_update needs the MediaTek hwtcon driver (mark 11 or newer); device is mark {mark}"
+            );
+        }
+        let mut framebuffer = model.kobo_framebuffer1(mark)?;
+        model.configure_framebuffer(&mut framebuffer);
+        Ok(BenchPanel {
+            model,
+            mark,
+            color_samples: model.color_samples(),
+            framebuffer,
+        })
     }
 
     async fn detect_model(model_number: &str) -> Option<Model> {
@@ -229,6 +264,20 @@ impl Device {
         }
         Vec::new()
     }
+}
+
+/// Hardware the e-ink update benchmark needs without the full device stack.
+///
+/// The benchmark may run while Cadmus is frozen with `SIGSTOP`, so it must
+/// not open the devices the app holds (RTC, Wi-Fi, input, LEDs). This carries
+/// only the detected model and the framebuffer opened as [`Model::device`]
+/// opens it.
+#[cfg(feature = "bench")]
+pub struct BenchPanel {
+    pub model: Model,
+    pub mark: u8,
+    pub color_samples: usize,
+    pub framebuffer: KoboFramebuffer1,
 }
 
 /// Path of the device key on Kobo.
