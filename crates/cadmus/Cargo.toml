@@ -23,8 +23,5 @@ tikv-jemallocator = { version = "0.7", features = ["profiling"], optional = true
 tokio = { workspace = true, features = ["macros", "time"] }
 tracing = "0.1"
 
-[build-dependencies]
-build-deps = { path = "../build-deps" }
-
 [lints]
 workspace = true
