@@ -147,14 +147,9 @@ async fn list_device_directory(
         Err(_) => return Err(ConnectError::invalid_argument("invalid path")),
     };
     confine(root, &canonical).await?;
-    let metadata = tokio::fs::metadata(&canonical)
-        .await
-        .map_err(|_| ConnectError::invalid_argument("invalid path"))?;
-    if !metadata.is_dir() {
-        return Err(ConnectError::invalid_argument("path is not a directory"));
-    }
+    let opened = open_directory(root, &canonical).await?;
     let mut entries = Vec::new();
-    let mut reader = tokio::fs::read_dir(&canonical)
+    let mut reader = tokio::fs::read_dir(&opened.read_from)
         .await
         .map_err(|_| ConnectError::invalid_argument("invalid path"))?;
     while let Some(entry) = crate::fs::next_dir_entry(&mut reader).await {
@@ -162,15 +157,14 @@ async fn list_device_directory(
             continue;
         };
         let directory = metadata.is_dir();
-        if !directory
-            && !(metadata.is_file() && extension_allowed(entry.path().as_path(), extensions))
-        {
+        let path = opened.path.join(entry.file_name());
+        if !directory && !(metadata.is_file() && extension_allowed(&path, extensions)) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         entries.push(DirectoryEntry {
             name,
-            path: entry.path().to_string_lossy().into_owned(),
+            path: path.to_string_lossy().into_owned(),
             directory,
             ..Default::default()
         });
@@ -178,10 +172,92 @@ async fn list_device_directory(
     entries.sort_by_key(|entry| (!entry.directory, entry.name.to_lowercase()));
 
     Ok(DirectoryListing {
-        path: canonical.to_string_lossy().into_owned(),
-        parent: parent_within(root, &canonical).await,
+        path: opened.path.to_string_lossy().into_owned(),
+        parent: parent_within(root, &opened.path).await,
         entries,
         ..Default::default()
+    })
+}
+
+/// A directory opened for listing.
+struct OpenedDirectory {
+    /// Where the opened directory really is, checked against the file root.
+    path: PathBuf,
+    /// Path that reads the opened directory itself rather than resolving
+    /// `path` again.
+    read_from: PathBuf,
+    /// Keeps `read_from` pointing at the opened directory while it is read.
+    #[cfg(target_os = "linux")]
+    _handle: std::fs::File,
+}
+
+/// Opens `canonical` as a directory and confines the opened handle.
+///
+/// The open refuses a symlink in the last component, and the handle's real
+/// location is checked against `root` after the open, so a component swapped
+/// for a symlink after [`confine`] cannot move the listing outside the root.
+/// The entries are then read through `/proc/self/fd`, which names the opened
+/// directory instead of resolving the path again.
+#[cfg(target_os = "linux")]
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+async fn open_directory(
+    root: Option<&Path>,
+    canonical: &Path,
+) -> Result<OpenedDirectory, ConnectError> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let target = canonical.to_path_buf();
+    let handle = crate::runtime::spawn_blocking(move || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(target)
+    })
+    .await
+    .map_err(|error| {
+        tracing::warn!(error = %error, "api directory open task failed");
+        ConnectError::internal("directory open failed")
+    })?
+    .map_err(|error| {
+        tracing::debug!(error = %error, "api directory open failed");
+        match error.raw_os_error() {
+            Some(libc::ENOTDIR) => ConnectError::invalid_argument("path is not a directory"),
+            Some(libc::ENOENT) => ConnectError::not_found("file not found"),
+            _ => ConnectError::invalid_argument("invalid path"),
+        }
+    })?;
+    let read_from = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+    let path = tokio::fs::read_link(&read_from).await.map_err(|error| {
+        tracing::warn!(error = %error, "api opened directory has no readable path");
+        ConnectError::invalid_argument("invalid path")
+    })?;
+    confine(root, &path).await?;
+    Ok(OpenedDirectory {
+        path,
+        read_from,
+        _handle: handle,
+    })
+}
+
+/// Checks that `canonical` is a directory. Without `/proc`, the listing reads
+/// the canonical path.
+#[cfg(not(target_os = "linux"))]
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+async fn open_directory(
+    _root: Option<&Path>,
+    canonical: &Path,
+) -> Result<OpenedDirectory, ConnectError> {
+    let metadata = tokio::fs::metadata(canonical).await.map_err(|error| {
+        tracing::debug!(error = %error, "api directory metadata failed");
+        ConnectError::invalid_argument("invalid path")
+    })?;
+    if !metadata.is_dir() {
+        return Err(ConnectError::invalid_argument("path is not a directory"));
+    }
+    Ok(OpenedDirectory {
+        path: canonical.to_path_buf(),
+        read_from: canonical.to_path_buf(),
     })
 }
 
@@ -580,6 +656,40 @@ mod tests {
             Arc::clone(&limit).try_acquire_owned().is_ok(),
             "the permit returns after the stream ends"
         );
+    }
+
+    #[tokio::test]
+    async fn list_directory_rejects_a_symlink_out_of_the_file_root() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.epub"), b"outside").unwrap();
+        let link = root.path().join("escape");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+
+        let error = list_device_directory(Some(root.path()), link.to_str().unwrap(), &[])
+            .await
+            .expect_err("listing outside the root");
+        assert_eq!(error.code, connectrpc::ErrorCode::NotFound, "{error}");
+    }
+
+    #[tokio::test]
+    async fn list_directory_entry_paths_are_inside_the_listed_directory() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("book.epub"), b"epub").unwrap();
+        let listing = list_device_directory(
+            Some(root.path()),
+            root.path().to_str().unwrap(),
+            &[FileExtension::Epub],
+        )
+        .await
+        .expect("root lists");
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let entry = listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == "book.epub")
+            .expect("book listed");
+        assert_eq!(Path::new(&entry.path), root.join("book.epub"));
     }
 
     #[tokio::test]
