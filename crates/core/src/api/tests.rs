@@ -1355,18 +1355,81 @@ async fn private_rpc_is_only_routed_on_the_loopback_listener() {
     assert!(on_private.starts_with("HTTP/1.1 200"), "{on_private}");
 }
 
-/// `cadmus.api.internal.v1.Placeholder/Ping`, a no-op internal RPC.
+/// `cadmus.api.internal.v1.Placeholder/Ping`, a no-op internal RPC, sent with
+/// the bound port as its Host.
 async fn private_ping(addr: SocketAddr, authorization: Option<&str>) -> String {
     let auth = authorization
         .map(|value| format!("Authorization: {value}\r\n"))
         .unwrap_or_default();
+    private_ping_with_headers(addr, &format!("Host: localhost:{}\r\n{auth}", addr.port())).await
+}
+
+/// Sends the internal Ping with `headers` in place of the Host line.
+async fn private_ping_with_headers(addr: SocketAddr, headers: &str) -> String {
     http_exchange(
         addr,
         &format!(
-            "POST /cadmus.api.internal.v1.Placeholder/Ping HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            "POST /cadmus.api.internal.v1.Placeholder/Ping HTTP/1.1\r\n{headers}Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
         ),
     )
     .await
+}
+
+/// Starts the private listener; the harness must outlive the requests.
+async fn start_private_listener() -> (DeviceRuntimeHarness, SocketAddr) {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let private = harness.context.api.private_addr.unwrap();
+    (harness, private)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_accepts_its_loopback_host_names() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    let by_ip = private_ping_with_headers(private, &format!("Host: 127.0.0.1:{port}\r\n")).await;
+    let by_name = private_ping_with_headers(private, &format!("Host: localhost:{port}\r\n")).await;
+    assert!(by_ip.starts_with("HTTP/1.1 200"), "{by_ip}");
+    assert!(by_name.starts_with("HTTP/1.1 200"), "{by_name}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_foreign_or_portless_hosts() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    for host in [
+        format!("evil.example:{port}"),
+        "localhost".to_owned(),
+        format!("127.0.0.1:{}", port.wrapping_add(1)),
+    ] {
+        let response = private_ping_with_headers(private, &format!("Host: {host}\r\n")).await;
+        assert!(response.starts_with("HTTP/1.1 403"), "{host}: {response}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_browser_origin() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    let response = private_ping_with_headers(
+        private,
+        &format!("Host: localhost:{port}\r\nOrigin: http://evil.example\r\n"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_http1_without_host() {
+    let (_harness, private) = start_private_listener().await;
+    let response = private_ping_with_headers(private, "").await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
 }
 
 #[test]
