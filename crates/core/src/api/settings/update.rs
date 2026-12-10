@@ -12,10 +12,12 @@ use super::refresh::{apply_global, refresh_rate_u8};
 use super::rows;
 use crate::api::proto;
 use crate::color::Color;
+use crate::device::soft_suspend::SoftSuspendBackend as _;
+use crate::device::soft_suspend::mode::AutosleepMode;
 use crate::device::{AppContext, DevicePaths as _, reschedule_auto_suspend_alarm};
 use crate::document::file_extension::FileExtension;
 use crate::settings::{IntermKind, IntermissionDisplay, Settings, validate};
-use crate::view::settings_editor::kinds::power::apply_autosleep_settings;
+use crate::view::settings_editor::kinds::power::push_autosleep_settings;
 use crate::view::settings_editor::kinds::{SettingData, WidgetKind};
 use crate::view::settings_editor::{SettingIdentity, SettingKind};
 use crate::view::{Bus, EntryId, EntryKind, Event, Hub};
@@ -27,7 +29,6 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {
     Locale,
-    Autosleep,
     AutoSuspendAlarm,
     AutoFrontlight,
 }
@@ -35,12 +36,22 @@ enum Effect {
 /// A validated change, applied to the settings once every field passed.
 type Write = Box<dyn FnOnce(&mut Settings)>;
 
-/// Everything a validated request changes: field writes, side effects, and the
-/// editor rows to redraw.
+/// Autosleep fields a request sets. They reach the soft-suspend backend before
+/// any write, so a refusal rejects the whole request.
+#[derive(Default)]
+struct AutosleepChange {
+    mode: Option<AutosleepMode>,
+    indicate_led: Option<bool>,
+    grace: Option<f32>,
+}
+
+/// Everything a validated request changes: field writes, side effects, the
+/// autosleep fields to push, and the editor rows to redraw.
 #[derive(Default)]
 struct Patch {
     writes: Vec<Write>,
     effects: Vec<Effect>,
+    autosleep: Option<AutosleepChange>,
     rows: Vec<usize>,
 }
 
@@ -106,6 +117,13 @@ impl<'a> Plan<'a> {
         if !self.patch.effects.contains(&effect) {
             self.patch.effects.push(effect);
         }
+    }
+
+    /// The autosleep fields this request sets, created on first use.
+    fn autosleep(&mut self) -> &mut AutosleepChange {
+        self.patch
+            .autosleep
+            .get_or_insert_with(AutosleepChange::default)
     }
 
     /// Finds the choice `pick` accepts among the options the device offers
@@ -290,20 +308,20 @@ impl<'a> Plan<'a> {
             self.set(SettingIdentity::AutosleepMode, move |s| {
                 s.autosleep_mode = mode;
             })?;
-            self.effect(Effect::Autosleep);
+            self.autosleep().mode = Some(mode);
         }
         if let Some(value) = update.indicate_autosleep_led {
             self.set(SettingIdentity::IndicateAutosleepLed, move |s| {
                 s.indicate_autosleep_led = value;
             })?;
-            self.effect(Effect::Autosleep);
+            self.autosleep().indicate_led = Some(value);
         }
         if let Some(value) = update.autosleep_grace {
             let seconds = validate::autosleep_grace_seconds(value).map_err(invalid)?;
             self.set(SettingIdentity::AutosleepGrace, move |s| {
                 s.autosleep_grace = seconds;
             })?;
-            self.effect(Effect::Autosleep);
+            self.autosleep().grace = Some(seconds);
         }
         Ok(())
     }
@@ -524,8 +542,8 @@ fn plan_intermission(
 /// Writes a validated patch, runs its side effects, and redraws the editor
 /// rows whose displayed value changed.
 ///
-/// Fails only when the soft-suspend backend refuses the autosleep settings;
-/// the other writes stay applied and the autosleep mode is reverted.
+/// Autosleep fields reach the soft-suspend backend before anything is written,
+/// so a refused backend rejects the whole request with nothing changed.
 async fn apply(
     patch: Patch,
     kinds: &[Box<dyn SettingKind>],
@@ -537,6 +555,7 @@ async fn apply(
     let Patch {
         writes,
         effects,
+        autosleep,
         rows: mut indices,
     } = patch;
     indices.sort_unstable();
@@ -545,14 +564,15 @@ async fn apply(
         .iter()
         .map(|&index| rows::fetch(kinds[index].as_ref(), &context.settings, install).value)
         .collect();
+    if let Some(change) = autosleep {
+        push_autosleep(&change, bus, context).await?;
+    }
     for write in writes {
         write(&mut context.settings);
     }
-    let mut autosleep_refused = false;
     for effect in effects {
         match effect {
             Effect::Locale => crate::i18n::init(context.settings.locale.as_ref()),
-            Effect::Autosleep => autosleep_refused = !apply_autosleep_settings(context, bus).await,
             Effect::AutoSuspendAlarm => reschedule_auto_suspend_alarm(context).await,
             Effect::AutoFrontlight => bus.push_back(Event::AutoFrontlightConfigChanged),
         }
@@ -564,12 +584,51 @@ async fn apply(
             rows::notify(kind.identity(), value, hub);
         }
     }
-    if autosleep_refused {
-        return Err(ConnectError::failed_precondition(
-            "the device refused the autosleep settings",
-        ));
-    }
     Ok(())
+}
+
+/// Pushes the autosleep fields a request sets to the soft-suspend backend. The
+/// fields it leaves unset keep their current value.
+///
+/// On a refusal the device shows the same "soft-suspend mode failed"
+/// notification as when the setting is changed on the device. The backend may
+/// have taken the new LED and grace delay before refusing the mode, so both are
+/// pushed back to their saved values, because the request changes nothing.
+async fn push_autosleep(
+    change: &AutosleepChange,
+    bus: &mut Bus,
+    context: &mut AppContext,
+) -> Result<(), ConnectError> {
+    let mut proposed = context.settings.clone();
+    if let Some(mode) = change.mode {
+        proposed.autosleep_mode = mode;
+    }
+    if let Some(led) = change.indicate_led {
+        proposed.indicate_autosleep_led = led;
+    }
+    if let Some(grace) = change.grace {
+        proposed.autosleep_grace = grace;
+    }
+    let accepted = push_autosleep_settings(
+        &context.inhibitor,
+        bus,
+        proposed.autosleep_mode,
+        proposed.indicate_autosleep_led,
+        proposed.autosleep_grace_duration(),
+    )
+    .await;
+    if accepted {
+        return Ok(());
+    }
+    context
+        .inhibitor
+        .set_indicate_autosleep_led(context.settings.indicate_autosleep_led);
+    context
+        .inhibitor
+        .set_autosleep_grace(context.settings.autosleep_grace_duration());
+    Err(ConnectError::failed_precondition(
+        "the device refused the autosleep settings",
+    ))
 }
 
 fn invalid(message: &'static str) -> ConnectError {

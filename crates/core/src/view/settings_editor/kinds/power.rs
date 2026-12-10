@@ -5,6 +5,7 @@ use super::{
     WidgetKind,
 };
 use crate::device::AppContext;
+use crate::device::inhibitor::Inhibitor;
 use crate::device::reschedule_auto_suspend_alarm;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
 use crate::device::soft_suspend::mode::AutosleepMode;
@@ -230,31 +231,48 @@ fn resolve_autosleep_mode(saved: AutosleepMode, available: &[AutosleepMode]) -> 
     }
 }
 
-/// Pushes the current autosleep settings to the soft-suspend backend.
+/// Pushes autosleep settings to the soft-suspend backend.
 ///
-/// A failed write leaves the backend on its previous configuration. The setting is
-/// reverted to the mode actually in effect and the failure is reported, so the
-/// screen never shows a mode the device refused. Returns whether the backend
-/// accepted the settings.
-pub(crate) async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) -> bool {
-    let result = context
-        .inhibitor
-        .apply_settings(
-            context.settings.autosleep_mode,
-            context.settings.indicate_autosleep_led,
-            context.settings.autosleep_grace_duration(),
-        )
-        .await;
+/// A refusal is logged and reported with the same notification the editor shows,
+/// so the user always learns that the device kept its previous configuration.
+/// Returns whether the backend accepted the settings.
+pub(crate) async fn push_autosleep_settings(
+    inhibitor: &Inhibitor,
+    bus: &mut Bus,
+    mode: AutosleepMode,
+    indicate_led: bool,
+    grace: std::time::Duration,
+) -> bool {
+    let result = inhibitor.apply_settings(mode, indicate_led, grace).await;
 
     if let Err(error) = result {
         tracing::warn!(error = %error, "Failed to apply soft-suspend settings");
-        context.settings.autosleep_mode = context.inhibitor.mode();
         bus.push_back(Event::Notification(NotificationEvent::Show(fl!(
             "soft-suspend-mode-failed"
         ))));
         return false;
     }
     true
+}
+
+/// Pushes the current autosleep settings to the soft-suspend backend.
+///
+/// A failed write leaves the backend on its previous configuration. The setting is
+/// reverted to the mode actually in effect and the failure is reported, so the
+/// screen never shows a mode the device refused.
+pub(crate) async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
+    let accepted = push_autosleep_settings(
+        &context.inhibitor,
+        bus,
+        context.settings.autosleep_mode,
+        context.settings.indicate_autosleep_led,
+        context.settings.autosleep_grace_duration(),
+    )
+    .await;
+
+    if !accepted {
+        context.settings.autosleep_mode = context.inhibitor.mode();
+    }
 }
 
 #[async_trait::async_trait(?Send)]
