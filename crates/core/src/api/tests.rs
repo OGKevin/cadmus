@@ -1288,15 +1288,17 @@ async fn grpc_over_http2_serves_get_status() {
         .await
         .unwrap();
     let addr = harness.context.api.local_addr().unwrap();
-    let (status, content_type, body_len) =
+    let (status, content_type, body_len, grpc_code) =
         drive_request(&mut harness, async move { grpc_status(addr).await }).await;
     assert_eq!(status, 200);
     assert_eq!(content_type, "application/grpc+proto");
     assert!(body_len >= 5, "grpc frame header missing");
+    assert_eq!(grpc_code.as_deref(), Some("0"), "grpc-status trailer");
 }
 
-/// One gRPC call over cleartext HTTP/2 with prior knowledge.
-async fn grpc_status(addr: SocketAddr) -> (u16, String, usize) {
+/// One gRPC call over cleartext HTTP/2 with prior knowledge. Returns the HTTP
+/// status, content type, body length and the `grpc-status` trailer.
+async fn grpc_status(addr: SocketAddr) -> (u16, String, usize, Option<String>) {
     let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
     let (client, connection) = h2::client::handshake(tcp).await.unwrap();
     tokio::spawn(async move {
@@ -1330,7 +1332,13 @@ async fn grpc_status(addr: SocketAddr) -> (u16, String, usize) {
         body_len += chunk.len();
         let _ = body.flow_control().release_capacity(chunk.len());
     }
-    (status, content_type, body_len)
+    let trailers = body.trailers().await.unwrap();
+    let grpc_code = trailers
+        .as_ref()
+        .and_then(|trailers| trailers.get("grpc-status"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (status, content_type, body_len, grpc_code)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
