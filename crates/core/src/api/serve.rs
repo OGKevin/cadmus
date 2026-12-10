@@ -11,6 +11,7 @@ use cadmus_api_proto::locale_from_dir;
 
 pub(super) use cadmus_api_proto::locale_dir;
 use connectrpc::{ConnectError, ConnectRpcService, Router};
+use http::header::{HOST, ORIGIN};
 use http::{HeaderMap, Method, Request, Response, StatusCode};
 use http_body::{Body, Frame, SizeHint};
 use http_body_util::{BodyExt, Full, StreamBody};
@@ -402,6 +403,7 @@ pub(super) async fn listen(
         Scope::Public => router,
         Scope::Internal => super::internal::register(&handler, router),
     };
+    let local_port = listener.local_addr().ok().map(|addr| addr.port());
     let rpc = Auth {
         inner: ConnectRpcService::new(router),
         token: config.token,
@@ -410,6 +412,7 @@ pub(super) async fn listen(
         hub,
         inhibitor,
         failures: config.auth_failures,
+        local_port,
     };
     let app = AppService {
         rpc,
@@ -660,6 +663,32 @@ pub(super) async fn site_locale(
     Locale::LOCALE_EN
 }
 
+/// Whether a loopback request names this listener's bound port on a loopback
+/// host and carries no `Origin`, which browsers send on cross-site requests.
+fn loopback_request_allowed(req: &Request<Incoming>, port: u16) -> bool {
+    if req.headers().contains_key(ORIGIN) {
+        return false;
+    }
+    let host = req.headers().get(HOST);
+    let authority = req.uri().authority();
+    if host.is_none() && authority.is_none() {
+        return false;
+    }
+    let host_ok = host.is_none_or(|value| {
+        value
+            .to_str()
+            .is_ok_and(|name| is_loopback_name(name, port))
+    });
+    let authority_ok = authority.is_none_or(|value| is_loopback_name(value.as_str(), port));
+    host_ok && authority_ok
+}
+
+/// Whether `name` is `127.0.0.1:<port>` or `localhost:<port>`.
+fn is_loopback_name(name: &str, port: u16) -> bool {
+    name.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+        || name.eq_ignore_ascii_case(&format!("localhost:{port}"))
+}
+
 #[derive(Clone)]
 struct Auth {
     inner: ConnectRpcService,
@@ -669,6 +698,7 @@ struct Auth {
     hub: Hub,
     inhibitor: Arc<Inhibitor>,
     failures: Arc<AtomicU32>,
+    local_port: Option<u16>,
 }
 
 impl Service<Request<Incoming>> for Auth {
@@ -684,6 +714,17 @@ impl Service<Request<Incoming>> for Auth {
         let scope = self.scope;
         let method = req.method().clone();
         let path = req.uri().path().to_owned();
+        if scope == Scope::Internal
+            && !self
+                .local_port
+                .is_some_and(|port| loopback_request_allowed(&req, port))
+        {
+            let response =
+                ConnectError::permission_denied("the loopback api accepts only local requests")
+                    .into_http_response(req.headers());
+            log_access(scope, &method, &path, response.status(), Duration::ZERO);
+            return Box::pin(async { Ok(leased_response(response, None)) });
+        }
         if let Some(token) = self.token.as_ref()
             && !open_status(&path)
         {
