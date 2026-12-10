@@ -169,6 +169,11 @@ impl ToggleableKeyboard {
         self.visible
     }
 
+    /// Returns the inner keyboard rect, or `None` when the keyboard is hidden.
+    pub fn keyboard_rect(&self) -> Option<Rectangle> {
+        self.children.get(1).map(|keyboard| *keyboard.rect())
+    }
+
     /// Returns the height the keyboard will occupy when visible.
     ///
     /// This is useful for layout calculations before showing the keyboard.
@@ -186,11 +191,8 @@ impl ToggleableKeyboard {
         }
     }
 
-    /// Shows the keyboard by creating the separator and keyboard views.
-    ///
-    /// This method calculates the proper positioning based on the parent rect
-    /// and creates both the separator line and the keyboard itself.
-    fn show(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
+    /// Computes the separator and keyboard rects for the given parent rect.
+    fn child_rects(&self, parent_rect: Rectangle, context: &AppContext) -> (Rectangle, Rectangle) {
         let dpi = context.device.dpi();
         let small_height = scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32;
         let thickness = scale_by_dpi(THICKNESS_MEDIUM, dpi) as i32;
@@ -203,23 +205,31 @@ impl ToggleableKeyboard {
             small_thickness
         };
 
-        let separator = Filler::new(
+        (
             rect![
-                self.parent_rect.min.x,
-                self.parent_rect.max.y - keyboard_height,
-                self.parent_rect.max.x,
-                self.parent_rect.max.y - keyboard_height + thickness
+                parent_rect.min.x,
+                parent_rect.max.y - keyboard_height,
+                parent_rect.max.x,
+                parent_rect.max.y - keyboard_height + thickness
             ],
-            BLACK,
-        );
-        self.children.push(Box::new(separator) as Box<dyn View>);
+            rect![
+                parent_rect.min.x,
+                parent_rect.max.y - keyboard_height + big_thickness,
+                parent_rect.max.x,
+                parent_rect.max.y - bottom_offset
+            ],
+        )
+    }
 
-        let mut kb_rect = rect![
-            self.parent_rect.min.x,
-            self.parent_rect.max.y - keyboard_height + big_thickness,
-            self.parent_rect.max.x,
-            self.parent_rect.max.y - bottom_offset
-        ];
+    /// Shows the keyboard by creating the separator and keyboard views.
+    ///
+    /// This method calculates the proper positioning based on the parent rect
+    /// and creates both the separator line and the keyboard itself.
+    fn show(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
+        let (separator_rect, mut kb_rect) = self.child_rects(self.parent_rect, context);
+
+        let separator = Filler::new(separator_rect, BLACK);
+        self.children.push(Box::new(separator) as Box<dyn View>);
 
         let saved_layout = self.layout.map(|layout| {
             let saved = context.settings.keyboard_layout.clone();
@@ -312,6 +322,25 @@ impl View for ToggleableKeyboard {
 
     fn id(&self) -> Id {
         self.id
+    }
+
+    fn resize(
+        &mut self,
+        rect: Rectangle,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
+        self.parent_rect = rect;
+        if self.visible {
+            let (separator_rect, kb_rect) = self.child_rects(rect, context);
+            self.children[0].resize(separator_rect, hub, rq, context);
+            self.children[1].resize(kb_rect, hub, rq, context);
+
+            self.rect = *self.children[1].rect();
+            self.rect.absorb(self.children[0].rect());
+            rq.add(RenderData::new(self.id, self.rect, UpdateMode::Gui));
+        }
     }
 }
 
@@ -587,6 +616,82 @@ mod tests {
         keyboard.set_visible(false, &hub, &mut rq, &mut context);
 
         assert!(!keyboard.is_visible());
+        assert!(rq.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_resize_while_visible_rebuilds_children_at_new_parent_rect() {
+        let mut keyboard = create_test_keyboard();
+        let (hub, mut receiver) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context_with_keyboard_data().await;
+        keyboard.set_number_mode(true);
+        keyboard.toggle(&hub, &mut rq, &mut context);
+        let previous_rect = keyboard.rect;
+        rq = RenderQueue::new();
+
+        let parent_rect = rect![0, 0, 400, 600];
+        keyboard.resize(parent_rect, &hub, &mut rq, &mut context);
+
+        assert!(keyboard.is_visible());
+        assert!(keyboard.number_mode);
+        assert!(keyboard.layout.is_none());
+        assert!(keyboard.has_bottom_bar);
+        assert_eq!(keyboard.parent_rect, parent_rect);
+        assert_eq!(keyboard.children.len(), 2);
+        assert_ne!(keyboard.rect, previous_rect);
+        assert_eq!(keyboard.rect.max.x, parent_rect.max.x);
+        assert!(keyboard.rect.max.y < parent_rect.max.y);
+        assert_eq!(rq.len(), 1);
+        assert!(receiver.try_recv().is_err(), "resize must not hide");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_resize_while_visible_preserves_keyboard_child() {
+        use crate::view::key::Key;
+
+        let mut keyboard = create_test_keyboard();
+        let (hub, _receiver) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context_with_keyboard_data().await;
+        keyboard.set_number_mode(true);
+        keyboard.toggle(&hub, &mut rq, &mut context);
+        let previous_keyboard_id = keyboard.children[1].id();
+
+        rq = RenderQueue::new();
+        keyboard.resize(rect![0, 0, 400, 600], &hub, &mut rq, &mut context);
+
+        assert!(keyboard.is_visible());
+        assert_eq!(keyboard.children[1].id(), previous_keyboard_id);
+
+        let child = keyboard.children[1]
+            .downcast_ref::<Keyboard>()
+            .expect("second child must be the Keyboard");
+        let locked_key_count = child
+            .children()
+            .iter()
+            .filter(|key| key.downcast_ref::<Key>().is_some_and(|key| key.is_locked()))
+            .count();
+        assert!(
+            locked_key_count > 0,
+            "number-mode Alternate keys must stay locked after resize"
+        );
+        assert_eq!(context.kb_rect, *child.rect());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_resize_while_hidden_only_updates_parent_rect() {
+        let mut keyboard = create_test_keyboard();
+        let (hub, _receiver) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context_with_keyboard_data().await;
+
+        let parent_rect = rect![0, 0, 400, 600];
+        keyboard.resize(parent_rect, &hub, &mut rq, &mut context);
+
+        assert!(!keyboard.is_visible());
+        assert_eq!(keyboard.parent_rect, parent_rect);
+        assert!(keyboard.children.is_empty());
         assert!(rq.is_empty());
     }
 }
