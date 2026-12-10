@@ -4,8 +4,8 @@ mod harfbuzz_sys;
 use self::freetype_sys::*;
 use self::harfbuzz_sys::*;
 
-use crate::color::Color;
-use crate::framebuffer::Framebuffer;
+use crate::color::{BLACK, Color};
+use crate::framebuffer::{Framebuffer, noise_bit};
 use crate::geom::{Point, Vec2};
 use crate::helpers::IsHidden;
 use anyhow::{Error, format_err};
@@ -2721,6 +2721,82 @@ impl Font {
                         let alpha = blackness as f32 / 255.0;
                         let pt = top_left + pt!(x, y);
                         fb.set_blended_pixel(pt.x as u32, pt.y as u32, color, alpha);
+                    }
+                }
+
+                pos += glyph.advance;
+            }
+
+            for (_, face) in fallback_faces {
+                FT_Done_Face(face);
+            }
+        }
+    }
+
+    /// Renders a render plan as a sparse ink pattern: a glyph pixel is
+    /// black only when its blue-noise threshold falls below the pixel's
+    /// coverage scaled by `coverage`, so values below 255 thin the strokes
+    /// into a dotted texture. Unlike `render`, no antialiased blending
+    /// happens — the result is pure on/off pixels, safe for monochrome
+    /// e-ink waveform modes.
+    ///
+    /// Used by views that encode color information as ink density on a
+    /// monochrome display.
+    pub fn render_textured(
+        &mut self,
+        fb: &mut dyn Framebuffer,
+        coverage: u8,
+        render_plan: &RenderPlan,
+        origin: Point,
+    ) {
+        unsafe {
+            let mut pos = origin;
+            let mut fallback_faces = FxHashMap::default();
+
+            for (index, glyph) in render_plan.glyphs.iter().enumerate() {
+                let face = if let Some(script) = render_plan.scripts.get(&index) {
+                    *fallback_faces.entry(script).or_insert_with(|| {
+                        let font_data = font_data_from_script(*script);
+                        let mut face = ptr::null_mut();
+                        FT_New_Memory_Face(
+                            (self.lib).0,
+                            font_data.as_ptr() as *const FtByte,
+                            font_data.len() as libc::c_long,
+                            0,
+                            &mut face,
+                        );
+                        FT_Set_Pixel_Sizes(
+                            face,
+                            (*(*self.face).size).metrics.x_ppem as libc::c_uint,
+                            0,
+                        );
+                        face
+                    })
+                } else {
+                    self.face
+                };
+
+                FT_Load_Glyph(face, glyph.codepoint, FT_LOAD_RENDER | FT_LOAD_NO_HINTING);
+
+                let glyph_slot = (*face).glyph;
+                let top_left =
+                    pos + glyph.offset + pt!((*glyph_slot).bitmap_left, -(*glyph_slot).bitmap_top);
+                let bitmap = &(*glyph_slot).bitmap;
+
+                for y in 0..bitmap.rows {
+                    for x in 0..bitmap.width {
+                        let blackness = *bitmap.buffer.offset((bitmap.pitch * y + x) as isize);
+                        if blackness == 0 {
+                            continue;
+                        }
+                        // Widen before scaling: u8 saturating multiplication
+                        // would clamp every dense pixel to 255, collapsing
+                        // all coverage levels into solid black.
+                        let ink = (u16::from(blackness) * u16::from(coverage) / 255) as u8;
+                        let pt = top_left + pt!(x, y);
+                        if noise_bit(pt.x as u32, pt.y as u32, ink) {
+                            fb.set_pixel(pt.x as u32, pt.y as u32, BLACK);
+                        }
                     }
                 }
 
