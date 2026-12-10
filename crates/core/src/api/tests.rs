@@ -2,10 +2,12 @@
 
 use super::public::{StartError, suspend, turn_off, turn_on};
 use super::*;
-use crate::device::DevicePaths;
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::device::wifi::{Essid, NetworkInfo};
+use crate::device::{DevicePaths, DeviceRuntime};
 use crate::settings::WifiMode;
+use crate::settings::versioned::SettingsManager;
+use crate::version::get_current_version;
 #[cfg(feature = "emulator")]
 use crate::view::EntryId;
 use connectrpc::ConnectError;
@@ -264,6 +266,35 @@ async fn update_settings(
     .await
 }
 
+async fn update_settings_saving_to(
+    harness: &mut DeviceRuntimeHarness,
+    manager: &SettingsManager,
+    request: proto::UpdateSettingsRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    let (tx, rx) = oneshot::channel();
+    let mut runtime = DeviceRuntime {
+        view: &mut harness.view,
+        history: &mut harness.history,
+        tasks: &mut harness.tasks,
+        updating: &mut harness.updating,
+        settings_manager: Some(manager),
+        startup_cwd: None,
+        background_tasks: None,
+    };
+    settings::handle(
+        settings::Command::Update {
+            request: Box::new(request),
+            reply: tx,
+        },
+        &harness.hub_tx,
+        &mut harness.bus,
+        &mut harness.context,
+        &mut runtime,
+    )
+    .await;
+    rx.await.unwrap()
+}
+
 async fn add_library(
     harness: &mut DeviceRuntimeHarness,
     request: proto::AddLibraryRequest,
@@ -478,6 +509,83 @@ async fn negative_durations_are_rejected_without_writing() {
     assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
     let after = get_settings(&mut harness).await.expect("read");
     assert_eq!(after, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_request_saves_nothing() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let auto_suspend = harness.context.settings.auto_suspend;
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            font_family: Some("No Such Font".into()),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect_err("unknown font family");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
+    assert!(!dir.path().join("Settings").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accepted_request_saves_settings() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect("partial update");
+    assert!(dir.path().join("Settings").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_autosleep_mode_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let sysfs =
+        crate::context::test_helpers::install_linux_soft_suspend(&mut harness.context).await;
+    std::fs::remove_file(sysfs.path().join("autosleep")).expect("remove autosleep node");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let auto_suspend = harness.context.settings.auto_suspend;
+    let mode = harness.context.settings.autosleep_mode;
+    let grace = harness.context.settings.autosleep_grace;
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_mode: Some(proto::AutosleepMode::AUTOSLEEP_MODE_FREEZE.into()),
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect_err("the device refuses the autosleep mode");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
+    assert_eq!(harness.context.settings.autosleep_mode, mode);
+    assert_eq!(harness.context.settings.autosleep_grace, grace);
+    assert!(harness.bus.iter().any(|event| matches!(
+        event,
+        crate::view::Event::Notification(crate::view::NotificationEvent::Show(_))
+    )));
+    assert!(!dir.path().join("Settings").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

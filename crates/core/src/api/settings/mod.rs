@@ -86,15 +86,14 @@ fn unavailable_shared() -> ConnectError {
 
 /// Saves and reads back the document after a write.
 ///
-/// A write can fail after some settings already changed (the soft-suspend
-/// backend refusing the autosleep mode), so the settings are saved whenever
-/// storage is not shared, and the error is returned afterwards.
+/// A rejected request changes nothing, so it saves nothing. A successful one is
+/// saved unless storage is shared; the error is returned in either case.
 async fn finish(
     result: Result<(), ConnectError>,
     context: &AppContext,
     runtime: &DeviceRuntime<'_>,
 ) -> Result<SettingsDocument, ConnectError> {
-    if !context.shared {
+    if result.is_ok() && !context.shared {
         save(context, runtime).await;
     }
     result?;
