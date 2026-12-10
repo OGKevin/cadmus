@@ -8,7 +8,9 @@ use super::layout::{ImageMaterial, InlineMaterial, StyleData, TextMaterial};
 use super::layout::{LineStats, ListStyleType, WordSpacing};
 use super::parse::{parse_color, parse_line_height, parse_list_style_type, parse_vertical_align};
 use super::parse::{parse_display, parse_edge, parse_float, parse_text_align, parse_text_indent};
-use super::parse::{parse_font_features, parse_font_size, parse_font_variant, parse_font_weight};
+use super::parse::{
+    parse_font_features, parse_font_size, parse_font_variant, parse_font_weight, parse_font_width,
+};
 use super::parse::{
     parse_font_kind, parse_font_style, parse_height, parse_inline_material, parse_width,
 };
@@ -17,7 +19,7 @@ use super::style::{StyleSheet, specified_values};
 use super::xml::XmlExt;
 use crate::document::pdf::PdfOpener;
 use crate::document::{Document, Location};
-use crate::font::{FontFamily, FontOpener};
+use crate::font::{FontFamily, FontOpener, FontSpec};
 use crate::framebuffer::{Framebuffer, Pixmap};
 use crate::geom::{Edge, Point, Rectangle, Vec2};
 use crate::helpers::{Normalize, decode_entities};
@@ -292,6 +294,12 @@ impl Engine {
             .get("font-weight")
             .and_then(|value| parse_font_weight(value))
             .unwrap_or(parent_style.font_weight);
+
+        style.font_width = props
+            .get("font-width")
+            .or_else(|| props.get("font-stretch"))
+            .and_then(|value| parse_font_width(value))
+            .unwrap_or(parent_style.font_width);
 
         style.color = props
             .get("color")
@@ -916,6 +924,12 @@ impl Engine {
                     .and_then(|value| parse_font_weight(value))
                     .unwrap_or(parent_style.font_weight);
 
+                style.font_width = props
+                    .get("font-width")
+                    .or_else(|| props.get("font-stretch"))
+                    .and_then(|value| parse_font_width(value))
+                    .unwrap_or(parent_style.font_width);
+
                 style.font_features = props
                     .get("font-feature-settings")
                     .map(|value| parse_font_features(value))
@@ -1035,13 +1049,18 @@ impl Engine {
         let mut items = Vec::new();
         let mut floats = Vec::new();
         let big_stretch = 3 * {
-            let font_size = (parent_style.font_size * 64.0) as u32;
-            let font = self.fonts.as_mut().unwrap().get_mut(
-                parent_style.font_kind,
-                parent_style.font_style,
-                parent_style.font_weight,
-            );
-            font.set_size(font_size, self.dpi);
+            let spec = FontSpec {
+                size: (parent_style.font_size * 64.0) as u32,
+                style: parent_style.font_style,
+                weight: parent_style.font_weight,
+                width: parent_style.font_width,
+            };
+            let font = self
+                .fonts
+                .as_mut()
+                .unwrap()
+                .get_mut(parent_style.font_kind, spec);
+            font.configure(spec, self.dpi);
             font.plan(" ", None, None).width
         };
 
@@ -1116,12 +1135,18 @@ impl Engine {
                 }) => {
                     let font_size = (style.font_size * 64.0) as u32;
                     let space_plan = {
-                        let font = self.fonts.as_mut().unwrap().get_mut(
-                            parent_style.font_kind,
-                            parent_style.font_style,
-                            parent_style.font_weight,
-                        );
-                        font.set_size(font_size, self.dpi);
+                        let spec = FontSpec {
+                            size: font_size,
+                            style: style.font_style,
+                            weight: style.font_weight,
+                            width: style.font_width,
+                        };
+                        let font = self
+                            .fonts
+                            .as_mut()
+                            .unwrap()
+                            .get_mut(parent_style.font_kind, spec);
+                        font.configure(spec, self.dpi);
                         font.plan(" 0.", None, None)
                     };
                     let mut start_index = 0;
@@ -1135,12 +1160,18 @@ impl Engine {
                                     let buf = &text[start_index..start_index + j];
                                     let local_offset = offset + start_index;
                                     let mut plan = {
-                                        let font = self.fonts.as_mut().unwrap().get_mut(
-                                            style.font_kind,
-                                            style.font_style,
-                                            style.font_weight,
-                                        );
-                                        font.set_size(font_size, self.dpi);
+                                        let spec = FontSpec {
+                                            size: font_size,
+                                            style: style.font_style,
+                                            weight: style.font_weight,
+                                            width: style.font_width,
+                                        };
+                                        let font = self
+                                            .fonts
+                                            .as_mut()
+                                            .unwrap()
+                                            .get_mut(style.font_kind, spec);
+                                        font.configure(spec, self.dpi);
                                         font.plan(buf, None, style.font_features.as_deref())
                                     };
                                     plan.space_out(style.letter_spacing);
@@ -1156,6 +1187,7 @@ impl Engine {
                                             font_kind: style.font_kind,
                                             font_style: style.font_style,
                                             font_weight: style.font_weight,
+                                            font_width: style.font_width,
                                             vertical_align: style.vertical_align,
                                             letter_spacing: style.letter_spacing,
                                             font_size,
@@ -1531,8 +1563,14 @@ impl Engine {
 
         let (ascender, descender) = {
             let fonts = self.fonts.as_mut().unwrap();
-            let font = fonts.get_mut(style.font_kind, style.font_style, style.font_weight);
-            font.set_size((style.font_size * 64.0) as u32, self.dpi);
+            let spec = FontSpec {
+                size: (style.font_size * 64.0) as u32,
+                style: style.font_style,
+                weight: style.font_weight,
+                width: style.font_width,
+            };
+            let font = fonts.get_mut(style.font_kind, spec);
+            font.configure(spec, self.dpi);
             (font.ascender(), font.descender())
         };
 
@@ -1687,15 +1725,18 @@ impl Engine {
                                 font_kind,
                                 font_style,
                                 font_weight,
+                                font_width,
                                 font_size,
                                 ..
                             }) => {
-                                let font = self.fonts.as_mut().unwrap().get_mut(
-                                    *font_kind,
-                                    *font_style,
-                                    *font_weight,
-                                );
-                                font.set_size(*font_size, self.dpi);
+                                let spec = FontSpec {
+                                    size: *font_size,
+                                    style: *font_style,
+                                    weight: *font_weight,
+                                    width: *font_width,
+                                };
+                                let font = self.fonts.as_mut().unwrap().get_mut(*font_kind, spec);
+                                font.configure(spec, self.dpi);
                                 font.crop_right(plan, max_width);
                                 *width = plan.width;
                             }
@@ -1733,12 +1774,14 @@ impl Engine {
         if let Some(prefix) = draw_state.prefix.as_ref() {
             let font_size = (style.font_size * 64.0) as u32;
             let prefix_plan = {
-                let font = self.fonts.as_mut().unwrap().get_mut(
-                    style.font_kind,
-                    style.font_style,
-                    style.font_weight,
-                );
-                font.set_size(font_size, self.dpi);
+                let spec = FontSpec {
+                    size: font_size,
+                    style: style.font_style,
+                    weight: style.font_weight,
+                    width: style.font_width,
+                };
+                let font = self.fonts.as_mut().unwrap().get_mut(style.font_kind, spec);
+                font.configure(spec, self.dpi);
                 font.plan(prefix, None, style.font_features.as_deref())
             };
             let (start_x, _) = para_shape[0];
@@ -1758,6 +1801,7 @@ impl Engine {
                     font_kind: style.font_kind,
                     font_style: style.font_style,
                     font_weight: style.font_weight,
+                    font_width: style.font_width,
                     font_size,
                     color: style.color,
                 }));
@@ -1831,6 +1875,7 @@ impl Engine {
                                     font_kind: element.font_kind,
                                     font_style: element.font_style,
                                     font_weight: element.font_weight,
+                                    font_width: element.font_width,
                                     font_size: element.font_size,
                                     color: element.color,
                                 }));
@@ -2018,12 +2063,14 @@ impl Engine {
             if let ParagraphItem::Penalty { width, .. } = items[index] {
                 if width > 0 {
                     if let Some(DrawCommand::Text(tc)) = page.last_mut() {
-                        let font = self.fonts.as_mut().unwrap().get_mut(
-                            tc.font_kind,
-                            tc.font_style,
-                            tc.font_weight,
-                        );
-                        font.set_size(tc.font_size, self.dpi);
+                        let spec = FontSpec {
+                            size: tc.font_size,
+                            style: tc.font_style,
+                            weight: tc.font_weight,
+                            width: tc.font_width,
+                        };
+                        let font = self.fonts.as_mut().unwrap().get_mut(tc.font_kind, spec);
+                        font.configure(spec, self.dpi);
                         let mut hyphen_plan = font.plan("-", None, None);
                         tc.rect.max.x += hyphen_plan.width;
                         tc.plan.append(&mut hyphen_plan);
@@ -2076,12 +2123,18 @@ impl Engine {
     ) -> ParagraphItem<ParagraphElement> {
         let offset = element.offset + index;
         let mut plan = {
-            let font = self.fonts.as_mut().unwrap().get_mut(
-                element.font_kind,
-                element.font_style,
-                element.font_weight,
-            );
-            font.set_size(element.font_size, self.dpi);
+            let spec = FontSpec {
+                size: element.font_size,
+                style: element.font_style,
+                weight: element.font_weight,
+                width: element.font_width,
+            };
+            let font = self
+                .fonts
+                .as_mut()
+                .unwrap()
+                .get_mut(element.font_kind, spec);
+            font.configure(spec, self.dpi);
             font.plan(chunk, None, element.font_features.as_deref())
         };
         plan.space_out(element.letter_spacing);
@@ -2096,6 +2149,7 @@ impl Engine {
                 font_kind: element.font_kind,
                 font_style: element.font_style,
                 font_weight: element.font_weight,
+                font_width: element.font_width,
                 font_size: element.font_size,
                 vertical_align: element.vertical_align,
                 letter_spacing: element.letter_spacing,
@@ -2122,12 +2176,18 @@ impl Engine {
                 } => {
                     let text = &element.text;
                     let (hyphen_width, stretch) = {
-                        let font = self.fonts.as_mut().unwrap().get_mut(
-                            element.font_kind,
-                            element.font_style,
-                            element.font_weight,
-                        );
-                        font.set_size(element.font_size, self.dpi);
+                        let spec = FontSpec {
+                            size: element.font_size,
+                            style: element.font_style,
+                            weight: element.font_weight,
+                            width: element.font_width,
+                        };
+                        let font = self
+                            .fonts
+                            .as_mut()
+                            .unwrap()
+                            .get_mut(element.font_kind, spec);
+                        font.configure(spec, self.dpi);
                         let plan = font.plan(" -", None, element.font_features.as_deref());
                         (plan.glyph_advance(1), 3 * plan.glyph_advance(0))
                     };
@@ -2244,18 +2304,21 @@ impl Engine {
                     font_kind,
                     font_style,
                     font_weight,
+                    font_width,
                     letter_spacing,
                     ref font_features,
                     ..
                 }) = merged_element
                 {
                     *plan = {
-                        let font = self.fonts.as_mut().unwrap().get_mut(
-                            font_kind,
-                            font_style,
-                            font_weight,
-                        );
-                        font.set_size(font_size, self.dpi);
+                        let spec = FontSpec {
+                            size: font_size,
+                            style: font_style,
+                            weight: font_weight,
+                            width: font_width,
+                        };
+                        let font = self.fonts.as_mut().unwrap().get_mut(font_kind, spec);
+                        font.configure(spec, self.dpi);
                         font.plan(text, None, font_features.as_ref().map(Vec::as_slice))
                     };
                     plan.space_out(letter_spacing);
@@ -2326,18 +2389,21 @@ impl Engine {
                         font_kind,
                         font_style,
                         font_weight,
+                        font_width,
                         letter_spacing,
                         ref font_features,
                         ..
                     }) = merged_element
                     {
                         *plan = {
-                            let font = self.fonts.as_mut().unwrap().get_mut(
-                                font_kind,
-                                font_style,
-                                font_weight,
-                            );
-                            font.set_size(font_size, self.dpi);
+                            let spec = FontSpec {
+                                size: font_size,
+                                style: font_style,
+                                weight: font_weight,
+                                width: font_width,
+                            };
+                            let font = self.fonts.as_mut().unwrap().get_mut(font_kind, spec);
+                            font.configure(spec, self.dpi);
                             font.plan(text, None, font_features.as_ref().map(Vec::as_slice))
                         };
                         plan.space_out(letter_spacing);
@@ -2382,6 +2448,7 @@ impl Engine {
                     font_kind,
                     font_style,
                     font_weight,
+                    font_width,
                     font_size,
                     color,
                     ..
@@ -2392,19 +2459,21 @@ impl Engine {
                     font_kind,
                     font_style,
                     font_weight,
+                    font_width,
                     font_size,
                     color,
                     ..
                 }) => {
-                    let font =
-                        self.fonts
-                            .as_mut()
-                            .unwrap()
-                            .get_mut(*font_kind, *font_style, *font_weight);
-                    let font_size = (scale_factor * *font_size as f32) as u32;
+                    let spec = FontSpec {
+                        size: *font_size,
+                        style: *font_style,
+                        weight: *font_weight,
+                        width: *font_width,
+                    };
+                    let font = self.fonts.as_mut().unwrap().get_mut(*font_kind, spec);
                     let position = Point::from(scale_factor * Vec2::from(*position));
                     let plan = plan.scale(scale_factor);
-                    font.set_size(font_size, self.dpi);
+                    font.configure(spec, self.dpi * scale_factor as u16);
                     font.render(&mut fb, *color, &plan, position);
                 }
                 DrawCommand::Image(ImageCommand {
@@ -2480,30 +2549,14 @@ fn format_list_prefix(kind: ListStyleType, index: usize) -> Option<String> {
 /// [`Engine::set_font_family`].
 fn build_default_reader_fonts(install_dir: &std::path::Path) -> Result<Fonts, Error> {
     let opener = FontOpener::new()?;
-    let font_path = |name: &str| -> std::path::PathBuf { install_dir.join("fonts").join(name) };
-    let mut fonts = Fonts {
-        serif: FontFamily {
-            regular: opener.open(font_path("Libron-Regular.ttf").as_path())?,
-            italic: opener.open(font_path("Libron-Italic.ttf").as_path())?,
-            bold: opener.open(font_path("Libron-Bold.ttf").as_path())?,
-            bold_italic: opener.open(font_path("Libron-BoldItalic.ttf").as_path())?,
-        },
-        sans_serif: FontFamily {
-            regular: opener.open(font_path("NV_Jost-Regular.ttf").as_path())?,
-            italic: opener.open(font_path("NV_Jost-Italic.ttf").as_path())?,
-            bold: opener.open(font_path("NV_Jost-Bold.ttf").as_path())?,
-            bold_italic: opener.open(font_path("NV_Jost-BoldItalic.ttf").as_path())?,
-        },
-        monospace: FontFamily {
-            regular: opener.open(font_path("SourceCodeVariable-Roman.otf").as_path())?,
-            italic: opener.open(font_path("SourceCodeVariable-Italic.otf").as_path())?,
-            bold: opener.open(font_path("SourceCodeVariable-Roman.otf").as_path())?,
-            bold_italic: opener.open(font_path("SourceCodeVariable-Italic.otf").as_path())?,
-        },
+    let search_path = install_dir.join("fonts");
+    let font_path = |name: &str| -> std::path::PathBuf { search_path.join(name) };
+    let fonts = Fonts {
+        serif: FontFamily::from_name("Libron", &search_path)?,
+        sans_serif: FontFamily::from_name("NV Jost", &search_path)?,
+        monospace: FontFamily::from_name("SourceCodeVF", &search_path)?,
         cursive: opener.open(font_path("Parisienne-Regular.ttf").as_path())?,
         fantasy: opener.open(font_path("Delius-Regular.ttf").as_path())?,
     };
-    fonts.monospace.bold.set_variations(&["wght=600"]);
-    fonts.monospace.bold_italic.set_variations(&["wght=600"]);
     Ok(fonts)
 }

@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-11-28T11:46:01+01:00\n"
+"POT-Creation-Date: 2026-12-09T00:33:57Z\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -2513,8 +2513,8 @@ msgstr ""
 
 #: src/fonts.md:92
 msgid ""
-"To add your own fonts, copy `.ttf` or `.otf` files into your custom font "
-"directory (by default at the root of your Kobo device):"
+"To add your own fonts, copy `.ttf`, `.otf`, `.ttc` or `.otc` files into your "
+"custom font directory (by default at the root of your Kobo device):"
 msgstr ""
 
 #: src/fonts.md:103

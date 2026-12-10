@@ -16,6 +16,11 @@ pub const TT_MS_LANGID_ENGLISH_UNITED_STATES: libc::c_ushort = 0x0409;
 pub const FT_GLYPH_BBOX_UNSCALED: GlyphBBoxMode = 0;
 pub const FT_GLYPH_BBOX_PIXELS: GlyphBBoxMode = 3;
 
+pub const FT_STYLE_FLAG_ITALIC: libc::c_long = 1 << 0;
+pub const FT_STYLE_FLAG_BOLD: libc::c_long = 1 << 1;
+
+pub const FT_SFNT_OS2: libc::c_int = 2;
+
 pub type FtError = libc::c_int;
 pub type FtByte = libc::c_uchar;
 pub type FtF26Dot6 = libc::c_long;
@@ -77,6 +82,7 @@ unsafe extern "C" {
         idx: libc::c_uint,
         name: *mut FtSfntName,
     ) -> FtError;
+    pub fn FT_Get_Sfnt_Table(face: *mut FtFace, tag: libc::c_int) -> *mut libc::c_void;
 }
 
 #[repr(C)]
@@ -124,6 +130,50 @@ impl Default for FtSfntName {
     fn default() -> Self {
         unsafe { mem::zeroed() }
     }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct FtSfntOs2 {
+    pub version: libc::c_ushort,
+    pub x_avg_char_width: libc::c_short,
+    pub us_weight_class: libc::c_ushort,
+    pub us_width_class: libc::c_ushort,
+    pub fs_type: libc::c_ushort,
+    pub y_subscript_x_size: libc::c_short,
+    pub y_subscript_y_size: libc::c_short,
+    pub y_subscript_x_offset: libc::c_short,
+    pub y_subscript_y_offset: libc::c_short,
+    pub y_superscript_x_size: libc::c_short,
+    pub y_superscript_y_size: libc::c_short,
+    pub y_superscript_x_offset: libc::c_short,
+    pub y_superscript_y_offset: libc::c_short,
+    pub y_strikeout_size: libc::c_short,
+    pub y_strikeout_position: libc::c_short,
+    pub s_family_class: libc::c_short,
+    pub panose: [FtByte; 10],
+    pub ul_unicode_range1: libc::c_ulong,
+    pub ul_unicode_range2: libc::c_ulong,
+    pub ul_unicode_range3: libc::c_ulong,
+    pub ul_unicode_range4: libc::c_ulong,
+    pub ach_vend_id: [libc::c_char; 4],
+    pub fs_selection: libc::c_ushort,
+    pub us_first_char_index: libc::c_ushort,
+    pub us_last_char_index: libc::c_ushort,
+    pub s_typo_ascender: libc::c_short,
+    pub s_typo_descender: libc::c_short,
+    pub s_typo_line_gap: libc::c_short,
+    pub us_win_ascent: libc::c_ushort,
+    pub us_win_descent: libc::c_ushort,
+    pub ul_code_page_range1: libc::c_ulong,
+    pub ul_code_page_range2: libc::c_ulong,
+    pub sx_height: libc::c_short,
+    pub s_cap_height: libc::c_short,
+    pub us_default_char: libc::c_ushort,
+    pub us_break_char: libc::c_ushort,
+    pub us_max_context: libc::c_ushort,
+    pub us_lower_optical_point_size: libc::c_ushort,
+    pub us_upper_optical_point_size: libc::c_ushort,
 }
 
 #[repr(C)]
@@ -271,11 +321,11 @@ pub struct FtList {
 #[repr(C)]
 #[derive(Debug)]
 pub struct FtFace {
-    num_faces: libc::c_long,
+    pub num_faces: libc::c_long,
     face_index: libc::c_long,
 
     face_flags: libc::c_long,
-    style_flags: libc::c_long,
+    pub style_flags: libc::c_long,
 
     num_glyphs: libc::c_long,
 

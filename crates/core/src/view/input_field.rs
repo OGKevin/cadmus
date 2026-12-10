@@ -391,7 +391,7 @@ impl View for InputField {
         );
 
         if !self.partial.is_empty() {
-            font.set_size(FONT_SIZES[0], dpi);
+            let font = font_from_style(fonts, &NORMAL_STYLE.with_size(FONT_SIZES[0]), dpi);
             let x_height = font.x_heights.0 as i32;
             let plan = font.plan(&self.partial, None, None);
             let pt = pt!(

@@ -9,6 +9,7 @@ use crate::color::BLACK;
 use crate::device::AppContext;
 use crate::device::DeviceIdentity as _;
 use crate::device::DeviceRotation as _;
+use crate::font::FontSpec;
 use crate::framebuffer::UpdateMode;
 use crate::geom::{CycleDir, Rectangle, halves};
 use crate::gesture::GestureEvent;
@@ -224,8 +225,11 @@ impl Calculator {
         );
         children.push(Box::new(bottom_bar) as Box<dyn View>);
 
-        let font = &mut context.fonts.monospace.regular;
-        font.set_size((64.0 * font_size) as u32, dpi);
+        let spec = FontSpec {
+            size: (64.0 * font_size) as u32,
+            ..Default::default()
+        };
+        let font = context.fonts.monospace.configure(spec, dpi);
         let char_width = font.plan(" ", None, None).width;
         let line_height = font.ascender() - font.descender();
         let margin_width_px = mm_to_px(margin_width as f32, dpi) as i32;
@@ -389,8 +393,11 @@ impl Calculator {
     fn scroll_pixels(&mut self, dy: i32, context: &mut AppContext) {
         let dpi = context.device.dpi();
         let line_height = {
-            let font = &mut context.fonts.monospace.regular;
-            font.set_size((64.0 * self.font_size) as u32, dpi);
+            let spec = FontSpec {
+                size: (64.0 * self.font_size) as u32,
+                ..Default::default()
+            };
+            let font = context.fonts.monospace.configure(spec, dpi);
             font.ascender() - font.descender()
         };
         let delta_lines = (dy as f32 / line_height as f32).round() as i32;
@@ -494,8 +501,11 @@ impl Calculator {
 
     fn update_size(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
         let dpi = context.device.dpi();
-        let font = &mut context.fonts.monospace.regular;
-        font.set_size((64.0 * self.font_size) as u32, dpi);
+        let spec = FontSpec {
+            size: (64.0 * self.font_size) as u32,
+            ..Default::default()
+        };
+        let font = context.fonts.monospace.configure(spec, dpi);
         let char_width = font.plan(" ", None, None).width;
         let line_height = font.ascender() - font.descender();
         let margin_width_px = mm_to_px(self.margin_width as f32, dpi) as i32;

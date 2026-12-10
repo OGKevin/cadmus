@@ -1,6 +1,6 @@
 use crate::color::BLACK;
 use crate::color::Color;
-use crate::font::{Font, FontFamily, RenderPlan};
+use crate::font::{Font, FontFamily, FontSpec, FontStyle, FontWeight, FontWidth, RenderPlan};
 use crate::geom::{Edge, Point, Rectangle};
 pub use crate::metadata::TextAlign;
 use kl_hyphenate::{Language, Load, Standard};
@@ -63,6 +63,7 @@ pub struct StyleData {
     pub font_kind: FontKind,
     pub font_style: FontStyle,
     pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: f32,
     pub font_features: Option<Vec<String>>,
     pub color: Color,
@@ -186,7 +187,8 @@ impl Default for StyleData {
             language: None,
             font_kind: FontKind::Serif,
             font_style: FontStyle::Normal,
-            font_weight: FontWeight::Normal,
+            font_weight: FontWeight::default(),
+            font_width: FontWidth::default(),
             font_size: 0.0,
             font_features: None,
             color: BLACK,
@@ -263,18 +265,6 @@ pub enum FontKind {
     Fantasy,
 }
 
-#[derive(Debug, Copy, Clone)]
-pub enum FontStyle {
-    Normal,
-    Italic,
-}
-
-#[derive(Debug, Copy, Clone)]
-pub enum FontWeight {
-    Normal,
-    Bold,
-}
-
 pub struct Fonts {
     pub serif: FontFamily,
     pub sans_serif: FontFamily,
@@ -284,31 +274,11 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    pub fn get_mut(
-        &mut self,
-        font_kind: FontKind,
-        font_style: FontStyle,
-        font_weight: FontWeight,
-    ) -> &mut Font {
+    pub fn get_mut(&mut self, font_kind: FontKind, spec: FontSpec) -> &mut Font {
         match font_kind {
-            FontKind::Serif => match (font_style, font_weight) {
-                (FontStyle::Normal, FontWeight::Normal) => &mut self.serif.regular,
-                (FontStyle::Normal, FontWeight::Bold) => &mut self.serif.bold,
-                (FontStyle::Italic, FontWeight::Normal) => &mut self.serif.italic,
-                (FontStyle::Italic, FontWeight::Bold) => &mut self.serif.bold_italic,
-            },
-            FontKind::SansSerif => match (font_style, font_weight) {
-                (FontStyle::Normal, FontWeight::Normal) => &mut self.sans_serif.regular,
-                (FontStyle::Normal, FontWeight::Bold) => &mut self.sans_serif.bold,
-                (FontStyle::Italic, FontWeight::Normal) => &mut self.sans_serif.italic,
-                (FontStyle::Italic, FontWeight::Bold) => &mut self.sans_serif.bold_italic,
-            },
-            FontKind::Monospace => match (font_style, font_weight) {
-                (FontStyle::Normal, FontWeight::Normal) => &mut self.monospace.regular,
-                (FontStyle::Normal, FontWeight::Bold) => &mut self.monospace.bold,
-                (FontStyle::Italic, FontWeight::Normal) => &mut self.monospace.italic,
-                (FontStyle::Italic, FontWeight::Bold) => &mut self.monospace.bold_italic,
-            },
+            FontKind::Serif => &mut self.serif.select_mut(spec).font,
+            FontKind::SansSerif => &mut self.sans_serif.select_mut(spec).font,
+            FontKind::Monospace => &mut self.monospace.select_mut(spec).font,
             FontKind::Cursive => &mut self.cursive,
             FontKind::Fantasy => &mut self.fantasy,
         }
@@ -332,6 +302,7 @@ pub struct TextElement {
     pub font_kind: FontKind,
     pub font_style: FontStyle,
     pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: u32,
     pub letter_spacing: i32,
     pub vertical_align: i32,
@@ -370,6 +341,7 @@ pub struct TextCommand {
     pub font_kind: FontKind,
     pub font_style: FontStyle,
     pub font_weight: FontWeight,
+    pub font_width: FontWidth,
     pub font_size: u32,
     pub color: Color,
     pub uri: Option<String>,

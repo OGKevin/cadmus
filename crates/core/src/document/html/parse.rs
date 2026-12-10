@@ -1,7 +1,8 @@
 use super::layout::{Display, Float, ListStyleType, TextAlign};
-use super::layout::{FontKind, FontStyle, FontWeight, WordSpacing};
+use super::layout::{FontKind, WordSpacing};
 use super::layout::{GlueMaterial, InlineMaterial, PenaltyMaterial};
 use crate::color::{BLACK, Color, WHITE};
+use crate::font::{FontStyle, FontWeight, FontWidth};
 use crate::geom::Edge;
 use crate::unit::{CENTIMETERS_PER_INCH, MILLIMETERS_PER_INCH, PICAS_PER_INCH, POINTS_PER_INCH};
 use crate::unit::{in_to_px, mm_to_px, pc_to_px, pt_to_px};
@@ -184,20 +185,89 @@ pub fn parse_vertical_align(
 }
 
 pub fn parse_font_weight(value: &str) -> Option<FontWeight> {
-    if value == "normal" {
-        Some(FontWeight::Normal)
-    } else if value == "bold" {
-        Some(FontWeight::Bold)
-    } else {
-        None
+    match value {
+        "normal" => Some(FontWeight::NORMAL),
+        "bold" => Some(FontWeight::BOLD),
+        _ => value
+            .parse::<f32>()
+            .ok()
+            .and_then(|weight| FontWeight::new(weight).ok()),
     }
 }
 
+/// A font-width keyword from [CSS Fonts Level 4](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-width-prop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FontWidthKeyword {
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    Normal,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+}
+
+impl FontWidthKeyword {
+    fn as_font_width(self) -> FontWidth {
+        let value = match self {
+            Self::UltraCondensed => 50.0,
+            Self::ExtraCondensed => 62.5,
+            Self::Condensed => 75.0,
+            Self::SemiCondensed => 87.5,
+            Self::Normal => 100.0,
+            Self::SemiExpanded => 112.5,
+            Self::Expanded => 125.0,
+            Self::ExtraExpanded => 150.0,
+            Self::UltraExpanded => 200.0,
+        };
+        FontWidth::new(value).unwrap_or_else(|_| {
+            tracing::debug!(keyword = ?self, "Failed to construct FontWidth from keyword");
+            FontWidth::default()
+        })
+    }
+}
+
+impl std::str::FromStr for FontWidthKeyword {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let keywords = [
+            ("ultra-condensed", Self::UltraCondensed),
+            ("extra-condensed", Self::ExtraCondensed),
+            ("condensed", Self::Condensed),
+            ("semi-condensed", Self::SemiCondensed),
+            ("normal", Self::Normal),
+            ("semi-expanded", Self::SemiExpanded),
+            ("expanded", Self::Expanded),
+            ("extra-expanded", Self::ExtraExpanded),
+            ("ultra-expanded", Self::UltraExpanded),
+        ];
+        keywords
+            .iter()
+            .find(|(keyword, _)| value.eq_ignore_ascii_case(keyword))
+            .map(|(_, variant)| *variant)
+            .ok_or_else(|| format!("not a valid font-width keyword: {value:?}"))
+    }
+}
+
+pub fn parse_font_width(value: &str) -> Option<FontWidth> {
+    if let Ok(keyword) = value.parse::<FontWidthKeyword>() {
+        return Some(keyword.as_font_width());
+    }
+    value
+        .strip_suffix('%')
+        .and_then(|value| value.parse::<f32>().ok())
+        .and_then(|width| FontWidth::new(width).ok())
+}
+
 pub fn parse_font_style(value: &str) -> Option<FontStyle> {
-    if value == "normal" {
+    if value.eq_ignore_ascii_case("normal") {
         Some(FontStyle::Normal)
-    } else if value == "italic" {
+    } else if value.eq_ignore_ascii_case("italic") {
         Some(FontStyle::Italic)
+    } else if value.eq_ignore_ascii_case("oblique") {
+        Some(FontStyle::Oblique)
     } else {
         None
     }
@@ -468,5 +538,119 @@ mod tests {
         assert_eq!(c, Some(Color::Rgb(0, 255, 0)));
         assert_eq!(d, Some(Color::Rgb(0, 0, 255)));
         assert_eq!(e, Some(Color::Rgb(255, 255, 255)));
+    }
+
+    #[test]
+    fn test_parse_font_weight_keywords() {
+        assert_eq!(parse_font_weight("normal"), Some(FontWeight::NORMAL));
+        assert_eq!(parse_font_weight("bold"), Some(FontWeight::BOLD));
+    }
+
+    #[test]
+    fn test_parse_font_weight_numbers() {
+        let cases = [
+            ("1", 1.0),
+            ("100", 100.0),
+            ("400", 400.0),
+            ("500", 500.0),
+            ("550.5", 550.5),
+            ("700", 700.0),
+            ("900", 900.0),
+            ("1000", 1000.0),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_weight(input),
+                Some(FontWeight::new(expected).unwrap()),
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_weight_invalid_values() {
+        let cases = [
+            "", "0", "0.5", "1000.1", "-1", "100px", "NaN", "inf", "-inf", "infinity", "50%",
+        ];
+        for input in cases {
+            assert_eq!(
+                parse_font_weight(input),
+                None,
+                "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_keywords() {
+        let cases = [
+            ("ultra-condensed", 50.0),
+            ("extra-condensed", 62.5),
+            ("condensed", 75.0),
+            ("CONDENSED", 75.0),
+            ("semi-condensed", 87.5),
+            ("normal", 100.0),
+            ("semi-expanded", 112.5),
+            ("expanded", 125.0),
+            ("extra-expanded", 150.0),
+            ("ultra-expanded", 200.0),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_width(input),
+                Some(FontWidth::new(expected).unwrap()),
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_percentages() {
+        let cases = [
+            ("1%", 1.0),
+            ("50%", 50.0),
+            ("75%", 75.0),
+            ("87.5%", 87.5),
+            ("100%", 100.0),
+            ("112.5%", 112.5),
+            ("150%", 150.0),
+            ("200%", 200.0),
+            ("250.5%", 250.5),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_font_width(input),
+                Some(FontWidth::new(expected).unwrap()),
+                "unexpected result for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_font_width_invalid_values() {
+        let cases = [
+            "",
+            "0%",
+            "-1%",
+            "-50%",
+            "NaN%",
+            "inf%",
+            "-inf%",
+            "infinity%",
+            "50%%",
+            "%",
+            "abc%",
+            "50px",
+            "0",
+            "-50",
+            "75",
+        ];
+        for input in cases {
+            assert_eq!(
+                parse_font_width(input),
+                None,
+                "expected {input:?} to be rejected"
+            );
+        }
     }
 }

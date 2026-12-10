@@ -9,8 +9,7 @@ use crate::framebuffer::Framebuffer;
 use crate::geom::{Point, Vec2};
 use crate::helpers::IsHidden;
 use anyhow::{Error, format_err};
-use bitflags::bitflags;
-use globset::Glob;
+use globset::GlobBuilder;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
@@ -19,7 +18,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::ptr;
 use std::rc::Rc;
-use std::slice;
 use std::str;
 use thiserror::Error;
 use tracing::{error, warn};
@@ -32,34 +30,29 @@ pub const KEYBOARD_FONT_SIZES: [u32; 2] = [337, 843];
 
 pub const DISPLAY_FONT_SIZE: u32 = 2516;
 
-pub const NORMAL_STYLE: Style = Style {
-    family: Family::SansSerif,
-    variant: Variant::REGULAR,
-    size: FONT_SIZES[1],
-};
+pub const NORMAL_STYLE: Style = Style::new();
 
 pub const SPECIAL_STYLE: Style = Style {
-    family: Family::SansSerif,
-    variant: Variant::ITALIC,
-    size: FONT_SIZES[1],
+    style: FontStyle::Italic,
+    ..Style::new()
 };
 
 pub const KBD_CHAR: Style = Style {
     family: Family::Keyboard,
-    variant: Variant::REGULAR,
     size: KEYBOARD_FONT_SIZES[1],
+    ..Style::new()
 };
 
 pub const KBD_LABEL: Style = Style {
     family: Family::Keyboard,
-    variant: Variant::REGULAR,
     size: FONT_SIZES[0],
+    ..Style::new()
 };
 
 pub const DISPLAY_STYLE: Style = Style {
     family: Family::Display,
-    variant: Variant::REGULAR,
     size: DISPLAY_FONT_SIZE,
+    ..Style::new()
 };
 
 pub fn md_title(dpi: u16, screen_width: u32) -> Style {
@@ -69,30 +62,44 @@ pub fn md_title(dpi: u16, screen_width: u32) -> Style {
     let size = ((FONT_SIZES[2] as f32 * ratio) as u32).clamp(FONT_SIZES[1], FONT_SIZES[2]);
     Style {
         family: Family::Serif,
-        variant: Variant::ITALIC,
         size,
+        style: FontStyle::Italic,
+        ..Style::new()
     }
 }
 
 pub const MD_AUTHOR: Style = Style {
     family: Family::Serif,
-    variant: Variant::REGULAR,
-    size: FONT_SIZES[1],
+    ..Style::new()
 };
 
 pub const MD_YEAR: Style = NORMAL_STYLE;
 
 pub const MD_KIND: Style = Style {
-    family: Family::SansSerif,
-    variant: Variant::BOLD,
     size: FONT_SIZES[0],
+    weight: 700.0,
+    ..Style::new()
 };
 
 pub const MD_SIZE: Style = Style {
-    family: Family::SansSerif,
-    variant: Variant::REGULAR,
     size: FONT_SIZES[0],
+    ..Style::new()
 };
+
+// Registered OpenType design-variation axis tags. These are four-byte arrays
+// that can be interpreted as a string of four ASCII characters. All OpenType
+// tags use big-endian byte order.
+
+/// Italic axis: controls the transition between upright and italic forms.
+const TAG_ITAL: u32 = tag(b'i', b't', b'a', b'l');
+/// Optical size axis: adjusts glyph designs for the intended point size.
+const TAG_OPSZ: u32 = tag(b'o', b'p', b's', b'z');
+/// Slant axis: varies between upright and slanted text.
+const TAG_SLNT: u32 = tag(b's', b'l', b'n', b't');
+/// Width axis: controls glyph width.
+const TAG_WDTH: u32 = tag(b'w', b'd', b't', b'h');
+/// Weight axis: controls stroke thickness and varies from lighter to blacker.
+const TAG_WGHT: u32 = tag(b'w', b'g', b'h', b't');
 
 #[cfg(any(not(target_os = "linux"), target_arch = "arm"))]
 #[link(name = "mupdf")]
@@ -551,10 +558,99 @@ unsafe extern "C" {
 pub const SLIDER_VALUE: Style = MD_SIZE;
 
 pub struct FontFamily {
-    pub regular: Font,
-    pub italic: Font,
-    pub bold: Font,
-    pub bold_italic: Font,
+    faces: Vec<FontFace>,
+}
+
+fn axis_distance(axis: Option<Axis>, requested: f32, fallback: f32) -> f32 {
+    match axis {
+        Some(axis) if requested < axis.min => axis.min - requested,
+        Some(axis) if requested > axis.max => requested - axis.max,
+        Some(_) => 0.0,
+        None => (fallback - requested).abs(),
+    }
+}
+
+fn style_distance(face: &FontFace, spec: FontSpec) -> f32 {
+    let Some(axes) = face.variations else {
+        return if face.italic == (spec.style != FontStyle::Normal) {
+            0.0
+        } else {
+            1000.0
+        };
+    };
+    let (ital, slnt) = match spec.style {
+        FontStyle::Normal => (0.0, 0.0),
+        FontStyle::Italic | FontStyle::Oblique => (1.0, -12.0),
+    };
+    let mut distance = 0.0;
+    if let Some(axis) = axes.ital {
+        distance += axis_distance(Some(axis), ital, 0.0);
+    }
+    if let Some(axis) = axes.slnt {
+        distance += axis_distance(Some(axis), slnt, 0.0);
+    }
+    if axes.ital.is_none() && axes.slnt.is_none() {
+        distance += if face.italic == (ital != 0.0) {
+            0.0
+        } else {
+            1000.0
+        };
+    }
+    distance
+}
+
+fn face_distance(face: &FontFace, spec: FontSpec) -> f32 {
+    let axes = face.variations;
+    let weight = axis_distance(
+        axes.and_then(|a| a.wght),
+        spec.weight.into(),
+        face.weight.into(),
+    );
+    let width = axis_distance(
+        axes.and_then(|a| a.wdth),
+        spec.width.into(),
+        face.width.into(),
+    );
+    style_distance(face, spec) + weight + width
+}
+
+pub struct FontFace {
+    pub font: Font,
+    pub italic: bool,
+    pub weight: FontWeight,
+    pub width: FontWidth,
+    pub variations: Option<VariationAxes>,
+}
+
+impl FontFace {
+    fn new(font: Font) -> Self {
+        let variations = font.variation_axes();
+        let italic = font.is_italic();
+        let weight = font.weight();
+        let width = font.width();
+        Self {
+            font,
+            italic,
+            weight,
+            width,
+            variations,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct VariationAxes {
+    pub opsz: Option<Axis>,
+    pub wdth: Option<Axis>,
+    pub wght: Option<Axis>,
+    pub slnt: Option<Axis>,
+    pub ital: Option<Axis>,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct Axis {
+    pub min: f32,
+    pub max: f32,
 }
 
 pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, Error> {
@@ -563,7 +659,10 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
     }
 
     let opener = FontOpener::new()?;
-    let glob = Glob::new("**/*.[ot]tf")?.compile_matcher();
+    let glob = GlobBuilder::new("**/*.[ot]t[fc]")
+        .case_insensitive(true)
+        .build()?
+        .compile_matcher();
 
     let mut families = BTreeSet::new();
 
@@ -580,14 +679,48 @@ pub fn family_names<P: AsRef<Path>>(search_path: P) -> Result<BTreeSet<String>, 
         if !glob.is_match(path) {
             continue;
         }
-        if let Ok(font) = opener
-            .open(path)
-            .map_err(|e| error!("Can't open '{}': {:#}.", path.display(), e))
-        {
+        let first = match opener.open_face(path, 0) {
+            Ok(font) => font,
+            Err(err) => {
+                error!(
+                    path = %path.display(),
+                    error = %err,
+                    "Can’t open font"
+                );
+                continue;
+            }
+        };
+        let num_faces = first.num_faces();
+        if let Some(family_name) = first.family_name() {
+            families.insert(family_name.to_string());
+        } else {
+            warn!(
+                path = %path.display(),
+                face_index = 0,
+                "Can’t get the family name"
+            );
+        }
+        for face_index in 1..num_faces {
+            let font = match opener.open_face(path, face_index) {
+                Ok(font) => font,
+                Err(err) => {
+                    warn!(
+                        path = %path.display(),
+                        face_index,
+                        error = %err,
+                        "Can’t open font face"
+                    );
+                    continue;
+                }
+            };
             if let Some(family_name) = font.family_name() {
                 families.insert(family_name.to_string());
             } else {
-                warn!("Can't get the family name of '{}'.", path.display());
+                warn!(
+                    path = %path.display(),
+                    face_index,
+                    "Can’t get the family name"
+                );
             }
         }
     }
@@ -611,6 +744,23 @@ pub(crate) fn installed_family_names(
 }
 
 impl FontFamily {
+    pub fn select_mut(&mut self, spec: FontSpec) -> &mut FontFace {
+        let index = self
+            .faces
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| face_distance(a, spec).total_cmp(&face_distance(b, spec)))
+            .map(|(index, _)| index)
+            .unwrap();
+        &mut self.faces[index]
+    }
+
+    pub fn configure(&mut self, spec: FontSpec, dpi: u16) -> &mut Font {
+        let font = &mut self.select_mut(spec).font;
+        font.configure(spec, dpi);
+        font
+    }
+
     /// Resolves `family_name` by searching `search_paths` in order.
     ///
     /// # Errors
@@ -638,11 +788,12 @@ impl FontFamily {
         Self::from_name_in_paths(family_name, &[search_path.as_ref()])
     }
 
-    fn from_name_in_directory(family_name: &str, search_path: &Path) -> Result<FontFamily, Error> {
+    pub fn from_name_in_directory(
+        family_name: &str,
+        search_path: &Path,
+    ) -> Result<FontFamily, Error> {
         let opener = FontOpener::new()?;
-        let glob = Glob::new("**/*.[ot]tf")?.compile_matcher();
-        let mut styles = FxHashMap::default();
-
+        let mut faces = Vec::new();
         for entry in WalkDir::new(search_path)
             .min_depth(1)
             .into_iter()
@@ -653,55 +804,58 @@ impl FontFamily {
             }
             let entry = entry.unwrap();
             let path = entry.path();
-            if !glob.is_match(path) {
+            if !path.is_file() {
                 continue;
             }
-            if let Ok(font) = opener
-                .open(path)
-                .map_err(|e| error!("Can't open '{}': {:#}.", path.display(), e))
-            {
+            let is_font = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "ttf" | "otf" | "ttc" | "otc"
+                    )
+                });
+            if !is_font {
+                continue;
+            }
+            let first = match opener.open_face(path, 0) {
+                Ok(font) => font,
+                Err(err) => {
+                    warn!(path = %path.display(), error = %err, "Can’t open font");
+                    continue;
+                }
+            };
+            let num_faces = first.num_faces();
+            if first.family_name() == Some(family_name) {
+                faces.push(FontFace::new(first));
+            }
+            for face_index in 1..num_faces {
+                let font = match opener.open_face(path, face_index) {
+                    Ok(font) => font,
+                    Err(err) => {
+                        warn!(
+                            path = %path.display(),
+                            face_index,
+                            error = %err,
+                            "Can’t open font face"
+                        );
+                        continue;
+                    }
+                };
                 if font.family_name() == Some(family_name) {
-                    styles.insert(
-                        font.style_name()
-                            .map(String::from)
-                            .unwrap_or_else(|| "Regular".to_string()),
-                        path.to_path_buf(),
-                    );
+                    faces.push(FontFace::new(font));
                 }
             }
         }
-
-        let regular_path = if styles.len() == 1 {
-            styles.values().next().unwrap()
-        } else {
-            styles
-                .get("Regular")
-                .or_else(|| styles.get("Roman"))
-                .or_else(|| styles.get("Book"))
-                .ok_or_else(|| format_err!("can't find regular style"))?
-        };
-        let italic_path = styles
-            .get("Italic")
-            .or_else(|| styles.get("Book Italic"))
-            .or_else(|| styles.get("Regular Italic"))
-            .unwrap_or(regular_path);
-        let bold_path = styles
-            .get("Bold")
-            .or_else(|| styles.get("Semibold"))
-            .or_else(|| styles.get("SemiBold"))
-            .or_else(|| styles.get("Medium"))
-            .unwrap_or(regular_path);
-        let bold_italic_path = styles
-            .get("Bold Italic")
-            .or_else(|| styles.get("SemiBold Italic"))
-            .or_else(|| styles.get("Medium Italic"))
-            .unwrap_or(italic_path);
-        Ok(FontFamily {
-            regular: opener.open(regular_path)?,
-            italic: opener.open(italic_path)?,
-            bold: opener.open(bold_path)?,
-            bold_italic: opener.open(bold_italic_path)?,
-        })
+        if faces.is_empty() {
+            return Err(format_err!(
+                "Font family '{}' was not found in '{}'",
+                family_name,
+                search_path.display()
+            ));
+        }
+        Ok(FontFamily { faces })
     }
 }
 
@@ -723,31 +877,13 @@ impl Fonts {
         };
 
         let opener = FontOpener::new()?;
-        let mut fonts = Fonts {
-            sans_serif: FontFamily {
-                regular: opener.open(search_path.join("NotoSans-Regular.ttf").as_path())?,
-                italic: opener.open(search_path.join("NotoSans-Italic.ttf").as_path())?,
-                bold: opener.open(search_path.join("NotoSans-Bold.ttf").as_path())?,
-                bold_italic: opener.open(search_path.join("NotoSans-BoldItalic.ttf").as_path())?,
-            },
-            serif: FontFamily {
-                regular: opener.open(search_path.join("NotoSerif-Regular.ttf").as_path())?,
-                italic: opener.open(search_path.join("NotoSerif-Italic.ttf").as_path())?,
-                bold: opener.open(search_path.join("NotoSerif-Bold.ttf").as_path())?,
-                bold_italic: opener.open(search_path.join("NotoSerif-BoldItalic.ttf").as_path())?,
-            },
-            monospace: FontFamily {
-                regular: opener.open(search_path.join("SourceCodeVariable-Roman.otf").as_path())?,
-                italic: opener.open(search_path.join("SourceCodeVariable-Italic.otf").as_path())?,
-                bold: opener.open(search_path.join("SourceCodeVariable-Roman.otf").as_path())?,
-                bold_italic: opener
-                    .open(search_path.join("SourceCodeVariable-Italic.otf").as_path())?,
-            },
+        let fonts = Fonts {
+            sans_serif: FontFamily::from_name("Noto Sans", &search_path)?,
+            serif: FontFamily::from_name("Noto Serif", &search_path)?,
+            monospace: FontFamily::from_name("SourceCodeVF", &search_path)?,
             keyboard: opener.open(search_path.join("VarelaRound-Regular.ttf").as_path())?,
             display: opener.open(search_path.join("Cormorant-Regular.ttf").as_path())?,
         };
-        fonts.monospace.bold.set_variations(&["wght=600"]);
-        fonts.monospace.bold_italic.set_variations(&["wght=600"]);
         Ok(fonts)
     }
 
@@ -761,17 +897,9 @@ impl Fonts {
     }
 }
 
-bitflags! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub struct Variant: u8 {
-        const REGULAR = 0;
-        const ITALIC = 1;
-        const BOLD = 2;
-    }
-}
-
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 pub enum Family {
+    #[default]
     SansSerif,
     Serif,
     Monospace,
@@ -779,42 +907,60 @@ pub enum Family {
     Display,
 }
 
-pub struct Style {
-    family: Family,
-    variant: Variant,
-    pub size: u32,
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+pub enum FontStyle {
+    #[default]
+    Normal,
+    Italic,
+    Oblique,
 }
 
-pub fn font_from_variant(family: &mut FontFamily, variant: Variant) -> &mut Font {
-    if variant.contains(Variant::ITALIC | Variant::BOLD) {
-        &mut family.bold_italic
-    } else if variant.contains(Variant::ITALIC) {
-        &mut family.italic
-    } else if variant.contains(Variant::BOLD) {
-        &mut family.bold
-    } else {
-        &mut family.regular
+#[derive(Debug, Copy, Clone)]
+pub struct Style {
+    family: Family,
+    pub style: FontStyle,
+    pub size: u32,
+    pub weight: f32,
+    pub width: f32,
+}
+
+impl Style {
+    pub const fn new() -> Self {
+        Self {
+            family: Family::SansSerif,
+            style: FontStyle::Normal,
+            size: FONT_SIZES[1],
+            weight: 400.0,
+            width: 100.0,
+        }
+    }
+    pub const fn with_size(mut self, size: u32) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 pub fn font_from_style<'a>(fonts: &'a mut Fonts, style: &Style, dpi: u16) -> &'a mut Font {
+    let spec = FontSpec {
+        size: style.size,
+        style: style.style,
+        weight: FontWeight(style.weight),
+        width: FontWidth(style.width),
+    };
     let font = match style.family {
-        Family::SansSerif => {
-            let family = &mut fonts.sans_serif;
-            font_from_variant(family, style.variant)
-        }
-        Family::Serif => {
-            let family = &mut fonts.serif;
-            font_from_variant(family, style.variant)
-        }
-        Family::Monospace => {
-            let family = &mut fonts.monospace;
-            font_from_variant(family, style.variant)
-        }
+        Family::SansSerif => &mut fonts.sans_serif.select_mut(spec).font,
+        Family::Serif => &mut fonts.serif.select_mut(spec).font,
+        Family::Monospace => &mut fonts.monospace.select_mut(spec).font,
         Family::Keyboard => &mut fonts.keyboard,
         Family::Display => &mut fonts.display,
     };
-    font.set_size(style.size, dpi);
+    font.configure(spec, dpi);
     font
 }
 
@@ -1642,6 +1788,228 @@ fn script_from_code(code: u32) -> HbScript {
     }
 }
 
+/// A font weight compatible with CSS [font-weight](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-weight-prop)
+/// and the OpenType [weight axis](https://learn.microsoft.com/en-us/typography/opentype/spec/dvaraxistag_wght).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct FontWeight(f32);
+
+/// An error returned when a font weight is outside the valid range.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[error("font weight must be in the range 1 to 1000 (got {0})")]
+pub struct FontWeightOutOfRange(pub f32);
+
+impl FontWeight {
+    pub const MIN: f32 = 1.0;
+    pub const MAX: f32 = 1000.0;
+    pub const NORMAL: Self = Self(400.0);
+    pub const BOLD: Self = Self(700.0);
+    pub fn new(value: f32) -> Result<Self, FontWeightOutOfRange> {
+        if (Self::MIN..=Self::MAX).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(FontWeightOutOfRange(value))
+        }
+    }
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+    /// Creates a font weight from a font style name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cadmus_core::font::FontWeight;
+    /// assert_eq!(FontWeight::from_style_name("Extra Bold").unwrap().get(), 800.0);
+    /// assert_eq!(FontWeight::from_style_name("Semi-Bold").unwrap().get(), 600.0);
+    /// assert_eq!(FontWeight::from_style_name("Semicondensed"), None);
+    /// ```
+    pub fn from_style_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase().replace([' ', '-'], "");
+        let value = if name.contains("thin") {
+            100.0
+        } else if name.contains("extralight") || name.contains("ultralight") {
+            200.0
+        } else if name.contains("light") {
+            300.0
+        } else if name.contains("medium") {
+            500.0
+        } else if name.contains("semibold") || name.contains("demibold") {
+            600.0
+        } else if name.contains("extrabold") || name.contains("ultrabold") {
+            800.0
+        } else if name.contains("black") || name.contains("heavy") {
+            900.0
+        } else {
+            return None;
+        };
+        Some(Self(value))
+    }
+}
+
+impl Default for FontWeight {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
+impl TryFrom<f32> for FontWeight {
+    type Error = FontWeightOutOfRange;
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<u16> for FontWeight {
+    type Error = FontWeightOutOfRange;
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        Self::new(value as f32)
+    }
+}
+
+impl From<FontWeight> for f32 {
+    fn from(weight: FontWeight) -> Self {
+        weight.0
+    }
+}
+
+/// A font width compatible with CSS [font-width](https://www.w3.org/TR/2026/WD-css-fonts-4-20261203/#font-width-prop)
+/// and the OpenType [width axis](https://learn.microsoft.com/en-us/typography/opentype/spec/dvaraxistag_wdth).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct FontWidth(f32);
+
+/// An error returned when a font width is invalid.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[error("font width must be finite and strictly greater than zero (got {0})")]
+pub struct InvalidFontWidth(pub f32);
+
+impl FontWidth {
+    pub const NORMAL: Self = Self(100.0);
+    pub fn new(value: f32) -> Result<Self, InvalidFontWidth> {
+        if value.is_finite() && value > 0.0 {
+            Ok(Self(value))
+        } else {
+            Err(InvalidFontWidth(value))
+        }
+    }
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+    /// Creates a font width from OS/2 [usWidthClass](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#uswidthclass).
+    ///
+    /// OpenType defines nine width classes:
+    ///
+    /// | Class | Width |
+    /// |------:|------:|
+    /// | 1 | 50.0 |
+    /// | 2 | 62.5 |
+    /// | 3 | 75.0 |
+    /// | 4 | 87.5 |
+    /// | 5 | 100.0 |
+    /// | 6 | 112.5 |
+    /// | 7 | 125.0 |
+    /// | 8 | 150.0 |
+    /// | 9 | 200.0 |
+    ///
+    /// Returns `None` for invalid values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cadmus_core::font::FontWidth;
+    /// assert_eq!(FontWidth::from_us_width_class(5).unwrap().get(), 100.0);
+    /// assert_eq!(FontWidth::from_us_width_class(1).unwrap().get(), 50.0);
+    /// assert_eq!(FontWidth::from_us_width_class(10), None);
+    /// ```
+    pub fn from_us_width_class(class: u16) -> Option<Self> {
+        let value = match class {
+            1 => 50.0,
+            2 => 62.5,
+            3 => 75.0,
+            4 => 87.5,
+            5 => 100.0,
+            6 => 112.5,
+            7 => 125.0,
+            8 => 150.0,
+            9 => 200.0,
+            _ => return None,
+        };
+        Some(Self(value))
+    }
+    /// Creates a font width from a font style name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cadmus_core::font::FontWidth;
+    /// assert_eq!(FontWidth::from_style_name("Ultra Condensed").unwrap().get(), 50.0);
+    /// assert_eq!(FontWidth::from_style_name("Semi-Expanded").unwrap().get(), 112.5);
+    /// assert_eq!(FontWidth::from_style_name("Semibold"), None);
+    /// ```
+    pub fn from_style_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase().replace([' ', '-'], "");
+        let value = if name.contains("ultracondensed") {
+            50.0
+        } else if name.contains("extracondensed") {
+            62.5
+        } else if name.contains("semicondensed") {
+            87.5
+        } else if name.contains("condensed") {
+            75.0
+        } else if name.contains("semiexpanded") {
+            112.5
+        } else if name.contains("extraexpanded") {
+            150.0
+        } else if name.contains("ultraexpanded") {
+            200.0
+        } else if name.contains("expanded") {
+            125.0
+        } else {
+            return None;
+        };
+        Some(Self(value))
+    }
+}
+
+impl Default for FontWidth {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
+impl TryFrom<f32> for FontWidth {
+    type Error = InvalidFontWidth;
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<FontWidth> for f32 {
+    fn from(width: FontWidth) -> Self {
+        width.0
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FontSpec {
+    pub size: u32,
+    pub style: FontStyle,
+    pub weight: FontWeight,
+    pub width: FontWidth,
+}
+
+impl Default for FontSpec {
+    fn default() -> Self {
+        Self {
+            style: FontStyle::default(),
+            size: FONT_SIZES[1],
+            weight: FontWeight::default(),
+            width: FontWidth::default(),
+        }
+    }
+}
+
 pub struct FontLibrary(*mut FtLibrary);
 
 pub struct FontOpener(Rc<FontLibrary>);
@@ -1650,7 +2018,7 @@ pub struct Font {
     lib: Rc<FontLibrary>,
     face: *mut FtFace,
     font: *mut HbFont,
-    size: u32,
+    spec: Option<FontSpec>,
     dpi: u16,
     // used as truncation mark
     pub ellipsis: RenderPlan,
@@ -1672,11 +2040,16 @@ impl FontOpener {
         }
     }
 
-    pub fn open<P: AsRef<Path>>(&self, path: P) -> Result<Font, Error> {
+    pub fn open_face<P: AsRef<Path>>(&self, path: P, face_index: u16) -> Result<Font, Error> {
         unsafe {
             let mut face = ptr::null_mut();
             let c_path = CString::new(path.as_ref().as_os_str().as_bytes()).unwrap();
-            let ret = FT_New_Face((self.0).0, c_path.as_ptr(), 0, &mut face);
+            let ret = FT_New_Face(
+                (self.0).0,
+                c_path.as_ptr(),
+                face_index as libc::c_long,
+                &mut face,
+            );
             if ret != FT_ERR_OK {
                 return Err(Error::from(FreetypeError::from(ret)));
             }
@@ -1688,13 +2061,17 @@ impl FontOpener {
                 lib: self.0.clone(),
                 face,
                 font,
-                size: 0,
+                spec: None,
                 dpi: 0,
                 ellipsis,
                 x_heights,
                 space_codepoint,
             })
         }
+    }
+
+    pub fn open<P: AsRef<Path>>(&self, path: P) -> Result<Font, Error> {
+        self.open_face(path, 0)
     }
 
     pub fn open_memory(&self, buf: &[u8]) -> Result<Font, Error> {
@@ -1718,7 +2095,7 @@ impl FontOpener {
                 lib: self.0.clone(),
                 face,
                 font,
-                size: 0,
+                spec: None,
                 dpi: 0,
                 ellipsis,
                 x_heights,
@@ -1729,6 +2106,10 @@ impl FontOpener {
 }
 
 impl Font {
+    /// Returns the font face’s family name as an ASCII string.
+    ///
+    /// The returned string is borrowed from the FT_Face and is valid while
+    /// this `Font` is alive.
     pub fn family_name(&self) -> Option<&str> {
         unsafe {
             let ptr = (*self.face).family_name;
@@ -1739,6 +2120,10 @@ impl Font {
         }
     }
 
+    /// Returns the font face’s style name as an ASCII string.
+    ///
+    /// The returned string is borrowed from the FT_Face and is valid while
+    /// this `Font` is alive.
     pub fn style_name(&self) -> Option<&str> {
         unsafe {
             let ptr = (*self.face).style_name;
@@ -1749,62 +2134,198 @@ impl Font {
         }
     }
 
-    pub fn set_size(&mut self, size: u32, dpi: u16) {
-        if !self.font.is_null() && self.size == size && self.dpi == dpi {
-            return;
-        }
+    /// Returns the number of faces in the font file. This `Font` represents
+    /// only one of the faces in the font file.
+    pub fn num_faces(&self) -> u16 {
+        unsafe { (*self.face).num_faces.clamp(0, u16::MAX as libc::c_long) as u16 }
+    }
 
-        self.size = size;
-        self.dpi = dpi;
-
+    /// Returns a reference to the font face’s [OS/2 table](https://learn.microsoft.com/en-us/typography/opentype/spec/os2).
+    ///
+    /// Returns `None` if there is no OS/2 table or if there is an error when
+    /// FreeType gets the table,
+    ///
+    /// The returned table data is owned by the underlying FT_Face and
+    /// disappears with this `Font`.
+    fn os2(&self) -> Option<&FtSfntOs2> {
         unsafe {
-            let ret = FT_Set_Char_Size(self.face, size as FtF26Dot6, 0, dpi as libc::c_uint, 0);
-
-            if ret != FT_ERR_OK {
-                return;
+            let os2 = FT_Get_Sfnt_Table(self.face, FT_SFNT_OS2) as *const FtSfntOs2;
+            if os2.is_null() {
+                return None;
             }
-
-            if self.font.is_null() {
-                self.font = hb_ft_font_create(self.face, ptr::null());
-            } else {
-                hb_ft_font_changed(self.font);
+            let os2 = &*os2;
+            if os2.version == 0xFFFF {
+                return None;
             }
-
-            self.ellipsis = self.plan("…", None, None);
-            self.x_heights = (self.height('x'), self.height('X'));
+            Some(os2)
         }
     }
 
-    pub fn set_variations(&mut self, specs: &[&str]) {
+    /// Returns whether FreeType identifies this font face as bold.
+    pub fn is_bold(&self) -> bool {
+        unsafe { (*self.face).style_flags & FT_STYLE_FLAG_BOLD != 0 }
+    }
+
+    /// Returns whether FreeType identifies this font face as italic.
+    pub fn is_italic(&self) -> bool {
+        unsafe { (*self.face).style_flags & FT_STYLE_FLAG_ITALIC != 0 }
+    }
+
+    pub fn weight(&self) -> FontWeight {
+        self.os2()
+            .and_then(|os2| FontWeight::new(os2.us_weight_class as f32).ok())
+            .or_else(|| self.style_name().and_then(FontWeight::from_style_name))
+            .unwrap_or_else(|| {
+                if self.is_bold() {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                }
+            })
+    }
+
+    pub fn width(&self) -> FontWidth {
+        self.os2()
+            .and_then(|os2| FontWidth::from_us_width_class(os2.us_width_class))
+            .or_else(|| self.style_name().and_then(FontWidth::from_style_name))
+            .unwrap_or(FontWidth::NORMAL)
+    }
+
+    /// Returns the supported ranges of the face’s registered variation axes.
+    ///
+    /// Unregistered axes are not included.
+    ///
+    /// Returns `None` if there is an error when FreeType retrieves the
+    /// variation data.
+    ///
+    /// The returned VariationAxes value is independent of FreeType-owned
+    /// memory, which is released before returning.
+    fn variation_axes(&self) -> Option<VariationAxes> {
+        unsafe {
+            let mut mm_var = ptr::null_mut();
+            if FT_Get_MM_Var(self.face, &mut mm_var) != FT_ERR_OK {
+                return None;
+            }
+            if mm_var.is_null() {
+                return None;
+            }
+            let mm = &*mm_var;
+            let mut result = VariationAxes {
+                ital: None,
+                opsz: None,
+                slnt: None,
+                wdth: None,
+                wght: None,
+            };
+            for i in 0..mm.num_axis as usize {
+                let axis = &*mm.axis.add(i);
+                let info = Axis {
+                    min: axis.minimum as f32 / 65536.0,
+                    max: axis.maximum as f32 / 65536.0,
+                };
+                match axis.tag as u32 {
+                    TAG_ITAL => result.ital = Some(info),
+                    TAG_OPSZ => result.opsz = Some(info),
+                    TAG_SLNT => result.slnt = Some(info),
+                    TAG_WDTH => result.wdth = Some(info),
+                    TAG_WGHT => result.wght = Some(info),
+                    _ => {}
+                }
+            }
+            FT_Done_MM_Var(self.lib.0, mm_var);
+            Some(result)
+        }
+    }
+
+    /// Configures the font face for the requested spec and resolution.
+    ///
+    /// The provided spec and resolution are passed to FreeType and HarfBuzz.
+    /// This updates the FT_Size, HarfBuzz ptem, variable design
+    /// coordinates for both FreeType and HarfBuzz, and the cached plans and
+    /// metrics.
+    ///
+    /// Calling this method repeatedly with identical values is not expensive.
+    ///
+    /// Errors are handled internally.
+    pub fn configure(&mut self, spec: FontSpec, dpi: u16) {
+        if self.spec == Some(spec) && self.dpi == dpi {
+            return;
+        }
+        let ptem = spec.size as f32 / 64.0;
+        unsafe {
+            let ret =
+                FT_Set_Char_Size(self.face, spec.size as FtF26Dot6, 0, dpi as libc::c_uint, 0);
+            if ret != FT_ERR_OK {
+                return;
+            }
+            if self.font.is_null() {
+                self.font = hb_ft_font_create_referenced(self.face);
+            } else {
+                hb_ft_font_changed(self.font);
+            }
+            hb_font_set_ptem(self.font, ptem);
+        }
+        let variations_result = self.set_variations(&[
+            (
+                TAG_ITAL,
+                if spec.style == FontStyle::Normal {
+                    0.0
+                } else {
+                    1.0
+                },
+            ),
+            (TAG_OPSZ, ptem),
+            (
+                TAG_SLNT,
+                if spec.style == FontStyle::Normal {
+                    0.0
+                } else {
+                    -12.0
+                },
+            ),
+            (TAG_WDTH, spec.width.into()),
+            (TAG_WGHT, spec.weight.into()),
+        ]);
+        self.ellipsis = self.plan("…", None, None);
+        self.x_heights = (self.height('x'), self.height('X'));
+        if variations_result {
+            self.dpi = dpi;
+            self.spec = Some(spec);
+        }
+    }
+
+    /// Applies the requested coordinates to the font face’s variation axes.
+    ///
+    /// Each spec entry consists of an OpenType axis tag and the design
+    /// coordinate for that axis, which will be clamped if not in the range
+    /// supported by the font face.
+    ///
+    /// Axes not specified retain their default coordinates; values set
+    /// previously are not preserved. Axes not present in the font are ignored.
+    /// Unrecognized tags are ignored and axes not specified retain
+    /// their default coordinates. Values set previously are not preserved.
+    ///
+    /// Returns `false` if FreeType fails to retrieve or apply variation data.
+    fn set_variations(&mut self, specs: &[(u32, f32)]) -> bool {
         unsafe {
             let mut varia = ptr::null_mut();
             let ret = FT_Get_MM_Var(self.face, &mut varia);
 
             if ret != FT_ERR_OK {
-                return;
+                return false;
             }
 
             let axes_count = (*varia).num_axis as usize;
-            let mut coords = Vec::with_capacity(axes_count);
+            let mut coords: Vec<FtFixed> = (0..axes_count)
+                .map(|i| (*(*varia).axis.add(i)).def)
+                .collect();
 
-            for i in 0..(axes_count as isize) {
-                let axis = ((*varia).axis).offset(i);
-                coords.push((*axis).def);
-            }
+            for &(tag, value) in specs {
+                for (i, coord) in coords.iter_mut().enumerate() {
+                    let axis = &*(*varia).axis.add(i);
 
-            for s in specs {
-                let tn = s[..4].as_bytes();
-                let tag = tag(tn[0], tn[1], tn[2], tn[3]);
-                let value: f32 = s[5..].parse().unwrap_or_default();
-
-                for i in 0..(axes_count as isize) {
-                    let axis = ((*varia).axis).offset(i);
-
-                    if (*axis).tag == tag as libc::c_ulong {
-                        let scaled_value = ((value * 65536.0) as FtFixed)
-                            .min((*axis).maximum)
-                            .max((*axis).minimum);
-                        *coords.get_unchecked_mut(i as usize) = scaled_value;
+                    if axis.tag == tag as libc::c_ulong {
+                        *coord = ((value * 65536.0) as FtFixed).clamp(axis.minimum, axis.maximum);
                         break;
                     }
                 }
@@ -1821,70 +2342,9 @@ impl Font {
             }
 
             FT_Done_MM_Var(self.lib.0, varia);
+
+            ret == FT_ERR_OK
         }
-    }
-
-    pub fn set_variations_from_name(&mut self, name: &str) -> bool {
-        let mut found = false;
-
-        unsafe {
-            let mut varia = ptr::null_mut();
-            let ret = FT_Get_MM_Var(self.face, &mut varia);
-
-            if ret != FT_ERR_OK {
-                return found;
-            }
-
-            let styles_count = (*varia).num_namedstyles as isize;
-            let names_count = FT_Get_Sfnt_Name_Count(self.face);
-            let mut sfnt_name = FtSfntName::default();
-
-            'outer: for i in 0..styles_count {
-                let style = ((*varia).namedstyle).offset(i);
-                let strid = (*style).strid as libc::c_ushort;
-                for j in 0..names_count {
-                    let ret = FT_Get_Sfnt_Name(self.face, j, &mut sfnt_name);
-
-                    if ret != FT_ERR_OK || sfnt_name.name_id != strid {
-                        continue;
-                    }
-
-                    if sfnt_name.platform_id != TT_PLATFORM_MICROSOFT
-                        || sfnt_name.encoding_id != TT_MS_ID_UNICODE_CS
-                        || sfnt_name.language_id != TT_MS_LANGID_ENGLISH_UNITED_STATES
-                    {
-                        continue;
-                    }
-
-                    let slice = slice::from_raw_parts(sfnt_name.text, sfnt_name.len as usize);
-                    // We're assuming ASCII encoded as UTF_16BE
-                    let vec_ascii: Vec<u8> = slice
-                        .iter()
-                        .enumerate()
-                        .filter_map(|x| if x.0 % 2 == 0 { None } else { Some(*x.1) })
-                        .collect();
-
-                    if let Ok(name_str) = str::from_utf8(&vec_ascii[..]) {
-                        if name.eq_ignore_ascii_case(name_str) {
-                            found = true;
-                            let ret = FT_Set_Var_Design_Coordinates(
-                                self.face,
-                                (*varia).num_axis,
-                                (*style).coords,
-                            );
-                            if ret == FT_ERR_OK && !self.font.is_null() {
-                                hb_ft_font_changed(self.font);
-                            }
-                            break 'outer;
-                        }
-                    }
-                }
-            }
-
-            FT_Done_MM_Var(self.lib.0, varia);
-        }
-
-        found
     }
 
     #[inline]
@@ -1939,7 +2399,7 @@ impl Font {
                     continue;
                 }
                 FT_Set_Pixel_Sizes(face, (*(*self.face).size).metrics.x_ppem as libc::c_uint, 0);
-                let font = hb_ft_font_create(face, ptr::null());
+                let font = hb_ft_font_create_referenced(face);
                 hb_shape(font, buf, features.as_ptr(), features.len() as libc::c_uint);
                 let len = hb_buffer_get_length(buf) as usize;
                 let info = hb_buffer_get_glyph_infos(buf, ptr::null_mut());
@@ -2431,8 +2891,8 @@ impl Drop for Font {
 }
 
 #[inline]
-fn tag(c1: u8, c2: u8, c3: u8, c4: u8) -> u32 {
-    ((c1 as u32) << 24) | ((c2 as u32) << 16) | ((c3 as u32) << 8) | c4 as u32
+const fn tag(c1: u8, c2: u8, c3: u8, c4: u8) -> u32 {
+    u32::from_be_bytes([c1, c2, c3, c4])
 }
 
 #[derive(Error, Debug)]
@@ -2828,24 +3288,27 @@ mod tests {
 
     /// Fail loudly when the bundled fonts are missing: CI restores `fonts/`, so
     /// a silent skip would hide a broken restore.
-    fn assert_libron_bundled(fonts: &Path) {
-        let regular = fonts.join("Libron-Regular.ttf");
-        assert!(
-            regular.exists(),
-            "bundled font {} is missing; CI restores fonts/",
-            regular.display()
-        );
+    fn assert_bundled_fonts_present(fonts: &Path) {
+        let required_fonts = ["Libron-Regular.ttf", "Cormorant-Regular.ttf"];
+        for font in required_fonts {
+            let path = fonts.join(font);
+            assert!(
+                path.exists(),
+                "bundled font {} is missing; CI restores fonts/",
+                path.display()
+            );
+        }
     }
 
     #[test]
     fn from_name_in_paths_finds_family_in_later_path() {
         let fonts = workspace_fonts_dir();
-        assert_libron_bundled(&fonts);
+        assert_bundled_fonts_present(&fonts);
         let empty = tempfile::tempdir().unwrap();
         let family = FontFamily::from_name_in_paths("Libron", &[empty.path(), fonts.as_path()])
             .expect("Libron must be found in the later search path");
-        assert_eq!(family.regular.family_name(), Some("Libron"));
-        assert_eq!(family.bold.family_name(), Some("Libron"));
+        assert_eq!(family.faces[0].font.family_name(), Some("Libron"));
+        assert_eq!(family.faces[1].font.family_name(), Some("Libron"));
     }
 
     #[test]
@@ -2858,8 +3321,40 @@ mod tests {
     #[test]
     fn from_name_delegates_to_from_name_in_paths() {
         let fonts = workspace_fonts_dir();
-        assert_libron_bundled(&fonts);
+        assert_bundled_fonts_present(&fonts);
         let family = FontFamily::from_name("Libron", &fonts).expect("from_name must find Libron");
-        assert_eq!(family.regular.family_name(), Some("Libron"));
+        assert_eq!(family.faces[0].font.family_name(), Some("Libron"));
+    }
+
+    #[test]
+    fn configure_affects_variable_weight() {
+        let fonts = workspace_fonts_dir();
+        assert_bundled_fonts_present(&fonts);
+        let mut family =
+            FontFamily::from_name("Cormorant", &fonts).expect("from_name must find Cormorant");
+        let face = &mut family.faces[0];
+        let font = &mut face.font;
+        let spec_light = FontSpec {
+            weight: FontWeight::new(300.0).unwrap(),
+            ..Default::default()
+        };
+        let spec_normal = FontSpec {
+            weight: FontWeight::NORMAL,
+            ..Default::default()
+        };
+        let spec_bold = FontSpec {
+            weight: FontWeight::BOLD,
+            ..Default::default()
+        };
+        let text = "abcdefghijklmnopqrstuvwxyz";
+        font.configure(spec_light, 300);
+        let width_light = font.plan(text, None, None).width;
+        assert!(width_light > 0);
+        font.configure(spec_normal, 300);
+        let width_normal = font.plan(text, None, None).width;
+        assert!(width_normal > width_light);
+        font.configure(spec_bold, 300);
+        let width_bold = font.plan(text, None, None).width;
+        assert!(width_bold > width_normal);
     }
 }
