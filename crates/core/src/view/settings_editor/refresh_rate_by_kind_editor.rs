@@ -209,7 +209,7 @@ impl RefreshRateByKindEditor {
     const FIXED_TAIL_LEN: usize = 3;
 
     /// Rebuilds the content rows after settings change.
-    fn rebuild_rows(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
+    pub(super) fn rebuild_rows(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
         let (bar_height, separator_thickness, separator_top_half, separator_bottom_half) =
             calculate_dimensions(context.device.dpi());
 

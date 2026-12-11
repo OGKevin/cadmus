@@ -31,6 +31,7 @@ enum Effect {
     Locale,
     AutoSuspendAlarm,
     AutoFrontlight,
+    RefreshRates,
 }
 
 /// A validated change, applied to the settings once every field passed.
@@ -171,6 +172,7 @@ impl<'a> Plan<'a> {
         self.write(move |settings| {
             apply_global(settings, regular, inverted);
         });
+        self.effect(Effect::RefreshRates);
     }
 
     /// Plans the General fields that are set: language, keyboard layout, time
@@ -572,6 +574,7 @@ async fn apply(
             Effect::Locale => crate::i18n::init(context.settings.locale.as_ref()),
             Effect::AutoSuspendAlarm => reschedule_auto_suspend_alarm(context).await,
             Effect::AutoFrontlight => bus.push_back(Event::AutoFrontlightConfigChanged),
+            Effect::RefreshRates => rows::refresh_rates_changed(hub),
         }
     }
     for (index, before) in indices.into_iter().zip(before) {

@@ -439,6 +439,16 @@ impl View for SettingsEditor {
                 }
                 true
             }
+            Event::Settings(SettingsEvent::RefreshRatesChanged) => {
+                if let Some(editor) = self
+                    .editors
+                    .get_mut(&Category::Reader)
+                    .and_then(|editor| editor.downcast_mut::<CategoryEditor>())
+                {
+                    editor.refresh_rates_changed(rq, context);
+                }
+                true
+            }
             Event::ToggleNear(ViewId::MainMenu, rect) => {
                 toggle_main_menu(self, *rect, None, rq, context).await;
                 true

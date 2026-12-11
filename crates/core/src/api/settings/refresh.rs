@@ -58,4 +58,5 @@ fn notify(extension: FileExtension, value: String, hub: &Hub) {
         value,
         hub,
     );
+    rows::refresh_rates_changed(hub);
 }
