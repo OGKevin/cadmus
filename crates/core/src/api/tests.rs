@@ -838,6 +838,26 @@ async fn library_add_rejects_files_and_removes_by_index_and_path() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_add_keeps_a_directory_whose_name_is_spaces() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let spaced = dir.path().join(" ");
+    std::fs::create_dir(&spaced).unwrap();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Spaces".to_string(),
+            path: spaced.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    let added = doc.libraries.last().expect("added library");
+    assert_eq!(added.path, spaced.to_string_lossy().as_ref());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clearing_library_finished_override_inherits_global() {
     let mut harness = settings_harness().await;
     let dir = tempfile::tempdir().unwrap();
