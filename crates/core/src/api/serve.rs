@@ -979,6 +979,9 @@ async fn static_file(root: &Path, req: Request<Incoming>) -> Response<InnerBody>
         Ok(meta) => meta,
         Err(_) => return empty(StatusCode::NOT_FOUND),
     };
+    if !meta.is_file() {
+        return empty(StatusCode::NOT_FOUND);
+    }
     if meta.len() > MAX_FILE_BYTES {
         return empty(StatusCode::PAYLOAD_TOO_LARGE);
     }
@@ -1139,11 +1142,12 @@ mod tests {
     use super::{
         AppService, Auth, ConnectionActivity, ConnectionService, Locale, Scope,
         accept_failure_is_benign, bearer_matches, presented_bearer, safe_segments, site_locale,
+        static_file,
     };
     use crate::device::inhibitor::Inhibitor;
     use bytes::Bytes;
     use connectrpc::{ConnectRpcService, Router};
-    use http::{HeaderMap, HeaderValue, Request, Response, header};
+    use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
     use http_body_util::Full;
     use hyper::body::Incoming;
     use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -1152,6 +1156,7 @@ mod tests {
     use std::io::{Error, ErrorKind};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
 
     fn authorization(value: &str) -> HeaderMap {
@@ -1290,6 +1295,31 @@ mod tests {
         let pending = hyper::service::Service::call(&service, req);
         assert_eq!(activity.active.load(Ordering::Relaxed), 1);
         drop(pending);
+        server_task.abort();
+    }
+
+    /// A FIFO in the site root answers 404 without being opened, because opening
+    /// a FIFO waits for a writer and would hold a blocking thread.
+    #[tokio::test]
+    async fn static_file_refuses_a_fifo_without_opening_it() {
+        let root = tempfile::tempdir().unwrap();
+        nix::unistd::mkfifo(&root.path().join("fifo"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let (mut client, server) = tokio::io::duplex(8 * 1024);
+        let (requests_tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server_task = tokio::spawn(async move {
+            Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(server), HoldRequests(requests_tx))
+                .await
+        });
+        client
+            .write_all(b"GET /fifo HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let req = requests.recv().await.unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(5), static_file(root.path(), req))
+            .await
+            .expect("static_file must not wait on a FIFO");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         server_task.abort();
     }
 }
