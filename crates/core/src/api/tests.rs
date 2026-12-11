@@ -4,7 +4,7 @@ use super::public::{StartError, suspend, turn_off, turn_on};
 use super::*;
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::device::wifi::{Essid, NetworkInfo};
-use crate::device::{DevicePaths, DeviceRuntime};
+use crate::device::{DeviceHardware as _, DevicePaths, DeviceRuntime};
 use crate::settings::WifiMode;
 use crate::settings::versioned::SettingsManager;
 use crate::version::get_current_version;
@@ -504,6 +504,32 @@ async fn one_invalid_field_rejects_the_whole_request() {
         .await
         .expect_err("invalid hostname rejects the request");
     assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+    assert_ne!(harness.context.settings.auto_suspend, 9.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_auto_suspend_alarm_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    harness
+        .context
+        .device
+        .rtc()
+        .expect("test RTC")
+        .set_fail_set_alarm(true);
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(9.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("a refused alarm rejects the request");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     let after = get_settings(&mut harness).await.expect("read");
     assert_eq!(after, before);
     assert_ne!(harness.context.settings.auto_suspend, 9.0);

@@ -24,36 +24,45 @@ pub(crate) fn secs_to_chrono_duration(secs: f32) -> ChronoDuration {
     }
 }
 
+/// Schedules or cancels [`AlarmType::AutoSuspend`] for `minutes` of idle time and
+/// returns the RTC error when the alarm cannot change.
+///
+/// `minutes <= 0` cancels the alarm. Otherwise the alarm is replaced with a wake
+/// time of *now + minutes*. Without an alarm manager there is no RTC to program,
+/// so the change succeeds. On Kobo a queued deferred explicit suspend is cleared
+/// once the alarm has changed, because user activity makes that deferred sleep stale.
+pub(crate) async fn set_auto_suspend_alarm(
+    context: &mut AppContext,
+    minutes: f32,
+) -> Result<(), anyhow::Error> {
+    if let Some(alarm_manager) = context.alarm_manager.clone() {
+        crate::device::rtc::alarm_transaction(&alarm_manager, async move |mut alarm_manager| {
+            if minutes <= 0.0 {
+                return alarm_manager.cancel_alarm(AlarmType::AutoSuspend).await;
+            }
+            let duration = secs_to_chrono_duration(minutes * 60.0);
+            alarm_manager
+                .schedule_in(AlarmType::AutoSuspend, duration)
+                .await
+        })
+        .await
+        .unwrap_or_else(|| Err(anyhow::anyhow!("RTC transaction worker failed")))?;
+    }
+    #[cfg(any(feature = "kobo", docsrs))]
+    clear_deferred_suspend(context, "auto_suspend_reschedule");
+    Ok(())
+}
+
 /// Schedules or cancels [`AlarmType::AutoSuspend`] from the Auto Suspend setting.
 ///
 /// When `auto_suspend` is `0`, cancels any pending alarm. Otherwise replaces the
 /// alarm with a wake time of *now + timeout* (setting is minutes). Activity and
 /// cycle end call this to keep the idle deadline aligned with real wall-clock idle.
-///
-/// On Kobo this also clears a queued deferred explicit suspend without
-/// starting a cycle — user activity means that deferred sleep is stale.
+/// A failed change is logged and otherwise ignored; callers that must refuse it
+/// use [`set_auto_suspend_alarm`].
 pub(crate) async fn reschedule_auto_suspend_alarm(context: &mut AppContext) {
-    #[cfg(any(feature = "kobo", docsrs))]
-    clear_deferred_suspend(context, "auto_suspend_reschedule");
-    let Some(alarm_manager) = context.alarm_manager.as_ref().cloned() else {
-        return;
-    };
     let minutes = context.settings.auto_suspend;
-    crate::device::rtc::alarm_transaction(&alarm_manager, async move |mut alarm_manager| {
-        if minutes <= 0.0 {
-            if let Err(error) = alarm_manager.cancel_alarm(AlarmType::AutoSuspend).await {
-                tracing::error!(error = %error, "failed to cancel AutoSuspend alarm");
-            }
-            return;
-        }
-
-        let duration = secs_to_chrono_duration(minutes * 60.0);
-        if let Err(error) = alarm_manager
-            .schedule_in(AlarmType::AutoSuspend, duration)
-            .await
-        {
-            tracing::error!(error = %error, "failed to schedule AutoSuspend alarm");
-        }
-    })
-    .await;
+    if let Err(error) = set_auto_suspend_alarm(context, minutes).await {
+        tracing::error!(error = %error, "failed to change AutoSuspend alarm");
+    }
 }

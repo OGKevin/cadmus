@@ -45,6 +45,7 @@ pub struct TestRtc {
     state: Arc<Mutex<TestRtcState>>,
     cond: Arc<Condvar>,
     fail_disable: Arc<AtomicBool>,
+    fail_set_alarm: Arc<AtomicBool>,
     fail_set_time: Arc<AtomicBool>,
     released: Arc<AtomicBool>,
 }
@@ -55,6 +56,7 @@ impl Clone for TestRtc {
             state: Arc::clone(&self.state),
             cond: Arc::clone(&self.cond),
             fail_disable: Arc::clone(&self.fail_disable),
+            fail_set_alarm: Arc::clone(&self.fail_set_alarm),
             fail_set_time: Arc::clone(&self.fail_set_time),
             released: Arc::clone(&self.released),
         }
@@ -79,6 +81,7 @@ impl TestRtc {
             })),
             cond: Arc::new(Condvar::new()),
             fail_disable: Arc::new(AtomicBool::new(false)),
+            fail_set_alarm: Arc::new(AtomicBool::new(false)),
             fail_set_time: Arc::new(AtomicBool::new(false)),
             released: Arc::new(AtomicBool::new(false)),
         }
@@ -90,6 +93,11 @@ impl TestRtc {
 
     pub fn set_fail_set_time(&self, fail: bool) {
         self.fail_set_time.store(fail, Ordering::Relaxed);
+    }
+
+    /// Makes subsequent `set_alarm` calls fail without changing the alarm.
+    pub fn set_fail_set_alarm(&self, fail: bool) {
+        self.fail_set_alarm.store(fail, Ordering::Relaxed);
     }
 
     pub fn is_released(&self) -> bool {
@@ -184,6 +192,9 @@ impl Rtc for TestRtc {
     }
 
     async fn set_alarm(&self, wake_time: DateTime<Utc>) -> Result<i32, Error> {
+        if self.fail_set_alarm.load(Ordering::Relaxed) {
+            return Err(anyhow::anyhow!("simulated set_alarm failure"));
+        }
         let mut state = self
             .state
             .lock()
