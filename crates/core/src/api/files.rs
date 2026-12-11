@@ -157,14 +157,19 @@ async fn list_device_directory(
             continue;
         };
         let directory = metadata.is_dir();
-        let path = opened.path.join(entry.file_name());
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = opened.path.join(&name);
         if !directory && !(metadata.is_file() && extension_allowed(&path, extensions)) {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(path) = path.to_str().map(str::to_owned) else {
+            continue;
+        };
         entries.push(DirectoryEntry {
             name,
-            path: path.to_string_lossy().into_owned(),
+            path,
             directory,
             ..Default::default()
         });
