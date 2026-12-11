@@ -522,6 +522,7 @@ impl Settings {
     pub fn sanitize(&mut self) -> bool {
         let mut changed = self.intermissions.sanitize();
         changed |= self.sanitize_wifi_idle_timeout();
+        changed |= self.sanitize_retention();
         changed
     }
 
@@ -535,6 +536,21 @@ impl Settings {
             return true;
         }
         false
+    }
+
+    /// Caps the retention counts at `u32::MAX` so the API's uint32 fields round-trip.
+    fn sanitize_retention(&mut self) -> bool {
+        let max = u32::MAX as usize;
+        let mut changed = false;
+        if self.settings_retention > max {
+            self.settings_retention = max;
+            changed = true;
+        }
+        if self.db_backup_retention > max {
+            self.db_backup_retention = max;
+            changed = true;
+        }
+        changed
     }
 
     /// Soft-suspend grace delay, capped at [`MAX_TIMEOUT_SECONDS`].
@@ -1510,5 +1526,17 @@ unknown-format = { regular = 1, inverted = 1 }
         };
         assert!(settings.sanitize_wifi_idle_timeout());
         assert_eq!(settings.wifi_idle_timeout, 0.0);
+    }
+
+    #[test]
+    fn sanitize_clamps_retention_to_uint32() {
+        let mut settings = Settings {
+            settings_retention: usize::MAX,
+            db_backup_retention: usize::MAX,
+            ..Default::default()
+        };
+        assert!(settings.sanitize());
+        assert_eq!(settings.settings_retention, u32::MAX as usize);
+        assert_eq!(settings.db_backup_retention, u32::MAX as usize);
     }
 }
