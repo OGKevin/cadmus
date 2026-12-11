@@ -465,6 +465,25 @@ async fn partial_update_changes_only_auto_suspend() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn button_scheme_update_is_stored() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            button_scheme: Some(buffa::EnumValue::from(proto::ButtonScheme::Inverted)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings(&mut harness, request)
+        .await
+        .expect("button scheme update");
+    assert_eq!(
+        harness.context.settings.button_scheme,
+        crate::settings::ButtonScheme::Inverted
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_invalid_field_rejects_the_whole_request() {
     let mut harness = settings_harness().await;
     let before = get_settings(&mut harness).await.expect("read");
