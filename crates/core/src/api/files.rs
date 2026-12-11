@@ -545,9 +545,10 @@ mod tests {
             Some(true),
             "directories sort before files"
         );
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
         assert_eq!(
             listing.parent,
-            dir.path()
+            canonical
                 .parent()
                 .map(|parent| parent.to_string_lossy().into_owned())
                 .unwrap_or_default()
