@@ -62,7 +62,7 @@ pub(super) async fn add(
     } else {
         name.to_owned()
     };
-    let path = if request.path.trim().is_empty() {
+    let path = if request.path.is_empty() {
         LibrarySettings::default().path
     } else {
         PathBuf::from(&request.path)
