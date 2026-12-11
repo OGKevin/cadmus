@@ -1,7 +1,7 @@
 //! Always-on loopback listener. Shares the HTTP accept loop with the public API.
 //!
-//! Serves every `cadmus.api.shared.v1` RPC plus `cadmus.api.internal.v1`; the
-//! public listener serves only the shared ones.
+//! Serves only `cadmus.api.internal.v1`. Status, settings and files stay on the
+//! public companion listener.
 
 use super::{ApiSession, JOIN_TIMEOUT, serve};
 use crate::device::AppContext;

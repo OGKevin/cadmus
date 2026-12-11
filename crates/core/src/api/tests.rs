@@ -1509,6 +1509,28 @@ async fn private_listener_rejects_http1_without_host() {
     assert!(response.starts_with("HTTP/1.1 403"), "{response}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loopback_serves_only_the_internal_placeholder() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    for rpc in [
+        "cadmus.api.shared.v1.Status/GetStatus",
+        "cadmus.api.shared.v1.Settings/GetSettings",
+        "cadmus.api.shared.v1.FileOps/ListDirectory",
+    ] {
+        let response = http_exchange(
+            private,
+            &format!(
+                "POST /{rpc} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{rpc}: {response}");
+    }
+    let response = private_ping_with_headers(private, &format!("Host: localhost:{port}\r\n")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+}
+
 #[test]
 fn access_log_names_the_router() {
     use std::sync::{Arc, Mutex};

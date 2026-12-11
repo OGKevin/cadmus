@@ -3,9 +3,9 @@
 # API
 
 Cadmus serves two cleartext
-[Connect](https://connectrpc.com/) listeners. Both serve the shared
-`cadmus.api.shared.v1` RPCs; only the loopback listener serves
-`cadmus.api.internal.v1`.
+[Connect](https://connectrpc.com/) listeners. The public listener serves the
+`cadmus.api.shared.v1` Status, Settings, and FileOps RPCs. The loopback listener
+serves only `Status` and `cadmus.api.internal.v1`.
 
 | Listener | Bind                                      | Starts           | Token                                                 | Site files |
 | -------- | ----------------------------------------- | ---------------- | ----------------------------------------------------- | ---------- |
@@ -34,11 +34,13 @@ binds `0.0.0.0:0`.
 `GetStatus` and static `GET`s are open on the public listener. There is no
 `Access-Control-Allow-Origin` header.
 
-`cadmus.api.shared.v1` is the whole public surface. `cadmus.api.internal.v1`
-holds loopback-only RPCs, starting with the no-op `Placeholder` service,
-and is registered only when the listener scope is private, so a public request
-to a private method is an unknown route. The OpenAPI document still lists those
-methods, because plugins and other on-device callers use it as their reference.
+`cadmus.api.shared.v1` Status, Settings, and FileOps are served on the public
+listener only. `cadmus.api.internal.v1` holds loopback-only RPCs, starting with
+the no-op `Placeholder` service. The loopback listener registers only Status and
+`cadmus.api.internal.v1`, so a loopback request for Settings or FileOps and a
+public request for a private method are both unknown routes. The OpenAPI
+document still lists every method, because plugins and other on-device callers
+use it as their reference.
 
 Both listeners log every RPC at `trace` level through the `Auth` layer, with a
 `router` field set to `public` or `internal`, plus method, path, status, and
