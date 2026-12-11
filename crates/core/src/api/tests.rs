@@ -47,6 +47,8 @@ fn holds_public_api_lease(harness: &DeviceRuntimeHarness) -> bool {
         .any(|name| name.as_str() == LEASE_NAME)
 }
 
+/// Turns Companion on and drives the deferred start. Tests that expect a bound
+/// listener read it with `local_addr()`; a failed bind leaves it unset.
 async fn start(harness: &mut DeviceRuntimeHarness, addr: SocketAddr) -> Result<(), StartError> {
     crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
         turn_on(hub, context, addr, true)
@@ -55,7 +57,8 @@ async fn start(harness: &mut DeviceRuntimeHarness, addr: SocketAddr) -> Result<(
     Ok(())
 }
 
-/// Drain until the deferred lease-and-bind start has reported back.
+/// Drain until the deferred lease-and-bind start has reported back, whether
+/// it bound or failed.
 async fn drive_listener_start(harness: &mut DeviceRuntimeHarness) {
     for _ in 0..100 {
         crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
@@ -78,22 +81,21 @@ where
     T: Send + 'static,
 {
     let request = tokio::spawn(request);
-    for _ in 0..200 {
-        if request.is_finished() {
-            break;
-        }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
         crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
             handle_event(&Event::Api, hub, bus, context, runtime)
         });
         if request.is_finished() {
             break;
         }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "api request did not finish"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    tokio::time::timeout(Duration::from_secs(5), request)
-        .await
-        .expect("api request did not finish")
-        .expect("api request panicked")
+    request.await.expect("api request panicked")
 }
 
 /// A bearer header derived from `token` by flipping its last digit.
@@ -1221,6 +1223,8 @@ async fn status_reports_the_compile_time_version() {
 async fn site_files_need_no_token_and_a_valid_bearer_lists_settings() {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
+    let install = tempfile::tempdir().unwrap();
+    harness.context.device.set_install_root(install.path());
     let site = harness.context.device.install_path("website");
     let shared = site.join("_shared/api");
     tokio::fs::create_dir_all(&shared).await.unwrap();

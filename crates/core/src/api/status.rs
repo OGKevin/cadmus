@@ -97,6 +97,10 @@ mod tests {
         let status = current(&context);
         assert_eq!(status.locale.as_known(), Some(Locale::LOCALE_EN));
         assert!(!status.hostname.is_empty());
-        assert!(!status.version.commit.is_empty() || status.version.major > 0);
+        let expected = crate::version::get_current_version();
+        assert_eq!(status.version.major, expected.major());
+        assert_eq!(status.version.minor, expected.minor());
+        assert_eq!(status.version.patch, expected.patch());
+        assert_eq!(status.version.commit, expected.hash().unwrap_or_default());
     }
 }
