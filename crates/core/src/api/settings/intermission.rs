@@ -30,13 +30,17 @@ pub(super) fn image_message(display: &IntermissionDisplay) -> proto::Intermissio
 }
 
 /// Requires an existing file with a still-image suffix.
-pub(super) fn require_still_image(path: &Path) -> Result<(), ConnectError> {
+pub(super) async fn require_still_image(path: &Path) -> Result<(), ConnectError> {
     let is_still_image = path
         .extension()
         .and_then(|ext| ext.to_str())
         .and_then(|suffix| suffix.to_ascii_lowercase().parse::<FileExtension>().ok())
         .is_some_and(FileExtension::is_still_image);
-    if is_still_image && path.is_file() {
+    let is_file = is_still_image
+        && tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|meta| meta.is_file());
+    if is_file {
         Ok(())
     } else {
         Err(ConnectError::invalid_argument("path is not an image"))

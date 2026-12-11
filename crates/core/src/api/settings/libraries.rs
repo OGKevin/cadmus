@@ -26,8 +26,11 @@ fn absolute_path_text(path: &Path) -> String {
         .to_string()
 }
 
-fn require_directory(path: &Path) -> Result<(), ConnectError> {
-    if path.is_dir() {
+async fn require_directory(path: &Path) -> Result<(), ConnectError> {
+    if tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+    {
         Ok(())
     } else {
         Err(ConnectError::invalid_argument("path is not a directory"))
@@ -48,7 +51,7 @@ fn resolve(settings: &Settings, index: u32, path_key: &str) -> Result<usize, Con
         .ok_or_else(|| ConnectError::failed_precondition("library no longer exists at that index"))
 }
 
-pub(super) fn add(
+pub(super) async fn add(
     request: &proto::AddLibraryRequest,
     hub: &Hub,
     settings: &mut Settings,
@@ -64,7 +67,7 @@ pub(super) fn add(
     } else {
         PathBuf::from(&request.path)
     };
-    require_directory(&path)?;
+    require_directory(&path).await?;
     let finished = request
         .finished
         .map(library_finished)
@@ -80,7 +83,7 @@ pub(super) fn add(
     Ok(())
 }
 
-pub(super) fn update(
+pub(super) async fn update(
     request: &proto::UpdateLibraryRequest,
     hub: &Hub,
     settings: &mut Settings,
@@ -98,14 +101,14 @@ pub(super) fn update(
             }
         })
         .transpose()?;
-    let path = request
-        .path
-        .as_ref()
-        .map(|path| {
+    let path = match request.path.as_ref() {
+        Some(path) => {
             let path = PathBuf::from(path);
-            require_directory(&path).map(|()| path)
-        })
-        .transpose()?;
+            require_directory(&path).await?;
+            Some(path)
+        }
+        None => None,
+    };
     let finished = request.finished.map(library_finished).transpose()?;
     let library = &mut settings.libraries[index];
     if let Some(name) = name {

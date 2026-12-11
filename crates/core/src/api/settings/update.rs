@@ -496,13 +496,13 @@ pub(super) async fn set_intermission_image(
 ) -> Result<(), ConnectError> {
     let kinds = rows::kinds(context).await;
     let install = context.device.install_dir();
-    let patch = plan_intermission(request, &kinds, &context.settings, &install)?;
+    let patch = plan_intermission(request, &kinds, &context.settings, &install).await?;
     apply(patch, &kinds, &install, hub, bus, context).await
 }
 
 /// Validates a `SetIntermissionImage` request: a built-in image the device
 /// offers, or an existing still image file.
-fn plan_intermission(
+async fn plan_intermission(
     request: proto::SetIntermissionImageRequest,
     kinds: &[Box<dyn SettingKind>],
     settings: &Settings,
@@ -528,7 +528,7 @@ fn plan_intermission(
         }
         Some(proto::set_intermission_image_request::Image::Path(path)) => {
             let path = PathBuf::from(path);
-            require_still_image(&path)?;
+            require_still_image(&path).await?;
             plan.set(identity, move |s| {
                 s.intermissions[kind] = IntermissionDisplay::Image(path);
             })?;
