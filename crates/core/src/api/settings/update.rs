@@ -568,7 +568,7 @@ async fn apply(
         push_auto_suspend(minutes, context).await?;
     }
     if let Some(change) = autosleep
-        && let Err(error) = push_autosleep(&change, bus, context).await
+        && let Err(error) = push_autosleep(&change, context).await
     {
         if auto_suspend.is_some() {
             push_auto_suspend(context.settings.auto_suspend, context)
@@ -600,13 +600,11 @@ async fn apply(
 /// Pushes the autosleep fields a request sets to the soft-suspend backend. The
 /// fields it leaves unset keep their current value.
 ///
-/// On a refusal the device shows the same "soft-suspend mode failed"
-/// notification as when the setting is changed on the device. The backend may
-/// have taken the new LED and grace delay before refusing the mode, so both are
-/// pushed back to their saved values, because the request changes nothing.
+/// On a refusal the LED and grace delay are pushed back to their saved values,
+/// because the backend may have taken them before refusing the mode, and the
+/// request changes nothing. No notification is shown; the caller gets the error.
 async fn push_autosleep(
     change: &AutosleepChange,
-    bus: &mut Bus,
     context: &mut AppContext,
 ) -> Result<(), ConnectError> {
     let mut proposed = context.settings.clone();
@@ -619,26 +617,26 @@ async fn push_autosleep(
     if let Some(grace) = change.grace {
         proposed.autosleep_grace = grace;
     }
-    let accepted = push_autosleep_settings(
+    let result = push_autosleep_settings(
         &context.inhibitor,
-        bus,
         proposed.autosleep_mode,
         proposed.indicate_autosleep_led,
         proposed.autosleep_grace_duration(),
     )
     .await;
-    if accepted {
-        return Ok(());
+    if let Err(error) = result {
+        tracing::error!(error = %error, "failed to apply autosleep settings");
+        context
+            .inhibitor
+            .set_indicate_autosleep_led(context.settings.indicate_autosleep_led);
+        context
+            .inhibitor
+            .set_autosleep_grace(context.settings.autosleep_grace_duration());
+        return Err(ConnectError::failed_precondition(
+            "the device refused the autosleep settings",
+        ));
     }
-    context
-        .inhibitor
-        .set_indicate_autosleep_led(context.settings.indicate_autosleep_led);
-    context
-        .inhibitor
-        .set_autosleep_grace(context.settings.autosleep_grace_duration());
-    Err(ConnectError::failed_precondition(
-        "the device refused the autosleep settings",
-    ))
+    Ok(())
 }
 
 /// Changes the AutoSuspend alarm to the proposed `minutes` before any write. A

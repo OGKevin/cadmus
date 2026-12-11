@@ -628,7 +628,7 @@ async fn refused_autosleep_mode_rejects_the_whole_request() {
     assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
     assert_eq!(harness.context.settings.autosleep_mode, mode);
     assert_eq!(harness.context.settings.autosleep_grace, grace);
-    assert!(harness.bus.iter().any(|event| matches!(
+    assert!(!harness.bus.iter().any(|event| matches!(
         event,
         crate::view::Event::Notification(crate::view::NotificationEvent::Show(_))
     )));
