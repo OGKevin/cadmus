@@ -18,7 +18,6 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
-use hyper_util::service::TowerToHyperService;
 use secrecy::{ExposeSecret, SecretString};
 use std::convert::Infallible;
 use std::future::Future;
@@ -501,7 +500,7 @@ async fn serve_connection(
     let app = app.for_connection();
     let activity = Arc::clone(&app.activity);
     let io = TokioIo::new(stream);
-    let service = TowerToHyperService::new(app);
+    let service = ConnectionService(app);
     let conn = http.serve_connection(io, service);
     tokio::pin!(conn);
     let mut sweep = tokio::time::interval(CONNECTION_SWEEP_INTERVAL);
@@ -889,6 +888,26 @@ impl Service<Request<Incoming>> for AppService {
     }
 }
 
+/// Hyper service for one connection.
+///
+/// Hyper polls the future returned by `call` at its own pace, but a request
+/// only counts as in flight once the tower `call` runs. Calling it here, before
+/// the future is returned, lets the connection sweep see the request as soon as
+/// hyper accepts it. The clone skips `poll_ready`, as [`Auth::call`] does: the
+/// router underneath is always ready.
+struct ConnectionService(AppService);
+
+impl hyper::service::Service<Request<Incoming>> for ConnectionService {
+    type Response = Response<RespBody>;
+    type Error = Infallible;
+    type Future = <AppService as Service<Request<Incoming>>>::Future;
+
+    fn call(&self, req: Request<Incoming>) -> Self::Future {
+        let mut app = self.0.clone();
+        Service::call(&mut app, req)
+    }
+}
+
 /// RPC under /cadmus.api., document spec, else a static file when site_root is set.
 #[cfg_attr(
     feature = "tracing",
@@ -1118,11 +1137,22 @@ pub(super) fn content_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        Locale, accept_failure_is_benign, bearer_matches, presented_bearer, safe_segments,
-        site_locale,
+        AppService, Auth, ConnectionActivity, ConnectionService, Locale, Scope,
+        accept_failure_is_benign, bearer_matches, presented_bearer, safe_segments, site_locale,
     };
-    use http::{HeaderMap, HeaderValue, header};
+    use crate::device::inhibitor::Inhibitor;
+    use bytes::Bytes;
+    use connectrpc::{ConnectRpcService, Router};
+    use http::{HeaderMap, HeaderValue, Request, Response, header};
+    use http_body_util::Full;
+    use hyper::body::Incoming;
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    use hyper_util::server::conn::auto::Builder;
+    use std::convert::Infallible;
     use std::io::{Error, ErrorKind};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::io::AsyncWriteExt;
 
     fn authorization(value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -1201,5 +1231,65 @@ mod tests {
             Locale::LOCALE_EN
         );
         assert_eq!(site_locale(root.path(), None).await, Locale::LOCALE_EN);
+    }
+
+    /// Hyper service that passes each request to the test without answering it.
+    #[derive(Clone)]
+    struct HoldRequests(tokio::sync::mpsc::UnboundedSender<Request<Incoming>>);
+
+    impl hyper::service::Service<Request<Incoming>> for HoldRequests {
+        type Response = Response<Full<Bytes>>;
+        type Error = Infallible;
+        type Future = std::future::Pending<Result<Self::Response, Self::Error>>;
+
+        fn call(&self, req: Request<Incoming>) -> Self::Future {
+            let _ = self.0.send(req);
+            std::future::pending()
+        }
+    }
+
+    fn test_app_service() -> AppService {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (hub, _hub_rx) = tokio::sync::mpsc::unbounded_channel();
+        AppService {
+            rpc: Auth {
+                inner: ConnectRpcService::new(Router::new()),
+                token: None,
+                scope: Scope::Public,
+                tx,
+                hub,
+                inhibitor: Inhibitor::noop(),
+                failures: Arc::new(AtomicU32::new(0)),
+                local_port: None,
+            },
+            root: None,
+            activity: Arc::new(ConnectionActivity::new()),
+        }
+    }
+
+    /// Hyper hands a request to the service before polling its future, so the
+    /// request must already count as in flight at that point.
+    #[tokio::test]
+    async fn request_counts_as_in_flight_when_hyper_accepts_it() {
+        let (mut client, server) = tokio::io::duplex(8 * 1024);
+        let (requests_tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server_task = tokio::spawn(async move {
+            Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(server), HoldRequests(requests_tx))
+                .await
+        });
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let req = requests.recv().await.unwrap();
+        let app = test_app_service();
+        let activity = Arc::clone(&app.activity);
+        assert_eq!(activity.active.load(Ordering::Relaxed), 0);
+        let service = ConnectionService(app);
+        let pending = hyper::service::Service::call(&service, req);
+        assert_eq!(activity.active.load(Ordering::Relaxed), 1);
+        drop(pending);
+        server_task.abort();
     }
 }
