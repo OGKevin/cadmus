@@ -90,3 +90,9 @@ pub(super) fn libraries_changed(hub: &Hub) {
     hub.send(Event::Settings(SettingsEvent::LibrariesChanged).into())
         .ok();
 }
+
+/// Tells the open refresh-rate editor to rebuild its rows.
+pub(super) fn refresh_rates_changed(hub: &Hub) {
+    hub.send(Event::Settings(SettingsEvent::RefreshRatesChanged).into())
+        .ok();
+}

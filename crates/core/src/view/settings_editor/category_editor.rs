@@ -369,6 +369,18 @@ impl CategoryEditor {
         self.rebuild_library_rows(rq, context).await;
     }
 
+    /// Rebuilds the open refresh-rate editor's rows after the overrides or the global pair changed.
+    #[inline]
+    pub(super) fn refresh_rates_changed(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
+        if let Some(editor) = self
+            .children
+            .iter_mut()
+            .find_map(|child| child.downcast_mut::<RefreshRateByKindEditor>())
+        {
+            editor.rebuild_rows(rq, context);
+        }
+    }
+
     /// Closes the library editor and value menu overlays, if open.
     ///
     /// Repaints the whole screen, because an overlay can hold a file chooser that extends past the
@@ -1014,6 +1026,14 @@ impl View for CategoryEditor {
             Event::Settings(SettingsEvent::LibrariesChanged) => {
                 if self.category == Category::Libraries {
                     self.libraries_changed(rq, context).await;
+                    true
+                } else {
+                    false
+                }
+            }
+            Event::Settings(SettingsEvent::RefreshRatesChanged) => {
+                if self.category == Category::Reader {
+                    self.refresh_rates_changed(rq, context);
                     true
                 } else {
                     false

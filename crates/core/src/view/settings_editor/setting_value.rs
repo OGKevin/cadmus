@@ -29,6 +29,8 @@ pub enum SettingsEvent {
     },
     /// The library list changed off-screen: rows and their indices are stale.
     LibrariesChanged,
+    /// Refresh-rate overrides or the global pair changed: the open per-kind editor rebuilds its rows.
+    RefreshRatesChanged,
 }
 
 /// Represents a single setting value display in the settings UI.
