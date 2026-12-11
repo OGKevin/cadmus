@@ -9,7 +9,7 @@ import "cadmus/api/shared/v1/extension.proto";
 service FileOps {
   // Immediate children of a directory. Empty path starts at the file root.
   rpc ListDirectory(ListDirectoryRequest) returns (DirectoryListing);
-  // Bytes of a regular file, at most 32 MiB, streamed in 64 KiB chunks in order.
+  // Bytes of a regular file, at most 32 MiB, streamed in chunks of up to 64 KiB in order.
   rpc GetFile(GetFileRequest) returns (stream FileChunk);
 }
 

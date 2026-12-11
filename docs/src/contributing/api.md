@@ -2,136 +2,52 @@
 
 # API
 
-Cadmus serves two cleartext
-[Connect](https://connectrpc.com/) listeners. The public listener serves the
-`cadmus.api.shared.v1` Status, Settings, and FileOps RPCs. The loopback listener
-serves only `Status` and `cadmus.api.internal.v1`.
+Cadmus serves two cleartext [Connect](https://connectrpc.com/) listeners.
 
-| Listener | Bind                                      | Starts           | Token                                                 | Site files |
-| -------- | ----------------------------------------- | ---------------- | ----------------------------------------------------- | ---------- |
-| Public   | `[::]:80`, dual-stack (emulator IPv4 `0`) | Companion toggle | 6-digit `Authorization: Bearer` on settings/file RPCs | Yes        |
-| Private  | `127.0.0.1:8474` (tests: port 0)          | Process startup  | No                                                    | No         |
+| Listener | Bind | Starts | Serves |
+| -------- | ---- | ------ | ------ |
+| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion | Status, Settings, FileOps, site files |
+| Private (loopback) | `127.0.0.1:8474` | Process startup | `cadmus.api.internal.v1` |
 
-The public listener accepts IPv4 and IPv6 on one socket and falls back to IPv4
-where the host has no IPv6. The private listener is loopback-only and is not
-advertised over mDNS, which cannot scope a record to loopback.
+Status, Settings and FileOps are Companion-only until an on-device caller needs them;
+the loopback listener has no PIN, and answers only requests whose `Host` is its
+own loopback address and that carry no `Origin`. A request for a service a
+listener does not register is an unknown route.
 
-The private listener also stops while a USB share is active and starts again on
-the next launch.
+Good to know:
 
-Every build authenticates. The token is the six-digit code the user reads off
-the device and types into the companion client; it comes from the OS CSPRNG,
-lives in memory only, and survives suspend so a resume keeps the same token.
-Three rejected credentials on one token shut the public listener down; the
-switch has to be turned on again. The count is enforced in the listener
-synchronously and survives suspend/resume, and a request without a `Bearer`
-credential is answered `401` without counting as a strike.
-
-The debug emulator's startup companion session binds
-`127.0.0.1:0`, which also skips mDNS. Starting Companion by any other path
-binds `0.0.0.0:0`.
-
-`GetStatus` and static `GET`s are open on the public listener. There is no
-`Access-Control-Allow-Origin` header.
-
-`cadmus.api.shared.v1` Status, Settings, and FileOps are served on the public
-listener only. `cadmus.api.internal.v1` holds loopback-only RPCs, starting with
-the no-op `Placeholder` service. The loopback listener registers only Status and
-`cadmus.api.internal.v1`, so a loopback request for Settings or FileOps and a
-public request for a private method are both unknown routes. The OpenAPI
-document still lists every method, because plugins and other on-device callers
-use it as their reference.
-
-Both listeners log every RPC at `trace` level through the `Auth` layer, with a
-`router` field set to `public` or `internal`, plus method, path, status, and
-duration. Raise `RUST_LOG` to `trace` for `cadmus_core::api::serve` to see them.
-
-The binary event loop in `crates/cadmus/src/app.rs` owns the lifecycle:
-<a href="/api/cadmus_core/api/fn.start_private.html">`start_private`</a> after
-device `on_startup`,
-<a href="/api/cadmus_core/api/fn.handle_event.html">`handle_event`</a> before
-`DeviceLifecycle::handle_event`, and
-<a href="/api/cadmus_core/api/fn.shutdown.html">`shutdown`</a> before mDNS
-teardown.
-
-Handlers do not touch `AppContext`. Settings and status queue a command, send
-<a href="/api/cadmus_core/view/enum.Event.html">`Event::Api`</a>, and wait on a
-oneshot. Each wait holds a
-<a href="/api/cadmus_core/device/inhibitor/enum.SoftSuspendName.html#variant.Api">`SoftSuspendName::Api`</a>
-lease on the worker and attaches the same lease to the hub message so autosleep
-does not run before the main loop answers. The listener takes the same lease per
-RPC request, so an idle keep-alive socket holds none; the lease lives with the
-response body, so a streamed `GetFile` keeps it until the last chunk. `ListDirectory` and
-`GetFile` use `tokio::fs` on the RPC task. `GetFile` is a server-streaming RPC:
-it yields 64 KiB `FileChunk`s up to 32 MiB and holds one of four read permits
-for the whole stream until EOF or the client drops it. Static site files stream
-in 64 KiB frames under the same size cap.
-
-Kobo confines file RPCs to `/mnt/onboard`; every other build confines them to
-the device install directory, so a LAN client can never browse the host. An
-empty `ListDirectory` path resolves to that root; `GetFile` rejects it.
-
-The listener accepts at most 16 connections, requires a first request within
-30 s, caps HTTP/2 at 16 concurrent streams, and closes a connection that stays
-idle for 90 s after its last response, so silent or idle peers cannot hold
-every permit. HTTP/2 connections are pinged every 60 s with a 20 s timeout.
-
-The public listener takes the Wi-Fi lease and binds the port in a job, not on
-the main loop: on Kobo the lease only completes once the `NetUp` handler runs
-the radio bring-up, so awaiting it inline would stall the loop for the acquire
-timeout. The job reports back with a command and `Event::Api`, and a stop or
-suspend cancels it before it can publish a superseded listener.
-
-## Protobuf
-
-Shared services live in
-[`proto/cadmus/api/shared/v1/`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/shared/v1/).
-Internal-only RPCs go in
-[`proto/cadmus/api/internal/v1/`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/internal/v1/)
-when those callers exist. `crates/api-proto/build.rs` compiles every Cadmus
-`.proto`.
-
-`google.protobuf.Timestamp` comes from `buffa-types`
-(`protos/google/protobuf/timestamp.proto`).
-
-Generated Rust is `cadmus-api-proto`. Message and service docs are on the
-<a href="/api/cadmus_api_proto/cadmus/api/shared/v1/index.html">`cadmus.api.shared.v1`</a>
-rustdoc page, not copied here.
+- The PIN is the six-digit code shown on the device. It lives in memory only
+  and survives suspend. Three wrong PINs in a row stop Companion; a correct
+  PIN resets the count, and a request without a PIN does not count.
+- Starting a USB share stops both listeners, so no API file read is open while
+  the host owns the storage. The loopback listener comes back on the next
+  launch.
+- Kobo confines file RPCs to `/mnt/onboard`, every other build to the install
+  directory.
+- The public listener takes its Wi-Fi lease and binds in a background job,
+  because on Kobo the lease only completes after the main loop brings the radio
+  up.
+- Handlers never touch `AppContext`: they queue a command for the main loop and
+  wait for the reply, holding a soft-suspend lease so the device does not sleep
+  in between.
+- Set `RUST_LOG=cadmus_core::api::serve=trace` to log every RPC with its
+  listener, method, status, and duration.
 
 ## Exploring the API
 
-`GET /openapi.json` returns an OpenAPI document generated at build time by
-`protoc-gen-connect-openapi` from `proto/` plus the
-[gnostic](https://github.com/google/gnostic) OpenAPI annotations in
-[`proto/gnostic`](https://github.com/google/gnostic) (submodule).
-`crates/api-proto/build.rs` runs the plugin after the Rust codegen and stamps
-`info.version` with the same git-describe string as `GetStatus`. Both listeners
-serve it, and the public listener serves it without a bearer token: the protos
-are public documentation. Paths use the Connect form
-`/cadmus.api.shared.v1.<Service>/<Method>`.
+`GET /openapi.json` on either listener returns the OpenAPI document, generated
+at build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
+with the [gnostic](https://github.com/google/gnostic) annotations. It needs no
+PIN. Methods require the PIN unless their proto sets
+`option (openapi.v3.operation) = { security: [{}] };`.
 
-The document-level default is `bearerAuth`, declared in
-[`proto/cadmus/api/shared/v1/openapi.proto`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/shared/v1/openapi.proto).
-An unauthenticated method overrides that in its proto definition:
-
-```protobuf
-rpc GetStatus(GetStatusRequest) returns (DeviceStatus) {
-  option (openapi.v3.operation) = { security: [{}] };
-}
-```
-
-An empty security requirement is the OpenAPI way to say "no auth"; a
-`security: []` list cannot be expressed in a proto3 repeated field. Every path
-without that override inherits `bearerAuth`.
-
-Clients pick the protocol they prefer.
-[Connect](https://connectrpc.com/) works over HTTP/1.1 with JSON
-or binary payloads, gRPC-Web is available to browsers, and cleartext gRPC runs
-over HTTP/2 with prior knowledge.
+Clients can use Connect over HTTP/1.1 (JSON or binary), gRPC-Web, or cleartext
+gRPC over HTTP/2 with prior knowledge.
 
 ## See also
 
 - <a href="/api/cadmus_core/api/index.html">`cadmus_core::api`</a>
+- <a href="/api/cadmus_api_proto/cadmus/api/shared/v1/index.html">`cadmus.api.shared.v1`</a>
 - [mDNS](mdns.md)
 - [WiFi Leases](wifi.md)
 
