@@ -59,13 +59,23 @@ const CONNECTION_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// that peak without changing wire throughput on Wi-Fi.
 pub(super) const FILE_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Bind a reuseaddr TCP listener on `addr`.
+/// Bind a reuseaddr TCP listener on `addr` and ready it for the accept loop.
 ///
 /// An unspecified IPv6 address binds a dual-stack socket, so IPv4 clients reach
 /// the same port. Hosts without IPv6 fall back to an IPv4 wildcard, which the
 /// Kobo needs because its kernel build may not have IPv6.
+///
+/// The reactor registration the Kobo needs happens here, so a setup failure
+/// reaches the caller like a bind failure instead of surfacing inside a
+/// listener job that is already recorded as running.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(addr = %addr)))]
-pub(super) async fn bind(addr: SocketAddr) -> std::io::Result<TcpListener> {
+pub(super) async fn bind(addr: SocketAddr) -> std::io::Result<AcceptIo> {
+    AcceptIo::from_listener(bind_listener(addr).await?)
+}
+
+/// Bind the TCP listener for [`bind`].
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(addr = %addr)))]
+async fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
     match addr {
         SocketAddr::V6(v6) if v6.ip().is_unspecified() => match bind_dual_stack(v6.port()).await {
             Ok(listener) => Ok(listener),
@@ -385,7 +395,7 @@ fn shared_router(handler: &Arc<PublicRpc>) -> Router {
 /// their sockets close before the caller moves on.
 pub(super) async fn listen(
     cancel: CancellationToken,
-    listener: TcpListener,
+    accept: AcceptIo,
     config: ListenConfig,
     tx: mpsc::UnboundedSender<Command>,
     hub: Hub,
@@ -403,7 +413,7 @@ pub(super) async fn listen(
         Scope::Public => router,
         Scope::Internal => super::internal::register(&handler, router),
     };
-    let local_port = listener.local_addr().ok().map(|addr| addr.port());
+    let local_port = accept.local_addr().ok().map(|addr| addr.port());
     let rpc = Auth {
         inner: ConnectRpcService::new(router),
         token: config.token,
@@ -431,10 +441,6 @@ pub(super) async fn listen(
         .max_concurrent_streams(HTTP2_MAX_CONCURRENT_STREAMS);
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut connections = tokio::task::JoinSet::new();
-    let accept = match AcceptIo::from_listener(listener) {
-        Ok(accept) => accept,
-        Err(()) => return,
-    };
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
@@ -519,7 +525,7 @@ async fn serve_connection(
 ///
 /// Kobo holds a plain `std` listener behind [`AsyncFd`] because its kernel
 /// rejects `accept4`; every other target holds Tokio's `TcpListener`.
-struct AcceptIo {
+pub(super) struct AcceptIo {
     #[cfg(feature = "kobo")]
     inner: tokio::io::unix::AsyncFd<std::net::TcpListener>,
     #[cfg(not(feature = "kobo"))]
@@ -535,27 +541,23 @@ impl AcceptIo {
     /// lifetime — the safety contract of
     /// [`tokio::io::unix::AsyncFd::register`].
     #[cfg(feature = "kobo")]
-    fn from_listener(listener: TcpListener) -> Result<Self, ()> {
-        let listener = match listener.into_std() {
-            Ok(listener) => listener,
-            Err(error) => {
-                tracing::warn!(error = %error, "api listener unavailable");
-                return Err(());
-            }
-        };
-        let inner = match unsafe { tokio::io::unix::AsyncFd::register(listener) } {
-            Ok(listener) => listener,
-            Err(error) => {
-                tracing::warn!(error = %error, "api listener registration failed");
-                return Err(());
-            }
-        };
+    fn from_listener(listener: TcpListener) -> std::io::Result<Self> {
+        let listener = listener.into_std()?;
+        let inner = unsafe { tokio::io::unix::AsyncFd::register(listener) }?;
         Ok(Self { inner })
     }
 
     #[cfg(not(feature = "kobo"))]
-    fn from_listener(listener: TcpListener) -> Result<Self, ()> {
+    fn from_listener(listener: TcpListener) -> std::io::Result<Self> {
         Ok(Self { inner: listener })
+    }
+
+    /// Address the socket is bound to.
+    pub(super) fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        #[cfg(feature = "kobo")]
+        return self.inner.get_ref().local_addr();
+        #[cfg(not(feature = "kobo"))]
+        return self.inner.local_addr();
     }
 
     async fn accept(&self) -> std::io::Result<tokio::net::TcpStream> {
