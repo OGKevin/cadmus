@@ -11,7 +11,6 @@ use secrecy::SecretString;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use thiserror::Error;
-use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -56,7 +55,7 @@ pub(super) enum StartError {
 pub(super) struct BoundListener {
     pub(super) addr: SocketAddr,
     pub(super) lease: WifiLease,
-    pub(super) listener: TcpListener,
+    pub(super) listener: serve::AcceptIo,
 }
 
 /// Listener start that has not reported back yet.
