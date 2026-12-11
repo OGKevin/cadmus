@@ -233,26 +233,14 @@ fn resolve_autosleep_mode(saved: AutosleepMode, available: &[AutosleepMode]) -> 
 
 /// Pushes autosleep settings to the soft-suspend backend.
 ///
-/// A refusal is logged and reported with the same notification the editor shows,
-/// so the user always learns that the device kept its previous configuration.
-/// Returns whether the backend accepted the settings.
+/// The backend error is returned so each caller decides how to report it.
 pub(crate) async fn push_autosleep_settings(
     inhibitor: &Inhibitor,
-    bus: &mut Bus,
     mode: AutosleepMode,
     indicate_led: bool,
     grace: std::time::Duration,
-) -> bool {
-    let result = inhibitor.apply_settings(mode, indicate_led, grace).await;
-
-    if let Err(error) = result {
-        tracing::warn!(error = %error, "Failed to apply soft-suspend settings");
-        bus.push_back(Event::Notification(NotificationEvent::Show(fl!(
-            "soft-suspend-mode-failed"
-        ))));
-        return false;
-    }
-    true
+) -> Result<(), std::io::Error> {
+    inhibitor.apply_settings(mode, indicate_led, grace).await
 }
 
 /// Pushes the current autosleep settings to the soft-suspend backend.
@@ -261,16 +249,18 @@ pub(crate) async fn push_autosleep_settings(
 /// reverted to the mode actually in effect and the failure is reported, so the
 /// screen never shows a mode the device refused.
 pub(crate) async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
-    let accepted = push_autosleep_settings(
+    let result = push_autosleep_settings(
         &context.inhibitor,
-        bus,
         context.settings.autosleep_mode,
         context.settings.indicate_autosleep_led,
         context.settings.autosleep_grace_duration(),
     )
     .await;
-
-    if !accepted {
+    if let Err(error) = result {
+        tracing::warn!(error = %error, "Failed to apply soft-suspend settings");
+        bus.push_back(Event::Notification(NotificationEvent::Show(fl!(
+            "soft-suspend-mode-failed"
+        ))));
         context.settings.autosleep_mode = context.inhibitor.mode();
     }
 }
