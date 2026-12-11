@@ -489,9 +489,11 @@ async fn button_scheme_update_is_stored() {
 async fn one_invalid_field_rejects_the_whole_request() {
     let mut harness = settings_harness().await;
     let before = get_settings(&mut harness).await.expect("read");
+    let auto_share = harness.context.settings.auto_share;
     let request = proto::UpdateSettingsRequest {
         general: buffa::MessageField::some(proto::GeneralUpdate {
             ntp_server: Some("not a host!".into()),
+            auto_share: Some(!auto_share),
             ..Default::default()
         }),
         power: buffa::MessageField::some(proto::PowerUpdate {
@@ -507,6 +509,7 @@ async fn one_invalid_field_rejects_the_whole_request() {
     let after = get_settings(&mut harness).await.expect("read");
     assert_eq!(after, before);
     assert_ne!(harness.context.settings.auto_suspend, 9.0);
+    assert_eq!(harness.context.settings.auto_share, auto_share);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -599,6 +602,8 @@ async fn accepted_request_saves_settings() {
         .await
         .expect("partial update");
     assert!(dir.path().join("Settings").exists());
+    let saved = manager.load().await;
+    assert_eq!(saved.auto_suspend, 7.0);
 }
 
 #[cfg(target_os = "linux")]
