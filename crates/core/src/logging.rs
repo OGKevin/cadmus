@@ -583,24 +583,30 @@ fn filter_directives(settings: &LoggingSettings) -> String {
         return level.to_owned();
     }
 
-    let mut cadmus_level = "info";
-    let mut overrides = Vec::new();
-    for directive in level.split(',').map(str::trim).filter(|d| !d.is_empty()) {
-        if directive.parse::<LevelFilter>().is_ok() {
-            cadmus_level = directive;
-        } else {
-            overrides.push(directive);
-        }
-    }
-
+    let cadmus_level = base_level(level);
     let mut directives = vec!["off".to_owned()];
     directives.extend(
         CADMUS_LOG_TARGETS
             .iter()
             .map(|target| format!("{target}={cadmus_level}")),
     );
-    directives.extend(overrides.into_iter().map(str::to_owned));
+    directives.extend(
+        level
+            .split(',')
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && d.parse::<LevelFilter>().is_err())
+            .map(str::to_owned),
+    );
     directives.join(",")
+}
+
+/// Returns the base level of a level string: its last plain level directive, or `info` when it has none.
+pub(crate) fn base_level(level: &str) -> &str {
+    level
+        .split(',')
+        .map(str::trim)
+        .rfind(|d| !d.is_empty() && d.parse::<LevelFilter>().is_ok())
+        .unwrap_or("info")
 }
 
 #[cfg(test)]
@@ -869,5 +875,17 @@ mod tests {
                 tracing::Level::TRACE
             ));
         });
+    }
+
+    #[test]
+    fn base_level_is_the_last_plain_level() {
+        assert_eq!(
+            base_level("warn,cadmus_core::view=trace")
+                .parse::<tracing::Level>()
+                .ok(),
+            Some(tracing::Level::WARN)
+        );
+        assert_eq!(base_level("cadmus::view=trace"), "info");
+        assert_eq!(base_level(""), "info");
     }
 }
