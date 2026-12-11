@@ -347,9 +347,9 @@ fn now_ms() -> u64 {
 /// Which RPC surface a listener exposes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
-    /// Companion listener: shared RPCs only.
+    /// Companion listener: Status, Settings, and files.
     Public,
-    /// Loopback listener: shared RPCs plus `cadmus.api.internal.v1`.
+    /// Loopback listener: Status plus `cadmus.api.internal.v1`.
     Internal,
 }
 
@@ -378,9 +378,14 @@ pub(super) struct ListenConfig {
     pub auth_failures: Arc<AtomicU32>,
 }
 
-/// RPCs both listeners serve, all from `cadmus.api.shared.v1`.
-fn shared_router(handler: &Arc<PublicRpc>) -> Router {
-    let router = StatusExt::register(Arc::clone(handler), Router::new());
+/// Status, served on both listeners.
+fn status_router(handler: &Arc<PublicRpc>) -> Router {
+    StatusExt::register(Arc::clone(handler), Router::new())
+}
+
+/// Public listener RPCs: Status, Settings, and FileOps.
+fn public_router(handler: &Arc<PublicRpc>) -> Router {
+    let router = status_router(handler);
     let router = SettingsExt::register(Arc::clone(handler), router);
     FileOpsExt::register(Arc::clone(handler), router)
 }
@@ -407,10 +412,9 @@ pub(super) async fn listen(
         file_root: config.file_root.map(Arc::new),
         file_limit: Arc::new(Semaphore::new(MAX_FILE_READS)),
     });
-    let router = shared_router(&handler);
     let router = match config.scope {
-        Scope::Public => router,
-        Scope::Internal => super::internal::register(&handler, router),
+        Scope::Public => public_router(&handler),
+        Scope::Internal => super::internal::register(&handler, Router::new()),
     };
     let local_port = accept.local_addr().ok().map(|addr| addr.port());
     let rpc = Auth {
