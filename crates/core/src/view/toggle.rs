@@ -336,6 +336,15 @@ impl Toggle {
         self.request_rerender(rq);
     }
 
+    /// Sets the selected option and redraws only when the state changed.
+    pub fn set_enabled(&mut self, enabled: bool, rq: &mut RenderQueue) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        self.update_selection_box(rq);
+    }
+
     #[cfg(test)]
     pub fn is_enabled(&self) -> bool {
         self.enabled
@@ -436,6 +445,29 @@ mod tests {
             context.device.dpi(),
         );
         assert!(!toggle.is_enabled());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_set_enabled_redraws_only_on_change() {
+        let mut context = create_test_context().await;
+        let rect = rect![0, 0, 200, 50];
+        let toggle_event = Event::Toggle(ToggleEvent::View(ViewId::SettingsMenu));
+        let mut toggle = Toggle::new(
+            rect,
+            "On",
+            "Off",
+            true,
+            toggle_event,
+            &mut context.fonts,
+            Align::Center,
+            context.device.dpi(),
+        );
+        let mut rq = RenderQueue::new();
+        toggle.set_enabled(true, &mut rq);
+        assert!(rq.is_empty());
+        toggle.set_enabled(false, &mut rq);
+        assert!(!toggle.is_enabled());
+        assert!(!rq.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
