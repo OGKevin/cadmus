@@ -128,7 +128,7 @@ pub(super) async fn handle(
             let result = if context.shared {
                 Err(unavailable_shared())
             } else {
-                libraries::add(&request, hub, &mut context.settings)
+                libraries::add(&request, hub, &mut context.settings).await
             };
             let _ = reply.send(finish(result, context, runtime).await);
         }
@@ -136,7 +136,7 @@ pub(super) async fn handle(
             let result = if context.shared {
                 Err(unavailable_shared())
             } else {
-                libraries::update(&request, hub, &mut context.settings)
+                libraries::update(&request, hub, &mut context.settings).await
             };
             let _ = reply.send(finish(result, context, runtime).await);
         }
