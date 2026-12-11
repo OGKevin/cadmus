@@ -14,7 +14,7 @@ use crate::api::proto;
 use crate::color::Color;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
 use crate::device::soft_suspend::mode::AutosleepMode;
-use crate::device::{AppContext, DevicePaths as _, reschedule_auto_suspend_alarm};
+use crate::device::{AppContext, DevicePaths as _, set_auto_suspend_alarm};
 use crate::document::file_extension::FileExtension;
 use crate::settings::{IntermKind, IntermissionDisplay, Settings, validate};
 use crate::view::settings_editor::kinds::power::push_autosleep_settings;
@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {
     Locale,
-    AutoSuspendAlarm,
     AutoFrontlight,
     RefreshRates,
 }
@@ -47,12 +46,13 @@ struct AutosleepChange {
 }
 
 /// Everything a validated request changes: field writes, side effects, the
-/// autosleep fields to push, and the editor rows to redraw.
+/// alarm and autosleep values to push, and the editor rows to redraw.
 #[derive(Default)]
 struct Patch {
     writes: Vec<Write>,
     effects: Vec<Effect>,
     autosleep: Option<AutosleepChange>,
+    auto_suspend: Option<f32>,
     rows: Vec<usize>,
 }
 
@@ -288,7 +288,7 @@ impl<'a> Plan<'a> {
             self.set(SettingIdentity::AutoSuspend, move |s| {
                 s.auto_suspend = minutes
             })?;
-            self.effect(Effect::AutoSuspendAlarm);
+            self.patch.auto_suspend = Some(minutes);
         }
         if let Some(value) = update.auto_power_off {
             let days = validate::auto_power_off_days(value).map_err(invalid)?;
@@ -541,8 +541,8 @@ async fn plan_intermission(
 /// Writes a validated patch, runs its side effects, and redraws the editor
 /// rows whose displayed value changed.
 ///
-/// Autosleep fields reach the soft-suspend backend before anything is written,
-/// so a refused backend rejects the whole request with nothing changed.
+/// The AutoSuspend alarm and the autosleep fields reach the device before
+/// anything is written, so a refusal rejects the whole request with nothing changed.
 async fn apply(
     patch: Patch,
     kinds: &[Box<dyn SettingKind>],
@@ -554,6 +554,7 @@ async fn apply(
     let Patch {
         writes,
         effects,
+        auto_suspend,
         autosleep,
         rows: mut indices,
     } = patch;
@@ -563,8 +564,18 @@ async fn apply(
         .iter()
         .map(|&index| rows::fetch(kinds[index].as_ref(), &context.settings, install).value)
         .collect();
-    if let Some(change) = autosleep {
-        push_autosleep(&change, bus, context).await?;
+    if let Some(minutes) = auto_suspend {
+        push_auto_suspend(minutes, context).await?;
+    }
+    if let Some(change) = autosleep
+        && let Err(error) = push_autosleep(&change, bus, context).await
+    {
+        if auto_suspend.is_some() {
+            push_auto_suspend(context.settings.auto_suspend, context)
+                .await
+                .ok();
+        }
+        return Err(error);
     }
     for write in writes {
         write(&mut context.settings);
@@ -572,7 +583,6 @@ async fn apply(
     for effect in effects {
         match effect {
             Effect::Locale => crate::i18n::init(context.settings.locale.as_ref()),
-            Effect::AutoSuspendAlarm => reschedule_auto_suspend_alarm(context).await,
             Effect::AutoFrontlight => bus.push_back(Event::AutoFrontlightConfigChanged),
             Effect::RefreshRates => rows::refresh_rates_changed(hub),
         }
@@ -629,6 +639,17 @@ async fn push_autosleep(
     Err(ConnectError::failed_precondition(
         "the device refused the autosleep settings",
     ))
+}
+
+/// Changes the AutoSuspend alarm to the proposed `minutes` before any write. A
+/// failed change is logged and rejects the request.
+async fn push_auto_suspend(minutes: f32, context: &mut AppContext) -> Result<(), ConnectError> {
+    set_auto_suspend_alarm(context, minutes)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, "failed to change AutoSuspend alarm");
+            ConnectError::failed_precondition("the device could not change the auto-suspend alarm")
+        })
 }
 
 fn invalid(message: &'static str) -> ConnectError {
