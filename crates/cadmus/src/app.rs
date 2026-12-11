@@ -619,7 +619,6 @@ pub async fn run() -> Result<(), Error> {
     .context("can't build context")?;
 
     context.load_dictionaries().await;
-    context.load_keyboard_layouts().await;
 
     let (tx, mut rx) = context.device.input_mut().start(
         context.display,

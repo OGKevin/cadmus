@@ -10,10 +10,8 @@ use crate::frontlight::LightLevel;
 use crate::i18n::I18nDisplay;
 use crate::settings::validate;
 use crate::settings::{Settings, StartupMode};
+use crate::view::keyboard::bundled;
 use crate::view::{Bus, EntryId, EntryKind, Event, ToggleEvent, ViewId};
-use anyhow::Error;
-use std::fs;
-use std::path::Path;
 
 /// Language and locale selection setting
 pub struct Locale;
@@ -87,11 +85,10 @@ impl SettingKind for KeyboardLayout {
 
     fn fetch(&self, data: SettingsFetchData) -> SettingData {
         let current_layout = data.settings.keyboard_layout.clone();
-        let layouts_dir = data
-            .install_dir
-            .map(|d| d.join("keyboard-layouts"))
-            .expect("install_dir should not be None");
-        let available_layouts = get_available_layouts(&layouts_dir).unwrap_or_default();
+        let available_layouts: Vec<String> = bundled::Layout::all()
+            .iter()
+            .map(|layout| layout.name().to_string())
+            .collect();
 
         let entries = available_layouts
             .iter()
@@ -776,38 +773,6 @@ impl SettingKind for StartupModeSetting {
         }
         (None, false)
     }
-}
-
-/// Scans the keyboard-layouts directory for available keyboard layouts
-fn get_available_layouts(layouts_dir: &Path) -> Result<Vec<String>, Error> {
-    let mut layouts = Vec::new();
-
-    if layouts_dir.exists() {
-        for entry in fs::read_dir(&layouts_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    let layout_name = stem
-                        .chars()
-                        .enumerate()
-                        .map(|(i, c)| {
-                            if i == 0 {
-                                c.to_uppercase().collect::<String>()
-                            } else {
-                                c.to_string()
-                            }
-                        })
-                        .collect::<String>();
-                    layouts.push(layout_name);
-                }
-            }
-        }
-    }
-
-    layouts.sort();
-    Ok(layouts)
 }
 
 #[cfg(test)]

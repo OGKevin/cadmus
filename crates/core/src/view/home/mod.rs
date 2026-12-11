@@ -2833,7 +2833,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn keyboard_resize_anchors_to_new_bottom_and_stays_visible() {
         let mut context = create_test_context().await;
-        context.load_keyboard_layouts().await;
         let (hub, mut rx) = crate::view::hub_channel();
         let mut rq = RenderQueue::new();
 
@@ -2881,7 +2880,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn keyboard_and_search_bar_resize_keeps_search_above_keyboard() {
         let mut context = create_test_context().await;
-        context.load_keyboard_layouts().await;
         context.settings.home.navigation_bar = false;
         context.settings.home.address_bar = false;
         let (hub, _rx) = crate::view::hub_channel();
