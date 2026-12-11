@@ -1650,3 +1650,26 @@ async fn library_removal_keeps_the_selection_valid() {
     assert_eq!(harness.context.settings.selected_library, 0);
     assert_eq!(harness.context.settings.libraries.len(), 1);
 }
+
+fn telemetry_of(doc: &proto::SettingsDocument) -> &proto::TelemetrySettings {
+    doc.telemetry.as_option().expect("telemetry section")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logging_toggle_switches_logging_off() {
+    let mut harness = settings_harness().await;
+    harness.context.settings.logging.enabled = true;
+    let request = proto::UpdateSettingsRequest {
+        telemetry: buffa::MessageField::some(proto::TelemetryUpdate {
+            logging_enabled: Some(false),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings(&mut harness, request)
+        .await
+        .expect("disable logging");
+    assert!(!harness.context.settings.logging.enabled);
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert!(!telemetry_of(&doc).logging_enabled);
+}
