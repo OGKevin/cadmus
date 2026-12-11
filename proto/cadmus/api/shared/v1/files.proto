@@ -37,7 +37,8 @@ message FileChunk {
 message DirectoryListing {
   // Canonical path of the listed directory.
   string path = 1;
-  // Parent directory path. Empty at the filesystem root.
+  // Parent directory path. Empty when the listing is at the file root: the
+  // filesystem root, or the listener file root.
   string parent = 2;
   // Immediate children, directories first by case-insensitive name.
   repeated DirectoryEntry entries = 3;
