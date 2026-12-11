@@ -28,8 +28,8 @@ synchronously and survives suspend/resume, and a request without a `Bearer`
 credential is answered `401` without counting as a strike.
 
 The debug emulator's startup companion session binds
-`127.0.0.1:0`, which also skips mDNS. Opening Companion from the emulator menu
-still binds `0.0.0.0:0`.
+`127.0.0.1:0`, which also skips mDNS. Starting Companion by any other path
+binds `0.0.0.0:0`.
 
 `GetStatus` and static `GET`s are open on the public listener. There is no
 `Access-Control-Allow-Origin` header.
@@ -83,9 +83,9 @@ suspend cancels it before it can publish a superseded listener.
 ## Protobuf
 
 Shared services live in
-[`proto/cadmus/api/shared/v1/`](../../../proto/cadmus/api/shared/v1/).
+[`proto/cadmus/api/shared/v1/`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/shared/v1/).
 Internal-only RPCs go in
-[`proto/cadmus/api/internal/v1/`](../../../proto/cadmus/api/internal/v1/)
+[`proto/cadmus/api/internal/v1/`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/internal/v1/)
 when those callers exist. `crates/api-proto/build.rs` compiles every Cadmus
 `.proto`.
 
@@ -101,7 +101,7 @@ rustdoc page, not copied here.
 `GET /openapi.json` returns an OpenAPI document generated at build time by
 `protoc-gen-connect-openapi` from `proto/` plus the
 [gnostic](https://github.com/google/gnostic) OpenAPI annotations in
-[`proto/gnostic`](../../../proto/gnostic) (submodule).
+[`proto/gnostic`](https://github.com/google/gnostic) (submodule).
 `crates/api-proto/build.rs` runs the plugin after the Rust codegen and stamps
 `info.version` with the same git-describe string as `GetStatus`. Both listeners
 serve it, and the public listener serves it without a bearer token: the protos
@@ -109,7 +109,7 @@ are public documentation. Paths use the Connect form
 `/cadmus.api.shared.v1.<Service>/<Method>`.
 
 The document-level default is `bearerAuth`, declared in
-[`proto/cadmus/api/shared/v1/openapi.proto`](../../../proto/cadmus/api/shared/v1/openapi.proto).
+[`proto/cadmus/api/shared/v1/openapi.proto`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/shared/v1/openapi.proto).
 An unauthenticated method overrides that in its proto definition:
 
 ```protobuf
