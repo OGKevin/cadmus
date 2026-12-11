@@ -126,8 +126,7 @@ fn telemetry(kinds: &[Box<dyn SettingKind>], settings: &Settings) -> proto::Tele
     proto::TelemetrySettings {
         logging_enabled: logging.enabled,
         log_level: log_level_wire(
-            logging
-                .level
+            crate::logging::base_level(&logging.level)
                 .parse::<tracing::Level>()
                 .unwrap_or(tracing::Level::INFO),
         ),
