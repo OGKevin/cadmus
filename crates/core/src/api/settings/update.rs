@@ -242,9 +242,6 @@ impl<'a> Plan<'a> {
         }
         if let Some(scheme) = update.button_scheme {
             let scheme = button_scheme(scheme)?;
-            self.offers(SettingIdentity::ButtonScheme, move |id| {
-                *id == EntryId::SetButtonScheme(scheme)
-            })?;
             self.set(SettingIdentity::ButtonScheme, move |s| {
                 s.button_scheme = scheme;
             })?;
