@@ -26,10 +26,9 @@ pub struct RunEmulatorArgs {
     pub extra: Vec<String>,
 }
 
-/// Returns `true` when the documentation EPUB embedded by `cadmus-core` exists.
-fn mdbook_epub_built(root: &Path) -> bool {
-    root.join("docs/book/epub/Cadmus Documentation.epub")
-        .exists()
+/// Returns `true` when the documentation site embedded by the debug build exists.
+fn site_built(root: &Path) -> bool {
+    root.join("website/out").exists()
 }
 
 fn emulator_features(extra: Option<&str>) -> String {
@@ -51,9 +50,9 @@ pub fn run(args: RunEmulatorArgs) -> Result<()> {
 
     sqlite_preflight::ensure_host(&root)?;
 
-    if !mdbook_epub_built(&root) {
-        println!("Documentation EPUB not found — building mdBook…");
-        docs::run(DocsArgs { mdbook_only: true })?;
+    if !site_built(&root) {
+        println!("Documentation site not found — building it…");
+        docs::run(DocsArgs { mdbook_only: false })?;
     }
 
     let features = emulator_features(args.features.as_deref());

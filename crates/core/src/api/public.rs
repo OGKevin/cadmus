@@ -113,6 +113,13 @@ pub(super) async fn open(hub: &Hub, context: &mut AppContext) -> EventOutcome {
     if context.api.pending_start.is_some() {
         return EventOutcome::Handled;
     }
+    #[cfg(all(debug_assertions, not(test)))]
+    if !site_root(context).exists() {
+        tracing::warn!(
+            path = %site_root(context).display(),
+            "companion site is missing; run 'cadmuscli docs' to serve the pages the QR code advertises"
+        );
+    }
     turn_off(context, GoodbyeReason::Stopped).await;
     if let Err(error) = turn_on(hub, context, BIND, true).await {
         if matches!(error, StartError::WifiOff) {
