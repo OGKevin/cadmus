@@ -5,6 +5,7 @@ use super::*;
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::device::wifi::{Essid, NetworkInfo};
 use crate::device::{DeviceHardware as _, DevicePaths, DeviceRuntime};
+use crate::document::file_extension::FileExtension;
 use crate::settings::WifiMode;
 use crate::settings::versioned::SettingsManager;
 use crate::version::get_current_version;
@@ -61,8 +62,8 @@ async fn start(harness: &mut DeviceRuntimeHarness, addr: SocketAddr) -> Result<(
 /// it bound or failed.
 async fn drive_listener_start(harness: &mut DeviceRuntimeHarness) {
     for _ in 0..100 {
-        crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-            handle_event(&Event::Api, hub, bus, context, runtime)
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, rq, context, runtime)
         });
         if harness.context.api.pending_start.is_none() {
             return;
@@ -83,8 +84,8 @@ where
     let request = tokio::spawn(request);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-            handle_event(&Event::Api, hub, bus, context, runtime)
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, rq, context, runtime)
         });
         if request.is_finished() {
             break;
@@ -111,14 +112,15 @@ fn wrong_token(token: &str) -> String {
 
 #[cfg(feature = "emulator")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn menu_switch_binds_an_ephemeral_port() {
+async fn open_companion_binds_an_ephemeral_port() {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
         handle_event(
-            &Event::Select(EntryId::ToggleCompanion),
+            &Event::Select(EntryId::OpenCompanion),
             hub,
             bus,
+            rq,
             context,
             runtime,
         )
@@ -126,7 +128,7 @@ async fn menu_switch_binds_an_ephemeral_port() {
     drive_listener_start(&mut harness).await;
     let port = harness.context.api.local_addr().unwrap().port();
     assert_ne!(port, 0);
-    assert_ne!(port, 80);
+    assert!(crate::view::common::locate_by_id(harness.view.as_ref(), ViewId::Companion).is_some());
     assert!(harness.context.api.is_on());
 }
 
@@ -142,6 +144,30 @@ async fn wifi_off_takes_no_lease_and_does_not_listen() {
     assert!(!harness.context.api.is_on());
     assert!(harness.context.api.local_addr().is_none());
     assert_eq!(harness.context.settings.wifi, WifiMode::Off);
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_companion_with_wifi_off_notifies_instead_of_showing_a_code() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Off).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    let events = harness.drain_hub();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Notification(crate::view::NotificationEvent::Show(_))
+    )));
+    assert!(crate::view::common::locate_by_id(harness.view.as_ref(), ViewId::Companion).is_none());
+    assert!(!harness.context.api.is_on());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -167,16 +193,24 @@ async fn always_on_acquires_companion_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn switch_off_cancels_the_job_and_drops_the_lease() {
+async fn closing_the_view_stops_the_listener() {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
     start(&mut harness, "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let addr = harness.context.api.local_addr().unwrap();
-    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
-        turn_off(context)
+    let outcome = crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
     });
+    assert!(matches!(outcome, EventOutcome::Continue));
     assert!(!holds_public_api_lease(&harness));
     assert!(!harness.context.api.is_on());
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
@@ -197,6 +231,118 @@ async fn shutdown_cancels_the_job_and_drops_the_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prepare_share_stops_the_listener_and_drops_the_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::PrepareShare, hub, bus, rq, context, runtime)
+    });
+    assert!(!harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_none());
+    assert!(!holds_public_api_lease(&harness));
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn usb_share_closes_the_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::PrepareShare, hub, bus, rq, context, runtime)
+    });
+    let events = harness.drain_hub();
+    assert!(!harness.context.api.is_on());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Close(ViewId::Companion)))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_resume_closes_the_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    arm_wifi(&mut harness, WifiMode::Off).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
+    });
+    let events = harness.drain_hub();
+    assert!(!harness.context.api.is_on());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Notification(crate::view::NotificationEvent::Show(_))
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Close(ViewId::Companion)))
+    );
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_companion_replaces_a_running_session() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let old = harness.context.api.local_addr().unwrap();
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    drive_listener_start(&mut harness).await;
+    assert!(harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_some());
+    assert!(tokio::net::TcpStream::connect(old).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turn_off_then_on_before_the_pending_start_drains_keeps_only_the_new_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        turn_on(hub, context, "127.0.0.1:0".parse().unwrap(), true)
+    })
+    .unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        turn_off(context)
+    });
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        turn_on(hub, context, "127.0.0.1:0".parse().unwrap(), true)
+    })
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
+    });
+    assert!(harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_some());
+    assert!(holds_public_api_lease(&harness));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suspend_and_resume_keep_the_token() {
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
@@ -213,8 +359,8 @@ async fn suspend_and_resume_keep_the_token() {
     assert!(!holds_public_api_lease(&harness));
     assert!(harness.context.api.local_addr().is_none());
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
     });
     drive_listener_start(&mut harness).await;
     assert_eq!(exposed_token(&harness), token);
@@ -245,8 +391,8 @@ async fn settings_call(
         .tx
         .send(Command::Settings(command(tx)))
         .unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
     });
     rx.await.unwrap()
 }
@@ -482,6 +628,62 @@ async fn button_scheme_update_is_stored() {
     assert_eq!(
         harness.context.settings.button_scheme,
         crate::settings::ButtonScheme::Inverted
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn metadata_kinds_list_extension_ids_and_update() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let listed: Vec<proto::Extension> = before
+        .import
+        .as_option()
+        .expect("import section")
+        .metadata_kinds
+        .iter()
+        .filter_map(|kind| kind.as_known())
+        .collect();
+    assert_eq!(
+        listed.len(),
+        harness.context.settings.import.metadata_kinds.len()
+    );
+    assert!(listed.iter().all(|kind| {
+        FileExtension::try_from(*kind).is_ok_and(|kind| {
+            harness
+                .context
+                .settings
+                .import
+                .metadata_kinds
+                .contains(&kind)
+        })
+    }));
+    let pdf = proto::Extension::EXTENSION_PDF;
+    let was_set = listed.contains(&pdf);
+    let mut kinds: Vec<proto::Extension> = listed.into_iter().filter(|kind| *kind != pdf).collect();
+    if !was_set {
+        kinds.push(pdf);
+    }
+    let request = proto::UpdateSettingsRequest {
+        import: buffa::MessageField::some(proto::ImportUpdate {
+            metadata_kinds: buffa::MessageField::some(proto::ExtensionSet {
+                extensions: kinds.into_iter().map(Into::into).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings(&mut harness, request)
+        .await
+        .expect("toggle pdf");
+    assert_eq!(
+        harness
+            .context
+            .settings
+            .import
+            .metadata_kinds
+            .contains(&FileExtension::Pdf),
+        !was_set
     );
 }
 
@@ -1063,12 +1265,18 @@ async fn settings_rpc_rejects_a_missing_bearer_token() {
     let token = exposed_token(&harness).expect("token");
     let wrong = wrong_token(&token);
     let missing = drive_request(&mut harness, async move { http_status(addr, None).await }).await;
-    assert!(missing.contains("401"), "missing token status: {missing}");
+    assert!(
+        missing.starts_with("HTTP/1.1 401"),
+        "missing token status: {missing}"
+    );
     let wrong = drive_request(&mut harness, async move {
         http_status(addr, Some(&wrong)).await
     })
     .await;
-    assert!(wrong.contains("401"), "wrong token status: {wrong}");
+    assert!(
+        wrong.starts_with("HTTP/1.1 401"),
+        "wrong token status: {wrong}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1083,21 +1291,69 @@ async fn three_bad_bearer_credentials_shut_the_public_listener_down() {
     for _ in 0..MAX_AUTH_FAILURES {
         let wrong = wrong_token(&token);
         let status = http_status(addr, Some(&wrong)).await;
-        assert!(status.contains("401"), "wrong token status: {status}");
+        assert!(
+            status.starts_with("HTTP/1.1 401"),
+            "wrong token status: {status}"
+        );
     }
     let valid = format!("Bearer {token}");
     let locked = http_status(addr, Some(&valid)).await;
     assert!(
-        locked.contains("503"),
+        locked.starts_with("HTTP/1.1 503"),
         "a locked listener rejects even the valid token before the main loop drains: {locked}"
     );
     assert!(harness.context.api.is_on());
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
     });
+    assert!(
+        harness
+            .drain_hub()
+            .iter()
+            .any(|event| matches!(event, Event::Close(ViewId::Companion))),
+        "the lockout closes the companion view"
+    );
     assert!(!harness.context.api.is_on());
     assert!(!holds_public_api_lease(&harness));
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_successful_request_clears_bad_token_strikes() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let addr = harness.context.api.local_addr().unwrap();
+    for _ in 0..(MAX_AUTH_FAILURES - 1) {
+        let wrong = wrong_token(&token);
+        let status = http_status(addr, Some(&wrong)).await;
+        assert!(
+            status.starts_with("HTTP/1.1 401"),
+            "wrong token status: {status}"
+        );
+    }
+    let valid = format!("Bearer {token}");
+    let ok = drive_request(&mut harness, async move {
+        http_status(addr, Some(&valid)).await
+    })
+    .await;
+    assert!(ok.starts_with("HTTP/1.1 200"), "valid token status: {ok}");
+    for _ in 0..(MAX_AUTH_FAILURES - 1) {
+        let wrong = wrong_token(&token);
+        let status = http_status(addr, Some(&wrong)).await;
+        assert!(
+            status.starts_with("HTTP/1.1 401"),
+            "wrong token status: {status}"
+        );
+    }
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
+    });
+    assert!(harness.context.api.is_on());
+    assert!(holds_public_api_lease(&harness));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1111,10 +1367,13 @@ async fn headerless_requests_do_not_trip_the_lockout() {
     for _ in 0..(MAX_AUTH_FAILURES + 3) {
         let missing =
             drive_request(&mut harness, async move { http_status(addr, None).await }).await;
-        assert!(missing.contains("401"), "missing token status: {missing}");
+        assert!(
+            missing.starts_with("HTTP/1.1 401"),
+            "missing token status: {missing}"
+        );
     }
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
     });
     assert!(harness.context.api.is_on());
     assert!(holds_public_api_lease(&harness));
@@ -1135,23 +1394,29 @@ async fn bad_token_strikes_survive_suspend_and_resume() {
             http_status(addr, Some(&wrong)).await
         })
         .await;
-        assert!(status.contains("401"), "wrong token status: {status}");
+        assert!(
+            status.starts_with("HTTP/1.1 401"),
+            "wrong token status: {status}"
+        );
     }
     crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
         suspend(context)
     });
     assert!(!holds_public_api_lease(&harness));
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
     });
     drive_listener_start(&mut harness).await;
     assert_eq!(exposed_token(&harness), Some(token.clone()));
     let addr = harness.context.api.local_addr().unwrap();
     let wrong = wrong_token(&token);
     let status = http_status(addr, Some(&wrong)).await;
-    assert!(status.contains("401"), "wrong token status: {status}");
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
+    assert!(
+        status.starts_with("HTTP/1.1 401"),
+        "wrong token status: {status}"
+    );
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
     });
     assert!(
         !harness.context.api.is_on(),
@@ -1169,8 +1434,8 @@ async fn resume_rebinds_the_address_the_start_asked_for() {
     crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
         suspend(context)
     });
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
     });
     drive_listener_start(&mut harness).await;
     assert_eq!(harness.context.api.public_bind, Some(requested));
@@ -1191,8 +1456,8 @@ async fn sharing_over_usb_stops_the_private_listener() {
         super::start_private(hub, context)
     });
     let private = harness.context.api.private_addr.unwrap();
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Share, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Share, hub, bus, rq, context, runtime)
     });
     assert!(harness.context.api.private.is_none());
     assert!(harness.context.api.private_addr.is_none());
@@ -1211,8 +1476,8 @@ async fn one_drain_answers_at_most_the_command_cap() {
             .unwrap();
         answers.push(answer);
     }
-    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
-        handle_event(&Event::Api, hub, bus, context, runtime)
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
     });
     let answered = answers
         .iter_mut()
@@ -1258,7 +1523,7 @@ async fn status_reports_the_compile_time_version() {
         .await
     })
     .await;
-    assert!(body.contains("200"), "{body}");
+    assert!(body.starts_with("HTTP/1.1 200"), "{body}");
     assert!(body.contains("LOCALE_EN"), "{body}");
     assert!(
         body.contains(&format!("\"minor\":\"{}\"", expected.minor()))
@@ -1316,7 +1581,120 @@ async fn site_files_need_no_token_and_a_valid_bearer_lists_settings() {
         http_status(addr, Some(&format!("Bearer {token}"))).await
     })
     .await;
-    assert!(listed.contains("200"), "{listed}");
+    assert!(listed.starts_with("HTTP/1.1 200"), "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bare_locale_path_redirects_to_the_companion_page() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    let site = harness.context.device.install_path("website");
+    tokio::fs::create_dir_all(site.join("xx/companion"))
+        .await
+        .unwrap();
+    tokio::fs::write(site.join("xx/companion/index.html"), b"companion")
+        .await
+        .unwrap();
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+
+    let home = http_get(addr, "/xx/").await.to_ascii_lowercase();
+    assert!(home.starts_with("http/1.1 302"), "{home}");
+    assert!(home.contains("location: /xx/companion/"), "{home}");
+
+    let page = http_get(addr, "/xx/companion/").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("companion"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gzipped_site_files_are_sent_encoded_or_inflated_by_accept_encoding() {
+    use std::io::Write;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    let shared = harness
+        .context
+        .device
+        .install_path("website")
+        .join("_shared/api");
+    tokio::fs::create_dir_all(&shared).await.unwrap();
+    let page = "<p>api docs</p>".repeat(100);
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(page.as_bytes()).unwrap();
+    let compressed = encoder.finish().unwrap();
+    tokio::fs::write(shared.join("gzip-only.html.gz"), &compressed)
+        .await
+        .unwrap();
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+
+    async fn raw_get(addr: SocketAddr, accept_encoding: &str, method: &str) -> Vec<u8> {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "{method} /en/api/gzip-only.html HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {accept_encoding}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut buf))
+            .await
+            .expect("response read timed out")
+            .unwrap();
+        buf
+    }
+
+    fn split(response: &[u8]) -> (String, &[u8]) {
+        let end = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("headers end");
+        (
+            String::from_utf8_lossy(&response[..end]).to_ascii_lowercase(),
+            &response[end + 4..],
+        )
+    }
+
+    let encoded = raw_get(addr, "gzip, br", "GET").await;
+    let (headers, body) = split(&encoded);
+    assert!(headers.starts_with("http/1.1 200"), "{headers}");
+    assert!(headers.contains("content-encoding: gzip"), "{headers}");
+    assert!(headers.contains("vary: accept-encoding"), "{headers}");
+    assert!(headers.contains("content-type: text/html"), "{headers}");
+    assert!(
+        headers.contains(&format!("content-length: {}", compressed.len())),
+        "{headers}"
+    );
+    assert_eq!(body, compressed.as_slice());
+
+    let plain = raw_get(addr, "identity", "GET").await;
+    let (headers, body) = split(&plain);
+    assert!(headers.starts_with("http/1.1 200"), "{headers}");
+    assert!(!headers.contains("content-encoding"), "{headers}");
+    assert!(headers.contains("vary: accept-encoding"), "{headers}");
+    assert!(
+        headers.contains(&format!("content-length: {}", page.len())),
+        "{headers}"
+    );
+    assert_eq!(body, page.as_bytes());
+
+    let head = raw_get(addr, "gzip", "HEAD").await;
+    let (headers, body) = split(&head);
+    assert!(headers.contains("content-encoding: gzip"), "{headers}");
+    assert!(
+        headers.contains(&format!("content-length: {}", compressed.len())),
+        "{headers}"
+    );
+    assert!(body.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1327,7 +1705,7 @@ async fn openapi_json_is_served_without_a_token() {
         .await
         .unwrap();
     let addr = harness.context.api.local_addr().unwrap();
-    let response = http_get_complete(addr, "/openapi.json").await;
+    let response = http_get(addr, "/openapi.json").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(
         response
@@ -1587,21 +1965,6 @@ async fn http_get(addr: SocketAddr, path: &str) -> String {
         &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
     )
     .await
-}
-
-async fn http_get_complete(addr: SocketAddr, path: &str) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                .as_bytes(),
-        )
-        .await
-        .unwrap();
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await.unwrap();
-    String::from_utf8_lossy(&buf).to_string()
 }
 
 async fn http_status(addr: SocketAddr, authorization: Option<&str>) -> String {

@@ -20,9 +20,9 @@
       "label": "Translations",
       "description": "Help translate Cadmus"
     },
-    "apiReference": {
-      "label": "API Reference",
-      "description": "Rust crate documentation"
+    "apiExplorer": {
+      "label": "API Explorer",
+      "description": "Try the device API in the browser"
     },
     "storybook": {
       "label": "Browser Component Library",
@@ -31,6 +31,10 @@
     "planning": {
       "label": "Planning",
       "description": "Roadmap, milestones, and active work"
+    },
+    "rustApi": {
+      "label": "Rust API",
+      "description": "Rust crate documentation"
     }
   },
   "footer": {
@@ -43,5 +47,158 @@
   "language": {
     "name": "English",
     "change": "Change language"
+  },
+  "companion": {
+    "instructions": "Turn Companion on, then open the address shown on your e-reader.",
+    "down": "No companion is running. Start the emulator with cargo xtask run-emulator, then turn Companion on.",
+    "loading": "Loading.",
+    "loadError": "Could not load settings.",
+    "browseError": "Could not list that folder.",
+    "saveError": "Could not save this setting.",
+    "retry": "Try again",
+    "tokenPrompt": "Enter the 6-digit code shown on your e-reader.",
+    "tokenSubmit": "Continue",
+    "tokenInvalid": "That code was not accepted. Try again.",
+    "saved": "Saved",
+    "empty": "No settings to change.",
+    "choose": "Choose",
+    "home": "Home",
+    "menu": "Menu",
+    "settings": "Settings",
+    "deviceName": "Device name",
+    "deviceLanguage": "Device language",
+    "version": "Version",
+    "addFileType": "Add file type",
+    "addLibrary": "Add library",
+    "browse": "Browse",
+    "browseLibrary": "Browse for {name}",
+    "libraryName": "Name of {name}",
+    "libraryFinished": "Finished action for {name}",
+    "libraryNameField": "Name",
+    "libraryPathField": "Folder",
+    "libraryFinishedField": "When a book is finished",
+    "finishedHelp": {
+      "intro": "What happens when you turn past the last page.",
+      "default": "Default: use the global end-of-book action from the reader settings.",
+      "notify": "Notify: show a message and stay on the last page.",
+      "close": "Close: return to the library.",
+      "next": "Go to Next: open the next book in this library."
+    },
+    "removeLibrary": "Remove {name}",
+    "removeRefreshRate": "Remove the {name} refresh rate override",
+    "browseFolder": "Choose a folder",
+    "browseImage": "Choose image",
+    "cancel": "Cancel",
+    "pickOnMap": "Pick on map",
+    "pickLocation": "Pick a location",
+    "pickLocationHint": "Click the map or drag the marker to choose a location.",
+    "useLocation": "Use this location",
+    "searchPlace": "Search for a place",
+    "searchNoResults": "No places found.",
+    "searchError": "Could not search for places.",
+    "emptyFolder": "No folders here.",
+    "emptyImages": "No images here.",
+    "preview": "Preview",
+    "previewError": "Could not load this image.",
+    "selectImage": "Choose an image",
+    "remove": "Remove",
+    "selectFolder": "Select this folder",
+    "pages": {
+      "general": "General",
+      "power": "Power",
+      "reader": "Reader",
+      "libraries": "Libraries",
+      "intermissions": "Intermissions",
+      "telemetry": "Telemetry",
+      "import": "Import"
+    },
+    "labels": {
+      "language": "Language",
+      "autoTime": "Automatic Time Sync",
+      "ntpServer": "NTP Server (hostname or IP)",
+      "autoShare": "Enable Auto Share",
+      "autoFrontlight": "Automatic Frontlight",
+      "nightBrightness": "Night Brightness (% 0-100)",
+      "manualCoordinates": "Location",
+      "keyboardLayout": "Keyboard Layout",
+      "startupMode": "Startup Mode",
+      "settingsRetention": "Settings Retention",
+      "dbBackupRetention": "DB Backup Retention (number of backups)",
+      "buttonScheme": "Button Scheme",
+      "wifiIdleTimeout": "WiFi Idle Timeout (minutes, 0 = Immediate)",
+      "autoSuspend": "Auto Suspend (minutes, 0 = never)",
+      "autoPowerOff": "Auto Power Off (days, 0 = never)",
+      "sleepCover": "Enable Sleep Cover",
+      "autosleepMode": "Soft Suspend",
+      "indicateAutosleepLed": "Use LED to Indicate Soft Suspend",
+      "autosleepGrace": "Soft Suspend Release Grace (seconds, 0 = immediate)",
+      "endOfBookAction": "End of Book Action",
+      "ditheredFileTypes": "Dithered File Types",
+      "fontFamily": "Font Family",
+      "refreshRateRegular": "Regular refresh rate (0 = never)",
+      "refreshRateInverted": "Inverted refresh rate (0 = never)",
+      "extensionRegularRate": "{name} regular refresh rate (0 = never)",
+      "extensionInvertedRate": "{name} inverted refresh rate (0 = never)",
+      "suspendScreen": "Suspend Screen",
+      "powerOffScreen": "Power Off Screen",
+      "shareScreen": "Share Screen",
+      "fillColor": "Fill Color",
+      "loggingEnabled": "Enable Logging",
+      "logLevel": "Log Level",
+      "thirdPartyLog": "Enable Third-Party Log",
+      "otlpEndpoint": "OTLP Endpoint",
+      "pyroscopeEndpoint": "Pyroscope Endpoint",
+      "kernLog": "Enable Kernel Log",
+      "dbusLog": "Enable D-Bus Log",
+      "syncMetadata": "Sync Metadata",
+      "metadataFileTypes": "Metadata File Types",
+      "indexedFileTypes": "Indexed File Types"
+    },
+    "options": {
+      "buttonScheme": {
+        "natural": "Natural",
+        "inverted": "Inverted"
+      },
+      "startupMode": {
+        "home": "Home",
+        "lastFile": "Last file"
+      },
+      "autosleep": {
+        "off": "Off",
+        "freeze": "Freeze",
+        "mem": "Suspend to memory"
+      },
+      "finished": {
+        "notify": "Notify",
+        "close": "Close",
+        "goToNext": "Go to next"
+      },
+      "libraryFinished": {
+        "inherit": "Default (inherit)"
+      },
+      "logLevel": {
+        "trace": "Trace",
+        "debug": "Debug",
+        "info": "Info",
+        "warn": "Warn",
+        "error": "Error"
+      },
+      "builtinImage": {
+        "logo": "Logo",
+        "cover": "Cover",
+        "calendar": "Calendar",
+        "blank": "Blank",
+        "blankInverted": "Blank inverted"
+      }
+    }
+  },
+  "apiExplorer": {
+    "title": "API explorer",
+    "description": "Calls run against the device that served this page. The companion code is already filled in.",
+    "tokenHint": "Settings and file calls need the 6-digit code from the Companion menu. Open the companion page first, or paste the code into the bearer field.",
+    "loading": "Loading the API document.",
+    "loadError": "Could not load the API document.",
+    "version": "Version {version}",
+    "operations": "Operations"
   }
 }

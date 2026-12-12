@@ -1,0 +1,541 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Text } from "@cloudflare/kumo/components/text";
+import { useLocale, useTranslations } from "next-intl";
+import { SettingsSections } from "@/components/companion-categories/index";
+import { CompanionInstructions } from "@/components/companion-instructions/index";
+import { LanguageSwitcher } from "@/components/language-switcher/index";
+import { apiHref, guideHref, rustApiHref } from "@/lib/doc-hrefs";
+import { DocsMenu } from "@/components/docs-menu/index";
+import {
+  classifyCompanionFailure,
+  getFile,
+  getSettings,
+  isUnauthorized,
+  listDirectory,
+  probeCompanion,
+  updateSettings,
+  type CompanionProbe,
+  type CompanionStatus,
+  type SettingsDocument,
+  type SettingsPatch,
+} from "@/lib/companion";
+import { TOKEN_KEY } from "@/lib/companion-token";
+
+type CompanionView = "home" | "settings";
+
+const HASH_VIEWS: Record<string, CompanionView> = {
+  "#settings": "settings",
+};
+
+function hashView(): CompanionView | null {
+  const hash = window.location.hash;
+  return Object.hasOwn(HASH_VIEWS, hash) ? HASH_VIEWS[hash] : null;
+}
+
+export function CompanionPage({
+  token,
+  settings,
+  status,
+  view: initialView = "home",
+  onToken,
+  onTokenRejected,
+  tokenRejected,
+}: {
+  token?: string;
+  settings?: SettingsDocument;
+  status?: CompanionStatus;
+  view?: CompanionView;
+  onToken?: (token: string) => void;
+  onTokenRejected?: () => void;
+  tokenRejected?: boolean;
+}) {
+  const probe = useCompanionProbe(status === undefined);
+  const shown = status ? { state: "up" as const, ...status } : probe;
+  const [view, navigate] = useViewHistory(initialView);
+  const version = shown?.state === "up" ? shown.version : "";
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
+      <CompanionTopBar
+        settingsCurrent={view === "settings"}
+        version={version}
+        onHome={() => navigate("home")}
+        onSettings={() => navigate("settings")}
+      />
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
+        <CompanionBody
+          settings={settings}
+          probe={shown}
+          token={token}
+          view={view}
+          onSettings={() => navigate("settings")}
+          onToken={onToken}
+          onTokenRejected={onTokenRejected}
+          tokenRejected={tokenRejected}
+        />
+      </main>
+    </div>
+  );
+}
+
+/**
+ * Keeps the shown view in the URL hash so the browser's Back and Forward move
+ * between views. Each view change pushes one history entry; Home has no hash.
+ */
+function useViewHistory(
+  initialView: CompanionView,
+): [CompanionView, (next: CompanionView) => void] {
+  const [view, setView] = useState(initialView);
+
+  useEffect(() => {
+    function showUrlView() {
+      setView(hashView() ?? "home");
+    }
+    if (hashView()) showUrlView();
+    window.addEventListener("popstate", showUrlView);
+    window.addEventListener("hashchange", showUrlView);
+    return () => {
+      window.removeEventListener("popstate", showUrlView);
+      window.removeEventListener("hashchange", showUrlView);
+    };
+  }, []);
+
+  const navigate = useCallback(
+    (next: CompanionView) => {
+      if (next === view) return;
+      const { pathname, search } = window.location;
+      window.history.pushState(
+        null,
+        "",
+        next === "home" ? `${pathname}${search}` : `#${next}`,
+      );
+      setView(next);
+    },
+    [view],
+  );
+
+  return [view, navigate];
+}
+
+function useCompanionProbe(enabled: boolean): CompanionProbe | null {
+  const [probe, setProbe] = useState<CompanionProbe | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer = 0;
+
+    function schedule() {
+      timer = window.setTimeout(() => {
+        void tick();
+      }, 5000);
+    }
+
+    async function tick() {
+      try {
+        const next = await probeCompanion();
+        if (cancelled) return;
+        setProbe(next);
+        if (next.state === "down") schedule();
+      } catch {
+        if (!cancelled) setProbe({ state: "absent" });
+      }
+    }
+
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [enabled]);
+
+  return probe;
+}
+
+function CompanionTopBar({
+  settingsCurrent,
+  version,
+  onHome,
+  onSettings,
+}: {
+  settingsCurrent: boolean;
+  version: string;
+  onHome: () => void;
+  onSettings: () => void;
+}) {
+  const t = useTranslations("companion");
+
+  return (
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center border-b border-kumo-line bg-kumo-base px-4">
+      <button
+        type="button"
+        className="absolute left-1/2 -translate-x-1/2 text-sm font-medium"
+        onClick={onHome}
+      >
+        {version ? `Cadmus ${version}` : t("home")}
+      </button>
+      <DocsMenu settingsCurrent={settingsCurrent} onSettings={onSettings} />
+      <div className="ml-auto">
+        <LanguageSwitcher />
+      </div>
+    </header>
+  );
+}
+
+function CompanionBody({
+  token,
+  settings,
+  probe,
+  view,
+  onSettings,
+  onToken,
+  onTokenRejected,
+  tokenRejected,
+}: {
+  token?: string;
+  settings?: SettingsDocument;
+  probe: CompanionProbe | null;
+  view: "home" | "settings";
+  onSettings: () => void;
+  onToken?: (token: string) => void;
+  onTokenRejected?: () => void;
+  tokenRejected?: boolean;
+}) {
+  const t = useTranslations("companion");
+  let body;
+  if (view === "settings" && settings) {
+    body = <CompanionEditor settings={settings} />;
+  } else if (!probe) {
+    body = <Text variant="secondary">{t("loading")}</Text>;
+  } else if (probe.state === "down") {
+    body = <CompanionInstructions message="down" />;
+  } else if (probe.state !== "up") {
+    body = <CompanionInstructions />;
+  } else if (!token) {
+    body = onToken ? (
+      <TokenPrompt invalid={tokenRejected} onToken={onToken} />
+    ) : (
+      <CompanionInstructions />
+    );
+  } else if (view === "settings") {
+    body = <CompanionEditor token={token} onTokenRejected={onTokenRejected} />;
+  } else {
+    body = <CompanionHome status={probe} onSettings={onSettings} />;
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
+  );
+}
+
+function CompanionHome({
+  status,
+  onSettings,
+}: {
+  status: CompanionStatus;
+  onSettings: () => void;
+}) {
+  const t = useTranslations("companion");
+  const docs = useTranslations("docs");
+  const locale = useLocale();
+
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-8 overflow-y-auto p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Info label={t("deviceName")} value={status.hostname} />
+        <Info label={t("deviceLanguage")} value={status.locale} />
+        <Info label={t("version")} value={status.version} />
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <LinkButton href={guideHref(locale)} variant="secondary">
+          {docs("userGuide.label")}
+        </LinkButton>
+        <LinkButton href={apiHref(locale)} variant="secondary">
+          {docs("apiExplorer.label")}
+        </LinkButton>
+        <LinkButton href={rustApiHref(locale)} variant="secondary">
+          {docs("rustApi.label")}
+        </LinkButton>
+        <Button type="button" onClick={onSettings}>
+          {t("settings")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-kumo-line p-4">
+      <Text variant="secondary" size="sm">
+        {label}
+      </Text>
+      <div className="break-all">
+        <Text>{value}</Text>
+      </div>
+    </div>
+  );
+}
+
+const tokenListeners = new Set<() => void>();
+
+function subscribeToken(listener: () => void) {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+
+function readStoredToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function notifyToken() {
+  for (const listener of tokenListeners) listener();
+}
+
+export function CompanionQuery() {
+  const token = useSyncExternalStore(subscribeToken, readStoredToken, () => "");
+  const [rejected, setRejected] = useState(false);
+
+  function remember(next: string) {
+    try {
+      window.localStorage.setItem(TOKEN_KEY, next);
+    } catch {
+      /* ignore quota / private mode */
+    }
+    setRejected(false);
+    notifyToken();
+  }
+
+  function forget() {
+    try {
+      window.localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* ignore quota / private mode */
+    }
+    setRejected(true);
+    notifyToken();
+  }
+
+  return (
+    <CompanionPage
+      token={token || undefined}
+      tokenRejected={rejected}
+      onToken={remember}
+      onTokenRejected={forget}
+    />
+  );
+}
+
+function TokenPrompt({
+  invalid,
+  onToken,
+}: {
+  invalid?: boolean;
+  onToken: (token: string) => void;
+}) {
+  const t = useTranslations("companion");
+  const [draft, setDraft] = useState("");
+
+  return (
+    <form
+      className="mx-auto flex w-full max-w-sm flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = draft.trim();
+        if (/^\d{6}$/.test(next)) onToken(next);
+      }}
+    >
+      <Text>{invalid ? t("tokenInvalid") : t("tokenPrompt")}</Text>
+      <Input
+        aria-label={t("tokenPrompt")}
+        autoComplete="one-time-code"
+        inputMode="numeric"
+        maxLength={6}
+        passwordManagerIgnore
+        value={draft}
+        onChange={(event) => {
+          const next = event.target.value.replace(/\D/g, "").slice(0, 6);
+          setDraft(next);
+        }}
+      />
+      <Button disabled={!/^\d{6}$/.test(draft)} type="submit">
+        {t("tokenSubmit")}
+      </Button>
+    </form>
+  );
+}
+
+function CompanionEditor({
+  token,
+  settings: initialSettings,
+  onTokenRejected,
+}: {
+  token?: string;
+  settings?: SettingsDocument;
+  onTokenRejected?: () => void;
+}) {
+  const t = useTranslations("companion");
+  const live = initialSettings === undefined;
+  const [settings, setSettings] = useState<SettingsDocument | null>(
+    initialSettings ?? null,
+  );
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const [attempt, setAttempt] = useState(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!live || !token) return;
+    let cancelled = false;
+    getSettings(token)
+      .then((next) => {
+        if (cancelled) return;
+        setSettings(next);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const failure = classifyCompanionFailure(error);
+        if (failure.kind === "unauthorized") {
+          onTokenRejected?.();
+          return;
+        }
+        setLoadError(failure.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [live, token, attempt, onTokenRejected]);
+
+  function retry() {
+    setSettings(null);
+    setLoadError(null);
+    setAttempt((value) => value + 1);
+  }
+
+  const rejectUnauthorized = useCallback(
+    (error: unknown): never => {
+      if (isUnauthorized(error)) onTokenRejected?.();
+      throw error;
+    },
+    [onTokenRejected],
+  );
+
+  const onListDirectory = useCallback(
+    (path: string, extensions?: string[]) => {
+      if (!token) return Promise.reject(new Error("Companion request failed"));
+      return listDirectory(token, path, extensions).catch(rejectUnauthorized);
+    },
+    [token, rejectUnauthorized],
+  );
+
+  const onGetFile = useCallback(
+    (path: string) => {
+      if (!token) return Promise.reject(new Error("Companion request failed"));
+      return getFile(token, path).catch(rejectUnauthorized);
+    },
+    [token, rejectUnauthorized],
+  );
+
+  const enqueue = useCallback(
+    (key: string, run: (current: string) => Promise<SettingsDocument>) => {
+      if (!token) return;
+      setPending((current) => new Set(current).add(key));
+      setSaveError(null);
+      queue.current = queue.current
+        .then(() => run(token))
+        .then(
+          (next) => {
+            if (alive.current) setSettings(next);
+          },
+          (error: unknown) => {
+            if (!alive.current) return;
+            const failure = classifyCompanionFailure(error);
+            if (failure.kind === "unauthorized") {
+              onTokenRejected?.();
+              return;
+            }
+            setSaveError(failure.message);
+          },
+        )
+        .finally(() => {
+          if (!alive.current) return;
+          setPending((current) => {
+            const next = new Set(current);
+            next.delete(key);
+            return next;
+          });
+        });
+    },
+    [token, onTokenRejected],
+  );
+
+  const onPatch = useCallback(
+    (key: string, patch: SettingsPatch) =>
+      enqueue(key, (current) => updateSettings(current, patch)),
+    [enqueue],
+  );
+
+  const busy = useCallback(
+    (key: string) => !token || pending.has(key),
+    [token, pending],
+  );
+
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-6 overflow-hidden">
+      {loadError ? (
+        <div className="flex flex-col items-start gap-3">
+          <Text variant="error">{t("loadError")}</Text>
+          <Text variant="secondary">{loadError}</Text>
+          <Button type="button" variant="secondary" onClick={retry}>
+            {t("retry")}
+          </Button>
+        </div>
+      ) : null}
+      {!loadError && !settings ? (
+        <Text variant="secondary">{t("loading")}</Text>
+      ) : null}
+      {settings ? (
+        <>
+          {saveError ? (
+            <>
+              <Text variant="error">{t("saveError")}</Text>
+              <Text variant="secondary">{saveError}</Text>
+            </>
+          ) : null}
+          <SettingsSections
+            settings={settings}
+            busy={busy}
+            onGetFile={token ? onGetFile : undefined}
+            onListDirectory={token ? onListDirectory : undefined}
+            onPatch={onPatch}
+            onRequest={enqueue}
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}

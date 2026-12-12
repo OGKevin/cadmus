@@ -14,6 +14,8 @@ the loopback listener has no PIN, and answers only requests whose `Host` is its
 own loopback address and that carry no `Origin`. A request for a service a
 listener does not register is an unknown route.
 
+Debug builds skip the bearer check, so any token works against the emulator.
+
 Good to know:
 
 - The PIN is the six-digit code shown on the device. It lives in memory only
@@ -35,10 +37,11 @@ Good to know:
 
 ## Exploring the API
 
-`GET /openapi.json` on either listener returns the OpenAPI document, generated
-at build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
+Browse the API in the [API explorer](https://cadmus.ogkevin.nl/en/api-explorer/),
+or fetch `GET /openapi.json` from either listener. The document is generated at
+build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
 with the [gnostic](https://github.com/google/gnostic) annotations. It needs no
-PIN. Methods require the PIN unless their proto sets
+PIN; a method needs the PIN unless its proto sets
 `option (openapi.v3.operation) = { security: [{}] };`.
 
 Clients can use Connect over HTTP/1.1 (JSON or binary), gRPC-Web, or cleartext

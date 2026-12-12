@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-11T11:05:16+01:00\n"
+"POT-Creation-Date: 2026-12-12T18:11:49+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -98,199 +98,203 @@ msgstr ""
 msgid "WiFi"
 msgstr ""
 
-#: src/SUMMARY.md:26 src/time-sync.md:1
+#: src/SUMMARY.md:26 src/companion.md:1
+msgid "Companion"
+msgstr ""
+
+#: src/SUMMARY.md:27 src/time-sync.md:1
 msgid "Automatic Time Syncing"
 msgstr ""
 
-#: src/SUMMARY.md:27 src/auto-frontlight.md:1
+#: src/SUMMARY.md:28 src/auto-frontlight.md:1
 msgid "Automatic Frontlight"
 msgstr ""
 
-#: src/SUMMARY.md:28 src/soft-suspend.md:1 src/soft-suspend.md:84
+#: src/SUMMARY.md:29 src/soft-suspend.md:1 src/soft-suspend.md:84
 msgid "Soft Suspend"
 msgstr ""
 
-#: src/SUMMARY.md:29 src/database-backup.md:1
+#: src/SUMMARY.md:30 src/database-backup.md:1
 msgid "Database Backup"
 msgstr ""
 
-#: src/SUMMARY.md:30 src/troubleshooting/index.md:1
+#: src/SUMMARY.md:31 src/troubleshooting/index.md:1
 msgid "Troubleshooting"
 msgstr ""
 
-#: src/SUMMARY.md:31
+#: src/SUMMARY.md:32
 msgid "CHANGELOG"
 msgstr ""
 
-#: src/SUMMARY.md:35
+#: src/SUMMARY.md:36
 msgid "Contributor Guide"
 msgstr ""
 
-#: src/SUMMARY.md:37
+#: src/SUMMARY.md:38
 msgid "Development Environment"
 msgstr ""
 
-#: src/SUMMARY.md:38
+#: src/SUMMARY.md:39
 msgid "Third-party libraries"
 msgstr ""
 
-#: src/SUMMARY.md:39
+#: src/SUMMARY.md:40
 msgid "Patch tiers"
 msgstr ""
 
-#: src/SUMMARY.md:40
+#: src/SUMMARY.md:41
 msgid "MuPDF"
 msgstr ""
 
-#: src/SUMMARY.md:41
+#: src/SUMMARY.md:42
 msgid "HarfBuzz"
 msgstr ""
 
-#: src/SUMMARY.md:42
+#: src/SUMMARY.md:43
 msgid "Gumbo"
 msgstr ""
 
-#: src/SUMMARY.md:43
+#: src/SUMMARY.md:44
 msgid "DjVuLibre"
 msgstr ""
 
-#: src/SUMMARY.md:44
+#: src/SUMMARY.md:45
 msgid "SQLite"
 msgstr ""
 
-#: src/SUMMARY.md:45
+#: src/SUMMARY.md:46
 msgid "SSH"
 msgstr ""
 
-#: src/SUMMARY.md:46
+#: src/SUMMARY.md:47
 msgid "Benchmarks"
 msgstr ""
 
-#: src/SUMMARY.md:47
+#: src/SUMMARY.md:48
 msgid "Code Style and Linting"
 msgstr ""
 
-#: src/SUMMARY.md:48
+#: src/SUMMARY.md:49
 msgid "Event System"
 msgstr ""
 
-#: src/SUMMARY.md:49
+#: src/SUMMARY.md:50
 msgid "Input Pipeline"
 msgstr ""
 
-#: src/SUMMARY.md:50
+#: src/SUMMARY.md:51
 msgid "WiFi Leases"
 msgstr ""
 
-#: src/SUMMARY.md:51
+#: src/SUMMARY.md:52
 msgid "mDNS"
 msgstr ""
 
-#: src/SUMMARY.md:52
+#: src/SUMMARY.md:53
 msgid "API"
 msgstr ""
 
-#: src/SUMMARY.md:53
+#: src/SUMMARY.md:54
 msgid "Device"
 msgstr ""
 
-#: src/SUMMARY.md:54
+#: src/SUMMARY.md:55
 msgid "Time and RTC"
 msgstr ""
 
-#: src/SUMMARY.md:55
+#: src/SUMMARY.md:56
 msgid "Suspend"
 msgstr ""
 
-#: src/SUMMARY.md:56
+#: src/SUMMARY.md:57
 msgid "Suspend orchestrator"
 msgstr ""
 
-#: src/SUMMARY.md:57
+#: src/SUMMARY.md:58
 msgid "Soft suspend"
 msgstr ""
 
-#: src/SUMMARY.md:58
+#: src/SUMMARY.md:59
 msgid "Inhibitor"
 msgstr ""
 
-#: src/SUMMARY.md:59
+#: src/SUMMARY.md:60
 msgid "Kobo suspend"
 msgstr ""
 
-#: src/SUMMARY.md:60 src/settings/index.md:1175
+#: src/SUMMARY.md:61 src/settings/index.md:1175
 msgid "Telemetry"
 msgstr ""
 
-#: src/SUMMARY.md:61
+#: src/SUMMARY.md:62
 msgid "Logging"
 msgstr ""
 
-#: src/SUMMARY.md:62
+#: src/SUMMARY.md:63
 msgid "Tracing"
 msgstr ""
 
-#: src/SUMMARY.md:63
+#: src/SUMMARY.md:64
 msgid "Profiling"
 msgstr ""
 
-#: src/SUMMARY.md:64
+#: src/SUMMARY.md:65
 msgid "Website"
 msgstr ""
 
-#: src/SUMMARY.md:65
+#: src/SUMMARY.md:66
 msgid "User guide"
 msgstr ""
 
-#: src/SUMMARY.md:66
+#: src/SUMMARY.md:67
 msgid "Translations"
 msgstr ""
 
-#: src/SUMMARY.md:67
+#: src/SUMMARY.md:68
 msgid "For developers"
 msgstr ""
 
-#: src/SUMMARY.md:68
+#: src/SUMMARY.md:69
 msgid "SQLite & SQLx"
 msgstr ""
 
-#: src/SUMMARY.md:69
+#: src/SUMMARY.md:70
 msgid "Library Database"
 msgstr ""
 
-#: src/SUMMARY.md:70
+#: src/SUMMARY.md:71
 msgid "Runtime Migrations"
 msgstr ""
 
-#: src/SUMMARY.md:72
+#: src/SUMMARY.md:73
 msgid "Architecture Decisions"
 msgstr ""
 
-#: src/SUMMARY.md:74
+#: src/SUMMARY.md:75
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:75
+#: src/SUMMARY.md:76
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:79
+#: src/SUMMARY.md:80
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:81
+#: src/SUMMARY.md:82
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:82
+#: src/SUMMARY.md:83
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:83
+#: src/SUMMARY.md:84
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:84
+#: src/SUMMARY.md:85
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
@@ -3739,6 +3743,34 @@ msgid ""
 "When WiFi is set to **Auto**, Cadmus waits a short time after the last "
 "network use before powering the radio down. Change that delay in the "
 "[settings editor](ui/settings/index.md)."
+msgstr ""
+
+#: src/companion.md:3
+msgid "Companion lets you manage Cadmus from a browser."
+msgstr ""
+
+#: src/companion.md:5
+msgid ""
+"Open the top menu and tap **Companion**. Cadmus opens the Companion view. It "
+"shows a QR Code, the web address of the Companion page, and a 6-digit code. "
+"Scan the QR Code on a device that can scan it to open the page."
+msgstr ""
+
+#: src/companion.md:9
+msgid "The device has to join the same Wi-Fi network as the Kobo."
+msgstr ""
+
+#: src/companion.md:11
+msgid ""
+"Several wrong codes in a row close the Companion view and turn Companion "
+"off. Open Companion again to get a new code."
+msgstr ""
+
+#: src/companion.md:14
+msgid ""
+"When the Kobo goes to sleep, the Companion view stays open. After it wakes, "
+"Companion comes back with the same code. If it cannot reconnect, the view "
+"closes."
 msgstr ""
 
 #: src/time-sync.md:3

@@ -54,6 +54,7 @@ device-auth-enter-code = Enter code: { $code }
 device-auth-cancelled-on-github = Authorization cancelled
 
 # Top Menu Strings
+top-menu-companion = Companion
 top-menu-exit = Exit
 top-menu-reboot-device = Reboot Device
 top-menu-restart-app = Restart {-app-name}
@@ -67,6 +68,12 @@ top-menu-power-off = Power Off
 top-menu-switch-to = Switch to { $build }
 top-menu-sync-time = Sync Time
 top-menu-wifi = WiFi
+
+# Companion View
+
+companion-view-code = Code: { $code }
+companion-view-hint = Scan to open Companion
+companion-view-stop = Stop Companion
 
 # OTA
 
@@ -202,7 +209,7 @@ settings-library-name-empty = Library name cannot be empty
 settings-library-path = Path
 settings-library-path-nonexistent = Path does not exist
 settings-library-end-of-book-action = End of Book Action
-settings-library-inherit = Inherit
+settings-library-inherit = Default
 
 # Settings - Import
 settings-import-allowed-kinds = Indexed File Types
