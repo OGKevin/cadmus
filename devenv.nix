@@ -1279,6 +1279,7 @@ in
     # Build for Kobo device
     cadmus-build-kobo.exec = ''
       cadmuscli build-kobo "$@"
+      cadmuscli docs
       cadmuscli dist
     '';
 

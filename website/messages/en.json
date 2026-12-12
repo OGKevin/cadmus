@@ -190,7 +190,8 @@
         "blank": "Blank",
         "blankInverted": "Blank inverted"
       }
-    }
+    },
+    "cannotRemoveLibrary": "Selected and only libraries cannot be removed"
   },
   "apiExplorer": {
     "title": "API explorer",

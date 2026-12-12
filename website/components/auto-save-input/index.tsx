@@ -38,6 +38,7 @@ export function AutoSaveInput({
     if (seen.value !== value || (seen.disabled && !disabled)) setDraft(value);
   }
   const [localTick, setLocalTick] = useState(0);
+  const timerRef = useRef<number | null>(null);
   const onUpdateRef = useRef(onUpdate);
   const valueRef = useRef(value);
   const controlled = useRef(savedTick !== undefined);
@@ -57,11 +58,16 @@ export function AutoSaveInput({
       return;
     }
     const timer = window.setTimeout(() => {
+      timerRef.current = null;
       if (!draftReady(mode, draft) || draft === valueRef.current) return;
       onUpdateRef.current(draft);
       if (!controlled.current) setLocalTick((next) => next + 1);
     }, SAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    timerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (timerRef.current === timer) timerRef.current = null;
+    };
   }, [draft, mode, disabled]);
 
   return (
@@ -80,7 +86,17 @@ export function AutoSaveInput({
           blockDisallowedBeforeInput(event, (next) => draftAllowed(mode, next));
       }}
       onBlur={() => {
-        if (!draftReady(mode, draft)) setDraft(valueRef.current);
+        if (!draftReady(mode, draft)) {
+          setDraft(valueRef.current);
+          return;
+        }
+        if (draft === valueRef.current) return;
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        onUpdateRef.current(draft);
+        if (!controlled.current) setLocalTick((next) => next + 1);
       }}
       onChange={(event) => {
         const next = event.target.value;

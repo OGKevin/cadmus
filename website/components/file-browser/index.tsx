@@ -41,6 +41,7 @@ export function DirectoryBrowser({
 }) {
   const t = useTranslations("companion");
   const [path, setPath] = useState(initialPath);
+  const [root, setRoot] = useState("");
   const [result, setResult] = useState<{
     request: string;
     listing: DirectoryListing;
@@ -73,6 +74,20 @@ export function DirectoryBrowser({
     };
   }, [listDirectory, listedExtensions, path]);
 
+  useEffect(() => {
+    let cancelled = false;
+    listDirectory("")
+      .then((listing) => {
+        if (!cancelled) setRoot(listing.path);
+      })
+      .catch(() => {
+        if (!cancelled) setRoot("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [listDirectory]);
+
   const listing = result?.request === path ? result.listing : null;
   const current = path || listing?.path || "";
   const errorMessage = failure?.request === path ? failure.message : null;
@@ -96,7 +111,7 @@ export function DirectoryBrowser({
           {current || (fileMode ? t("browseImage") : t("browse"))}
         </Dialog.Description>
         <CrumbNav
-          crumbs={visibleCrumbs(pathCrumbs(current))}
+          crumbs={visibleCrumbs(pathCrumbs(current, root || undefined))}
           onOpen={setPath}
         />
         {error ? <Text variant="error">{t("browseError")}</Text> : null}

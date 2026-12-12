@@ -308,10 +308,19 @@ function notifyToken() {
 }
 
 export function CompanionQuery() {
-  const token = useSyncExternalStore(subscribeToken, readStoredToken, () => "");
+  const stored = useSyncExternalStore(
+    subscribeToken,
+    readStoredToken,
+    () => "",
+  );
+  const [held, setHeld] = useState("");
+  const token = held || stored;
   const [rejected, setRejected] = useState(false);
 
+  // Storage is optional: private mode or blocked storage still pairs for this
+  // tab, and the held code disappears with the page.
   function remember(next: string) {
+    setHeld(next);
     try {
       window.localStorage.setItem(TOKEN_KEY, next);
     } catch {
@@ -322,6 +331,7 @@ export function CompanionQuery() {
   }
 
   function forget() {
+    setHeld("");
     try {
       window.localStorage.removeItem(TOKEN_KEY);
     } catch {

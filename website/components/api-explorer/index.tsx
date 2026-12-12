@@ -58,7 +58,32 @@ function prefillCompanionToken(fields: AuthField[]): AuthField[] {
   });
 }
 
-const OpenAPIPage = createOpenAPIPage({
+/**
+ * Answers whether this page is served by a device that runs the API, so the
+ * playground only sends requests where something can answer them. The hosted
+ * documentation site serves the same pages as static assets and has no RPC
+ * routes; its GetStatus answers with the page, not a status.
+ */
+const STATUS_PROBE = "/cadmus.api.shared.v1.Status/GetStatus";
+
+function probeDevice(controller: AbortController) {
+  return fetch(STATUS_PROBE, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+    },
+    body: "{}",
+    signal: controller.signal,
+  })
+    .then((response) => response.ok)
+    .catch(() => false);
+}
+
+/** Documents every operation; the site served by a device adds the playground. */
+const DocumentedPage = createOpenAPIPage({});
+
+const PlaygroundPage = createOpenAPIPage({
   playground: {
     transformAuthInputs: prefillCompanionToken,
   },
@@ -230,6 +255,7 @@ export function ApiExplorer() {
   const t = useTranslations("apiExplorer");
   const [spec, setSpec] = useState<OpenAPISpec | null>(null);
   const [failed, setFailed] = useState(false);
+  const [playground, setPlayground] = useState(false);
   const groups = useMemo(() => (spec ? groupOperations(spec) : []), [spec]);
   const tree = useMemo(() => buildPageTree(groups), [groups]);
   const fragment = useFragment();
@@ -251,6 +277,10 @@ export function ApiExplorer() {
           setFailed(true);
         }
       });
+
+    probeDevice(controller).then((served) => {
+      if (!controller.signal.aborted) setPlayground(served);
+    });
 
     return () => controller.abort();
   }, []);
@@ -276,17 +306,31 @@ export function ApiExplorer() {
         ) : selected ? (
           <>
             <TagDescription group={selected.group} />
-            <OpenAPIPage
-              payload={{ bundled: spec }}
-              operations={[
-                {
-                  path: selected.operation.path,
-                  method: selected.operation.method,
-                },
-              ]}
-              showTitle
-              showDescription
-            />
+            {playground ? (
+              <PlaygroundPage
+                payload={{ bundled: spec }}
+                operations={[
+                  {
+                    path: selected.operation.path,
+                    method: selected.operation.method,
+                  },
+                ]}
+                showTitle
+                showDescription
+              />
+            ) : (
+              <DocumentedPage
+                payload={{ bundled: spec }}
+                operations={[
+                  {
+                    path: selected.operation.path,
+                    method: selected.operation.method,
+                  },
+                ]}
+                showTitle
+                showDescription
+              />
+            )}
           </>
         ) : (
           <Overview spec={spec} groups={groups} />

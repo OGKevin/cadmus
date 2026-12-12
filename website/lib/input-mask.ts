@@ -53,9 +53,12 @@ function stripNtpPort(value: string) {
 }
 
 function isHostname(value: string) {
-  if (value.length === 0 || value.length > 253) return false;
-  if (value.startsWith(".") || value.endsWith(".")) return false;
-  return hostnameLabelsAllowed(value, false);
+  // A single trailing dot is the fully qualified form of a DNS name, which the
+  // device parser accepts; validate the labels without it.
+  const name = value.endsWith(".") ? value.slice(0, -1) : value;
+  if (name.length === 0 || name.length > 253) return false;
+  if (name.startsWith(".")) return false;
+  return hostnameLabelsAllowed(name, false);
 }
 
 function hostnameLabelsAllowed(value: string, prefix: boolean) {

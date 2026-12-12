@@ -3,8 +3,18 @@ import { Text } from "@cloudflare/kumo/components/text";
 
 type PathCrumb = { name: string; path: string };
 
-export function pathCrumbs(path: string): PathCrumb[] {
+export function pathCrumbs(path: string, boundary?: string): PathCrumb[] {
   if (!path || path === ".") return [];
+  if (boundary && (path === boundary || path.startsWith(`${boundary}/`))) {
+    const rest = path.slice(boundary.length).split("/").filter(Boolean);
+    const crumbs: PathCrumb[] = [{ name: boundary, path: boundary }];
+    let acc = boundary;
+    for (const part of rest) {
+      acc = `${acc}/${part}`;
+      crumbs.push({ name: part, path: acc });
+    }
+    return crumbs;
+  }
   const rooted = path.startsWith("/");
   const parts = path.split("/").filter(Boolean);
   const crumbs: PathCrumb[] = rooted ? [{ name: "/", path: "/" }] : [];
