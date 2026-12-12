@@ -4,10 +4,10 @@
 
 Cadmus serves two cleartext [Connect](https://connectrpc.com/) listeners.
 
-| Listener | Bind | Starts | Serves |
-| -------- | ---- | ------ | ------ |
-| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion | Status, Settings, FileOps, site files |
-| Private (loopback) | `127.0.0.1:8474` | Process startup | `cadmus.api.internal.v1` |
+| Listener           | Bind                            | Starts          | Serves                                |
+| ------------------ | ------------------------------- | --------------- | ------------------------------------- |
+| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       | Status, Settings, FileOps, site files |
+| Private (loopback) | `127.0.0.1:8474`                | Process startup | `cadmus.api.internal.v1`              |
 
 Status, Settings and FileOps are Companion-only until an on-device caller needs them;
 the loopback listener has no PIN, and answers only requests whose `Host` is its
