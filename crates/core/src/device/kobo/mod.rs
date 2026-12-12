@@ -2,6 +2,7 @@ pub(crate) mod battery;
 mod device;
 mod factory;
 mod input;
+pub(crate) mod kx122;
 mod leds;
 mod lifecycle;
 mod model;

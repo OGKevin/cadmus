@@ -9,7 +9,7 @@ use super::orchestrator::{ClassicCommit, DeferredSuspend};
 use crate::device::inhibitor::InhibitorGuard;
 use crate::device::inhibitor::soft_suspend::SuppressionEpoch;
 #[cfg(target_os = "linux")]
-use crate::device::linux::wake_telemetry::InterruptSnapshot;
+use crate::device::linux::interrupts::InterruptSnapshot;
 use crate::device::rtc::PreSleepAlarms;
 use crate::device::soft_suspend::mode::AutosleepMode;
 #[cfg(target_os = "linux")]

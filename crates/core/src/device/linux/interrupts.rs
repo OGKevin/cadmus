@@ -1,8 +1,8 @@
-//! Kernel wake-IRQ reads for deep-idle telemetry.
+//! Linux IRQ reads and `/proc/interrupts` parsing.
 //!
-//! Reads the two Linux nodes that name the IRQ behind a wake: the IRQ the kernel
-//! recorded (`/sys/power/pm_wakeup_irq`) and that IRQ's owner in
-//! `/proc/interrupts`. The RTC's own wake-alarm slot is read by
+//! Owns the `/proc/interrupts` snapshot and count parser used by deep-idle
+//! telemetry and the kx122 latch watchdog, plus the `/sys/power/pm_wakeup_irq`
+//! read that names the wake source. The RTC's own wake-alarm slot is read by
 //! [`LinuxRtc`](super::LinuxRtc)'s [`Rtc::wake_alarm`](crate::device::rtc::Rtc::wake_alarm).
 //!
 //! [`InterruptSnapshot`] parses numeric `/proc/interrupts` rows so a deep-idle
@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 
 const PM_WAKEUP_IRQ_PATH: &str = "/sys/power/pm_wakeup_irq";
-#[cfg(not(test))]
 const PROC_INTERRUPTS_PATH: &str = "/proc/interrupts";
 type IrqRows = BTreeMap<String, Result<InterruptRow, ()>>;
 
@@ -298,7 +297,6 @@ fn parse_interrupt_row(line: &str, cpus: &[String]) -> Option<(String, Result<In
     Some((label.to_owned(), Ok(InterruptRow { counts, name })))
 }
 
-#[cfg(not(test))]
 pub(crate) async fn read_interrupts() -> Option<String> {
     read_node(PROC_INTERRUPTS_PATH).await
 }
@@ -326,6 +324,21 @@ pub(crate) fn parse_irq_name(interrupts: &str, irq: u32) -> Option<String> {
         let name = rest.split_whitespace().next_back()?;
         (!names_no_action(name)).then(|| name.to_owned())
     })
+}
+
+/// Returns the summed per-CPU count for `irq`.
+fn parse_irq_count(interrupts: &str, irq: u32) -> Option<u64> {
+    let snapshot = parse_interrupt_snapshot(interrupts)?;
+    let irq = irq.to_string();
+    let row = snapshot.rows.get(&irq)?.as_ref().ok()?;
+    row.counts
+        .iter()
+        .try_fold(0u64, |sum, &count| sum.checked_add(count))
+}
+
+/// Reads `/proc/interrupts` and returns the summed per-CPU count for `irq`.
+pub(crate) async fn read_irq_count(irq: u32) -> Option<u64> {
+    parse_irq_count(&read_interrupts().await?, irq)
 }
 
 /// Whether a row's last field is a column value rather than an action name.
@@ -715,6 +728,17 @@ mod tests {
 ";
         assert_eq!(parse_irq_name(table, 45).as_deref(), Some("kx122"));
         assert_eq!(parse_irq_name(table, 46).as_deref(), Some("bd70528-rtc"));
+    }
+
+    #[test]
+    fn irq_count_sums_cpu_columns() {
+        let table = "           CPU0       CPU1
+ 45:        874        126      MT_SYSIRQ  45 Level      kx122
+";
+
+        assert_eq!(parse_irq_count(table, 45), Some(1000));
+        assert_eq!(parse_irq_count(table, 4), None);
+        assert_eq!(parse_irq_count(table, 450), None);
     }
 
     #[test]

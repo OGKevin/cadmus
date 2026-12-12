@@ -615,7 +615,8 @@ pub async fn run() -> Result<(), Error> {
         tx.clone(),
         &context,
         dictionary_pool,
-    );
+    )
+    .await;
 
     let mut history: Vec<HistoryItem> = Vec::new();
     let mut rq = RenderQueue::new();
