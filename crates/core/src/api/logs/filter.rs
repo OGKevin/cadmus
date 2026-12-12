@@ -338,13 +338,16 @@ impl<'de> Visitor<'de> for ObjectSearch<'_> {
     where
         A: MapAccess<'de>,
     {
+        let mut found = false;
         while map.next_key::<IgnoredAny>()?.is_some() {
-            let value: &'de RawValue = map.next_value()?;
-            if raw_contains_at(value, self.text, self.depth) {
-                return Ok(true);
+            if found {
+                map.next_value::<IgnoredAny>()?;
+            } else {
+                let value: &'de RawValue = map.next_value()?;
+                found = raw_contains_at(value, self.text, self.depth);
             }
         }
-        Ok(false)
+        Ok(found)
     }
 }
 
@@ -478,6 +481,12 @@ mod tests {
     fn text_with_json_escapes_matches_the_decoded_value() {
         assert!(filter(&[], &[], "said \"hello\"").matches(ERROR_QUOTED));
         assert!(filter(&[], &[], "\\wifi").matches(ERROR_QUOTED));
+    }
+
+    #[test]
+    fn text_with_json_escapes_matches_before_a_later_field() {
+        let registered = br#"{"timestamp":"t","level":"INFO","fields":{"library_id":1,"path":"\"/mnt/onboard/Books\"","name":"Books","message":"registered new library"},"target":"cadmus_core::library"}"#;
+        assert!(filter(&[], &[], "\"/mnt/onboard/Books\"").matches(registered));
     }
 
     #[test]

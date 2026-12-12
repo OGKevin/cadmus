@@ -197,9 +197,9 @@ export function useLogList({
           if (mode === "jump") {
             const wait = MIN_JUMP_MS - (Date.now() - startedAt);
             if (wait > 0) {
-              const { promise, resolve } = Promise.withResolvers<void>();
-              window.setTimeout(resolve, wait);
-              await promise;
+              await new Promise<void>((resolve) => {
+                window.setTimeout(resolve, wait);
+              });
               if (
                 abort.signal.aborted ||
                 generation !== loadGeneration.current
