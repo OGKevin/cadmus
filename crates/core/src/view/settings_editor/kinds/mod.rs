@@ -9,15 +9,15 @@
 //! [`SettingsEvent::UpdateValue`](crate::view::settings_editor::SettingsEvent) to
 //! target the correct [`SettingValue`](crate::view::settings_editor::SettingValue) view.
 
-pub mod dictionary;
-pub mod general;
-pub mod identity;
-pub mod import;
-pub mod intermission;
-pub mod library;
-pub mod power;
-pub mod reader;
-pub mod telemetry;
+pub(super) mod dictionary;
+pub(super) mod general;
+pub(super) mod identity;
+pub(super) mod import;
+pub(super) mod intermission;
+pub(super) mod library;
+pub(crate) mod power;
+pub(super) mod reader;
+pub(super) mod telemetry;
 
 pub use identity::SettingIdentity;
 

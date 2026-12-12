@@ -1,0 +1,1748 @@
+//! API tests: listeners, bearer auth, settings round trips, and static files.
+
+use super::public::{StartError, suspend, turn_off, turn_on};
+use super::*;
+use crate::device::test_harness::DeviceRuntimeHarness;
+use crate::device::wifi::{Essid, NetworkInfo};
+use crate::device::{DeviceHardware as _, DevicePaths, DeviceRuntime};
+use crate::settings::WifiMode;
+use crate::settings::versioned::SettingsManager;
+use crate::version::get_current_version;
+#[cfg(feature = "emulator")]
+use crate::view::EntryId;
+use connectrpc::ConnectError;
+use secrecy::ExposeSecret;
+use std::future::Future;
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+fn exposed_token(harness: &DeviceRuntimeHarness) -> Option<String> {
+    harness
+        .context
+        .api
+        .token
+        .as_ref()
+        .map(|token| token.expose_secret().to_string())
+}
+
+async fn arm_wifi(harness: &mut DeviceRuntimeHarness, mode: WifiMode) {
+    harness.context.settings.wifi = mode;
+    harness.context.wifi_session.set_mode(mode).await;
+    harness
+        .context
+        .device
+        .wifi_manager_for_test()
+        .set_network_info(Ok(Some(NetworkInfo {
+            ip: "127.0.0.1".parse().unwrap(),
+            essid: Essid::new("test"),
+        })));
+}
+
+fn holds_public_api_lease(harness: &DeviceRuntimeHarness) -> bool {
+    harness
+        .context
+        .wifi_session
+        .holders()
+        .iter()
+        .any(|name| name.as_str() == LEASE_NAME)
+}
+
+/// Turns Companion on and drives the deferred start. Tests that expect a bound
+/// listener read it with `local_addr()`; a failed bind leaves it unset.
+async fn start(harness: &mut DeviceRuntimeHarness, addr: SocketAddr) -> Result<(), StartError> {
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        turn_on(hub, context, addr, true)
+    })?;
+    drive_listener_start(harness).await;
+    Ok(())
+}
+
+/// Drain until the deferred lease-and-bind start has reported back, whether
+/// it bound or failed.
+async fn drive_listener_start(harness: &mut DeviceRuntimeHarness) {
+    for _ in 0..100 {
+        crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, context, runtime)
+        });
+        if harness.context.api.pending_start.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("listener start did not finish");
+}
+
+/// Poll the main loop until `request` finishes, bounded by one timeout.
+async fn drive_request<T>(
+    harness: &mut DeviceRuntimeHarness,
+    request: impl Future<Output = T> + Send + 'static,
+) -> T
+where
+    T: Send + 'static,
+{
+    let request = tokio::spawn(request);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, context, runtime)
+        });
+        if request.is_finished() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "api request did not finish"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    request.await.expect("api request panicked")
+}
+
+/// A bearer header derived from `token` by flipping its last digit.
+fn wrong_token(token: &str) -> String {
+    let mut bytes = token.as_bytes().to_vec();
+    let last = bytes.last_mut().expect("token is not empty");
+    *last = if *last == b'0' { b'1' } else { b'0' };
+    format!(
+        "Bearer {}",
+        String::from_utf8(bytes).expect("a decimal token stays valid UTF-8")
+    )
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn menu_switch_binds_an_ephemeral_port() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(
+            &Event::Select(EntryId::ToggleCompanion),
+            hub,
+            bus,
+            context,
+            runtime,
+        )
+    });
+    drive_listener_start(&mut harness).await;
+    let port = harness.context.api.local_addr().unwrap().port();
+    assert_ne!(port, 0);
+    assert_ne!(port, 80);
+    assert!(harness.context.api.is_on());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wifi_off_takes_no_lease_and_does_not_listen() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Off).await;
+    let error = start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .expect_err("off must refuse");
+    assert!(matches!(error, StartError::WifiOff));
+    assert!(!holds_public_api_lease(&harness));
+    assert!(!harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_none());
+    assert_eq!(harness.context.settings.wifi, WifiMode::Off);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_acquires_companion_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .expect("auto starts");
+    assert!(holds_public_api_lease(&harness));
+    assert!(harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn always_on_acquires_companion_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .expect("always on starts");
+    assert!(holds_public_api_lease(&harness));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switch_off_cancels_the_job_and_drops_the_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        turn_off(context)
+    });
+    assert!(!holds_public_api_lease(&harness));
+    assert!(!harness.context.api.is_on());
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_cancels_the_job_and_drops_the_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    crate::api::shutdown(&mut harness.context).await;
+    assert!(!holds_public_api_lease(&harness));
+    assert!(!harness.context.api.is_on());
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_and_resume_keep_the_token() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let token = exposed_token(&harness);
+    let addr = harness.context.api.local_addr().unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    assert_eq!(exposed_token(&harness), token);
+    assert!(harness.context.api.is_on());
+    assert!(!holds_public_api_lease(&harness));
+    assert!(harness.context.api.local_addr().is_none());
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(exposed_token(&harness), token);
+    assert!(holds_public_api_lease(&harness));
+    let again = harness.context.api.local_addr().unwrap();
+    tokio::net::TcpStream::connect(again).await.unwrap();
+}
+
+type DocumentReply = oneshot::Sender<Result<proto::SettingsDocument, ConnectError>>;
+
+async fn settings_harness() -> DeviceRuntimeHarness {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::AlwaysOn).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    harness
+}
+
+async fn settings_call(
+    harness: &mut DeviceRuntimeHarness,
+    command: impl FnOnce(DocumentReply) -> settings::Command,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    let (tx, rx) = oneshot::channel();
+    harness
+        .context
+        .api
+        .tx
+        .send(Command::Settings(command(tx)))
+        .unwrap();
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    rx.await.unwrap()
+}
+
+async fn get_settings(
+    harness: &mut DeviceRuntimeHarness,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::Get { reply }).await
+}
+
+async fn update_settings(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::UpdateSettingsRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::Update {
+        request: Box::new(request),
+        reply,
+    })
+    .await
+}
+
+async fn update_settings_saving_to(
+    harness: &mut DeviceRuntimeHarness,
+    manager: &SettingsManager,
+    request: proto::UpdateSettingsRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    let (tx, rx) = oneshot::channel();
+    let mut runtime = DeviceRuntime {
+        view: &mut harness.view,
+        history: &mut harness.history,
+        tasks: &mut harness.tasks,
+        updating: &mut harness.updating,
+        settings_manager: Some(manager),
+        startup_cwd: None,
+        background_tasks: None,
+    };
+    settings::handle(
+        settings::Command::Update {
+            request: Box::new(request),
+            reply: tx,
+        },
+        &harness.hub_tx,
+        &mut harness.bus,
+        &mut harness.context,
+        &mut runtime,
+    )
+    .await;
+    rx.await.unwrap()
+}
+
+async fn add_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::AddLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::AddLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn update_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::UpdateLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::UpdateLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn remove_library(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::RemoveLibraryRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::RemoveLibrary {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn set_intermission_image(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::SetIntermissionImageRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::SetIntermissionImage {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn set_refresh_override(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::SetRefreshRateOverrideRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| settings::Command::SetRefreshRateOverride {
+        request,
+        reply,
+    })
+    .await
+}
+
+async fn remove_refresh_override(
+    harness: &mut DeviceRuntimeHarness,
+    request: proto::RemoveRefreshRateOverrideRequest,
+) -> Result<proto::SettingsDocument, ConnectError> {
+    settings_call(harness, |reply| {
+        settings::Command::RemoveRefreshRateOverride { request, reply }
+    })
+    .await
+}
+
+fn sleep_cover_update(sleep_cover: bool) -> proto::UpdateSettingsRequest {
+    proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            sleep_cover: Some(sleep_cover),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn general_of(doc: &proto::SettingsDocument) -> &proto::GeneralSettings {
+    doc.general.as_option().expect("general section")
+}
+
+fn power_of(doc: &proto::SettingsDocument) -> &proto::PowerSettings {
+    doc.power.as_option().expect("power section")
+}
+
+fn reader_of(doc: &proto::SettingsDocument) -> &proto::ReaderSettings {
+    doc.reader.as_option().expect("reader section")
+}
+
+fn intermissions_of(doc: &proto::SettingsDocument) -> &proto::IntermissionSettings {
+    doc.intermissions
+        .as_option()
+        .expect("intermissions section")
+}
+
+fn override_of(doc: &proto::SettingsDocument, extension: proto::Extension) -> Option<(u32, u32)> {
+    reader_of(doc)
+        .refresh_rate_overrides
+        .iter()
+        .find(|rate| rate.extension.as_known() == Some(extension))
+        .map(|rate| (rate.regular, rate.inverted))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reading_the_settings_returns_typed_values() {
+    let mut harness = settings_harness().await;
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert_eq!(
+        power_of(&doc).sleep_cover,
+        harness.context.settings.sleep_cover
+    );
+    assert_eq!(
+        power_of(&doc).auto_suspend,
+        harness.context.settings.auto_suspend
+    );
+    assert_eq!(
+        general_of(&doc).ntp_server,
+        harness.context.settings.ntp_server.to_string()
+    );
+    assert_eq!(
+        reader_of(&doc).font_family,
+        harness.context.settings.reader.font_family
+    );
+    assert_eq!(
+        doc.libraries.len(),
+        harness.context.settings.libraries.len()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn font_family_the_device_does_not_have_is_rejected() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            font_family: Some("No Such Font".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("unknown font family");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partial_update_changes_only_auto_suspend() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let after = update_settings(&mut harness, request)
+        .await
+        .expect("partial update");
+    assert_eq!(power_of(&after).auto_suspend, 7.0);
+    assert_eq!(harness.context.settings.auto_suspend, 7.0);
+    assert_eq!(power_of(&after).sleep_cover, power_of(&before).sleep_cover);
+    assert_eq!(general_of(&after), general_of(&before));
+    assert_eq!(reader_of(&after), reader_of(&before));
+    assert_eq!(harness.context.settings.wifi, WifiMode::AlwaysOn);
+    assert!(holds_public_api_lease(&harness));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn button_scheme_update_is_stored() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            button_scheme: Some(buffa::EnumValue::from(proto::ButtonScheme::Inverted)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings(&mut harness, request)
+        .await
+        .expect("button scheme update");
+    assert_eq!(
+        harness.context.settings.button_scheme,
+        crate::settings::ButtonScheme::Inverted
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_invalid_field_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let auto_share = harness.context.settings.auto_share;
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            ntp_server: Some("not a host!".into()),
+            auto_share: Some(!auto_share),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(9.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("invalid hostname rejects the request");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+    assert_ne!(harness.context.settings.auto_suspend, 9.0);
+    assert_eq!(harness.context.settings.auto_share, auto_share);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_auto_suspend_alarm_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    harness
+        .context
+        .device
+        .rtc()
+        .expect("test RTC")
+        .set_fail_set_alarm(true);
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(9.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("a refused alarm rejects the request");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+    assert_ne!(harness.context.settings.auto_suspend, 9.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn negative_durations_are_rejected_without_writing() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let request = proto::UpdateSettingsRequest {
+        general: buffa::MessageField::some(proto::GeneralUpdate {
+            wifi_idle_timeout: Some(-1.0),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_grace: Some(-1.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("negative durations are rejected");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    let after = get_settings(&mut harness).await.expect("read");
+    assert_eq!(after, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_request_saves_nothing() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let auto_suspend = harness.context.settings.auto_suspend;
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            font_family: Some("No Such Font".into()),
+            ..Default::default()
+        }),
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect_err("unknown font family");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
+    assert!(!dir.path().join("Settings").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accepted_request_saves_settings() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect("partial update");
+    assert!(dir.path().join("Settings").exists());
+    let saved = manager.load().await;
+    assert_eq!(saved.auto_suspend, 7.0);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_autosleep_mode_rejects_the_whole_request() {
+    let mut harness = settings_harness().await;
+    let sysfs =
+        crate::context::test_helpers::install_linux_soft_suspend(&mut harness.context).await;
+    std::fs::remove_file(sysfs.path().join("autosleep")).expect("remove autosleep node");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manager = SettingsManager::new(dir.path().to_path_buf(), get_current_version());
+    let auto_suspend = harness.context.settings.auto_suspend;
+    let mode = harness.context.settings.autosleep_mode;
+    let grace = harness.context.settings.autosleep_grace;
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_mode: Some(proto::AutosleepMode::AUTOSLEEP_MODE_FREEZE.into()),
+            auto_suspend: Some(7.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings_saving_to(&mut harness, &manager, request)
+        .await
+        .expect_err("the device refuses the autosleep mode");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert_eq!(harness.context.settings.auto_suspend, auto_suspend);
+    assert_eq!(harness.context.settings.autosleep_mode, mode);
+    assert_eq!(harness.context.settings.autosleep_grace, grace);
+    assert!(!harness.bus.iter().any(|event| matches!(
+        event,
+        crate::view::Event::Notification(crate::view::NotificationEvent::Show(_))
+    )));
+    assert!(!dir.path().join("Settings").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_rate_override_leaves_other_file_types_alone() {
+    let mut harness = settings_harness().await;
+    let before = get_settings(&mut harness).await.expect("read");
+    let doc = set_refresh_override(
+        &mut harness,
+        proto::SetRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            regular: 3,
+            inverted: 4,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("cbz override");
+    assert_eq!(
+        override_of(&doc, proto::Extension::EXTENSION_CBZ),
+        Some((3, 4))
+    );
+    for extension in [
+        proto::Extension::EXTENSION_PDF,
+        proto::Extension::EXTENSION_EPUB,
+    ] {
+        assert_eq!(
+            override_of(&doc, extension),
+            override_of(&before, extension)
+        );
+    }
+
+    let doc = remove_refresh_override(
+        &mut harness,
+        proto::RemoveRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove cbz override");
+    assert_eq!(override_of(&doc, proto::Extension::EXTENSION_CBZ), None);
+    remove_refresh_override(
+        &mut harness,
+        proto::RemoveRefreshRateOverrideRequest {
+            extension: proto::Extension::EXTENSION_CBZ.into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("removing a missing override is idempotent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_rate_update_sets_the_global_pair() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        reader: buffa::MessageField::some(proto::ReaderUpdate {
+            refresh_rate_regular: Some(5),
+            refresh_rate_inverted: Some(6),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let doc = update_settings(&mut harness, request)
+        .await
+        .expect("global refresh rate");
+    assert_eq!(reader_of(&doc).refresh_rate_regular, 5);
+    assert_eq!(reader_of(&doc).refresh_rate_inverted, 6);
+    assert_eq!(
+        harness.context.settings.reader.refresh_rate.global.regular,
+        5
+    );
+    assert_eq!(
+        harness.context.settings.reader.refresh_rate.global.inverted,
+        6
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_intermission_image_for_suspend_uses_still_image_path() {
+    let mut harness = settings_harness().await;
+    let image_dir = tempfile::tempdir().unwrap();
+    let image = image_dir.path().join("photo.png");
+    std::fs::write(&image, b"png-bytes").unwrap();
+    let doc = set_intermission_image(
+        &mut harness,
+        proto::SetIntermissionImageRequest {
+            kind: proto::IntermissionKind::INTERMISSION_KIND_SUSPEND.into(),
+            image: Some(proto::set_intermission_image_request::Image::Path(
+                image.to_string_lossy().into_owned(),
+            )),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("custom image");
+    assert!(intermissions_of(&doc).suspend.as_option().is_some());
+    assert_eq!(
+        harness.context.settings.intermissions[crate::settings::IntermKind::Suspend],
+        crate::settings::IntermissionDisplay::Image(image)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn intermission_fill_color_accepts_rgb() {
+    let mut harness = settings_harness().await;
+    let request = proto::UpdateSettingsRequest {
+        intermissions: buffa::MessageField::some(proto::IntermissionUpdate {
+            fill_color: Some("#804020".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let doc = update_settings(&mut harness, request)
+        .await
+        .expect("fill color");
+    assert_eq!(intermissions_of(&doc).fill_color, "#804020");
+    assert_eq!(
+        harness.context.settings.intermissions.fill_color(),
+        crate::color::Color::Rgb(128, 64, 32)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_library_reference_is_rejected() {
+    let mut harness = settings_harness().await;
+    let books = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    harness.context.settings.libraries = vec![
+        crate::settings::LibrarySettings {
+            name: "Alpha".to_string(),
+            path: books.path().to_path_buf(),
+            ..Default::default()
+        },
+        crate::settings::LibrarySettings {
+            name: "Beta".to_string(),
+            path: other.path().to_path_buf(),
+            ..Default::default()
+        },
+    ];
+    let before = get_settings(&mut harness).await.expect("read");
+    let alpha_path = before.libraries[0].path.clone();
+
+    let error = update_library(
+        &mut harness,
+        proto::UpdateLibraryRequest {
+            index: 0,
+            path_key: "/stale/path".to_string(),
+            name: Some("Stale".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("stale path key");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+
+    let error = update_library(
+        &mut harness,
+        proto::UpdateLibraryRequest {
+            index: 99,
+            path_key: alpha_path.clone(),
+            name: Some("Stale".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("index out of range");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: "/stale/path".to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("stale remove");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+
+    assert_eq!(harness.context.settings.libraries.len(), 2);
+    assert_eq!(harness.context.settings.libraries[0].name, "Alpha");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_add_rejects_files_and_removes_by_index_and_path() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let error = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "File".to_string(),
+            path: file.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a file is not a library");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+
+    let count = harness.context.settings.libraries.len();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Books".to_string(),
+            path: dir.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    assert_eq!(doc.libraries.len(), count + 1);
+    let added = doc.libraries[count].clone();
+    assert_eq!(added.name, "Books");
+
+    let doc = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: count as u32,
+            path_key: added.path,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove library");
+    assert_eq!(doc.libraries.len(), count);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_add_keeps_a_directory_whose_name_is_spaces() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let spaced = dir.path().join(" ");
+    std::fs::create_dir(&spaced).unwrap();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Spaces".to_string(),
+            path: spaced.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    let added = doc.libraries.last().expect("added library");
+    assert_eq!(added.path, spaced.to_string_lossy().as_ref());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_library_finished_override_inherits_global() {
+    let mut harness = settings_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let doc = add_library(
+        &mut harness,
+        proto::AddLibraryRequest {
+            name: "Books".to_string(),
+            path: dir.path().to_string_lossy().into_owned(),
+            finished: Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_CLOSE.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("add library");
+    let index = doc.libraries.len() - 1;
+    assert_eq!(
+        doc.libraries[index].finished.as_known(),
+        Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_CLOSE)
+    );
+    let path_key = doc.libraries[index].path.clone();
+
+    let doc = update_library(
+        &mut harness,
+        proto::UpdateLibraryRequest {
+            index: index as u32,
+            path_key,
+            finished: Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_INHERIT.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("inherit the global finished action");
+    assert_eq!(
+        doc.libraries[index].finished.as_known(),
+        Some(proto::LibraryFinishedAction::LIBRARY_FINISHED_ACTION_INHERIT)
+    );
+    assert!(harness.context.settings.libraries[index].finished.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn autosleep_fields_are_absent_without_soft_suspend() {
+    let mut harness = settings_harness().await;
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert!(power_of(&doc).autosleep_mode.is_none());
+    assert!(power_of(&doc).indicate_autosleep_led.is_none());
+    assert!(power_of(&doc).autosleep_grace.is_none());
+    assert!(
+        doc.available
+            .as_option()
+            .expect("available section")
+            .autosleep_modes
+            .is_empty()
+    );
+    let request = proto::UpdateSettingsRequest {
+        power: buffa::MessageField::some(proto::PowerUpdate {
+            autosleep_mode: Some(proto::AutosleepMode::AUTOSLEEP_MODE_FREEZE.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = update_settings(&mut harness, request)
+        .await
+        .expect_err("autosleep is not supported here");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_update_notifies_open_editor() {
+    let mut harness = settings_harness().await;
+    update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect("update");
+    let notified = harness.drain_hub().into_iter().any(|event| {
+        matches!(
+            event,
+            crate::view::Event::Settings(
+                crate::view::settings_editor::SettingsEvent::UpdateValue {
+                    kind: crate::view::settings_editor::SettingIdentity::SleepCover,
+                    ..
+                }
+            )
+        )
+    });
+    assert!(
+        notified,
+        "the open settings editor must receive UpdateValue"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_device_editor_row_maps_to_a_document_field() {
+    use crate::view::settings_editor::{SettingIdentity, SettingKind};
+    let harness = settings_harness().await;
+    #[allow(unused_mut)]
+    let mut fields = vec![
+        SettingIdentity::Locale,
+        SettingIdentity::KeyboardLayout,
+        SettingIdentity::WifiIdleTimeout,
+        SettingIdentity::AutoShare,
+        SettingIdentity::AutoTime,
+        SettingIdentity::NtpServer,
+        SettingIdentity::ButtonScheme,
+        SettingIdentity::AutoFrontlight,
+        SettingIdentity::AutoFrontlightBrightness,
+        SettingIdentity::AutoFrontlightManualCoordinates,
+        SettingIdentity::SettingsRetention,
+        SettingIdentity::DbBackupRetention,
+        SettingIdentity::StartupMode,
+        SettingIdentity::AutoSuspend,
+        SettingIdentity::AutoPowerOff,
+        SettingIdentity::SleepCover,
+        SettingIdentity::AutosleepMode,
+        SettingIdentity::IndicateAutosleepLed,
+        SettingIdentity::AutosleepGrace,
+        SettingIdentity::DitheredKinds,
+        SettingIdentity::FontFamily,
+        SettingIdentity::FinishedAction,
+        SettingIdentity::RefreshRate,
+        SettingIdentity::RefreshRateRegular,
+        SettingIdentity::RefreshRateInverted,
+        SettingIdentity::IntermissionSuspend,
+        SettingIdentity::IntermissionPowerOff,
+        SettingIdentity::IntermissionShare,
+        SettingIdentity::IntermissionFillColor,
+        SettingIdentity::LoggingEnabled,
+        SettingIdentity::LogLevel,
+        SettingIdentity::EnableThirdPartyLog,
+        SettingIdentity::ImportSyncMetadata,
+        SettingIdentity::MetadataKinds,
+        SettingIdentity::AllowedKinds,
+    ];
+    #[cfg(feature = "tracing")]
+    fields.push(SettingIdentity::OtlpEndpoint);
+    #[cfg(feature = "profiling")]
+    fields.push(SettingIdentity::PyroscopeEndpoint);
+    #[cfg(all(feature = "test", feature = "kobo"))]
+    fields.extend([
+        SettingIdentity::EnableKernLog,
+        SettingIdentity::EnableDbusLog,
+    ]);
+    for row in settings::editor_rows(&harness.context).await {
+        let identity = row.identity();
+        if matches!(
+            identity,
+            SettingIdentity::ForceFullImport
+                | SettingIdentity::DictionaryInfo(_)
+                | SettingIdentity::LibraryInfo(_)
+                | SettingIdentity::LibraryName(_)
+                | SettingIdentity::LibraryPath(_)
+                | SettingIdentity::LibraryFinishedAction(_)
+                | SettingIdentity::RefreshRateByKind(_)
+                | SettingIdentity::RefreshRateByKindRegular(_)
+                | SettingIdentity::RefreshRateByKindInverted(_)
+        ) {
+            continue;
+        }
+        assert!(
+            fields.contains(&identity),
+            "{identity:?} has no document field"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_rpc_rejects_a_missing_bearer_token() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let wrong = wrong_token(&token);
+    let missing = drive_request(&mut harness, async move { http_status(addr, None).await }).await;
+    assert!(missing.contains("401"), "missing token status: {missing}");
+    let wrong = drive_request(&mut harness, async move {
+        http_status(addr, Some(&wrong)).await
+    })
+    .await;
+    assert!(wrong.contains("401"), "wrong token status: {wrong}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn three_bad_bearer_credentials_shut_the_public_listener_down() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    for _ in 0..MAX_AUTH_FAILURES {
+        let wrong = wrong_token(&token);
+        let status = http_status(addr, Some(&wrong)).await;
+        assert!(status.contains("401"), "wrong token status: {status}");
+    }
+    let valid = format!("Bearer {token}");
+    let locked = http_status(addr, Some(&valid)).await;
+    assert!(
+        locked.contains("503"),
+        "a locked listener rejects even the valid token before the main loop drains: {locked}"
+    );
+    assert!(harness.context.api.is_on());
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    assert!(!harness.context.api.is_on());
+    assert!(!holds_public_api_lease(&harness));
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headerless_requests_do_not_trip_the_lockout() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    for _ in 0..(MAX_AUTH_FAILURES + 3) {
+        let missing =
+            drive_request(&mut harness, async move { http_status(addr, None).await }).await;
+        assert!(missing.contains("401"), "missing token status: {missing}");
+    }
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    assert!(harness.context.api.is_on());
+    assert!(holds_public_api_lease(&harness));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_token_strikes_survive_suspend_and_resume() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let addr = harness.context.api.local_addr().unwrap();
+    for _ in 0..(MAX_AUTH_FAILURES - 1) {
+        let wrong = wrong_token(&token);
+        let status = drive_request(&mut harness, async move {
+            http_status(addr, Some(&wrong)).await
+        })
+        .await;
+        assert!(status.contains("401"), "wrong token status: {status}");
+    }
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    assert!(!holds_public_api_lease(&harness));
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(exposed_token(&harness), Some(token.clone()));
+    let addr = harness.context.api.local_addr().unwrap();
+    let wrong = wrong_token(&token);
+    let status = http_status(addr, Some(&wrong)).await;
+    assert!(status.contains("401"), "wrong token status: {status}");
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    assert!(
+        !harness.context.api.is_on(),
+        "the third strike survives resume"
+    );
+    assert!(!holds_public_api_lease(&harness));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_rebinds_the_address_the_start_asked_for() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    let requested: SocketAddr = "127.0.0.2:0".parse().unwrap();
+    start(&mut harness, requested).await.unwrap();
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(harness.context.api.public_bind, Some(requested));
+    assert_eq!(
+        harness.context.api.local_addr().unwrap().ip(),
+        requested.ip()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sharing_over_usb_stops_the_private_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let private = harness.context.api.private_addr.unwrap();
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Share, hub, bus, context, runtime)
+    });
+    assert!(harness.context.api.private.is_none());
+    assert!(harness.context.api.private_addr.is_none());
+    assert!(tokio::net::TcpStream::connect(private).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_drain_answers_at_most_the_command_cap() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let sender = harness.context.api.sender();
+    let mut answers = Vec::new();
+    for _ in 0..(MAX_COMMANDS_PER_DRAIN + 4) {
+        let (reply, answer) = oneshot::channel();
+        sender
+            .send(Command::Status(status::Command::Get { reply }))
+            .unwrap();
+        answers.push(answer);
+    }
+    crate::poll_parts!(harness, |hub, bus, _rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, context, runtime)
+    });
+    let answered = answers
+        .iter_mut()
+        .filter_map(|answer| answer.try_recv().ok())
+        .count();
+    assert_eq!(answered, MAX_COMMANDS_PER_DRAIN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_writes_fail_while_storage_is_shared() {
+    let mut harness = settings_harness().await;
+    assert!(harness.context.settings.sleep_cover);
+    harness.context.shared = true;
+    get_settings(&mut harness)
+        .await
+        .expect("reads still work while storage is shared");
+    let error = update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect_err("shared storage refuses writes");
+    assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
+    assert!(harness.context.settings.sleep_cover);
+    harness.context.shared = false;
+    update_settings(&mut harness, sleep_cover_update(false))
+        .await
+        .expect("writes resume after the share ends");
+    assert!(!harness.context.settings.sleep_cover);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_reports_the_compile_time_version() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let expected = crate::version::get_current_version();
+    let body = drive_request(&mut harness, async move {
+        http_exchange(
+            addr,
+            "POST /cadmus.api.shared.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        )
+        .await
+    })
+    .await;
+    assert!(body.contains("200"), "{body}");
+    assert!(body.contains("LOCALE_EN"), "{body}");
+    assert!(
+        body.contains(&format!("\"minor\":\"{}\"", expected.minor()))
+            || body.contains(&format!("\"minor\":{}", expected.minor())),
+        "{body}"
+    );
+    if let Some(hash) = expected.hash() {
+        assert!(body.contains(&format!("\"commit\":\"{hash}\"")), "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn site_files_need_no_token_and_a_valid_bearer_lists_settings() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    let install = tempfile::tempdir().unwrap();
+    harness.context.device.set_install_root(install.path());
+    let site = harness.context.device.install_path("website");
+    let shared = site.join("_shared/api");
+    tokio::fs::create_dir_all(&shared).await.unwrap();
+    tokio::fs::write(site.join("hello.txt"), b"guide")
+        .await
+        .unwrap();
+    tokio::fs::write(shared.join("index.html"), b"api-docs")
+        .await
+        .unwrap();
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let page = http_get(addr, "/hello.txt").await;
+    let api = http_get(addr, "/en/api/index.html").await;
+    tokio::fs::create_dir_all(site.join("storybook"))
+        .await
+        .unwrap();
+    tokio::fs::write(site.join("storybook/index.html"), b"story")
+        .await
+        .unwrap();
+    let story = http_get(addr, "/storybook/index.html").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("guide"), "{page}");
+    assert!(api.starts_with("HTTP/1.1 200"), "{api}");
+    assert!(api.contains("api-docs"), "{api}");
+    assert!(story.starts_with("HTTP/1.1 404"), "{story}");
+
+    let token = harness
+        .context
+        .api
+        .token
+        .as_ref()
+        .expect("token")
+        .expose_secret()
+        .to_string();
+    let listed = drive_request(&mut harness, async move {
+        http_status(addr, Some(&format!("Bearer {token}"))).await
+    })
+    .await;
+    assert!(listed.contains("200"), "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_json_is_served_without_a_token() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let response = http_get_complete(addr, "/openapi.json").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("content-type: application/json"),
+        "{response}"
+    );
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .expect("headers end");
+    let document: serde_json::Value = serde_json::from_str(body).expect("openapi json");
+    assert!(
+        document["paths"]
+            .get("/cadmus.api.shared.v1.Settings/GetSettings")
+            .is_some(),
+        "{body}"
+    );
+    assert!(
+        document["paths"]
+            .get("/cadmus.api.internal.v1.Placeholder/Ping")
+            .is_some(),
+        "private RPC missing from the document: {body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grpc_over_http2_serves_get_status() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let (status, content_type, body_len, grpc_code) =
+        drive_request(&mut harness, async move { grpc_status(addr).await }).await;
+    assert_eq!(status, 200);
+    assert_eq!(content_type, "application/grpc+proto");
+    assert!(body_len >= 5, "grpc frame header missing");
+    assert_eq!(grpc_code.as_deref(), Some("0"), "grpc-status trailer");
+}
+
+/// One gRPC call over cleartext HTTP/2 with prior knowledge. Returns the HTTP
+/// status, content type, body length and the `grpc-status` trailer.
+async fn grpc_status(addr: SocketAddr) -> (u16, String, usize, Option<String>) {
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let (client, connection) = h2::client::handshake(tcp).await.unwrap();
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let mut client = client.ready().await.unwrap();
+    let request = http::Request::builder()
+        .method(http::Method::POST)
+        .uri(format!(
+            "http://{addr}/cadmus.api.shared.v1.Status/GetStatus"
+        ))
+        .header(http::header::CONTENT_TYPE, "application/grpc+proto")
+        .header("te", "trailers")
+        .body(())
+        .unwrap();
+    let (response, mut send) = client.send_request(request, false).unwrap();
+    send.send_data(bytes::Bytes::from_static(&[0, 0, 0, 0, 0]), true)
+        .unwrap();
+    let response = response.await.unwrap();
+    let status = response.status().as_u16();
+    let content_type = response
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let mut body = response.into_body();
+    let mut body_len = 0;
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk.unwrap();
+        body_len += chunk.len();
+        let _ = body.flow_control().release_capacity(chunk.len());
+    }
+    let trailers = body.trailers().await.unwrap();
+    let grpc_code = trailers
+        .as_ref()
+        .and_then(|trailers| trailers.get("grpc-status"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (status, content_type, body_len, grpc_code)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_rpc_is_only_routed_on_the_loopback_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let (on_public, on_private) = tokio::join!(
+        private_ping(public, Some(&authorization)),
+        private_ping(private, None)
+    );
+    assert!(on_public.starts_with("HTTP/1.1 404"), "{on_public}");
+    assert!(on_private.starts_with("HTTP/1.1 200"), "{on_private}");
+}
+
+/// `cadmus.api.internal.v1.Placeholder/Ping`, a no-op internal RPC, sent with
+/// the bound port as its Host.
+async fn private_ping(addr: SocketAddr, authorization: Option<&str>) -> String {
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    private_ping_with_headers(addr, &format!("Host: localhost:{}\r\n{auth}", addr.port())).await
+}
+
+/// Sends the internal Ping with `headers` in place of the Host line.
+async fn private_ping_with_headers(addr: SocketAddr, headers: &str) -> String {
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.internal.v1.Placeholder/Ping HTTP/1.1\r\n{headers}Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .await
+}
+
+/// Starts the private listener; the harness must outlive the requests.
+async fn start_private_listener() -> (DeviceRuntimeHarness, SocketAddr) {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let private = harness.context.api.private_addr.unwrap();
+    (harness, private)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_accepts_its_loopback_host_names() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    let by_ip = private_ping_with_headers(private, &format!("Host: 127.0.0.1:{port}\r\n")).await;
+    let by_name = private_ping_with_headers(private, &format!("Host: localhost:{port}\r\n")).await;
+    assert!(by_ip.starts_with("HTTP/1.1 200"), "{by_ip}");
+    assert!(by_name.starts_with("HTTP/1.1 200"), "{by_name}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_foreign_or_portless_hosts() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    for host in [
+        format!("evil.example:{port}"),
+        "localhost".to_owned(),
+        format!("127.0.0.1:{}", port.wrapping_add(1)),
+    ] {
+        let response = private_ping_with_headers(private, &format!("Host: {host}\r\n")).await;
+        assert!(response.starts_with("HTTP/1.1 403"), "{host}: {response}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_browser_origin() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    let response = private_ping_with_headers(
+        private,
+        &format!("Host: localhost:{port}\r\nOrigin: http://evil.example\r\n"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_listener_rejects_http1_without_host() {
+    let (_harness, private) = start_private_listener().await;
+    let response = private_ping_with_headers(private, "").await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loopback_serves_only_the_internal_placeholder() {
+    let (_harness, private) = start_private_listener().await;
+    let port = private.port();
+    for rpc in [
+        "cadmus.api.shared.v1.Status/GetStatus",
+        "cadmus.api.shared.v1.Settings/GetSettings",
+        "cadmus.api.shared.v1.FileOps/ListDirectory",
+    ] {
+        let response = http_exchange(
+            private,
+            &format!(
+                "POST /{rpc} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{rpc}: {response}");
+    }
+    let response = private_ping_with_headers(private, &format!("Host: localhost:{port}\r\n")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+}
+
+#[test]
+fn access_log_names_the_router() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let buffer = Buffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .without_time()
+        .with_ansi(false)
+        .with_writer({
+            let buffer = buffer.clone();
+            move || buffer.clone()
+        })
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        super::serve::log_access(
+            super::serve::Scope::Internal,
+            &http::Method::POST,
+            "/cadmus.api.internal.v1.Placeholder/Ping",
+            http::StatusCode::OK,
+            Duration::from_millis(2),
+        );
+    });
+
+    let logged = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("router=\"internal\""), "{logged}");
+    assert!(logged.contains("status=200"), "{logged}");
+    assert!(logged.contains("api request"), "{logged}");
+}
+
+async fn http_get(addr: SocketAddr, path: &str) -> String {
+    http_exchange(
+        addr,
+        &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+    )
+    .await
+}
+
+async fn http_get_complete(addr: SocketAddr, path: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.unwrap();
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+async fn http_status(addr: SocketAddr, authorization: Option<&str>) -> String {
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.shared.v1.Settings/GetSettings HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .await
+}
+
+async fn http_exchange(addr: SocketAddr, req: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut buf))
+        .await
+        .expect("response read timed out")
+        .unwrap();
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_removal_keeps_the_selection_valid() {
+    let mut harness = settings_harness().await;
+
+    while harness.context.settings.libraries.len() > 1 {
+        let doc = get_settings(&mut harness).await.expect("read");
+        let last = doc.libraries.len() - 1;
+        remove_library(
+            &mut harness,
+            proto::RemoveLibraryRequest {
+                index: last as u32,
+                path_key: doc.libraries[last].path.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("trim extra library");
+    }
+
+    let doc = get_settings(&mut harness).await.expect("read");
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: doc.libraries[0].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("removing the only library is rejected");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert_eq!(harness.context.settings.libraries.len(), 1);
+
+    let alpha_dir = tempfile::tempdir().unwrap();
+    let beta_dir = tempfile::tempdir().unwrap();
+    for (name, dir) in [("Alpha", &alpha_dir), ("Beta", &beta_dir)] {
+        add_library(
+            &mut harness,
+            proto::AddLibraryRequest {
+                name: name.to_string(),
+                path: dir.path().to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("add library");
+    }
+
+    harness.context.settings.selected_library = 2;
+    let doc = get_settings(&mut harness).await.expect("read");
+    remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 0,
+            path_key: doc.libraries[0].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove library below the selection");
+    assert_eq!(harness.context.settings.selected_library, 1);
+
+    let library_home = harness.context.library.home.clone();
+    let doc = get_settings(&mut harness).await.expect("read");
+    let error = remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 1,
+            path_key: doc.libraries[1].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("the selected library cannot be removed");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert_eq!(harness.context.settings.selected_library, 1);
+    assert_eq!(harness.context.settings.libraries.len(), 2);
+    assert_eq!(harness.context.library.home, library_home);
+
+    harness.context.settings.selected_library = 0;
+    let doc = get_settings(&mut harness).await.expect("read");
+    remove_library(
+        &mut harness,
+        proto::RemoveLibraryRequest {
+            index: 1,
+            path_key: doc.libraries[1].path.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("remove a library below the selection");
+    assert_eq!(harness.context.settings.selected_library, 0);
+    assert_eq!(harness.context.settings.libraries.len(), 1);
+}
+
+fn telemetry_of(doc: &proto::SettingsDocument) -> &proto::TelemetrySettings {
+    doc.telemetry.as_option().expect("telemetry section")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logging_toggle_switches_logging_off() {
+    let mut harness = settings_harness().await;
+    harness.context.settings.logging.enabled = true;
+    let request = proto::UpdateSettingsRequest {
+        telemetry: buffa::MessageField::some(proto::TelemetryUpdate {
+            logging_enabled: Some(false),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    update_settings(&mut harness, request)
+        .await
+        .expect("disable logging");
+    assert!(!harness.context.settings.logging.enabled);
+    let doc = get_settings(&mut harness).await.expect("read");
+    assert!(!telemetry_of(&doc).logging_enabled);
+}

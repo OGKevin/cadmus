@@ -577,7 +577,13 @@ pub enum Event {
     SelectSettingsCategory(settings_editor::Category),
     UpdateSettings(Box<settings::Settings>),
     EditLibrary(usize),
-    UpdateLibrary(usize, Box<settings::LibrarySettings>),
+    /// Commits an edited library at `index`. The optional library is the one the editor opened
+    /// for, or `None` for a new library. The update applies only while the list still holds it.
+    UpdateLibrary(
+        usize,
+        Option<Box<settings::LibrarySettings>>,
+        Box<settings::LibrarySettings>,
+    ),
     AddLibrary,
     DeleteLibrary(usize),
     /// Open the refresh rate editor (global + per-kind overrides).
@@ -623,6 +629,10 @@ pub enum Event {
     CheckBattery,
     /// Sets the WiFi operating mode (Off / AlwaysOn / Auto).
     SetWifiMode(crate::settings::WifiMode),
+    /// Drain public API RPC commands on the main loop.
+    Api,
+    /// Bind the public API listener again after suspend, keeping the token.
+    ApiResume,
     /// Periodic check whether Auto-mode WiFi should power down after idle.
     MightDisableWifi,
     /// The last inhibitor guard of the given [`crate::device::inhibitor::Kind`] was released.
@@ -1035,6 +1045,7 @@ pub enum EntryId {
     ToggleFuzzy,
     ToggleInverted,
     ToggleDithered,
+    ToggleCompanion,
     SetWifiMode(crate::settings::WifiMode),
     EditWifiIdleTimeout,
     Rotate(i8),

@@ -19,7 +19,6 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use build_deps::build::kobo;
@@ -30,6 +29,11 @@ use build_deps::thirdparty_versions::{collect_thirdparty_versions, submodule_git
 use build_deps::versions::LIBRARY_NAMES;
 use nix::unistd::{Uid, User};
 
+/// Asset directories whose files are listed in the bundled asset manifest.
+///
+/// OTA removes the listed files before it installs a new bundle. Keyboard
+/// layouts are compiled into the binary and no longer shipped, but releases
+/// that installed `keyboard-layouts/` still need that cleanup, so it stays here.
 const BUNDLED_ASSET_DIRS: &[&str] = &[
     "bin",
     "css",
@@ -66,7 +70,9 @@ fn try_main() -> Result<()> {
     let target = env::var("TARGET").context("TARGET not set")?;
 
     println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    for input in build_deps::git::version_inputs(&workspace_root()?) {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
     println!("cargo:rerun-if-env-changed={FORCE_REBUILD_ENV}");
     println!("cargo:rerun-if-env-changed={SKIP_THIRDPARTY_DEPS_ENV}");
     println!("cargo:rerun-if-env-changed=TARGET");
@@ -266,7 +272,9 @@ fn generate_keyboard_layouts(root: &Path) -> Result<()> {
             bail!("layout filename {stem:?} generates duplicate variant {variant}");
         }
 
-        layouts.push((variant, name.to_string()));
+        let source = fs::canonicalize(&path)
+            .with_context(|| format!("failed to resolve {}", path.display()))?;
+        layouts.push((variant, name.to_string(), source));
     }
 
     layouts.sort_by(|left, right| left.0.cmp(&right.0));
@@ -276,14 +284,57 @@ fn generate_keyboard_layouts(root: &Path) -> Result<()> {
 
     let variants: String = layouts
         .iter()
-        .map(|(variant, _)| format!("    {variant},\n"))
+        .map(|(variant, _, _)| format!("    {variant},\n"))
         .collect();
+    let all = layouts
+        .iter()
+        .map(|(variant, _, _)| format!("Self::{variant}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let names: String = layouts
         .iter()
-        .map(|(variant, name)| format!("            Self::{variant} => {name:?},\n"))
+        .map(|(variant, name, _)| format!("            Self::{variant} => {name:?},\n"))
+        .collect();
+    let sources: String = layouts
+        .iter()
+        .map(|(variant, _, source)| {
+            format!(
+                "            Self::{variant} => include_str!({:?}),\n",
+                source.display().to_string()
+            )
+        })
         .collect();
     let generated = format!(
-        "/// A keyboard layout bundled at compile time.\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum Layout {{\n{variants}}}\n\nimpl Layout {{\n    fn name(self) -> &'static str {{\n        match self {{\n{names}        }}\n    }}\n}}\n\nimpl std::fmt::Display for Layout {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(self.name())\n    }}\n}}\n"
+        r#"/// A keyboard layout bundled at compile time from `keyboard-layouts/`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Layout {{
+{variants}}}
+
+impl Layout {{
+    /// Every bundled layout, in variant order.
+    pub fn all() -> &'static [Layout] {{
+        &[{all}]
+    }}
+
+    /// The name stored in settings and shown to the user.
+    pub fn name(self) -> &'static str {{
+        match self {{
+{names}        }}
+    }}
+
+    /// The layout definition as JSON.
+    pub fn json(self) -> &'static str {{
+        match self {{
+{sources}        }}
+    }}
+}}
+
+impl std::fmt::Display for Layout {{
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
+        formatter.write_str(self.name())
+    }}
+}}
+"#
     );
 
     fs::write(Path::new(&out_dir).join("keyboard_layouts.rs"), generated)
@@ -662,17 +713,7 @@ fn generate_cargo_features(features: &[String]) -> Result<()> {
 
 /// Compute the Git version and PR info to embed in the build.
 fn get_version_info() -> Result<(String, Option<String>)> {
-    let git_version = Command::new("git")
-        .args(["describe", "--tags", "--always", "--dirty"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            output
-                .status
-                .success()
-                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".to_string());
+    let git_version = build_deps::git::git_version(&workspace_root()?);
 
     if env::var("CI").is_err() {
         return Ok((git_version, None));

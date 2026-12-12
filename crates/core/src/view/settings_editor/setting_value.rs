@@ -27,6 +27,10 @@ pub enum SettingsEvent {
         /// The new value to display
         value: String,
     },
+    /// The library list changed off-screen: rows and their indices are stale.
+    LibrariesChanged,
+    /// Refresh-rate overrides or the global pair changed: the open per-kind editor rebuilds its rows.
+    RefreshRatesChanged,
 }
 
 /// Represents a single setting value display in the settings UI.
@@ -153,6 +157,19 @@ impl SettingValue {
     }
 
     pub fn update(&mut self, value: String, settings: &Settings, rq: &mut RenderQueue) {
+        if let Some(toggle) = self.children[0].downcast_mut::<Toggle>() {
+            if let WidgetKind::Toggle { enabled, .. } = self
+                .kind
+                .fetch(SettingsFetchData {
+                    settings,
+                    install_dir: Some(&self.install_dir),
+                })
+                .widget
+            {
+                toggle.set_enabled(enabled, rq);
+            }
+            return;
+        }
         if let Some(action_label) = self.children[0].downcast_mut::<ActionLabel>() {
             action_label.update(&value, rq);
 

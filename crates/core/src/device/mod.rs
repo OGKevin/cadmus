@@ -54,7 +54,7 @@ pub(crate) mod test_harness;
 ))]
 pub(crate) mod kobo;
 
-pub(crate) use auto_suspend::reschedule_auto_suspend_alarm;
+pub(crate) use auto_suspend::{reschedule_auto_suspend_alarm, set_auto_suspend_alarm};
 pub use model::Model;
 #[cfg(any(feature = "kobo", docsrs))]
 pub(crate) use tasks::{schedule_device_task, spawn_wifi_reconcile};

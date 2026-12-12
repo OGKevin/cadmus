@@ -95,7 +95,10 @@ auto-time = false
 
 ✏️
 
-Hostname or IP of the NTP server used for automatic and manual time sync. Port 123 is fixed.
+Hostname or IP of the NTP server used for automatic and manual time sync. Port
+123 is fixed. If the saved value is not a valid hostname or IP address, Cadmus
+uses `time.cloudflare.com` instead. Clearing the field in the settings editor
+also restores `time.cloudflare.com`.
 
 <!-- i18n:skip-start -->
 

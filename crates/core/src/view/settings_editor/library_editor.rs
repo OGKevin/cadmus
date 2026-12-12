@@ -38,7 +38,7 @@ use crate::view::{EntryId, NotificationEvent};
 /// * `children` - Child views including separators, rows, bars, and overlays
 /// * `library_index` - Index of the library being edited in the settings
 /// * `library` - Current library settings being edited
-/// * `_original_library` - Original library settings before modifications (for potential rollback)
+/// * `original` - Saved library this editor opened for, or `None` when adding a new one
 /// * `focus` - The currently focused child view, if any
 /// * `keyboard_index` - Index of the keyboard view in the children vector
 pub struct LibraryEditor {
@@ -47,7 +47,7 @@ pub struct LibraryEditor {
     children: Vec<Box<dyn View>>,
     library_index: usize,
     library: LibrarySettings,
-    _original_library: LibrarySettings,
+    original: Option<LibrarySettings>,
     focus: Option<ViewId>,
     keyboard_index: usize,
 }
@@ -65,6 +65,7 @@ impl LibraryEditor {
         let id = ID_FEEDER.next();
         let mut children = Vec::new();
 
+        let original = context.settings.libraries.get(library_index).cloned();
         let mut settings = context.settings.clone();
         if library_index <= settings.libraries.len() {
             settings.libraries.insert(library_index, library.clone());
@@ -111,8 +112,8 @@ impl LibraryEditor {
             rect,
             children,
             library_index,
-            library: library.clone(),
-            _original_library: library,
+            library,
+            original,
             focus: None,
             keyboard_index,
         }
@@ -312,6 +313,7 @@ impl LibraryEditor {
 
         bus.push_back(Event::UpdateLibrary(
             self.library_index,
+            self.original.clone().map(Box::new),
             Box::new(self.library.clone()),
         ));
         bus.push_back(Event::Close(ViewId::LibraryEditor));
@@ -673,7 +675,7 @@ mod tests {
         assert!(handled);
         assert_eq!(bus.len(), 2);
 
-        if let Some(Event::UpdateLibrary(idx, lib)) = bus.pop_front() {
+        if let Some(Event::UpdateLibrary(idx, _, lib)) = bus.pop_front() {
             assert_eq!(idx, library_index);
             assert_eq!(lib.name, library.name);
         } else {

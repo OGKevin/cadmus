@@ -166,6 +166,27 @@ async fn stop_producers_and_drain(
     drained_exit
 }
 
+/// Give the API the first look at an event, then the device handler.
+///
+/// [`cadmus_core::api::handle_event`] answers
+/// [`cadmus_core::device::EventOutcome::Continue`] when
+/// it did not consume the event, and its outcome wins otherwise.
+async fn dispatch_api_then_device(
+    event: &Event,
+    hub: &Hub,
+    bus: &mut Bus,
+    rq: &mut RenderQueue,
+    context: &mut AppContext,
+    runtime: &mut DeviceRuntime<'_>,
+) -> cadmus_core::device::EventOutcome {
+    match cadmus_core::api::handle_event(event, hub, bus, context, runtime).await {
+        cadmus_core::device::EventOutcome::Continue => {
+            AppDevice::handle_event(event, hub, bus, rq, context, runtime).await
+        }
+        outcome => outcome,
+    }
+}
+
 /// Whether a queued device event must still run during shutdown.
 ///
 /// [`Event::CheckBattery`] can return a low-battery [`ExitStatus::PowerOff`] and
@@ -598,7 +619,6 @@ pub async fn run() -> Result<(), Error> {
     .context("can't build context")?;
 
     context.load_dictionaries().await;
-    context.load_keyboard_layouts().await;
 
     let (tx, mut rx) = context.device.input_mut().start(
         context.display,
@@ -675,6 +695,7 @@ pub async fn run() -> Result<(), Error> {
         },
     )
     .await?;
+    cadmus_core::api::start_private(&tx, &mut context).await;
 
     context.mdns.start();
 
@@ -770,13 +791,14 @@ pub async fn run() -> Result<(), Error> {
         #[cfg(feature = "tracing")]
         let device_outcome = {
             use tracing::Instrument as _;
-            AppDevice::handle_event(&evt, &tx, &mut bus, &mut rq, &mut context, &mut runtime)
+            dispatch_api_then_device(&evt, &tx, &mut bus, &mut rq, &mut context, &mut runtime)
                 .instrument(span.clone())
                 .await
         };
         #[cfg(not(feature = "tracing"))]
         let device_outcome =
-            AppDevice::handle_event(&evt, &tx, &mut bus, &mut rq, &mut context, &mut runtime).await;
+            dispatch_api_then_device(&evt, &tx, &mut bus, &mut rq, &mut context, &mut runtime)
+                .await;
 
         if exit_was_refused(&evt, &device_outcome) {
             unix_signals.reset();
@@ -1314,6 +1336,7 @@ pub async fn run() -> Result<(), Error> {
         _ => true,
     };
 
+    cadmus_core::api::shutdown(&mut context).await;
     context.mdns.shutdown_and_wait().await;
 
     if let Err(e) = AppDevice::on_shutdown(

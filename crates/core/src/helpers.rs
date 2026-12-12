@@ -143,16 +143,14 @@ where
     T: Serialize,
 {
     let path_ref = path.as_ref();
-    tracing::debug!(file_path = %path_ref.display(), "serializing data to TOML");
-    let s = toml::to_string(data).context("can't convert to TOML format")?;
-
+    let serialized = toml::to_string(data).context("can't convert to TOML format")?;
     tracing::debug!(
         file_path = %path_ref.display(),
-        toml_size = s.len(),
+        toml_size = serialized.len(),
         "writing TOML to file"
     );
 
-    match tokio::fs::write(path_ref, &s).await {
+    match tokio::fs::write(path_ref, &serialized).await {
         Ok(()) => {
             let file_size = tokio::fs::metadata(path_ref).await.ok().map(|m| m.len());
 

@@ -385,7 +385,10 @@ impl UnlockInner {
             state.due_at = if zero {
                 Some(Instant::now())
             } else {
-                Some(Instant::now() + grace)
+                Some(Instant::now().checked_add(grace).unwrap_or_else(|| {
+                    Instant::now()
+                        + Duration::from_secs(crate::settings::MAX_TIMEOUT_SECONDS as u64)
+                }))
             };
             self.cv.notify_all();
         }

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package cadmus.api.shared.v1;
+
+// Wire numbers are append-only. Rust mapping: crates/core/src/api/files.rs.
+enum Extension {
+  EXTENSION_UNSPECIFIED = 0;
+  EXTENSION_CBR = 1;
+  EXTENSION_CBZ = 2;
+  EXTENSION_DJVU = 3;
+  EXTENSION_EPUB = 4;
+  EXTENSION_FB2 = 5;
+  EXTENSION_HTML = 6;
+  EXTENSION_JPEG = 7;
+  EXTENSION_JPG = 8;
+  EXTENSION_MOBI = 9;
+  EXTENSION_OXPS = 10;
+  EXTENSION_PDF = 11;
+  EXTENSION_PNG = 12;
+  EXTENSION_SVG = 13;
+  EXTENSION_TXT = 14;
+  EXTENSION_WEBP = 15;
+  EXTENSION_XPS = 16;
+}

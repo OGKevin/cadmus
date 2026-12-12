@@ -11,10 +11,9 @@ use crate::geom::{Rectangle, halves};
 use crate::unit::scale_by_dpi;
 use crate::view::filler::Filler;
 use crate::view::keyboard::Keyboard;
+use crate::view::keyboard::bundled::Layout;
 use crate::view::{BIG_BAR_HEIGHT, SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use crate::view::{Bus, Event, Hub, ID_FEEDER, Id, RenderData, RenderQueue, View};
-
-include!(concat!(env!("OUT_DIR"), "/keyboard_layouts.rs"));
 
 /// A view component that wraps a keyboard and provides toggle functionality.
 ///
@@ -356,7 +355,6 @@ mod tests {
 
     async fn create_test_context_with_keyboard_data() -> AppContext {
         let mut context = create_test_context().await;
-        context.load_keyboard_layouts().await;
         crate::context::test_helpers::load_test_dictionaries(&mut context).await;
         context
     }

@@ -1,0 +1,54 @@
+<!-- i18n:skip-start -->
+
+# API
+
+Cadmus serves two cleartext [Connect](https://connectrpc.com/) listeners.
+
+| Listener           | Bind                            | Starts          | Serves                                |
+| ------------------ | ------------------------------- | --------------- | ------------------------------------- |
+| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       | Status, Settings, FileOps, site files |
+| Private (loopback) | `127.0.0.1:8474`                | Process startup | `cadmus.api.internal.v1`              |
+
+Status, Settings and FileOps are Companion-only until an on-device caller needs them;
+the loopback listener has no PIN, and answers only requests whose `Host` is its
+own loopback address and that carry no `Origin`. A request for a service a
+listener does not register is an unknown route.
+
+Good to know:
+
+- The PIN is the six-digit code shown on the device. It lives in memory only
+  and survives suspend. Three wrong PINs in a row stop Companion; a correct
+  PIN resets the count, and a request without a PIN does not count.
+- Starting a USB share stops both listeners, so no API file read is open while
+  the host owns the storage. The loopback listener comes back on the next
+  launch.
+- Kobo confines file RPCs to `/mnt/onboard`, every other build to the install
+  directory.
+- The public listener takes its Wi-Fi lease and binds in a background job,
+  because on Kobo the lease only completes after the main loop brings the radio
+  up.
+- Handlers never touch `AppContext`: they queue a command for the main loop and
+  wait for the reply, holding a soft-suspend lease so the device does not sleep
+  in between.
+- Set `RUST_LOG=cadmus_core::api::serve=trace` to log every RPC with its
+  listener, method, status, and duration.
+
+## Exploring the API
+
+`GET /openapi.json` on either listener returns the OpenAPI document, generated
+at build time from [`proto/`](https://github.com/OGKevin/cadmus/blob/master/proto/)
+with the [gnostic](https://github.com/google/gnostic) annotations. It needs no
+PIN. Methods require the PIN unless their proto sets
+`option (openapi.v3.operation) = { security: [{}] };`.
+
+Clients can use Connect over HTTP/1.1 (JSON or binary), gRPC-Web, or cleartext
+gRPC over HTTP/2 with prior knowledge.
+
+## See also
+
+- <a href="/api/cadmus_core/api/index.html">`cadmus_core::api`</a>
+- <a href="/api/cadmus_api_proto/cadmus/api/shared/v1/index.html">`cadmus.api.shared.v1`</a>
+- [mDNS](mdns.md)
+- [WiFi Leases](wifi.md)
+
+<!-- i18n:skip-end -->
