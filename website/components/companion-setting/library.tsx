@@ -19,6 +19,8 @@ export function LibraryPanel({
   library,
   finishedOptions,
   disabled,
+  removalAllowed,
+  removalHint,
   onListDirectory,
   onUpdate,
   onRemove,
@@ -26,6 +28,8 @@ export function LibraryPanel({
   library: Library;
   finishedOptions: ChoiceOption<LibraryFinishedAction>[];
   disabled: boolean;
+  removalAllowed: boolean;
+  removalHint: string;
   onListDirectory?: (
     path: string,
     extensions?: string[],
@@ -72,7 +76,8 @@ export function LibraryPanel({
       </LabeledField>
       <Button
         aria-label={t("removeLibrary", { name })}
-        disabled={disabled}
+        disabled={disabled || !removalAllowed}
+        title={removalHint}
         size="sm"
         type="button"
         variant="secondary-destructive"

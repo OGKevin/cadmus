@@ -169,6 +169,10 @@ export function LibrariesPage({
           library={library}
           finishedOptions={finishedOptions}
           disabled={librariesBusy}
+          removalAllowed={
+            settings.libraries.length > 1 && index !== settings.selectedLibrary
+          }
+          removalHint={t("cannotRemoveLibrary")}
           onListDirectory={onListDirectory}
           onUpdate={(update) =>
             onRequest("libraries", (token) =>

@@ -317,7 +317,8 @@
       "buildUnavailable": "That Build is no longer available. Refresh the list and choose another.",
       "insufficientSpace": "There is not enough space: {required} needed, {available} free.",
       "installFailed": "The update could not be started."
-    }
+    },
+    "cannotRemoveLibrary": "Selected and only libraries cannot be removed"
   },
   "apiExplorer": {
     "title": "API explorer",
