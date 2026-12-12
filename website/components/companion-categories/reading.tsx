@@ -219,12 +219,16 @@ export function IntermissionsPage({
   const images: ChoiceOption<BuiltinImage>[] = [
     { id: "BUILTIN_IMAGE_LOGO", label: t("options.builtinImage.logo") },
     { id: "BUILTIN_IMAGE_COVER", label: t("options.builtinImage.cover") },
-    { id: "BUILTIN_IMAGE_CALENDAR", label: t("options.builtinImage.calendar") },
     { id: "BUILTIN_IMAGE_BLANK", label: t("options.builtinImage.blank") },
     {
       id: "BUILTIN_IMAGE_BLANK_INVERTED",
       label: t("options.builtinImage.blankInverted"),
     },
+  ];
+  // The calendar needs a date to render, which only the suspend screen has.
+  const suspendImages: ChoiceOption<BuiltinImage>[] = [
+    ...images,
+    { id: "BUILTIN_IMAGE_CALENDAR", label: t("options.builtinImage.calendar") },
   ];
 
   const setImage = (kind: IntermissionKind, image: IntermissionImage) =>
@@ -237,7 +241,7 @@ export function IntermissionsPage({
       <IntermissionImageControl
         label={t("labels.suspendScreen")}
         image={intermissions.suspend}
-        options={images}
+        options={suspendImages}
         disabled={busy("intermissions.INTERMISSION_KIND_SUSPEND")}
         onGetFile={onGetFile}
         onListDirectory={onListDirectory}
