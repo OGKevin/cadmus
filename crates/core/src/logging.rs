@@ -603,10 +603,75 @@ fn filter_directives(settings: &LoggingSettings) -> String {
     directives.join(",")
 }
 
+/// Reports a value only when it differs from the last reported value.
+///
+/// The first value is always reported. Call [`Self::reset`] to start a new
+/// period where the next value is reported even if it matches the previous one.
+#[derive(Debug)]
+pub(crate) struct LogOnChange<T> {
+    last: Option<T>,
+}
+
+impl<T> Default for LogOnChange<T> {
+    fn default() -> Self {
+        Self { last: None }
+    }
+}
+
+impl<T: PartialEq> LogOnChange<T> {
+    /// Records `value` and returns whether it differs from the last reported one.
+    pub(crate) fn changed(&mut self, value: T) -> bool {
+        if self.last.as_ref() == Some(&value) {
+            return false;
+        }
+        self.last = Some(value);
+        true
+    }
+
+    /// Clears the remembered value so the next value reports as the first.
+    pub(crate) fn reset(&mut self) {
+        self.last = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn log_on_change_reports_first_value() {
+        let mut log = LogOnChange::default();
+        assert!(log.changed(1));
+    }
+
+    #[test]
+    fn log_on_change_suppresses_repeats() {
+        let mut log = LogOnChange::default();
+        assert!(log.changed(1));
+        assert!(!log.changed(1));
+        assert!(!log.changed(1));
+    }
+
+    #[test]
+    fn log_on_change_reports_changes() {
+        let mut log = LogOnChange::default();
+        assert!(log.changed(1));
+        assert!(!log.changed(1));
+        assert!(log.changed(2));
+        assert!(!log.changed(2));
+        assert!(log.changed(1));
+    }
+
+    #[test]
+    fn log_on_change_reset_reports_first_value_again() {
+        let mut log = LogOnChange::default();
+        assert!(log.changed(1));
+        assert!(!log.changed(1));
+        log.reset();
+        assert!(log.changed(1));
+        assert!(!log.changed(1));
+    }
 
     /// Guard that ensures `init_logging` is called at most once per test binary.
     ///

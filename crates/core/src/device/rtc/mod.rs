@@ -731,25 +731,23 @@ where
 /// [`IdleWait::on_error`] end the period so the next idle timeout is logged again.
 #[derive(Debug, Default)]
 struct IdleWait {
-    logged: bool,
+    timeout: crate::logging::LogOnChange<()>,
 }
 
 impl IdleWait {
     /// Records a timeout and returns whether it starts a new idle period.
     fn on_timeout(&mut self) -> bool {
-        let first = !self.logged;
-        self.logged = true;
-        first
+        self.timeout.changed(())
     }
 
     /// Records an alarm IRQ, ending the current idle period.
     fn on_alarm(&mut self) {
-        self.logged = false;
+        self.timeout.reset();
     }
 
     /// Records a wait error, ending the current idle period.
     fn on_error(&mut self) {
-        self.logged = false;
+        self.timeout.reset();
     }
 }
 
