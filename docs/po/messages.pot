@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-12T18:11:49+01:00\n"
+"POT-Creation-Date: 2026-12-12T18:12:52+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -195,106 +195,110 @@ msgid "API"
 msgstr ""
 
 #: src/SUMMARY.md:54
-msgid "Device"
+msgid "Companion logs"
 msgstr ""
 
 #: src/SUMMARY.md:55
-msgid "Time and RTC"
+msgid "Device"
 msgstr ""
 
 #: src/SUMMARY.md:56
-msgid "Suspend"
+msgid "Time and RTC"
 msgstr ""
 
 #: src/SUMMARY.md:57
-msgid "Suspend orchestrator"
+msgid "Suspend"
 msgstr ""
 
 #: src/SUMMARY.md:58
-msgid "Soft suspend"
+msgid "Suspend orchestrator"
 msgstr ""
 
 #: src/SUMMARY.md:59
-msgid "Inhibitor"
+msgid "Soft suspend"
 msgstr ""
 
 #: src/SUMMARY.md:60
+msgid "Inhibitor"
+msgstr ""
+
+#: src/SUMMARY.md:61
 msgid "Kobo suspend"
 msgstr ""
 
-#: src/SUMMARY.md:61 src/settings/index.md:1175
+#: src/SUMMARY.md:62 src/settings/index.md:1175
 msgid "Telemetry"
 msgstr ""
 
-#: src/SUMMARY.md:62
+#: src/SUMMARY.md:63
 msgid "Logging"
 msgstr ""
 
-#: src/SUMMARY.md:63
+#: src/SUMMARY.md:64
 msgid "Tracing"
 msgstr ""
 
-#: src/SUMMARY.md:64
+#: src/SUMMARY.md:65
 msgid "Profiling"
 msgstr ""
 
-#: src/SUMMARY.md:65
+#: src/SUMMARY.md:66
 msgid "Website"
 msgstr ""
 
-#: src/SUMMARY.md:66
+#: src/SUMMARY.md:67
 msgid "User guide"
 msgstr ""
 
-#: src/SUMMARY.md:67
+#: src/SUMMARY.md:68
 msgid "Translations"
 msgstr ""
 
-#: src/SUMMARY.md:68
+#: src/SUMMARY.md:69
 msgid "For developers"
 msgstr ""
 
-#: src/SUMMARY.md:69
+#: src/SUMMARY.md:70
 msgid "SQLite & SQLx"
 msgstr ""
 
-#: src/SUMMARY.md:70
+#: src/SUMMARY.md:71
 msgid "Library Database"
 msgstr ""
 
-#: src/SUMMARY.md:71
+#: src/SUMMARY.md:72
 msgid "Runtime Migrations"
 msgstr ""
 
-#: src/SUMMARY.md:73
+#: src/SUMMARY.md:74
 msgid "Architecture Decisions"
 msgstr ""
 
-#: src/SUMMARY.md:75
+#: src/SUMMARY.md:76
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:76
+#: src/SUMMARY.md:77
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:80
+#: src/SUMMARY.md:81
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:82
+#: src/SUMMARY.md:83
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:83
+#: src/SUMMARY.md:84
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:84
+#: src/SUMMARY.md:85
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:85
+#: src/SUMMARY.md:86
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
@@ -4396,30 +4400,57 @@ msgid ""
 msgstr ""
 
 #: src/troubleshooting/index.md:80
-msgid "Crashloop recovery"
+msgid "Report a bug with logs"
 msgstr ""
 
 #: src/troubleshooting/index.md:82
+msgid ""
+"To send your logs with a bug report, open the **Logs** page in Companion and "
+"download the run where the problem happened. See [Companion "
+"logs](../companion.md#logs) for what the page shows and how to save a log. "
+"The logs also live in the folder listed in [Where to find Cadmus "
+"logs](#where-to-find-cadmus-logs) if you need to fetch one without Companion."
+msgstr ""
+
+#: src/troubleshooting/index.md:89
+msgid ""
+"If the problem happened in the Cadmus that is running now, restart Cadmus "
+"first: its log is then a finished Run log, complete up to its last line, and "
+"you do not have to **Refresh** it. Attach the `.zip` to your GitHub issue; "
+"GitHub accepts `.zip` files up to 25 MB, so pick only the run with the "
+"problem. If the file is still too big, say so in the issue and ask a "
+"maintainer how to share it."
+msgstr ""
+
+#: src/troubleshooting/index.md:97
+msgid "Files attached to a public issue can be seen by anyone."
+msgstr ""
+
+#: src/troubleshooting/index.md:99
+msgid "Crashloop recovery"
+msgstr ""
+
+#: src/troubleshooting/index.md:101
 msgid ""
 "If Cadmus crashes 3 times in a row, it will exit back to Nickel instead of "
 "restarting. This prevents the device from getting stuck in an infinite loop "
 "of crashes."
 msgstr ""
 
-#: src/troubleshooting/index.md:86
+#: src/troubleshooting/index.md:105
 msgid ""
 "Only unexpected exits count as crashes; quitting Cadmus normally does not."
 msgstr ""
 
-#: src/troubleshooting/index.md:88
+#: src/troubleshooting/index.md:107
 msgid "When this happens:"
 msgstr ""
 
-#: src/troubleshooting/index.md:90
+#: src/troubleshooting/index.md:109
 msgid "Check `info.log` in the Cadmus folder for the panic error"
 msgstr ""
 
-#: src/troubleshooting/index.md:91
+#: src/troubleshooting/index.md:110
 msgid ""
 "The crash counter resets when you start Cadmus manually (using the restart "
 "option in the menu or rebooting)"

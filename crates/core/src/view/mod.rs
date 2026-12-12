@@ -33,6 +33,7 @@ pub mod key;
 pub mod keyboard;
 pub mod label;
 pub mod labeled_icon;
+pub mod loading;
 pub mod menu;
 pub mod menu_entry;
 pub mod named_input;
