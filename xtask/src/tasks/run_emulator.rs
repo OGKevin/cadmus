@@ -26,8 +26,17 @@ pub struct RunEmulatorArgs {
     pub extra: Vec<String>,
 }
 
-/// Returns `true` when the documentation EPUB embedded by `cadmus-core` exists.
-fn mdbook_epub_built(root: &Path) -> bool {
+/// Returns `true` when the documentation site embedded by the debug build exists.
+fn site_built(root: &Path) -> bool {
+    root.join("website/out").exists()
+}
+
+/// Returns `true` when the documentation guide embedded by the debug build exists.
+///
+/// The guide EPUB is a separate mdBook output from the website export: the
+/// export can remain while the guide is missing, and the debug build reads the
+/// guide from disk on the first open.
+fn guide_built(root: &Path) -> bool {
     root.join("docs/book/epub/Cadmus Documentation.epub")
         .exists()
 }
@@ -51,8 +60,11 @@ pub fn run(args: RunEmulatorArgs) -> Result<()> {
 
     sqlite_preflight::ensure_host(&root)?;
 
-    if !mdbook_epub_built(&root) {
-        println!("Documentation EPUB not found — building mdBook…");
+    if !site_built(&root) {
+        println!("Documentation site not found — building it…");
+        docs::run(DocsArgs { mdbook_only: false })?;
+    } else if !guide_built(&root) {
+        println!("Documentation guide not found — building the mdBook…");
         docs::run(DocsArgs { mdbook_only: true })?;
     }
 
@@ -85,5 +97,21 @@ mod tests {
     #[test]
     fn emulator_features_deduplicates_emulator() {
         assert_eq!(emulator_features(Some("emulator,test")), "emulator,test");
+    }
+
+    #[test]
+    fn site_and_guide_are_checked_separately() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!site_built(root.path()));
+        assert!(!guide_built(root.path()));
+
+        std::fs::create_dir_all(root.path().join("website/out")).unwrap();
+        assert!(site_built(root.path()));
+        assert!(!guide_built(root.path()));
+
+        let guide = root.path().join("docs/book/epub");
+        std::fs::create_dir_all(&guide).unwrap();
+        std::fs::write(guide.join("Cadmus Documentation.epub"), b"epub").unwrap();
+        assert!(guide_built(root.path()));
     }
 }
