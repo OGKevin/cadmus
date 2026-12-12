@@ -1,8 +1,11 @@
-//! Companion views: the running view with its QR code and addresses.
+//! Companion views: the starting view shown while the Companion server comes up,
+//! and the running view with its QR code and addresses.
 
 mod running;
+mod starting;
 
 pub(crate) use running::CompanionView;
+pub(crate) use starting::CompanionStartingView;
 
 use crate::device::{AppContext, DeviceIdentity as _};
 use crate::fl;

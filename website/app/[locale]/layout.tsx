@@ -55,7 +55,7 @@ export default async function LocaleLayout({
         <link rel="prefetch" href={apiHref(locale)} />
         <link rel="prefetch" href={rustApiHref(locale)} />
       </head>
-      <body className="flex min-h-screen flex-col bg-kumo-base text-kumo-default antialiased">
+      <body className="flex min-h-dvh flex-col bg-kumo-base text-kumo-default antialiased">
         <NextIntlClientProvider messages={messages}>
           <SiteChrome>{children}</SiteChrome>
         </NextIntlClientProvider>

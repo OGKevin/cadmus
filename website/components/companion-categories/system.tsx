@@ -81,7 +81,7 @@ export function GeneralPage({ settings, busy, onPatch }: SectionProps) {
       <SettingRow label={t("labels.nightBrightness")}>
         <NumberField
           label={t("labels.nightBrightness")}
-          mode="integer"
+          mode="number"
           value={general.autoFrontlightNightBrightness}
           disabled={busy("general.autoFrontlightNightBrightness")}
           onUpdate={(autoFrontlightNightBrightness) =>
@@ -171,7 +171,7 @@ export function GeneralPage({ settings, busy, onPatch }: SectionProps) {
       <SettingRow label={t("labels.wifiIdleTimeout")}>
         <NumberField
           label={t("labels.wifiIdleTimeout")}
-          mode="integer"
+          mode="number"
           value={general.wifiIdleTimeout}
           disabled={busy("general.wifiIdleTimeout")}
           onUpdate={(wifiIdleTimeout) =>

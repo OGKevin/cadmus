@@ -1,6 +1,7 @@
 //! Connect RPC dispatch shared by the public and private HTTP listeners.
 //!
-//! [`SharedRpc`] implements `cadmus.api.shared.v1` and serves both listeners.
+//! [`SharedRpc`] implements the Settings and FileOps services of
+//! `cadmus.api.shared.v1`, and serves both listeners.
 //! Each listener layers its own handler over it: [`super::public_rpc::PublicRpc`]
 //! implements `cadmus.api.public.v1` for the Companion listener and
 //! [`super::internal_rpc::InternalRpc`] implements `cadmus.api.internal.v1` for
@@ -23,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 
-/// Shared Connect handler: the `cadmus.api.shared.v1` services.
+/// Shared Connect handler: the Settings and FileOps services of `cadmus.api.shared.v1`.
 ///
 /// Both listeners serve these. Scope-specific services live on
 /// [`super::public_rpc::PublicRpc`] and [`super::internal_rpc::InternalRpc`],

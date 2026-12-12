@@ -832,10 +832,7 @@ async fn check_ancestry(
     local_hash: &str,
     remote_hash: &str,
 ) -> Result<VersionComparison, VersionError> {
-    let url = format!(
-        "https://api.github.com/repos/ogkevin/cadmus/compare/{}...{}",
-        remote_hash, local_hash
-    );
+    let url = github.repo_url(&format!("/compare/{remote_hash}...{local_hash}"));
 
     tracing::debug!(url = %url, "Checking commit ancestry via GitHub API");
 

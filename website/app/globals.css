@@ -29,3 +29,17 @@
 .companion-saved {
   animation: companion-saved 1.2s ease forwards;
 }
+
+/* Companion on phones: iOS Safari zooms into any field under 16px, and
+   double-tap zooms the page. */
+.companion {
+  touch-action: manipulation;
+}
+
+@media (width <= 640px) {
+  .companion input,
+  .companion select,
+  .companion textarea {
+    font-size: 16px;
+  }
+}

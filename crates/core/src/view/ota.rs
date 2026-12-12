@@ -26,7 +26,7 @@ use crate::ota::{
     clean_bundled_files, cleanup_ota_cancel,
 };
 use crate::unit::scale_by_dpi;
-use crate::version::{VersionComparison, get_current_version};
+use crate::version::VersionComparison;
 use crate::view::BIG_BAR_HEIGHT;
 use crate::view::filler::Filler;
 use crate::view::github::{GithubEvent, StableReleaseCheckOutcome};
@@ -83,6 +83,58 @@ pub fn show_ota_view(
     #[cfg(feature = "tracing")]
     tracing::trace!("showing ota view");
 
+    if !ensure_ota_online(view, hub, rq, context) {
+        return false;
+    }
+
+    let ota_view = OtaView::new(context);
+    view.children_mut()
+        .push(Box::new(ota_view) as Box<dyn View>);
+    true
+}
+
+/// Attempts to show the OTA update view already downloading an exact target.
+///
+/// The target was confirmed on another screen, so this skips the source
+/// dialog, the Pull request number screen and the Stable release version
+/// check. The network validation and notification match [`show_ota_view`].
+///
+/// Returns `true` if the OTA view was shown, `false` if validation failed and
+/// a notification was shown instead.
+#[cfg_attr(
+    feature = "tracing",
+    tracing::instrument(
+        skip_all, ret(level=tracing::Level::TRACE),
+        ret(level = tracing::Level::TRACE)
+    )
+)]
+pub fn show_ota_view_for(
+    target: OtaDownloadKind,
+    view: &mut dyn View,
+    hub: &Hub,
+    rq: &mut RenderQueue,
+    context: &mut AppContext,
+) -> bool {
+    #[cfg(feature = "tracing")]
+    tracing::trace!("showing ota view for exact target");
+
+    if !ensure_ota_online(view, hub, rq, context) {
+        return false;
+    }
+
+    let mut ota_view = OtaView::new(context);
+    ota_view.start_target_download(target, hub, rq, context);
+    view.children_mut()
+        .push(Box::new(ota_view) as Box<dyn View>);
+    true
+}
+
+fn ensure_ota_online(
+    view: &mut dyn View,
+    hub: &Hub,
+    rq: &mut RenderQueue,
+    context: &mut AppContext,
+) -> bool {
     if !context.online && !context.settings.wifi.allows_on_demand() {
         let notif = Notification::new(
             None,
@@ -95,44 +147,58 @@ pub fn show_ota_view(
         view.children_mut().push(Box::new(notif) as Box<dyn View>);
         return false;
     }
-
-    let ota_view = OtaView::new(context);
-    view.children_mut()
-        .push(Box::new(ota_view) as Box<dyn View>);
     true
 }
 
 /// Which download to resume after device flow authentication completes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingDownload {
-    DefaultBranch,
     PrInputPending,
-    Pr(u32),
     StableReleaseCheck,
-    StableReleaseDownload,
+    Download(OtaDownloadKind),
 }
 
-#[derive(Clone, Copy)]
-enum OtaDownloadKind {
+/// One OTA download target: a menu choice or an exact confirmed Build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtaDownloadKind {
     /// GitHub Actions artifact from a pull request build.
     Pr(u32),
     /// Latest artifact from the repository default branch.
     DefaultBranch,
-    /// Latest stable release asset.
-    StableRelease,
+    /// Stable release with a known tag.
+    StableRelease { tag: String },
+    /// The exact workflow run confirmed for a pull request.
+    PullRequestBuild {
+        number: u32,
+        run_id: u64,
+        head_sha: String,
+    },
+    /// The exact workflow run confirmed for the default branch.
+    MainBranchBuild { run_id: u64, head_sha: String },
 }
 
 impl OtaDownloadKind {
-    fn progress_label(self, percent: u8) -> String {
+    fn progress_label(&self, percent: u8) -> String {
         match self {
-            Self::Pr(pr_number) => fl!(
+            Self::Pr(pr_number)
+            | Self::PullRequestBuild {
+                number: pr_number, ..
+            } => fl!(
                 "ota-downloading-pr",
                 pr_number = pr_number,
                 percent = percent
             ),
-            Self::DefaultBranch => fl!("ota-downloading-default-branch", percent = percent),
-            Self::StableRelease => fl!("ota-downloading-stable-release", percent = percent),
+            Self::DefaultBranch | Self::MainBranchBuild { .. } => {
+                fl!("ota-downloading-default-branch", percent = percent)
+            }
+            Self::StableRelease { .. } => {
+                fl!("ota-downloading-stable-release", percent = percent)
+            }
         }
+    }
+
+    fn requires_github_token(&self) -> bool {
+        !matches!(self, Self::StableRelease { .. })
     }
 }
 
@@ -179,6 +245,9 @@ pub struct OtaView {
     download_job: Option<crate::runtime::Job>,
     /// The in-flight stable-release version check, owned for the same reason.
     check_job: Option<crate::runtime::Job>,
+    /// Target passed to the most recent download job, for view tests.
+    #[cfg(test)]
+    started_kind: Option<OtaDownloadKind>,
 }
 
 impl OtaView {
@@ -234,6 +303,8 @@ impl OtaView {
             download_committed: false,
             download_job: None,
             check_job: None,
+            #[cfg(test)]
+            started_kind: None,
         }
     }
 
@@ -460,10 +531,11 @@ impl OtaView {
         context: &mut AppContext,
     ) {
         if let Ok(pr_number) = text.trim().parse::<u32>() {
-            self.pending_download = Some(PendingDownload::Pr(pr_number));
-            self.build_progress_screen(&OtaDownloadKind::Pr(pr_number).progress_label(0), context);
+            let kind = OtaDownloadKind::Pr(pr_number);
+            self.pending_download = Some(PendingDownload::Download(kind.clone()));
+            self.build_progress_screen(&kind.progress_label(0), context);
             rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-            self.start_pr_download(pr_number, hub, context).await;
+            self.start_artifact_download(kind, hub, context);
         } else {
             hub.send(
                 (Event::Notification(NotificationEvent::Show(fl!("ota-invalid-pr-number")))).into(),
@@ -509,17 +581,11 @@ impl OtaView {
     /// Restarts the in-flight download with the currently effective token.
     async fn resume_pending_download(&mut self, hub: &Hub, context: &mut AppContext) {
         match self.pending_download.clone() {
-            Some(PendingDownload::DefaultBranch) => {
-                self.start_default_branch_download(hub, context).await;
-            }
-            Some(PendingDownload::Pr(pr_number)) => {
-                self.start_pr_download(pr_number, hub, context).await;
+            Some(PendingDownload::Download(kind)) => {
+                self.start_artifact_download(kind, hub, context);
             }
             Some(PendingDownload::StableReleaseCheck) => {
                 self.on_select_stable_release(hub, context).await;
-            }
-            Some(PendingDownload::StableReleaseDownload) => {
-                self.start_stable_release_download(hub, context).await;
             }
             Some(PendingDownload::PrInputPending) | None => {}
         }
@@ -554,12 +620,36 @@ impl OtaView {
         }
     }
 
+    /// Shows the progress screen and starts downloading one exact target.
+    ///
+    /// When a token-gated target has no token, this replaces the progress
+    /// screen with a [`DeviceAuthView`] and keeps the target pending so
+    /// authentication resumes it.
+    fn start_target_download(
+        &mut self,
+        kind: OtaDownloadKind,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
+        self.build_progress_screen(&kind.progress_label(0), context);
+        rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
+
+        let pending = PendingDownload::Download(kind.clone());
+        if kind.requires_github_token() && !self.require_github_token(pending, hub, rq, context) {
+            return;
+        }
+
+        self.pending_download = Some(PendingDownload::Download(kind.clone()));
+        self.start_artifact_download(kind, hub, context);
+    }
+
     /// Checks that a GitHub token is available.
     ///
     /// Returns `true` if a token is present and the caller may proceed.
     /// If no token is found, pushes a [`DeviceAuthView`] child to guide the
     /// user through device flow authentication and returns `false`.
-    async fn require_github_token(
+    fn require_github_token(
         &mut self,
         pending: PendingDownload,
         hub: &Hub,
@@ -578,50 +668,28 @@ impl OtaView {
         false
     }
 
-    /// Starts a PR artifact download via [`run_ota_download`].
-    ///
-    /// Requires a GitHub token; callers must validate with
-    /// [`Self::require_github_token`] first.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, context)))]
-    async fn start_pr_download(&mut self, pr_number: u32, hub: &Hub, context: &mut AppContext) {
-        self.start_artifact_download(OtaDownloadKind::Pr(pr_number), hub, context);
-    }
-
-    /// Starts a default-branch artifact download via [`run_ota_download`].
-    ///
-    /// Requires a GitHub token; callers must validate with
-    /// [`Self::require_github_token`] first.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, context)))]
-    async fn start_default_branch_download(&mut self, hub: &Hub, context: &mut AppContext) {
-        self.start_artifact_download(OtaDownloadKind::DefaultBranch, hub, context);
-    }
-
-    /// Starts a stable release download via [`run_ota_download`].
-    ///
-    /// GitHub authentication is optional for this path.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, context)))]
-    async fn start_stable_release_download(&mut self, hub: &Hub, context: &mut AppContext) {
-        self.start_artifact_download(OtaDownloadKind::StableRelease, hub, context);
-    }
-
     fn start_artifact_download(
         &mut self,
         kind: OtaDownloadKind,
         hub: &Hub,
         context: &mut AppContext,
     ) {
-        let github_token = match kind {
-            OtaDownloadKind::StableRelease => self.effective_github_token(),
-            _ => {
-                let Some(token) = self.effective_github_token() else {
-                    tracing::error!(
-                        "GitHub token is missing when starting download, this code path should be unreachable due to prior validation"
-                    );
-                    return;
-                };
-                Some(token)
-            }
+        let github_token = if kind.requires_github_token() {
+            let Some(token) = self.effective_github_token() else {
+                tracing::error!(
+                    "GitHub token is missing when starting download, this code path should be unreachable due to prior validation"
+                );
+                return;
+            };
+            Some(token)
+        } else {
+            self.effective_github_token()
         };
+
+        #[cfg(test)]
+        {
+            self.started_kind = Some(kind.clone());
+        }
 
         self.begin_download();
         self.download_job = Some(run_ota_download(OtaDownloadContext {
@@ -712,7 +780,7 @@ async fn withdraw_unfit_bundle(hub: &Hub, bundle_path: &Path, error: &OtaError) 
     .ok();
 }
 
-fn report_artifact_download_progress(hub: &Hub, kind: OtaDownloadKind, ota_progress: OtaProgress) {
+fn report_artifact_download_progress(hub: &Hub, kind: &OtaDownloadKind, ota_progress: OtaProgress) {
     match ota_progress {
         OtaProgress::DownloadingArtifact { downloaded, total } => {
             let percent = (downloaded as f32 / total as f32 * 100.0) as u8;
@@ -792,18 +860,37 @@ fn run_ota_download(ctx: OtaDownloadContext) -> crate::runtime::Job {
     } = ctx;
 
     let parent_span = tracing::Span::current();
-    let span = match kind {
+    let span = match &kind {
         OtaDownloadKind::Pr(pr_number) => tracing::info_span!(
             parent: &parent_span,
             "pr_download_async",
-            pr_number
+            pr_number = *pr_number
         ),
         OtaDownloadKind::DefaultBranch => {
             tracing::info_span!(parent: &parent_span, "default_branch_download_async")
         }
-        OtaDownloadKind::StableRelease => {
-            tracing::info_span!(parent: &parent_span, "stable_release_download_async")
-        }
+        OtaDownloadKind::StableRelease { tag } => tracing::info_span!(
+            parent: &parent_span,
+            "stable_release_download_async",
+            tag = tag.as_str()
+        ),
+        OtaDownloadKind::PullRequestBuild {
+            number,
+            run_id,
+            head_sha,
+        } => tracing::info_span!(
+            parent: &parent_span,
+            "pr_build_download_async",
+            pr_number = *number,
+            run_id = *run_id,
+            head_sha = head_sha.as_str()
+        ),
+        OtaDownloadKind::MainBranchBuild { run_id, head_sha } => tracing::info_span!(
+            parent: &parent_span,
+            "main_branch_build_download_async",
+            run_id = *run_id,
+            head_sha = head_sha.as_str()
+        ),
     };
     let reboot_hub = hub.clone();
     let job_cancel = cancelled.cancellation_token();
@@ -888,13 +975,13 @@ fn run_ota_download(ctx: OtaDownloadContext) -> crate::runtime::Job {
             send_ota_progress(&hub2, initial_label, 0, true);
 
             let progress = |ota_progress| {
-                report_artifact_download_progress(&hub2, kind, ota_progress);
+                report_artifact_download_progress(&hub2, &kind, ota_progress);
             };
-            let download_result = match kind {
+            let download_result = match &kind {
                 OtaDownloadKind::Pr(pr_number) => {
                     crate::runtime::race_cancel(
                         &job_cancel,
-                        client.download_pr_artifact(pr_number, progress, Some(cancelled.as_ref())),
+                        client.download_pr_artifact(*pr_number, progress, Some(cancelled.as_ref())),
                     )
                     .await
                 }
@@ -905,10 +992,43 @@ fn run_ota_download(ctx: OtaDownloadContext) -> crate::runtime::Job {
                     )
                     .await
                 }
-                OtaDownloadKind::StableRelease => {
+                OtaDownloadKind::StableRelease { tag } => {
                     crate::runtime::race_cancel(
                         &job_cancel,
-                        client.download_stable_release_artifact(progress, Some(cancelled.as_ref())),
+                        client.download_stable_release_artifact_for_tag(
+                            tag,
+                            progress,
+                            Some(cancelled.as_ref()),
+                        ),
+                    )
+                    .await
+                }
+                OtaDownloadKind::PullRequestBuild {
+                    number,
+                    run_id,
+                    head_sha,
+                } => {
+                    crate::runtime::race_cancel(
+                        &job_cancel,
+                        client.download_pull_request_build_artifact(
+                            *number,
+                            *run_id,
+                            head_sha,
+                            progress,
+                            Some(cancelled.as_ref()),
+                        ),
+                    )
+                    .await
+                }
+                OtaDownloadKind::MainBranchBuild { run_id, head_sha } => {
+                    crate::runtime::race_cancel(
+                        &job_cancel,
+                        client.download_main_branch_build_artifact(
+                            *run_id,
+                            head_sha,
+                            progress,
+                            Some(cancelled.as_ref()),
+                        ),
                     )
                     .await
                 }
@@ -1051,16 +1171,15 @@ impl OtaView {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
-        if !self
-            .require_github_token(PendingDownload::DefaultBranch, hub, rq, context)
-            .await
-        {
+        let kind = OtaDownloadKind::DefaultBranch;
+        let pending = PendingDownload::Download(kind.clone());
+        if !self.require_github_token(pending, hub, rq, context) {
             return true;
         }
-        self.pending_download = Some(PendingDownload::DefaultBranch);
-        self.build_progress_screen(&OtaDownloadKind::DefaultBranch.progress_label(0), context);
+        self.pending_download = Some(PendingDownload::Download(kind.clone()));
+        self.build_progress_screen(&kind.progress_label(0), context);
         rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-        self.start_default_branch_download(hub, context).await;
+        self.start_artifact_download(kind, hub, context);
         true
     }
 
@@ -1073,7 +1192,7 @@ impl OtaView {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, context)))]
     async fn on_select_stable_release(&mut self, hub: &Hub, context: &mut AppContext) -> bool {
         self.pending_download = Some(PendingDownload::StableReleaseCheck);
-        self.build_progress_screen(&OtaDownloadKind::StableRelease.progress_label(0), context);
+        self.build_progress_screen(&fl!("ota-downloading-stable-release", percent = 0), context);
 
         let github_token = self.effective_github_token();
         let hub2 = hub.clone();
@@ -1097,8 +1216,8 @@ impl OtaView {
                 return;
             }
             match outcome {
-                Ok(outcome) => {
-                    hub2.send((Event::Github(GithubEvent::StableReleaseCheck(outcome))).into())
+                Ok((outcome, tag)) => {
+                    hub2.send((Event::StableReleaseChecked { outcome, tag }).into())
                         .ok();
                 }
                 Err(error) => {
@@ -1119,7 +1238,14 @@ impl OtaView {
     }
 
     /// Applies the result the version-check job reported back through the hub.
-    fn on_stable_release_check(&mut self, outcome: StableReleaseCheckOutcome, hub: &Hub) -> bool {
+    fn on_stable_release_check(
+        &mut self,
+        outcome: StableReleaseCheckOutcome,
+        tag: String,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) -> bool {
         self.check_job = None;
         let view_id = self.view_id;
         let notify = |message: &str| {
@@ -1131,7 +1257,11 @@ impl OtaView {
         match outcome {
             StableReleaseCheckOutcome::Older => {
                 tracing::info!("Remote version is newer - proceeding with download");
-                hub.send((Event::StartStableReleaseDownload).into()).ok();
+                let kind = OtaDownloadKind::StableRelease { tag };
+                self.pending_download = Some(PendingDownload::Download(kind.clone()));
+                self.build_progress_screen(&kind.progress_label(0), context);
+                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
+                self.start_artifact_download(kind, hub, context);
             }
             StableReleaseCheckOutcome::Equal => {
                 self.pending_download = None;
@@ -1161,7 +1291,7 @@ impl OtaView {
         tmp_dir: std::path::PathBuf,
         install_dir: std::path::PathBuf,
         wifi_session: Arc<WifiSession>,
-    ) -> Result<StableReleaseCheckOutcome, crate::ota::OtaError> {
+    ) -> Result<(StableReleaseCheckOutcome, String), crate::ota::OtaError> {
         let _wifi = wifi_session
             .acquire("ota-version-check")
             .await
@@ -1170,21 +1300,17 @@ impl OtaView {
         let github = GithubClient::new(github_token)
             .map_err(|e| crate::ota::OtaError::Api(e.to_string()))?;
         let client = OtaClient::new(github, tmp_dir, install_dir);
-        let remote_version = client.fetch_latest_release_version().await?;
+        let (tag, comparison) = client.stable_release().await?;
 
-        let current_version = get_current_version();
-        tracing::info!(
-            current_version = %current_version,
-            remote_version = %remote_version,
-            "Comparing versions"
-        );
+        tracing::info!(comparison = ?comparison, tag, "Compared versions");
 
-        Ok(match current_version.compare(&remote_version).await? {
+        let outcome = match comparison {
             VersionComparison::Equal => StableReleaseCheckOutcome::Equal,
             VersionComparison::Newer => StableReleaseCheckOutcome::Newer,
             VersionComparison::Older => StableReleaseCheckOutcome::Older,
             VersionComparison::Incomparable => StableReleaseCheckOutcome::Incomparable,
-        })
+        };
+        Ok((outcome, tag))
     }
 
     #[inline]
@@ -1194,10 +1320,7 @@ impl OtaView {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
-        if !self
-            .require_github_token(PendingDownload::PrInputPending, hub, rq, context)
-            .await
-        {
+        if !self.require_github_token(PendingDownload::PrInputPending, hub, rq, context) {
             return true;
         }
         self.build_pr_input_screen(context);
@@ -1270,13 +1393,11 @@ impl OtaView {
         self.auth.set_saved(token.clone());
 
         match self.pending_download.take() {
-            Some(PendingDownload::DefaultBranch) => {
-                self.build_progress_screen(
-                    &OtaDownloadKind::DefaultBranch.progress_label(0),
-                    context,
-                );
+            Some(PendingDownload::Download(kind)) => {
+                self.pending_download = Some(PendingDownload::Download(kind.clone()));
+                self.build_progress_screen(&kind.progress_label(0), context);
                 rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-                self.start_default_branch_download(hub, context).await;
+                self.start_artifact_download(kind, hub, context);
             }
             Some(PendingDownload::PrInputPending) => {
                 self.build_pr_input_screen(context);
@@ -1285,25 +1406,8 @@ impl OtaView {
                 hub.send((Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)))).into())
                     .ok();
             }
-            Some(PendingDownload::Pr(pr_number)) => {
-                self.build_progress_screen(
-                    &OtaDownloadKind::Pr(pr_number).progress_label(0),
-                    context,
-                );
-                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-                self.start_pr_download(pr_number, hub, context).await;
-            }
             Some(PendingDownload::StableReleaseCheck) => {
                 self.on_select_stable_release(hub, context).await;
-            }
-            Some(PendingDownload::StableReleaseDownload) => {
-                self.build_progress_screen(
-                    &OtaDownloadKind::StableRelease.progress_label(0),
-                    context,
-                );
-                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-                self.pending_download = Some(PendingDownload::StableReleaseDownload);
-                self.start_stable_release_download(hub, context).await;
             }
             None => {}
         }
@@ -1436,18 +1540,8 @@ impl View for OtaView {
             }
             Event::Github(GithubEvent::DeviceAuthExpired) => self.on_device_auth_expired(hub),
             Event::Github(GithubEvent::DeviceAuthError(msg)) => self.on_device_auth_error(msg, hub),
-            Event::Github(GithubEvent::StableReleaseCheck(outcome)) => {
-                self.on_stable_release_check(outcome.clone(), hub)
-            }
-            Event::StartStableReleaseDownload => {
-                self.pending_download = Some(PendingDownload::StableReleaseDownload);
-                self.build_progress_screen(
-                    &OtaDownloadKind::StableRelease.progress_label(0),
-                    context,
-                );
-                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-                self.start_stable_release_download(hub, context).await;
-                true
+            Event::StableReleaseChecked { outcome, tag } => {
+                self.on_stable_release_check(outcome.clone(), tag.clone(), hub, rq, context)
             }
             _ => false,
         }
@@ -2108,6 +2202,120 @@ mod tests {
         assert_eq!(jobs.len(), 2, "both view-owned jobs must be joined");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn show_ota_view_for_starts_the_exact_target_without_a_dialog() {
+        let mut context = create_test_context().await;
+        context.online = true;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut parent = FakeParentView::new(rect![0, 0, 600, 800]);
+
+        let target = OtaDownloadKind::PullRequestBuild {
+            number: 42,
+            run_id: 100,
+            head_sha: "cafebabe".to_owned(),
+        };
+
+        assert!(show_ota_view_for(
+            target.clone(),
+            &mut parent,
+            &hub,
+            &mut rq,
+            &mut context
+        ));
+
+        let ota = parent
+            .children
+            .iter_mut()
+            .find_map(|child| child.downcast_mut::<OtaView>())
+            .expect("show_ota_view_for must add an OtaView");
+        assert!(
+            !ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<Dialog>().is_some()),
+            "the source dialog must not be shown for an exact target"
+        );
+        assert_eq!(
+            ota.pending_download,
+            Some(PendingDownload::Download(target.clone()))
+        );
+
+        if ota.download_job.is_none() {
+            ota.on_device_auth_complete(
+                &SecretString::from("test-token"),
+                &hub,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+        }
+
+        assert_eq!(ota.started_kind, Some(target));
+        assert!(
+            ota.download_job.is_some(),
+            "the exact target must start a download job"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sign_in_rejection_resumes_the_same_exact_target() {
+        let mut context = create_test_context().await;
+        context.online = true;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let target = OtaDownloadKind::MainBranchBuild {
+            run_id: 77,
+            head_sha: "deadbeefdeadbeef".to_owned(),
+        };
+
+        let mut ota = create_ota_view(&mut context);
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("stale-token"));
+        ota.start_target_download(target.clone(), &hub, &mut rq, &mut context);
+        assert_eq!(ota.started_kind, Some(target.clone()));
+
+        let handled = ota
+            .handle_event(
+                &Event::Github(GithubEvent::TokenInvalid),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+        assert!(handled);
+        assert_eq!(
+            ota.pending_download,
+            Some(PendingDownload::Download(target.clone())),
+            "the rejected target must stay pending"
+        );
+        assert!(
+            ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<DeviceAuthView>().is_some()),
+            "a rejected token must show the device auth view"
+        );
+
+        ota.handle_event(
+            &Event::Github(GithubEvent::DeviceAuthComplete(SecretString::from(
+                "fresh-token",
+            ))),
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+
+        assert_eq!(
+            ota.started_kind,
+            Some(target),
+            "the resumed download must use the byte-identical target"
+        );
+    }
+
     fn ota_view_with_jobs(
         download_job: Option<crate::runtime::Job>,
         check_job: Option<crate::runtime::Job>,
@@ -2128,6 +2336,7 @@ mod tests {
             download_committed: false,
             download_job,
             check_job,
+            started_kind: None,
         }
     }
 }

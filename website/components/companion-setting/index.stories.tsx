@@ -194,6 +194,8 @@ export const LibraryPanelStory: Story = {
       library={library}
       finishedOptions={finishedOptions}
       disabled={false}
+      removalAllowed
+      removalHint="Selected and only libraries cannot be removed"
       onListDirectory={mockListDirectory}
       onUpdate={() => undefined}
       onRemove={() => undefined}

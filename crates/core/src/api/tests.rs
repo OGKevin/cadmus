@@ -169,6 +169,7 @@ async fn open_companion_with_wifi_off_notifies_instead_of_showing_a_code() {
         Event::Notification(crate::view::NotificationEvent::Show(_))
     )));
     assert!(crate::view::common::locate_by_id(harness.view.as_ref(), ViewId::Companion).is_none());
+    assert!(harness.context.api.starting_view.is_none());
     assert!(!harness.context.api.is_on());
 }
 
@@ -329,7 +330,7 @@ async fn turn_off_then_on_before_the_pending_start_drains_keeps_only_the_new_lis
     })
     .unwrap();
     crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
-        turn_off(context)
+        turn_off(context, public_proto::GoodbyeReason::Stopped)
     });
     crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
         turn_on(hub, context, "127.0.0.1:0".parse().unwrap(), true)
@@ -342,6 +343,201 @@ async fn turn_off_then_on_before_the_pending_start_drains_keeps_only_the_new_lis
     assert!(harness.context.api.is_on());
     assert!(harness.context.api.local_addr().is_some());
     assert!(holds_public_api_lease(&harness));
+}
+
+#[cfg(feature = "emulator")]
+fn root_child_ids(harness: &DeviceRuntimeHarness) -> Vec<Id> {
+    harness
+        .view
+        .children()
+        .iter()
+        .map(|child| child.id())
+        .collect()
+}
+
+#[cfg(feature = "emulator")]
+fn companion_child_ids(harness: &DeviceRuntimeHarness) -> Vec<Id> {
+    harness
+        .view
+        .children()
+        .iter()
+        .filter(|child| child.view_id() == Some(ViewId::Companion))
+        .map(|child| child.id())
+        .collect()
+}
+
+#[cfg(feature = "emulator")]
+/// Replaces the pending start with one whose bind result is a failure on the current generation.
+fn stage_failed_start(harness: &mut DeviceRuntimeHarness) {
+    drop(harness.context.api.take_pending_start());
+    let generation = harness.context.api.begin_start();
+    let tx = harness.context.api.sender();
+    let (result_tx, result) = oneshot::channel();
+    let job = Job::spawn(move |_cancel| async move {
+        let _ = result_tx.send(Err(StartError::WifiOff));
+        let _ = tx.send(Command::ListenerReady { generation });
+    });
+    harness.context.api.pending_start = Some(public::PendingStart { job, result });
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn menu_open_pushes_the_starting_view_before_the_listener_binds() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    let starting = harness.context.api.starting_view.expect("starting view");
+    assert_eq!(companion_child_ids(&harness), vec![starting]);
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bind_success_swaps_the_starting_view_for_the_running_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    let before = root_child_ids(&harness);
+    let starting = harness.context.api.starting_view.expect("starting view");
+    drive_listener_start(&mut harness).await;
+    let after = root_child_ids(&harness);
+    let index = before.iter().position(|id| *id == starting).expect("index");
+    assert_eq!(after.len(), before.len());
+    assert_ne!(after[index], starting);
+    assert_eq!(companion_child_ids(&harness), vec![after[index]]);
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_keeps_the_running_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    drive_listener_start(&mut harness).await;
+    let running = companion_child_ids(&harness);
+    assert_eq!(running.len(), 1);
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| {
+        suspend(context)
+    });
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::ApiResume, hub, bus, rq, context, runtime)
+    });
+    drive_listener_start(&mut harness).await;
+    assert_eq!(companion_child_ids(&harness), running);
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn debug_emulator_start_opens_no_view() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        turn_on_default(hub, context)
+    });
+    drive_listener_start(&mut harness).await;
+    assert!(harness.context.api.is_on());
+    assert!(companion_child_ids(&harness).is_empty());
+    assert!(harness.context.api.starting_view.is_none());
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_on_the_starting_screen_cancels_the_pending_start() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_some());
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_none());
+    assert!(harness.context.api.pending_start.is_none());
+    pump(&mut harness, 20).await;
+    assert!(!harness.context.api.is_on());
+    assert!(harness.context.api.local_addr().is_none());
+    assert!(!holds_public_api_lease(&harness));
+}
+
+#[cfg(feature = "emulator")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_start_closes_the_starting_screen() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Select(crate::view::EntryId::OpenCompanion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    stage_failed_start(&mut harness);
+    drive_listener_start(&mut harness).await;
+    let events = harness.drain_hub();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Close(ViewId::Companion)))
+    );
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(harness.context.api.starting_view.is_none());
+    assert!(!harness.context.api.is_on());
+    assert!(!holds_public_api_lease(&harness));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1594,7 +1790,7 @@ async fn status_reports_the_compile_time_version() {
     let body = drive_request(&mut harness, async move {
         http_exchange(
             addr,
-            "POST /cadmus.api.shared.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            "POST /cadmus.api.public.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
         )
         .await
     })
@@ -1846,7 +2042,7 @@ async fn grpc_status(addr: SocketAddr) -> (u16, String, usize, Option<String>) {
     let request = http::Request::builder()
         .method(http::Method::POST)
         .uri(format!(
-            "http://{addr}/cadmus.api.shared.v1.Status/GetStatus"
+            "http://{addr}/cadmus.api.public.v1.Status/GetStatus"
         ))
         .header(http::header::CONTENT_TYPE, "application/grpc+proto")
         .header("te", "trailers")
@@ -2182,6 +2378,7 @@ async fn loopback_serves_only_the_internal_placeholder() {
         "cadmus.api.shared.v1.Status/GetStatus",
         "cadmus.api.shared.v1.Settings/GetSettings",
         "cadmus.api.shared.v1.FileOps/ListDirectory",
+        "cadmus.api.shared.v1.Status/GetStatus",
     ] {
         let response = http_exchange(
             private,
@@ -2198,6 +2395,7 @@ async fn loopback_serves_only_the_internal_placeholder() {
 
 #[test]
 fn access_log_names_the_router() {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -2232,6 +2430,8 @@ fn access_log_names_the_router() {
             "/cadmus.api.internal.v1.Placeholder/Ping",
             http::StatusCode::OK,
             Duration::from_millis(2),
+            Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))),
+            "cadmus-test/1.0",
         );
     });
 
@@ -2239,6 +2439,11 @@ fn access_log_names_the_router() {
     assert!(logged.contains("router=\"internal\""), "{logged}");
     assert!(logged.contains("status=200"), "{logged}");
     assert!(logged.contains("api request"), "{logged}");
+    assert!(logged.contains("client_ip=192.0.2.7"), "{logged}");
+    assert!(
+        logged.contains("user_agent=\"cadmus-test/1.0\""),
+        "{logged}"
+    );
 }
 
 async fn http_get(addr: SocketAddr, path: &str) -> String {
@@ -2272,6 +2477,227 @@ async fn http_exchange(addr: SocketAddr, req: &str) -> String {
         .expect("response read timed out")
         .unwrap();
     String::from_utf8_lossy(&buf).to_string()
+}
+
+/// Polls the main loop `rounds` times, 10 ms apart, so open requests can finish.
+async fn pump(harness: &mut DeviceRuntimeHarness, rounds: usize) {
+    for _ in 0..rounds {
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            handle_event(&Event::Api, hub, bus, rq, context, runtime)
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A `cadmus.api.public.v1.Status/Watch` request: one empty Connect envelope.
+fn watch_request() -> Vec<u8> {
+    let mut request = b"POST /cadmus.api.public.v1.Status/Watch HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/connect+json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 7\r\nConnection: close\r\n\r\n".to_vec();
+    request.extend_from_slice(&[0, 0, 0, 0, 2]);
+    request.extend_from_slice(b"{}");
+    request
+}
+
+/// Opens a Watch stream and reads until `needle` arrives, leaving the stream open.
+async fn open_watch_until(addr: SocketAddr, needle: &str) -> (tokio::net::TcpStream, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(&watch_request()).await.unwrap();
+    let mut seen = Vec::new();
+    let mut chunk = [0u8; 1024];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !String::from_utf8_lossy(&seen).contains(needle) {
+            let read = stream.read(&mut chunk).await.unwrap();
+            assert!(read > 0, "watch ended before {needle}");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .expect("watch message timed out");
+    (stream, String::from_utf8_lossy(&seen).to_string())
+}
+
+/// Polls the main loop until the spawned watch ends, then returns its bytes as text.
+async fn finish_watch(
+    harness: &mut DeviceRuntimeHarness,
+    watch: tokio::task::JoinHandle<Vec<u8>>,
+) -> String {
+    for _ in 0..300 {
+        if watch.is_finished() {
+            break;
+        }
+        pump(harness, 1).await;
+    }
+    assert!(watch.is_finished(), "watch did not end");
+    let bytes = watch.await.unwrap();
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+/// `cadmus.api.public.v1.Status/GetStatus`, with no PIN.
+async fn status_get(addr: SocketAddr) -> String {
+    let port = addr.port();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Status/GetStatus HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .await
+}
+
+/// `cadmus.api.public.v1.Status/CheckPin` with an optional bearer header.
+async fn status_check_pin(addr: SocketAddr, authorization: Option<&str>) -> String {
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Status/CheckPin HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_is_only_routed_on_the_companion_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let (on_public, on_loopback) = drive_request(&mut harness, async move {
+        tokio::join!(status_get(public), status_get(private))
+    })
+    .await;
+    assert!(on_public.starts_with("HTTP/1.1 200"), "{on_public}");
+    assert!(on_loopback.starts_with("HTTP/1.1 404"), "{on_loopback}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn check_pin_answers_only_for_the_stored_pin() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let valid = format!("Bearer {token}");
+    let wrong = wrong_token(&token);
+    let (ok, rejected, missing) = drive_request(&mut harness, async move {
+        (
+            status_check_pin(addr, Some(&valid)).await,
+            status_check_pin(addr, Some(&wrong)).await,
+            status_check_pin(addr, None).await,
+        )
+    })
+    .await;
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
+    assert!(rejected.contains("unauthenticated"), "{rejected}");
+    assert!(missing.starts_with("HTTP/1.1 401"), "{missing}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_lockout_ends_open_watches_with_pin_lockout() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let request = watch_request();
+    let watch = tokio::spawn(async move { http_exchange_bytes(addr, &request).await });
+    pump(&mut harness, 30).await;
+    for _ in 0..MAX_AUTH_FAILURES {
+        let wrong = wrong_token(&token);
+        let rejected = drive_request(&mut harness, async move {
+            status_check_pin(addr, Some(&wrong)).await
+        })
+        .await;
+        assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
+    }
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(&Event::Api, hub, bus, rq, context, runtime)
+    });
+    assert!(!harness.context.api.is_on());
+    let text = finish_watch(&mut harness, watch).await;
+    assert!(text.contains("\"status\""), "{text}");
+    assert!(
+        text.contains("\"goodbye\":{\"reason\":\"GOODBYE_REASON_PIN_LOCKOUT\"}"),
+        "{text}"
+    );
+}
+
+async fn watch_ends_with_goodbye(reason: public_proto::GoodbyeReason, wire_name: &str) {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let request = watch_request();
+    let watch = tokio::spawn(async move { http_exchange_bytes(addr, &request).await });
+    pump(&mut harness, 30).await;
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| turn_off(
+        context, reason
+    ));
+    let text = finish_watch(&mut harness, watch).await;
+    assert!(text.contains("\"status\""), "{text}");
+    let goodbye = format!("\"goodbye\":{{\"reason\":\"{wire_name}\"}}");
+    assert!(text.contains(&goodbye), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watch_ends_with_a_goodbye_carrying_each_stop_reason() {
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::Stopped,
+        "GOODBYE_REASON_STOPPED",
+    )
+    .await;
+    watch_ends_with_goodbye(public_proto::GoodbyeReason::Sleep, "GOODBYE_REASON_SLEEP").await;
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::UsbShare,
+        "GOODBYE_REASON_USB_SHARE",
+    )
+    .await;
+    watch_ends_with_goodbye(
+        public_proto::GoodbyeReason::OtaHandOff,
+        "GOODBYE_REASON_OTA_HAND_OFF",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fifth_watch_is_refused_with_resource_exhausted() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let open = drive_request(&mut harness, async move {
+        let mut streams = Vec::new();
+        for _ in 0..4 {
+            streams.push(open_watch_until(addr, "\"status\"").await);
+        }
+        streams
+    })
+    .await;
+    assert_eq!(open.len(), 4);
+    let request = watch_request();
+    let refused = drive_request(&mut harness, async move {
+        let bytes = http_exchange_bytes(addr, &request).await;
+        String::from_utf8_lossy(&bytes).to_string()
+    })
+    .await;
+    assert!(refused.contains("resource_exhausted"), "{refused}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2390,4 +2816,556 @@ async fn logging_toggle_switches_logging_off() {
     assert!(!harness.context.settings.logging.enabled);
     let doc = get_settings(&mut harness).await.expect("read");
     assert!(!telemetry_of(&doc).logging_enabled);
+}
+
+/// One `cadmus.api.public.v1.Ota` unary call.
+async fn ota_call(
+    addr: SocketAddr,
+    authorization: Option<&str>,
+    method: &str,
+    payload: &str,
+) -> String {
+    let port = addr.port();
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Ota/{method} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    )
+    .await
+}
+
+fn ota_json<T: serde::de::DeserializeOwned>(response: &str) -> T {
+    let (_, body) = http_parts(response.as_bytes());
+    serde_json::from_slice(&body).expect("ota response json")
+}
+
+fn ota_state(harness: &DeviceRuntimeHarness, base: Option<http::Uri>) -> super::ota::OtaRpc {
+    super::ota::OtaRpc::test(
+        harness.context.device.install_dir(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        base,
+        None,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ota_is_only_routed_on_the_companion_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let (with_pin, without_pin, on_loopback) = tokio::join!(
+        ota_call(public, Some(&authorization), "GetSignIn", "{}"),
+        ota_call(public, None, "GetSignIn", "{}"),
+        ota_call(private, None, "GetSignIn", "{}")
+    );
+    assert!(with_pin.starts_with("HTTP/1.1 200"), "{with_pin}");
+    assert!(without_pin.starts_with("HTTP/1.1 401"), "{without_pin}");
+    assert!(on_loopback.starts_with("HTTP/1.1 404"), "{on_loopback}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_lists_the_ota_service() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let response = http_get(addr, "/openapi.json").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .expect("headers end");
+    assert!(
+        body.contains("/cadmus.api.public.v1.Ota/GetOverview"),
+        "Ota missing from the document: {body}"
+    );
+    assert!(
+        body.contains("/cadmus.api.public.v1.Status/GetStatus"),
+        "Status missing from the document: {body}"
+    );
+}
+
+/// The install directory, and with it the GitHub sign-in file, plus the
+/// device-flow override are shared by every harness in the test process.
+/// Tests that write either take this lock, so a full-suite run cannot
+/// interleave them.
+static SHARED_SIGN_IN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signed_out_overview_returns_only_the_stable_release() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let server = MockGithub::start(|target| {
+        if target.ends_with("/releases/latest") {
+            MockResponse::json(r#"{"tag_name":"v99.0.0","assets":[]}"#)
+        } else {
+            MockResponse::not_found()
+        }
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+    let overview = state.overview().await.expect("overview");
+    assert!(!overview.signed_in);
+    assert_eq!(
+        overview.installed_version,
+        crate::version::get_current_version().to_string()
+    );
+    assert_eq!(overview.stable.tag, "v99.0.0");
+    assert!(!overview.main_branch.is_set());
+    assert_eq!(server.requests().len(), 1);
+
+    let error = state
+        .pull_requests(1)
+        .await
+        .expect_err("signed out listing");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("test-token".to_owned()),
+        &install_dir,
+    )
+    .unwrap();
+    let pulls = r#"[{"number":7,"title":"Fix","user":{"login":"octo"},"draft":false,"head":{"sha":"abc1234","repo":{"full_name":"ogkevin/cadmus"}},"base":{"repo":{"full_name":"ogkevin/cadmus"}},"updated_at":"2026-01-01T00:00:00Z","body":"Body","html_url":"https://github.com/ogkevin/cadmus/pull/7","state":"open"}]"#.to_owned();
+    let job_name = crate::github::builds::kobo_job_name().to_owned();
+    let artifact = cfg_select! {
+        feature = "test" => { format!("{}7", crate::github::builds::ARTIFACT_XZ_TEST_PREFIX) }
+        _ => { format!("{}7", crate::github::builds::ARTIFACT_XZ_PREFIX) }
+    };
+    let server = MockGithub::start(move |target| {
+        if target.starts_with("/repos/ogkevin/cadmus/pulls?") {
+            return MockResponse::json(pulls.clone());
+        }
+        if target.starts_with("/repos/ogkevin/cadmus/actions/runs?head_sha=") {
+            return MockResponse::json(
+                r#"{"workflow_runs":[{"name":"Cargo","id":42,"status":"completed","head_sha":"abc1234","updated_at":"2026-01-01T00:00:00Z","head_commit":{"message":"m"}}]}"#,
+            );
+        }
+        if target.ends_with("/jobs?per_page=100") {
+            return MockResponse::json(format!(
+                r#"{{"jobs":[{{"name":"{job_name}","status":"completed","conclusion":"success","completed_at":"2026-01-01T00:01:00Z","steps":[]}}]}}"#
+            ));
+        }
+        if target.ends_with("/artifacts?per_page=50") {
+            return MockResponse::json(format!(
+                r#"{{"artifacts":[{{"name":"{artifact}","id":1,"size_in_bytes":10,"expired":false}}]}}"#
+            ));
+        }
+        MockResponse::not_found()
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+
+    let page = state.pull_requests(1).await.expect("page");
+    assert_eq!(page.pull_requests.len(), 1);
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "listing must not resolve Build statuses: {:?}",
+        server.requests()
+    );
+
+    let first = state
+        .build_status(7, "abc1234")
+        .await
+        .expect("first status");
+    assert_eq!(first.state.to_i32(), public_proto::BuildState::Ready as i32);
+    assert_eq!(first.run_id, 42);
+    let after_first = server.requests().len();
+
+    let second = state
+        .build_status(7, "abc1234")
+        .await
+        .expect("second status");
+    assert_eq!(second, first);
+    assert_eq!(
+        server.requests().len(),
+        after_first,
+        "a completed status must come from the cache: {:?}",
+        server.requests()
+    );
+
+    let error = state
+        .build_status(7, "abc&event=push")
+        .await
+        .expect_err("non-hex commit");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("revoked-token".to_owned()),
+        &install_dir,
+    )
+    .unwrap();
+    let server = MockGithub::start(|_| MockResponse {
+        status: 401,
+        body: r#"{"message":"Bad credentials"}"#.to_owned(),
+        headers: Vec::new(),
+    })
+    .await;
+    let state = ota_state(&harness, Some(server.base_uri()));
+    let error = state.pull_requests(1).await.expect_err("revoked token");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert!(
+        crate::github::device_flow::load_token(&install_dir)
+            .unwrap()
+            .is_none(),
+        "the rejected sign-in must be deleted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_start_sign_in_returns_the_running_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let flow = Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+            let flag = Arc::clone(&flag);
+            Job::spawn(move |cancel| async move {
+                sink(DeviceFlowReport::Started {
+                    user_code: "ABCD-1234".to_owned(),
+                    verification_uri: "https://github.com/login/device".to_owned(),
+                    expires_at: std::time::SystemTime::now() + Duration::from_secs(900),
+                });
+                cancel.cancelled().await;
+                flag.store(true, Ordering::SeqCst);
+            })
+        },
+    );
+    let state = super::ota::OtaRpc::test(
+        harness.context.device.install_dir(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+    let first = state.start_sign_in();
+    assert_eq!(
+        first.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    for _ in 0..100 {
+        if !state.sign_in().user_code.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let second = state.start_sign_in();
+    assert_eq!(
+        second.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    assert_eq!(second.user_code, "ABCD-1234");
+    assert_eq!(second.verification_uri, "https://github.com/login/device");
+    assert!(second.expires_at.is_set());
+
+    drop(state);
+    for _ in 0..100 {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "the flow job must be cancelled"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_is_visible_through_get_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::delete_token(&install_dir).unwrap();
+    let flow = Arc::new(
+        move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+            crate::github::device_flow::save_token(
+                &secrecy::SecretString::from("approved-token".to_owned()),
+                &dir,
+            )
+            .unwrap();
+            sink(DeviceFlowReport::Approved);
+            Job::spawn(|_| async {})
+        },
+    );
+    let state = super::ota::OtaRpc::test(
+        install_dir.clone(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+    let started = state.start_sign_in();
+    assert_eq!(
+        started.state.to_i32(),
+        public_proto::SignInState::SignedIn as i32
+    );
+    let sign_in = state.sign_in();
+    assert_eq!(
+        sign_in.state.to_i32(),
+        public_proto::SignInState::SignedIn as i32
+    );
+    assert!(
+        crate::github::device_flow::load_token(&install_dir)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_companion_abandons_a_pending_sign_in() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    super::ota::set_flow_override(Some(Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+            let flag = Arc::clone(&flag);
+            Job::spawn(move |cancel| async move {
+                sink(DeviceFlowReport::Started {
+                    user_code: "WXYZ-9876".to_owned(),
+                    verification_uri: "https://github.com/login/device".to_owned(),
+                    expires_at: std::time::SystemTime::now() + Duration::from_secs(900),
+                });
+                cancel.cancelled().await;
+                flag.store(true, Ordering::SeqCst);
+            })
+        },
+    )));
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let response = ota_call(addr, Some(&authorization), "StartSignIn", "{}").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    for _ in 0..100 {
+        let polled = ota_call(addr, Some(&authorization), "GetSignIn", "{}").await;
+        let sign_in: public_proto::SignIn = ota_json(&polled);
+        if !sign_in.user_code.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    crate::poll_parts!(harness, |_hub, _bus, _rq, context, _runtime| turn_off(
+        context,
+        public_proto::GoodbyeReason::Stopped
+    ));
+    for _ in 0..100 {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    super::ota::set_flow_override(None);
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "stopping the listener must cancel the flow job"
+    );
+}
+
+fn install_stable_payload(tag: &str) -> String {
+    format!(r#"{{"stable":{{"tag":"{tag}"}}}}"#)
+}
+
+async fn request_install(
+    addr: SocketAddr,
+    authorization: String,
+    tag: &'static str,
+) -> public_proto::InstallResponse {
+    let response = ota_call(
+        addr,
+        Some(&authorization),
+        "Install",
+        &install_stable_payload(tag),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    ota_json::<public_proto::InstallResponse>(&response)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_checks_keep_companion_on_and_success_hands_off_after_the_response() {
+    use crate::github::test_support::{MockGithub, MockResponse};
+
+    let server = MockGithub::start(|target| {
+        if target.ends_with("/releases/tags/v99") {
+            return MockResponse::json(
+                r#"{"tag_name":"v99","assets":[{"name":"KoboRoot.tar.xz","browser_download_url":"https://example.invalid/KoboRoot.tar.xz","size":16}]}"#,
+            );
+        }
+        if target.ends_with("/releases/tags/missing") {
+            return MockResponse::json(r#"{"tag_name":"missing","assets":[]}"#);
+        }
+        if target.ends_with("/releases/tags/huge") {
+            return MockResponse::json(
+                r#"{"tag_name":"huge","assets":[{"name":"KoboRoot.tar.xz","browser_download_url":"https://example.invalid/KoboRoot.tar.xz","size":18446744073709551615}]}"#,
+            );
+        }
+        MockResponse::not_found()
+    })
+    .await;
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    harness.context.api.github_api_base = Some(server.base_uri());
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    macro_rules! install {
+        ($tag:expr) => {
+            drive_request(
+                &mut harness,
+                request_install(addr, authorization.clone(), $tag),
+            )
+            .await
+        };
+    }
+
+    harness
+        .context
+        .device
+        .battery()
+        .set_capacity(crate::device::inhibitor::INHIBIT_MIN_CAPACITY_PERCENT - 1.0);
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::BatteryTooLow)
+    );
+    assert!(harness.context.api.is_on());
+    let polled = ota_call(addr, Some(&authorization), "GetSignIn", "{}").await;
+    assert!(polled.starts_with("HTTP/1.1 200"), "{polled}");
+
+    harness.context.device.battery().set_capacity(100.0);
+    harness
+        .view
+        .children_mut()
+        .push(Box::new(crate::view::ota::OtaView::new(
+            &mut harness.context,
+        )));
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::OtaRunning)
+    );
+    assert!(harness.context.api.is_on());
+    harness
+        .view
+        .children_mut()
+        .retain(|child| !child.is::<crate::view::ota::OtaView>());
+
+    let response = install!("missing");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::BuildUnavailable)
+    );
+    assert!(harness.context.api.is_on());
+
+    let response = install!("huge");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::InsufficientSpace)
+    );
+    assert!(response.required_bytes > 0);
+    assert!(response.available_bytes > 0);
+    assert!(harness.context.api.is_on());
+
+    let response = install!("v99");
+    assert_eq!(
+        response.result.as_known(),
+        Some(public_proto::InstallResult::Ok)
+    );
+    let hand_off = loop {
+        let events = harness.drain_hub();
+        if let Some(event) = events
+            .into_iter()
+            .find(|event| matches!(event, Event::OtaHandOff(_)))
+        {
+            break event;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(matches!(
+        hand_off,
+        Event::OtaHandOff(crate::view::ota::OtaDownloadKind::StableRelease { ref tag }) if tag == "v99"
+    ));
+    assert!(
+        harness.context.api.is_on(),
+        "the listener stops only when the hand-off is handled"
+    );
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(
+            &Event::Close(ViewId::Companion),
+            hub,
+            bus,
+            rq,
+            context,
+            runtime,
+        )
+    });
+    assert!(!harness.context.api.is_on());
 }

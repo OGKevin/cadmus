@@ -214,13 +214,21 @@ export type DirectoryListing = {
 
 const settingsUrl = (method: string) =>
   `/cadmus.api.shared.v1.Settings/${method}`;
-const statusUrl = "/cadmus.api.shared.v1.Status/GetStatus";
+const watchUrl = "/cadmus.api.public.v1.Status/Watch";
+const checkPinUrl = "/cadmus.api.public.v1.Status/CheckPin";
 const listDirectoryUrl = "/cadmus.api.shared.v1.FileOps/ListDirectory";
 const getFileUrl = "/cadmus.api.shared.v1.FileOps/GetFile";
 const logsListUrl = "/cadmus.api.public.v1.Logs/List";
 const logsReadUrl = "/cadmus.api.public.v1.Logs/Read";
 const logsSummarizeUrl = "/cadmus.api.public.v1.Logs/Summarize";
 const logsDownloadUrl = "/cadmus.api.public.v1.Logs/Download";
+const otaOverviewUrl = "/cadmus.api.public.v1.Ota/GetOverview";
+const otaListPullRequestsUrl = "/cadmus.api.public.v1.Ota/ListPullRequests";
+const otaGetBuildStatusUrl = "/cadmus.api.public.v1.Ota/GetBuildStatus";
+const otaGetPullRequestUrl = "/cadmus.api.public.v1.Ota/GetPullRequest";
+const otaStartSignInUrl = "/cadmus.api.public.v1.Ota/StartSignIn";
+const otaGetSignInUrl = "/cadmus.api.public.v1.Ota/GetSignIn";
+const otaInstallUrl = "/cadmus.api.public.v1.Ota/Install";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -711,26 +719,172 @@ async function requestError(response: Response): Promise<Error> {
   return Object.assign(new Error(message), { status: response.status, code });
 }
 
+/**
+ * The PIN gate decides, in one place, whether a request may present a PIN.
+ * While a connection hook is attached, only a probe (`CheckPin`) may present a
+ * PIN that is not confirmed for the current device session; every other
+ * request waits for the confirmation and fails locally, without calling
+ * `fetch`, once its PIN was rejected. With no hook attached the gate is open.
+ */
+let gateUsers = 0;
+let gateSession = 0;
+let confirmedPin: string | null = null;
+let rejectedPins = new Set<string>();
+let gateWaiters: Array<() => void> = [];
+const rejectionListeners = new Set<(pin: string) => void>();
+
+type PinCheck = { pin: string; session: number; outcome: Promise<void> };
+let lastPinCheck: PinCheck | null = null;
+
+function wakeGateWaiters() {
+  const waiters = gateWaiters;
+  gateWaiters = [];
+  for (const wake of waiters) wake();
+}
+
+function resetPinGate() {
+  gateSession += 1;
+  confirmedPin = null;
+  rejectedPins = new Set();
+  gateWaiters = [];
+}
+
+/** Closes the gate for a new connection hook; the returned function detaches it. */
+export function attachPinGate(): () => void {
+  if (gateUsers === 0) resetPinGate();
+  gateUsers += 1;
+  let attached = true;
+  return () => {
+    if (!attached) return;
+    attached = false;
+    gateUsers -= 1;
+    if (gateUsers === 0) resetPinGate();
+  };
+}
+
+/** A new device session began: no PIN is confirmed until `CheckPin` succeeds again. */
+export function startPinSession(): void {
+  gateSession += 1;
+  confirmedPin = null;
+}
+
+export function currentPinSession(): number {
+  return gateSession;
+}
+
+/** Opens the gate for `pin` if it was checked in `session`, which must still be current. */
+export function confirmPin(pin: string, session: number): void {
+  if (gateUsers === 0 || session !== gateSession || rejectedPins.has(pin)) {
+    return;
+  }
+  confirmedPin = pin;
+  wakeGateWaiters();
+}
+
+/** Remembers that the device refused `pin`, fails its waiting requests, and tells listeners once. */
+export function markPinRejected(pin: string): void {
+  if (gateUsers === 0 || rejectedPins.has(pin)) return;
+  rejectedPins.add(pin);
+  if (confirmedPin === pin) confirmedPin = null;
+  wakeGateWaiters();
+  for (const listener of rejectionListeners) listener(pin);
+}
+
+/** Lets a PIN the user typed again be presented even though it was rejected before. */
+export function allowPin(pin: string): void {
+  rejectedPins.delete(pin);
+}
+
+export function isPinRejected(pin: string): boolean {
+  return rejectedPins.has(pin);
+}
+
+export function onPinRejected(listener: (pin: string) => void): () => void {
+  rejectionListeners.add(listener);
+  return () => {
+    rejectionListeners.delete(listener);
+  };
+}
+
+function localUnauthorized(): Error {
+  return Object.assign(new Error("Companion PIN was rejected"), {
+    status: 401,
+    code: "unauthenticated",
+  });
+}
+
+async function admitPin(pin: string, probe: boolean): Promise<void> {
+  for (;;) {
+    if (gateUsers === 0) return;
+    if (rejectedPins.has(pin)) throw localUnauthorized();
+    if (probe || confirmedPin === pin) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    gateWaiters.push(resolve);
+    await promise;
+  }
+}
+
+async function withPin<T>(
+  pin: string,
+  probe: boolean,
+  send: () => Promise<T>,
+): Promise<T> {
+  await admitPin(pin, probe);
+  try {
+    return await send();
+  } catch (error) {
+    if (isUnauthorized(error)) markPinRejected(pin);
+    throw error;
+  }
+}
+
 async function postJson(
   token: string,
   url: string,
   body: unknown,
+  probe = false,
 ): Promise<unknown> {
-  const response = await fetch(url, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-    },
-    body: JSON.stringify(body),
+  return withPin(token, probe, async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await requestError(response);
+    const text = await response.text();
+    if (!text) return {};
+    return JSON.parse(text) as unknown;
   });
-  if (!response.ok) throw await requestError(response);
-  const text = await response.text();
-  if (!text) return {};
-  return JSON.parse(text) as unknown;
+}
+
+export async function getFile(token: string, path: string): Promise<Blob> {
+  return withPin(token, false, async () => {
+    const response = await fetch(getFileUrl, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": CONNECT_STREAM_TYPE,
+        "Connect-Protocol-Version": "1",
+      },
+      body: connectFrame(JSON.stringify({ path })),
+    });
+    if (!response.ok) throw await requestError(response);
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith(CONNECT_STREAM_TYPE)) {
+      throw new Error(
+        `Companion file response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
+      );
+    }
+    return parseFileChunks(response);
+  });
 }
 
 export function isUnauthorized(error: unknown): boolean {
@@ -844,36 +998,24 @@ export async function listDirectory(
   return parseDirectoryListing(await postJson(token, listDirectoryUrl, body));
 }
 
-export async function getFile(token: string, path: string): Promise<Blob> {
-  const response = await fetch(getFileUrl, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": CONNECT_STREAM_TYPE,
-      "Connect-Protocol-Version": "1",
-    },
-    body: connectFrame(JSON.stringify({ path })),
-  });
-  if (!response.ok) throw await requestError(response);
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith(CONNECT_STREAM_TYPE)) {
-    throw new Error(
-      `Companion file response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
-    );
-  }
-  return parseFileChunks(response);
-}
-
 export type CompanionStatus = {
   version: string;
   hostname: string;
   locale: string;
 };
 
-export type CompanionProbe =
-  ({ state: "up" } & CompanionStatus) | { state: "down" } | { state: "absent" };
+export type GoodbyeReason =
+  | "stopped"
+  | "sleep"
+  | "pinLockout"
+  | "usbShare"
+  | "otaHandOff"
+  | "unspecified";
+
+export type CompanionEvent =
+  | { kind: "status"; status: CompanionStatus }
+  | { kind: "keepAlive" }
+  | { kind: "goodbye"; reason: GoodbyeReason };
 
 function statusText(body: Record<string, unknown>, key: string) {
   const value = body[key];
@@ -908,31 +1050,68 @@ function localeText(body: Record<string, unknown>) {
   return locale.slice("LOCALE_".length).toLowerCase().replace("_", "-");
 }
 
-export async function probeCompanion(): Promise<CompanionProbe> {
-  const response = await fetch(statusUrl, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
+const goodbyeReasons: Record<string, GoodbyeReason | undefined> = {
+  GOODBYE_REASON_STOPPED: "stopped",
+  GOODBYE_REASON_SLEEP: "sleep",
+  GOODBYE_REASON_PIN_LOCKOUT: "pinLockout",
+  GOODBYE_REASON_USB_SHARE: "usbShare",
+  GOODBYE_REASON_OTA_HAND_OFF: "otaHandOff",
+};
+
+function parseCompanionEvent(message: unknown): CompanionEvent {
+  const event = expectRecord(message, "watch event");
+  if ("status" in event) {
+    const status = expectRecord(event.status, "status");
+    return {
+      kind: "status",
+      status: {
+        version: versionText(status),
+        hostname: statusText(status, "hostname"),
+        locale: localeText(status),
+      },
+    };
+  }
+  if ("keepAlive" in event) return { kind: "keepAlive" };
+  if ("goodbye" in event) {
+    const goodbye = expectRecord(event.goodbye, "goodbye");
+    const code = statusText(goodbye, "reason");
+    const reason = Object.hasOwn(goodbyeReasons, code)
+      ? goodbyeReasons[code]
+      : undefined;
+    return { kind: "goodbye", reason: reason ?? "unspecified" };
+  }
+  throw new Error(
+    "Companion watch event is not a status, keep-alive, or goodbye",
+  );
+}
+
+export async function watchCompanion(
+  onEvent: (event: CompanionEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  await postStream(
+    null,
+    watchUrl,
+    {},
+    (message) => {
+      onEvent(parseCompanionEvent(message));
     },
-    body: "{}",
-  });
-  const body: unknown = await response.json().catch(() => null);
-  if (response.status === 503 && isRecord(body) && body.companion === "down") {
-    return { state: "down" };
+    signal,
+  );
+}
+
+/**
+ * Checks `token` against the device. One check per PIN and device session: a call
+ * while one is pending, or after it settled in the same session, shares its outcome.
+ */
+export function checkPin(token: string): Promise<void> {
+  const session = gateSession;
+  if (lastPinCheck?.pin === token && lastPinCheck.session === session) {
+    return lastPinCheck.outcome;
   }
-  const version = isRecord(body) ? versionText(body) : "";
-  if (!response.ok || !isRecord(body) || !version) {
-    return { state: "absent" };
-  }
-  return {
-    state: "up",
-    version,
-    hostname: statusText(body, "hostname"),
-    locale: localeText(body),
-  };
+  const outcome = postJson(token, checkPinUrl, {}, true).then(() => undefined);
+  lastPinCheck = { pin: token, session, outcome };
+  return outcome;
 }
 
 export type LogKind = "run" | "launcher";
@@ -1183,32 +1362,36 @@ function parseDownloadEvent(value: unknown): LogDownloadEvent {
 }
 
 async function postStream(
-  token: string,
+  token: string | null,
   url: string,
   body: unknown,
   onMessage: (message: unknown) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(url, {
-    method: "POST",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": CONNECT_STREAM_TYPE,
-      "Connect-Protocol-Version": "1",
-    },
-    body: connectFrame(JSON.stringify(body)),
-    signal,
-  });
-  if (!response.ok) throw await requestError(response);
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith(CONNECT_STREAM_TYPE)) {
-    throw new Error(
-      `Companion stream response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
-    );
-  }
-  await readConnectMessages(response, onMessage);
+  const send = async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+        "Content-Type": CONNECT_STREAM_TYPE,
+        "Connect-Protocol-Version": "1",
+      },
+      body: connectFrame(JSON.stringify(body)),
+      signal,
+    });
+    if (!response.ok) throw await requestError(response);
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith(CONNECT_STREAM_TYPE)) {
+      throw new Error(
+        `Companion stream response content type is ${type}; expected ${CONNECT_STREAM_TYPE} frames`,
+      );
+    }
+    await readConnectMessages(response, onMessage);
+  };
+  if (token === null) return send();
+  return withPin(token, false, send);
 }
 
 export async function listLogs(token: string): Promise<LogFile[]> {
@@ -1266,5 +1449,348 @@ export async function downloadLogs(
     { logIds },
     (message) => onEvent(parseDownloadEvent(message)),
     signal,
+  );
+}
+
+export type OtaBuildState =
+  "ready" | "building" | "failed" | "none" | "unspecified";
+export type OtaNoBuildReason =
+  "skipped" | "expired" | "waiting" | "unspecified";
+export type OtaComparison =
+  "newer" | "equal" | "older" | "incomparable" | "unspecified";
+export type OtaPullRequestState = "open" | "closed" | "merged" | "unspecified";
+export type OtaSignInState =
+  "signedOut" | "pending" | "signedIn" | "expired" | "failed" | "unspecified";
+export type OtaInstallResult =
+  | "ok"
+  | "batteryTooLow"
+  | "otaRunning"
+  | "buildUnavailable"
+  | "insufficientSpace"
+  | "unspecified";
+
+export type OtaBuildStatus = {
+  state: OtaBuildState;
+  runId: number;
+  stepsDone: number;
+  stepsTotal: number;
+  /** RFC 3339 start of the Kobo build; empty when it has not started. */
+  started: string;
+  /** RFC 3339 end of the Kobo build; empty while it runs. */
+  finished: string;
+  reason: OtaNoBuildReason;
+};
+
+export type OtaBuild = {
+  runId: number;
+  headSha: string;
+  finished: string;
+};
+
+export type OtaStableRelease = {
+  tag: string;
+  comparison: OtaComparison;
+};
+
+export type OtaMainBranch = {
+  headSha: string;
+  commit: string;
+  status: OtaBuildStatus;
+  latestReady: OtaBuild | null;
+};
+
+export type OtaOverview = {
+  installedVersion: string;
+  signedIn: boolean;
+  stable: OtaStableRelease | null;
+  mainBranch: OtaMainBranch | null;
+};
+
+export type OtaPullRequest = {
+  number: number;
+  title: string;
+  author: string;
+  fork: boolean;
+  draft: boolean;
+  state: OtaPullRequestState;
+  updated: string;
+  headSha: string;
+  description: string;
+  url: string;
+  /** `unspecified` from `getOtaPullRequest`; the page sets it from `getOtaBuildStatus`. */
+  status: OtaBuildStatus;
+};
+
+export type OtaPullRequestList = {
+  pullRequests: OtaPullRequest[];
+  hasMore: boolean;
+};
+
+export type OtaSignIn = {
+  state: OtaSignInState;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: string;
+  message: string;
+};
+
+export type OtaInstallTarget =
+  | { kind: "stable"; tag: string }
+  | { kind: "pullRequest"; number: number; runId: number; headSha: string }
+  | { kind: "mainBranch"; runId: number; headSha: string };
+
+export type OtaInstallResponse = {
+  result: OtaInstallResult;
+  requiredBytes: number;
+  availableBytes: number;
+};
+
+const OTA_BUILD_STATES: Record<string, OtaBuildState> = {
+  BUILD_STATE_READY: "ready",
+  BUILD_STATE_BUILDING: "building",
+  BUILD_STATE_FAILED: "failed",
+  BUILD_STATE_NONE: "none",
+};
+
+const OTA_NO_BUILD_REASONS: Record<string, OtaNoBuildReason> = {
+  NO_BUILD_REASON_SKIPPED: "skipped",
+  NO_BUILD_REASON_EXPIRED: "expired",
+  NO_BUILD_REASON_WAITING: "waiting",
+};
+
+const OTA_COMPARISONS: Record<string, OtaComparison> = {
+  COMPARISON_NEWER: "newer",
+  COMPARISON_EQUAL: "equal",
+  COMPARISON_OLDER: "older",
+  COMPARISON_INCOMPARABLE: "incomparable",
+};
+
+const OTA_PULL_REQUEST_STATES: Record<string, OtaPullRequestState> = {
+  PULL_REQUEST_STATE_OPEN: "open",
+  PULL_REQUEST_STATE_CLOSED: "closed",
+  PULL_REQUEST_STATE_MERGED: "merged",
+};
+
+const OTA_SIGN_IN_STATES: Record<string, OtaSignInState> = {
+  SIGN_IN_STATE_SIGNED_OUT: "signedOut",
+  SIGN_IN_STATE_PENDING: "pending",
+  SIGN_IN_STATE_SIGNED_IN: "signedIn",
+  SIGN_IN_STATE_EXPIRED: "expired",
+  SIGN_IN_STATE_FAILED: "failed",
+};
+
+const OTA_INSTALL_RESULTS: Record<string, OtaInstallResult> = {
+  INSTALL_RESULT_OK: "ok",
+  INSTALL_RESULT_BATTERY_TOO_LOW: "batteryTooLow",
+  INSTALL_RESULT_OTA_RUNNING: "otaRunning",
+  INSTALL_RESULT_BUILD_UNAVAILABLE: "buildUnavailable",
+  INSTALL_RESULT_INSUFFICIENT_SPACE: "insufficientSpace",
+};
+
+function otaRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function otaRecordField(
+  record: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  return isRecord(record[key]) ? record[key] : null;
+}
+
+function otaString(record: Record<string, unknown>, key: string): string {
+  return typeof record[key] === "string" ? record[key] : "";
+}
+
+function otaBool(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === true;
+}
+
+function otaNumber(record: Record<string, unknown>, key: string): number {
+  const value = record[key];
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function otaList(record: Record<string, unknown>, key: string): unknown[] {
+  const value = record[key];
+  return Array.isArray(value) ? value : [];
+}
+
+function otaEnum<T>(value: unknown, names: Record<string, T>): T | null {
+  return typeof value === "string" && Object.hasOwn(names, value)
+    ? names[value]
+    : null;
+}
+
+export function parseOtaBuildStatus(value: unknown): OtaBuildStatus {
+  const record = otaRecord(value);
+  return {
+    state: otaEnum(record.state, OTA_BUILD_STATES) ?? "unspecified",
+    runId: otaNumber(record, "runId"),
+    stepsDone: otaNumber(record, "stepsDone"),
+    stepsTotal: otaNumber(record, "stepsTotal"),
+    started: otaString(record, "started"),
+    finished: otaString(record, "finished"),
+    reason: otaEnum(record.reason, OTA_NO_BUILD_REASONS) ?? "unspecified",
+  };
+}
+
+export function parseOtaBuild(value: unknown): OtaBuild {
+  const record = otaRecord(value);
+  return {
+    runId: otaNumber(record, "runId"),
+    headSha: otaString(record, "headSha"),
+    finished: otaString(record, "finished"),
+  };
+}
+
+export function parseOtaStableRelease(value: unknown): OtaStableRelease {
+  const record = otaRecord(value);
+  return {
+    tag: otaString(record, "tag"),
+    comparison: otaEnum(record.comparison, OTA_COMPARISONS) ?? "unspecified",
+  };
+}
+
+export function parseOtaMainBranch(value: unknown): OtaMainBranch {
+  const record = otaRecord(value);
+  const latestReady = otaRecordField(record, "latestReady");
+  return {
+    headSha: otaString(record, "headSha"),
+    commit: otaString(record, "commit"),
+    status: parseOtaBuildStatus(record.status),
+    latestReady: latestReady ? parseOtaBuild(latestReady) : null,
+  };
+}
+
+export function parseOtaOverview(value: unknown): OtaOverview {
+  const record = otaRecord(value);
+  const stable = otaRecordField(record, "stable");
+  const mainBranch = otaRecordField(record, "mainBranch");
+  return {
+    installedVersion: otaString(record, "installedVersion"),
+    signedIn: otaBool(record, "signedIn"),
+    stable: stable ? parseOtaStableRelease(stable) : null,
+    mainBranch: mainBranch ? parseOtaMainBranch(mainBranch) : null,
+  };
+}
+
+export function parseOtaPullRequest(value: unknown): OtaPullRequest {
+  const record = otaRecord(value);
+  return {
+    number: otaNumber(record, "number"),
+    title: otaString(record, "title"),
+    author: otaString(record, "author"),
+    fork: otaBool(record, "fork"),
+    draft: otaBool(record, "draft"),
+    state: otaEnum(record.state, OTA_PULL_REQUEST_STATES) ?? "unspecified",
+    updated: otaString(record, "updated"),
+    headSha: otaString(record, "headSha"),
+    description: otaString(record, "description"),
+    url: otaString(record, "url"),
+    status: parseOtaBuildStatus(undefined),
+  };
+}
+
+export function parseOtaPullRequestList(value: unknown): OtaPullRequestList {
+  const record = otaRecord(value);
+  return {
+    pullRequests: otaList(record, "pullRequests").map(parseOtaPullRequest),
+    hasMore: otaBool(record, "hasMore"),
+  };
+}
+
+export function parseOtaSignIn(value: unknown): OtaSignIn {
+  const record = otaRecord(value);
+  return {
+    state: otaEnum(record.state, OTA_SIGN_IN_STATES) ?? "unspecified",
+    userCode: otaString(record, "userCode"),
+    verificationUri: otaString(record, "verificationUri"),
+    expiresAt: otaString(record, "expiresAt"),
+    message: otaString(record, "message"),
+  };
+}
+
+export function parseOtaInstallResponse(value: unknown): OtaInstallResponse {
+  const record = otaRecord(value);
+  return {
+    result: otaEnum(record.result, OTA_INSTALL_RESULTS) ?? "unspecified",
+    requiredBytes: otaNumber(record, "requiredBytes"),
+    availableBytes: otaNumber(record, "availableBytes"),
+  };
+}
+
+function otaInstallBody(target: OtaInstallTarget): Record<string, unknown> {
+  switch (target.kind) {
+    case "stable":
+      return { stable: { tag: target.tag } };
+    case "pullRequest":
+      return {
+        pullRequest: {
+          number: target.number,
+          runId: target.runId,
+          headSha: target.headSha,
+        },
+      };
+    case "mainBranch":
+      return {
+        mainBranch: { runId: target.runId, headSha: target.headSha },
+      };
+  }
+}
+
+export async function getOtaOverview(token: string): Promise<OtaOverview> {
+  return parseOtaOverview(await postJson(token, otaOverviewUrl, {}));
+}
+
+export async function listOtaPullRequests(
+  token: string,
+  page: number,
+): Promise<OtaPullRequestList> {
+  return parseOtaPullRequestList(
+    await postJson(token, otaListPullRequestsUrl, { page }),
+  );
+}
+
+export async function getOtaBuildStatus(
+  token: string,
+  number: number,
+  headSha: string,
+): Promise<OtaBuildStatus> {
+  return parseOtaBuildStatus(
+    await postJson(token, otaGetBuildStatusUrl, { number, headSha }),
+  );
+}
+
+export async function getOtaPullRequest(
+  token: string,
+  number: number,
+): Promise<OtaPullRequest> {
+  return parseOtaPullRequest(
+    await postJson(token, otaGetPullRequestUrl, { number }),
+  );
+}
+
+export async function startOtaSignIn(token: string): Promise<OtaSignIn> {
+  return parseOtaSignIn(await postJson(token, otaStartSignInUrl, {}));
+}
+
+export async function getOtaSignIn(token: string): Promise<OtaSignIn> {
+  return parseOtaSignIn(await postJson(token, otaGetSignInUrl, {}));
+}
+
+export async function installOta(
+  token: string,
+  target: OtaInstallTarget,
+): Promise<OtaInstallResponse> {
+  return parseOtaInstallResponse(
+    await postJson(token, otaInstallUrl, otaInstallBody(target)),
   );
 }

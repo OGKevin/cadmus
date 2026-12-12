@@ -1,6 +1,13 @@
+use super::{DeviceCodeResponse, GithubClient, TokenPollResult};
+use crate::device::wifi::WifiSession;
+use crate::runtime::Job;
 use secrecy::{ExposeSecret, SecretString};
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use tokio_util::sync::CancellationToken;
 
 /// Filename of the token written under [`crate::device::DevicePaths::install_dir()`].
 const TOKEN_FILENAME: &str = ".github_token";
@@ -250,6 +257,193 @@ pub fn delete_token(install_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Wi-Fi lease name held for the whole device-flow request sequence.
+const DEVICE_AUTH_LEASE: &str = "device-auth";
+
+/// Consecutive failed polls tolerated before the job reports a failure.
+const MAX_CONSECUTIVE_POLL_ERRORS: u32 = 8;
+
+/// One report from [`DeviceFlowJob`], for whoever owns the sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeviceFlowReport {
+    /// GitHub issued a code; show it to the user until `expires_at`.
+    Started {
+        user_code: String,
+        verification_uri: String,
+        expires_at: SystemTime,
+    },
+    /// The user authorized and [`save_token`] wrote the sign-in file.
+    Approved,
+    /// The code expired before the user authorized.
+    Expired,
+    /// The flow could not complete; carries a message for the user.
+    Failed(String),
+}
+
+/// The GitHub device-flow job, shared by the device screen and other owners.
+///
+/// Reports through the caller's sink rather than [`crate::view::Event`]s so a
+/// non-view owner (the Companion API session) can observe the same flow without
+/// a view tree. The job saves the sign-in file itself on approval.
+pub(crate) struct DeviceFlowJob;
+
+impl DeviceFlowJob {
+    /// Starts the initiate-then-poll flow as one [`Job`].
+    ///
+    /// Holds the [`DEVICE_AUTH_LEASE`] Wi-Fi lease for the whole sequence, as
+    /// both halves talk to GitHub.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) fn spawn(
+        client: GithubClient,
+        install_dir: PathBuf,
+        wifi_session: Arc<WifiSession>,
+        cancel: CancellationToken,
+        mut report: impl FnMut(DeviceFlowReport) + Send + 'static,
+    ) -> Job<()> {
+        Job::with_token(cancel, move |job_cancel| async move {
+            let _wifi = match wifi_session.acquire(DEVICE_AUTH_LEASE).await {
+                Ok(lease) => lease,
+                Err(error) => {
+                    tracing::warn!(error = %error, "device flow could not acquire Wi-Fi");
+                    report(DeviceFlowReport::Failed(error.to_string()));
+                    return;
+                }
+            };
+            run_flow(&client, &install_dir, &job_cancel, &mut report).await;
+        })
+    }
+}
+
+/// The GitHub calls the flow needs, split out so tests can drive the loop
+/// without a network.
+trait DeviceFlowApi {
+    fn initiate(&self) -> impl Future<Output = Result<DeviceCodeResponse, String>> + Send;
+    fn poll(
+        &self,
+        device_code: &str,
+    ) -> impl Future<Output = Result<TokenPollResult, String>> + Send;
+}
+
+impl DeviceFlowApi for GithubClient {
+    async fn initiate(&self) -> Result<DeviceCodeResponse, String> {
+        self.initiate_device_flow()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn poll(&self, device_code: &str) -> Result<TokenPollResult, String> {
+        self.poll_device_token(device_code)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Initiates and polls, reporting each state and saving the token on approval.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+async fn run_flow(
+    api: &impl DeviceFlowApi,
+    install_dir: &Path,
+    cancel: &CancellationToken,
+    report: &mut impl FnMut(DeviceFlowReport),
+) {
+    let response = tokio::select! {
+        () = cancel.cancelled() => return,
+        response = api.initiate() => match response {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::error!(error = %error, "Device flow initiation failed");
+                report(DeviceFlowReport::Failed(error));
+                return;
+            }
+        },
+    };
+
+    let DeviceCodeResponse {
+        device_code,
+        user_code,
+        verification_uri,
+        expires_in,
+        interval,
+    } = response;
+    let mut interval = Duration::from_secs(interval);
+    let mut poll_errors = 0u32;
+
+    report(DeviceFlowReport::Started {
+        user_code,
+        verification_uri,
+        expires_at: SystemTime::now() + Duration::from_secs(expires_in),
+    });
+
+    loop {
+        sleep_until_cancelled(cancel, interval).await;
+        if cancel.is_cancelled() {
+            tracing::info!("Device flow polling cancelled");
+            return;
+        }
+
+        let poll = tokio::select! {
+            () = cancel.cancelled() => return,
+            poll = api.poll(&device_code) => poll,
+        };
+        match poll {
+            Ok(TokenPollResult::Pending) => {
+                poll_errors = 0;
+                tracing::debug!("Authorization pending, continuing to poll");
+            }
+            Ok(TokenPollResult::SlowDown) => {
+                poll_errors = 0;
+                interval += Duration::from_secs(5);
+                tracing::debug!(interval_secs = interval.as_secs(), "Slowing down poll");
+            }
+            Ok(TokenPollResult::Complete(token)) => {
+                tracing::info!("Device flow authorization complete");
+                match save_token(&token, install_dir) {
+                    Ok(()) => report(DeviceFlowReport::Approved),
+                    Err(error) => {
+                        tracing::error!(error = %error, "Failed to save GitHub token");
+                        report(DeviceFlowReport::Failed(error));
+                    }
+                }
+                return;
+            }
+            Ok(TokenPollResult::Expired) => {
+                tracing::warn!("Device flow code expired");
+                report(DeviceFlowReport::Expired);
+                return;
+            }
+            Ok(TokenPollResult::Cancelled) => {
+                tracing::info!("Device flow cancelled by user on GitHub");
+                report(DeviceFlowReport::Failed(crate::fl!(
+                    "device-auth-cancelled-on-github"
+                )));
+                return;
+            }
+            Err(error) => {
+                poll_errors += 1;
+                if poll_errors > MAX_CONSECUTIVE_POLL_ERRORS {
+                    tracing::error!(error = %error, "Device flow poll error");
+                    report(DeviceFlowReport::Failed(error));
+                    return;
+                }
+                tracing::warn!(
+                    error = %error,
+                    attempt = poll_errors,
+                    "Device flow poll error, retrying"
+                );
+                interval = interval.saturating_add(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+/// Waits for `duration` unless the flow is cancelled first.
+async fn sleep_until_cancelled(cancel: &CancellationToken, duration: Duration) {
+    tokio::select! {
+        () = tokio::time::sleep(duration) => {}
+        () = cancel.cancelled() => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +569,69 @@ mod tests {
     fn load_without_env_token_preserves_saved_token_read_error() {
         let tmp = unreadable_token_dir();
         assert!(ResolvedAuth::load_with(tmp.path(), None).is_err());
+    }
+
+    struct ApprovalApi {
+        token: SecretString,
+    }
+
+    impl DeviceFlowApi for ApprovalApi {
+        async fn initiate(&self) -> Result<DeviceCodeResponse, String> {
+            Ok(DeviceCodeResponse {
+                device_code: "device-code".to_owned(),
+                user_code: "WDJB-MJHT".to_owned(),
+                verification_uri: "https://github.com/login/device".to_owned(),
+                expires_in: 900,
+                interval: 0,
+            })
+        }
+
+        fn poll(
+            &self,
+            _device_code: &str,
+        ) -> impl Future<Output = Result<TokenPollResult, String>> + Send {
+            let token = self.token.clone();
+            async move { Ok(TokenPollResult::Complete(token)) }
+        }
+    }
+
+    #[tokio::test]
+    async fn approval_saves_the_token_and_reports_approved() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let api = ApprovalApi {
+            token: SecretString::from("gho_approved".to_owned()),
+        };
+        let cancel = CancellationToken::new();
+        let mut reports = Vec::new();
+
+        run_flow(&api, tmp.path(), &cancel, &mut |report| {
+            reports.push(report)
+        })
+        .await;
+
+        assert!(matches!(
+            reports.first(),
+            Some(DeviceFlowReport::Started {
+                user_code,
+                expires_at,
+                ..
+            }) if user_code == "WDJB-MJHT" && *expires_at > SystemTime::now()
+        ));
+        assert_eq!(reports.last(), Some(&DeviceFlowReport::Approved));
+        assert!(
+            load_token(tmp.path())
+                .expect("load")
+                .is_some_and(|token| token.expose_secret() == "gho_approved")
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(tmp.path().join(TOKEN_FILENAME))
+                .expect("metadata")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 }

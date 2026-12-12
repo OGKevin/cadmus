@@ -13,7 +13,14 @@ const STREAM_TYPE = "application/connect+json";
 // Every method the Companion site calls, with the request content type it
 // sends: a stream frames its messages, a unary method sends one JSON body.
 const procedures = new Map([
-  ["/cadmus.api.shared.v1.Status/", new Map([["GetStatus", UNARY_TYPE]])],
+  [
+    "/cadmus.api.public.v1.Status/",
+    new Map([
+      ["GetStatus", UNARY_TYPE],
+      ["CheckPin", UNARY_TYPE],
+      ["Watch", STREAM_TYPE],
+    ]),
+  ],
   [
     "/cadmus.api.shared.v1.Settings/",
     new Map([
@@ -41,6 +48,18 @@ const procedures = new Map([
       ["Read", UNARY_TYPE],
       ["Summarize", STREAM_TYPE],
       ["Download", STREAM_TYPE],
+    ]),
+  ],
+  [
+    "/cadmus.api.public.v1.Ota/",
+    new Map([
+      ["GetOverview", UNARY_TYPE],
+      ["ListPullRequests", UNARY_TYPE],
+      ["GetBuildStatus", UNARY_TYPE],
+      ["GetPullRequest", UNARY_TYPE],
+      ["StartSignIn", UNARY_TYPE],
+      ["GetSignIn", UNARY_TYPE],
+      ["Install", UNARY_TYPE],
     ]),
   ],
 ]);
@@ -208,11 +227,9 @@ function apiPortOverride(env = process.env) {
   return port;
 }
 
-const downBody = {
-  companion: "down",
-  message:
-    "No companion is running. Start the emulator with `cargo xtask run-emulator`, then turn Companion on.",
-};
+function unreachable(req) {
+  req.socket.destroy();
+}
 
 function discoverEmulatorPort() {
   const override = apiPortOverride();
@@ -346,7 +363,7 @@ function createHandler(discover) {
     let port = await resolvePort(false);
     if (!port) {
       note("down");
-      sendJson(res, 503, downBody);
+      unreachable(req);
       return;
     }
     if (isSpec ? req.method !== "GET" : req.method !== "POST") {
@@ -415,7 +432,7 @@ function createHandler(discover) {
       return;
     }
     note("down");
-    sendJson(res, 503, downBody);
+    unreachable(req);
   };
 }
 
@@ -508,47 +525,36 @@ async function check() {
   const proxy = listen(async () => null);
   await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
   const address = proxy.address();
-  const status = await fetch(
-    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.Status/GetStatus`,
-  );
-  const statusBody = await status.json();
-  assert.equal(status.status, 503);
-  assert.equal(statusBody.companion, "down");
-  const listing = await fetch(
-    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.FileOps/ListDirectory`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    },
-  );
-  const listingBody = await listing.json();
-  assert.equal(listing.status, 503);
-  assert.equal(listingBody.companion, "down");
-  const file = await fetch(
-    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.FileOps/GetFile`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    },
-  );
-  const fileBody = await file.json();
-  assert.equal(file.status, 503);
-  assert.equal(fileBody.companion, "down");
-  const listed = await fetch(
-    `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.Settings/GetSettings`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    },
-  );
-  assert.equal(listed.status, 503);
-  assert.equal(
-    (await fetch(`http://127.0.0.1:${address.port}/openapi.json`)).status,
-    503,
-  );
+  const base = `http://127.0.0.1:${address.port}`;
+  async function fails(url, init) {
+    await assert.rejects(fetch(url, init));
+  }
+  await fails(`${base}/cadmus.api.public.v1.Status/GetStatus`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  await fails(`${base}/cadmus.api.public.v1.Status/Watch`, {
+    method: "POST",
+    headers: { "content-type": STREAM_TYPE },
+    body: Buffer.alloc(0),
+  });
+  await fails(`${base}/cadmus.api.shared.v1.FileOps/ListDirectory`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  await fails(`${base}/cadmus.api.shared.v1.FileOps/GetFile`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  await fails(`${base}/cadmus.api.shared.v1.Settings/GetSettings`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  await fails(`${base}/openapi.json`);
   const unknown = await fetch(
     `http://127.0.0.1:${address.port}/cadmus.api.shared.v1.Settings/Bogus`,
     {

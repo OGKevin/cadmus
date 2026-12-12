@@ -9,12 +9,15 @@ use crate::fl;
 use crate::runtime::Job;
 use crate::settings::WifiMode;
 use crate::view::{Event, Hub, NotificationEvent, ViewId};
+use cadmus_api_proto::cadmus::api::public::v1::GoodbyeReason;
 use cadmus_api_proto::cadmus::api::shared::v1::{FileOpsExt, SettingsExt};
 use secrecy::SecretString;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 /// Listen address for the public API.
@@ -30,6 +33,9 @@ pub(super) const BIND: SocketAddr = if cfg!(test) {
 } else {
     SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 80)
 };
+
+/// How long a stop waits for open Connection watches to send their Goodbye.
+const GOODBYE_DRAIN: Duration = Duration::from_millis(500);
 
 /// Why the public listener did not stay up.
 #[derive(Debug, Error)]
@@ -83,6 +89,9 @@ pub(super) struct Running {
     pub(super) local_addr: SocketAddr,
     pub(super) locale: cadmus_api_proto::cadmus::api::shared::v1::Locale,
     pub(super) ip: Option<IpAddr>,
+    /// Stop reason announced to open Connection watches before the listener closes.
+    pub(super) goodbye: watch::Sender<Option<GoodbyeReason>>,
+    pub(super) watches: Arc<Semaphore>,
 }
 
 impl Running {
@@ -104,7 +113,14 @@ pub(super) async fn open(hub: &Hub, context: &mut AppContext) -> EventOutcome {
     if context.api.pending_start.is_some() {
         return EventOutcome::Handled;
     }
-    turn_off(context).await;
+    #[cfg(all(debug_assertions, not(test)))]
+    if !site_root(context).exists() {
+        tracing::warn!(
+            path = %site_root(context).display(),
+            "companion site is missing; run 'cadmuscli docs' to serve the pages the QR code advertises"
+        );
+    }
+    turn_off(context, GoodbyeReason::Stopped).await;
     if let Err(error) = turn_on(hub, context, BIND, true).await {
         if matches!(error, StartError::WifiOff) {
             notify_not_online(hub);
@@ -311,6 +327,19 @@ async fn complete_start(
     let awake = acquire_awake_lease(context).await;
     let auth_failures = std::sync::Arc::clone(&context.api.auth_failures);
     let logs = log_sources(context);
+    let ota = super::ota::OtaRpc::new(
+        context.device.install_dir(),
+        context.device.tmp_dir(),
+        std::sync::Arc::clone(&context.wifi_session),
+        tx.clone(),
+        hub.clone(),
+        std::sync::Arc::clone(&context.inhibitor),
+    );
+    #[cfg(test)]
+    let ota = ota.with_api_base(context.api.github_api_base.clone());
+    let (goodbye, goodbye_rx) = watch::channel(None);
+    let watches = Arc::new(Semaphore::new(super::status::MAX_WATCHES));
+    let register_rpcs = register(logs, ota, goodbye_rx, Arc::clone(&watches));
     let job = Job::spawn(move |cancel| async move {
         serve::listen(
             cancel,
@@ -321,7 +350,7 @@ async fn complete_start(
                 scope: serve::Scope::Public,
                 file_root,
                 auth_failures,
-                register: register(logs),
+                register: register_rpcs,
             },
             tx,
             hub_for_job,
@@ -337,6 +366,8 @@ async fn complete_start(
         local_addr,
         locale,
         ip,
+        goodbye,
+        watches,
     });
     tracing::info!(
         port = local_addr.port(),
@@ -348,9 +379,10 @@ async fn complete_start(
 
 /// Stop the public listener and forget the token.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-pub(super) async fn turn_off(context: &mut AppContext) {
+pub(super) async fn turn_off(context: &mut AppContext, reason: GoodbyeReason) {
     context.api.token = None;
-    stop(&mut context.api).await;
+    context.api.starting_view = None;
+    stop(&mut context.api, reason).await;
     context.api.auth_failures.store(0, Ordering::Relaxed);
 }
 
@@ -362,7 +394,7 @@ pub(super) async fn suspend(context: &mut AppContext) {
     if context.api.token.is_none() {
         return;
     }
-    stop(&mut context.api).await;
+    stop(&mut context.api, GoodbyeReason::Sleep).await;
     tracing::info!("public api listener closed for suspend");
 }
 
@@ -389,15 +421,26 @@ pub(super) async fn resume(hub: &Hub, context: &mut AppContext) -> EventOutcome 
 /// mDNS record. Cancelling first frees the port without waiting out the join
 /// deadline, so suspend and shutdown never stall the main loop.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-pub(super) async fn stop(session: &mut ApiSession) {
+pub(super) async fn stop(session: &mut ApiSession, reason: GoodbyeReason) {
     if let Some(pending) = session.take_pending_start() {
         pending.job.cancel();
         let _ = pending.job.join(JOIN_TIMEOUT).await;
     }
     if let Some(running) = session.public.take() {
         let Running {
-            job, lease, mdns, ..
+            job,
+            lease,
+            mdns,
+            goodbye,
+            watches,
+            ..
         } = running;
+        goodbye.send_replace(Some(reason));
+        let _ = tokio::time::timeout(
+            GOODBYE_DRAIN,
+            watches.acquire_many(super::status::MAX_WATCHES as u32),
+        )
+        .await;
         job.cancel();
         let _ = job.join(JOIN_TIMEOUT).await;
         drop(mdns);
@@ -422,12 +465,23 @@ fn site_root(context: &AppContext) -> std::path::PathBuf {
 }
 
 /// Adds the Companion RPCs to the shared router: Settings and FileOps, which
-/// only the public listener serves, and the Companion-only `Logs` service.
-fn register(logs: super::logs::LogSources) -> serve::Register {
+/// only the public listener serves, and the Companion-only `Logs`, `Ota`, and
+/// `Status` services.
+fn register(
+    logs: super::logs::LogSources,
+    ota: super::ota::OtaRpc,
+    goodbye: watch::Receiver<Option<GoodbyeReason>>,
+    watches: Arc<Semaphore>,
+) -> serve::Register {
     Box::new(move |shared, router| {
         let router = SettingsExt::register(std::sync::Arc::clone(shared), router);
         let router = FileOpsExt::register(std::sync::Arc::clone(shared), router);
-        super::public_rpc::register(router, logs)
+        let status = Arc::new(super::status::CompanionStatus {
+            shared: Arc::clone(shared),
+            goodbye,
+            watches,
+        });
+        super::public_rpc::register(router, logs, ota, status)
     })
 }
 

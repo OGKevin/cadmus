@@ -21,6 +21,7 @@ const nextConfig: NextConfig = {
   ...(devProxy
     ? {
         skipTrailingSlashRedirect: true,
+        compress: false,
         async rewrites() {
           return [
             {

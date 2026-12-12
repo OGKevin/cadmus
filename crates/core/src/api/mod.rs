@@ -12,6 +12,7 @@ cfg_select! {
     feature = "bench" => { pub mod logs; }
     _ => { mod logs; }
 }
+mod ota;
 mod private;
 mod public;
 mod public_rpc;
@@ -26,7 +27,7 @@ mod tests;
 use crate::device::{AppContext, DeviceRuntime, EventOutcome};
 use crate::framebuffer::UpdateMode;
 use crate::runtime::Job;
-use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View, ViewId};
+use crate::view::{Bus, Event, Hub, Id, RenderData, RenderQueue, View, ViewId};
 use secrecy::{ExposeSecret, SecretString};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -35,6 +36,7 @@ use tokio::sync::mpsc;
 
 use std::net::SocketAddr;
 
+use cadmus_api_proto::cadmus::api::public::v1::GoodbyeReason;
 use cadmus_api_proto::cadmus::api::shared::v1 as proto;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,6 +67,8 @@ enum Command {
     Settings(settings::Command),
     /// A request presented a bearer credential the listener rejected.
     AuthFailed,
+    /// Checks and hand-off requested by the Companion `Ota` service.
+    Ota(ota::Command),
     /// The public start job finished; its result waits in [`public::PendingStart`].
     ListenerReady { generation: u64 },
 }
@@ -84,17 +88,15 @@ pub(crate) struct ApiSession {
     auth_failures: Arc<AtomicU32>,
     /// Job that is taking the Wi-Fi lease and binding the port, if any.
     pending_start: Option<public::PendingStart>,
-    /// True while a [`CompanionView`](crate::view::companion::CompanionView) is owed to a Companion start the user
-    /// requested from the main menu.
+    /// Id of the [`CompanionStartingView`](crate::view::companion::CompanionStartingView) shown while a start the
+    /// user requested from the main menu is pending.
     ///
-    /// The listener binds asynchronously, so the view can only show the real
-    /// URL (including a non-80 emulator port) after `Command::ListenerReady`
-    /// arrives. The menu entry sets this flag. The matching bind result
-    /// consumes it and pushes the view if the listener came up. Stop, suspend
-    /// and a second menu choice clear it with the pending start. The emulator's
-    /// automatic startup session and suspend/resume never set it, so they
-    /// never open the view.
-    view_pending: bool,
+    /// The listener binds asynchronously, so the running view can only show the
+    /// real URL (including a non-80 emulator port) after `Command::ListenerReady`
+    /// arrives. The matching bind result swaps this view for the running one.
+    /// Closing the Companion view clears it. The emulator's automatic startup
+    /// session never sets it, so it never opens a view.
+    starting_view: Option<Id>,
     /// Bumped per start attempt so a superseded result is ignored.
     start_generation: u64,
     /// Address the last public start asked for, so a resume rebinds it.
@@ -106,6 +108,9 @@ pub(crate) struct ApiSession {
     /// Port the loopback listener bound. Tests only.
     #[cfg(test)]
     private_addr: Option<SocketAddr>,
+    /// Loopback GitHub API base the Companion handlers use. Tests only.
+    #[cfg(test)]
+    github_api_base: Option<http::Uri>,
 }
 
 impl ApiSession {
@@ -119,13 +124,15 @@ impl ApiSession {
             token: None,
             auth_failures: Arc::new(AtomicU32::new(0)),
             pending_start: None,
-            view_pending: false,
+            starting_view: None,
             start_generation: 0,
             public_bind: None,
             tx,
             rx,
             #[cfg(test)]
             private_addr: None,
+            #[cfg(test)]
+            github_api_base: None,
         }
     }
 
@@ -155,7 +162,6 @@ impl ApiSession {
     /// Abandon a pending start and return it so the caller can join it.
     fn take_pending_start(&mut self) -> Option<public::PendingStart> {
         self.start_generation = self.start_generation.wrapping_add(1);
-        self.view_pending = false;
         self.pending_start.take()
     }
 
@@ -190,8 +196,8 @@ pub async fn handle_event(
     match event {
         Event::Select(crate::view::EntryId::OpenCompanion) => {
             let outcome = public::open(hub, context).await;
-            if context.api.is_on() {
-                context.api.view_pending = true;
+            if context.api.pending_start.is_some() {
+                push_starting_view(rq, context, runtime.view);
             }
             outcome
         }
@@ -207,48 +213,81 @@ pub async fn handle_event(
         Event::PrepareShare | Event::Share => {
             private::stop(&mut context.api).await;
             if context.api.is_on() {
-                public::turn_off(context).await;
+                public::turn_off(context, GoodbyeReason::UsbShare).await;
                 hub.send(Event::Close(ViewId::Companion).into()).ok();
             }
             EventOutcome::Continue
         }
         Event::Close(ViewId::Companion) => {
-            public::turn_off(context).await;
+            public::turn_off(context, GoodbyeReason::Stopped).await;
             EventOutcome::Continue
         }
         _ => EventOutcome::Continue,
     }
 }
 
-/// Shows the full-screen [`CompanionView`](crate::view::companion::CompanionView) after the menu entry turned the
-/// listener on.
+/// Pushes the full-screen [`CompanionStartingView`](crate::view::companion::CompanionStartingView) after the menu
+/// entry left a start pending, and records its id in [`ApiSession::starting_view`].
 ///
 /// The view is pushed at the root view level, like `AboutDialog`, so
 /// `Event::Close` reaches it: `locate_by_id` only searches direct children.
-/// The debug emulator's automatic startup session and suspend/resume must not
-/// open the view; only this menu path does.
+/// Nothing is pushed when a Companion view is already open.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-async fn push_companion_view(
+fn push_starting_view(rq: &mut RenderQueue, context: &mut AppContext, view: &mut Box<dyn View>) {
+    if crate::view::common::locate_by_id(view.as_ref(), ViewId::Companion).is_some() {
+        return;
+    }
+    let dialog = crate::view::companion::CompanionStartingView::new(context);
+    rq.add(RenderData::new(
+        dialog.id(),
+        *dialog.rect(),
+        UpdateMode::Full,
+    ));
+    context.api.starting_view = Some(dialog.id());
+    view.children_mut().push(Box::new(dialog) as Box<dyn View>);
+}
+
+/// Swaps the starting screen for the running
+/// [`CompanionView`](crate::view::companion::CompanionView) once the listener bound.
+///
+/// The running view takes the starting view's place among the root children and
+/// a full render is queued. A Companion view that is already open (resume) is
+/// kept, and nothing is pushed when no starting view is open: the debug
+/// emulator's automatic startup session never shows the view.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+async fn show_running_view(
+    hub: &Hub,
     rq: &mut RenderQueue,
     context: &mut AppContext,
     view: &mut Box<dyn View>,
 ) {
-    let Some(pin) = context.api.token() else {
+    let Some(starting) = context.api.starting_view.take() else {
         return;
     };
-    if crate::view::common::locate_by_id(view.as_ref(), ViewId::Companion).is_some() {
-        return;
-    }
-    let Some(url) = public::companion_url(context) else {
-        tracing::warn!("companion view url could not be resolved");
-        return;
-    };
-    let ip_url = public::companion_ip_url(context);
-    let awake = public::companion_keeps_awake(context);
-    let Some(dialog) =
-        crate::view::companion::CompanionView::new(context, &url, ip_url.as_deref(), &pin, awake)
+    let Some(index) = view
+        .children()
+        .iter()
+        .position(|child| child.id() == starting)
     else {
+        return;
+    };
+    let dialog = match (context.api.token(), public::companion_url(context)) {
+        (Some(pin), Some(url)) => {
+            let ip_url = public::companion_ip_url(context);
+            let awake = public::companion_keeps_awake(context);
+            crate::view::companion::CompanionView::new(
+                context,
+                &url,
+                ip_url.as_deref(),
+                &pin,
+                awake,
+            )
+        }
+        _ => None,
+    };
+    let Some(dialog) = dialog else {
         tracing::warn!("companion view could not be built");
+        hub.send(Event::Close(ViewId::Companion).into()).ok();
         return;
     };
     rq.add(RenderData::new(
@@ -256,7 +295,7 @@ async fn push_companion_view(
         *dialog.rect(),
         UpdateMode::Full,
     ));
-    view.children_mut().push(Box::new(dialog) as Box<dyn View>);
+    view.children_mut()[index] = Box::new(dialog) as Box<dyn View>;
 }
 
 /// Start the public listener on loopback with a fresh token.
@@ -322,9 +361,16 @@ pub async fn start_private(hub: &Hub, context: &mut AppContext) {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub async fn shutdown(context: &mut AppContext) {
     context.api.token = None;
-    public::stop(&mut context.api).await;
+    public::stop(&mut context.api, GoodbyeReason::Stopped).await;
     private::stop(&mut context.api).await;
     context.api.auth_failures.store(0, Ordering::Relaxed);
+}
+
+/// Stop the public listener for an OTA hand-off, so open Companion pages get a
+/// Goodbye with [`GoodbyeReason::OtaHandOff`] before the OTA view takes over.
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+pub async fn hand_off(context: &mut AppContext) {
+    public::turn_off(context, GoodbyeReason::OtaHandOff).await;
 }
 
 /// Reply to queued listener commands on the main loop.
@@ -349,18 +395,20 @@ async fn drain(
                 settings::handle(command, hub, bus, context, runtime).await;
             }
             Command::ListenerReady { generation } => {
-                let show_view = generation == context.api.start_generation
-                    && std::mem::take(&mut context.api.view_pending);
+                let current = generation == context.api.start_generation;
                 public::finish_start(hub, context, generation).await;
-                if show_view && context.api.is_on() {
-                    push_companion_view(rq, context, runtime.view).await;
+                if current && context.api.is_on() {
+                    show_running_view(hub, rq, context, runtime.view).await;
                 }
+            }
+            Command::Ota(command) => {
+                ota::handle(command, context, runtime).await;
             }
             Command::AuthFailed => {
                 let failures = context.api.auth_failures.load(Ordering::Relaxed);
                 if failures >= MAX_AUTH_FAILURES {
                     tracing::warn!(failures, "public api disabled after repeated bad tokens");
-                    public::turn_off(context).await;
+                    public::turn_off(context, GoodbyeReason::PinLockout).await;
                     hub.send((Event::Close(ViewId::Companion)).into()).ok();
                 }
             }
