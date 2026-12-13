@@ -64,7 +64,7 @@ function prefillCompanionToken(fields: AuthField[]): AuthField[] {
  * documentation site serves the same pages as static assets and has no RPC
  * routes; its GetStatus answers with the page, not a status.
  */
-const STATUS_PROBE = "/cadmus.api.shared.v1.Status/GetStatus";
+const STATUS_PROBE = "/cadmus.api.public.v1.Status/GetStatus";
 
 function probeDevice(controller: AbortController) {
   return fetch(STATUS_PROBE, {
