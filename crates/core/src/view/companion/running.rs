@@ -37,6 +37,12 @@ const PIN_SMALL_SIZE: u32 = FONT_SIZES[2];
 const URL_LARGE_SIZE: u32 = FONT_SIZES[1];
 const URL_SMALL_SIZE: u32 = FONT_SIZES[0];
 
+/// Height that fits the font's glyphs, even when its line metric undershoots.
+fn text_line(font: &crate::font::Font) -> i32 {
+    font.line_height()
+        .max(font.ascender() - font.descender())
+}
+
 /// Renders the QR code for `url` as a grayscale pixmap plus its pixel scale.
 ///
 /// The bitmap includes a [`QUIET_ZONE`] quiet zone and upscales the module
@@ -222,13 +228,13 @@ impl CompanionView {
                     dpi,
                 );
                 (
-                    font.line_height().max(0) as u32,
+                    text_line(font).max(0) as u32,
                     (font.x_heights.0 / 2).max(1),
                 )
             };
             let hint_line = {
                 let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
-                font.line_height().max(0) as u32
+                text_line(font).max(0) as u32
             };
             let url_line = {
                 let font = font_from_style(
@@ -236,7 +242,7 @@ impl CompanionView {
                     &NORMAL_STYLE.with_size(self.url_size),
                     dpi,
                 );
-                font.line_height().max(0) as u32
+                text_line(font).max(0) as u32
             };
             gap + code_line + 2 * hint_line + self.url_texts.len() as u32 * url_line
         };
@@ -261,11 +267,11 @@ impl CompanionView {
                 &NORMAL_STYLE.with_size(self.pin_size),
                 dpi,
             );
-            (font.line_height(), (font.x_heights.0 / 2).max(1) as i32)
+            (text_line(font), (font.x_heights.0 / 2).max(1) as i32)
         };
         let hint_line = {
             let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
-            font.line_height()
+            text_line(font)
         };
         let url_line = {
             let font = font_from_style(
@@ -273,7 +279,7 @@ impl CompanionView {
                 &NORMAL_STYLE.with_size(self.url_size),
                 dpi,
             );
-            font.line_height()
+            text_line(font)
         };
         let stop = stop_metrics(context);
         let qr = self.qr_side;
