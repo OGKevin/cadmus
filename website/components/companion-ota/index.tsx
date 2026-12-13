@@ -32,9 +32,12 @@ import {
 } from "@/lib/companion";
 import { formatBytes } from "@/lib/companion-logs";
 import {
+  buildStatusKey,
+  installRequestFor,
   mainInstallBuild,
+  pullRequestWithStatus,
+  resolveTarget,
   shortSha,
-  targetRequest,
   type Target,
 } from "@/lib/companion-ota";
 import { Card } from "./card";
@@ -112,12 +115,7 @@ export function CompanionOta({
   const layout = chosenLayout ?? "compact";
   const signedIn = overview?.signedIn === true;
 
-  function withStatus(pr: OtaPullRequest): OtaPullRequest {
-    const status = statuses[`${pr.number}@${pr.headSha}`];
-    return status ? { ...pr, status } : pr;
-  }
-
-  const shownPulls = pulls.map(withStatus);
+  const shownPulls = pulls.map((pr) => pullRequestWithStatus(statuses, pr));
 
   useEffect(() => {
     alive.current = true;
@@ -158,7 +156,7 @@ export function CompanionOta({
             if (!alive.current) return;
             setStatuses((current) => ({
               ...current,
-              [`${pr.number}@${pr.headSha}`]: status,
+              [buildStatusKey(pr)]: status,
             }));
           },
           (error: unknown) => {
@@ -339,13 +337,15 @@ export function CompanionOta({
 
   async function confirmInstall() {
     if (!target) return;
+    const request = installRequestFor(target, statuses);
+    if (!request) return;
     setInstalling(true);
     setInstallError(null);
     try {
-      const response = await api.install(token, targetRequest(target));
+      const response = await api.install(token, request);
       if (!alive.current) return;
       if (response.result === "ok") {
-        setHandedOff(target);
+        setHandedOff(resolveTarget(target, statuses));
         setTarget(null);
         onHandOff?.();
       } else {
@@ -538,11 +538,7 @@ export function CompanionOta({
 
       {target ? (
         <ConfirmDialog
-          target={
-            target.kind === "pr"
-              ? { kind: "pr", pr: withStatus(target.pr) }
-              : target
-          }
+          target={resolveTarget(target, statuses)}
           layout={layout}
           label={targetLabel(target)}
           error={installError}

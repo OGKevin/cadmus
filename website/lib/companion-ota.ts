@@ -68,6 +68,45 @@ export function targetInstallable(target: Target): boolean {
   }
 }
 
+export function buildStatusKey(pr: OtaPullRequest): string {
+  return `${pr.number}@${pr.headSha}`;
+}
+
+/** Applies a fetched Build status to a Pull request, when one has arrived. */
+export function pullRequestWithStatus(
+  statuses: Record<string, OtaBuildStatus>,
+  pr: OtaPullRequest,
+): OtaPullRequest {
+  const status = statuses[buildStatusKey(pr)];
+  return status ? { ...pr, status } : pr;
+}
+
+/**
+ * Target as the confirmation dialog sees it: a Pull request carries the Build
+ * status fetched after its lookup, so the dialog and the install request agree.
+ */
+export function resolveTarget(
+  target: Target,
+  statuses: Record<string, OtaBuildStatus>,
+): Target {
+  return target.kind === "pr"
+    ? { kind: "pr", pr: pullRequestWithStatus(statuses, target.pr) }
+    : target;
+}
+
+/**
+ * Install request for a confirmed target, or `null` while the target has no
+ * ready Build. Resolves the target once, so the submitted run ID comes from the
+ * same status the dialog showed.
+ */
+export function installRequestFor(
+  target: Target,
+  statuses: Record<string, OtaBuildStatus>,
+): OtaInstallTarget | null {
+  const resolved = resolveTarget(target, statuses);
+  return targetInstallable(resolved) ? targetRequest(resolved) : null;
+}
+
 export function targetRequest(target: Target): OtaInstallTarget {
   switch (target.kind) {
     case "stable":
