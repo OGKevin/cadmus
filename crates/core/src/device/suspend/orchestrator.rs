@@ -26,7 +26,7 @@ use crate::device::inhibitor::{
     Kind, SoftSuspendName, WakeLockPauseOutcome, WakeLockResumeOutcome,
 };
 #[cfg(target_os = "linux")]
-use crate::device::linux::wake_telemetry::InterruptSnapshot;
+use crate::device::linux::interrupts::InterruptSnapshot;
 use crate::device::power::PowerManager;
 use crate::device::rtc::{
     AlarmManager, EnsureAlarmOutcome, HardwareWakeAlarm, PastDueAction, PreSleepAlarms, Rtc,
@@ -820,7 +820,7 @@ async fn read_interrupts(context: &mut AppContext) -> Option<String> {
     #[cfg(not(test))]
     {
         let _ = context;
-        crate::device::linux::wake_telemetry::read_interrupts().await
+        crate::device::linux::interrupts::read_interrupts().await
     }
 }
 
@@ -992,24 +992,24 @@ fn log_wake_classification(
 async fn log_wake_source(context: &mut AppContext, state: &DeepIdleWaitState) {
     #[cfg(target_os = "linux")]
     {
-        use crate::device::linux::wake_telemetry;
+        use crate::device::linux::interrupts;
 
-        let interrupts = read_interrupts(context).await;
+        let raw_interrupts = read_interrupts(context).await;
         let pre_sleep_alarms = state.pre_sleep_alarms();
         let kernel_alarm_after = read_wake_alarm(context).await;
-        let wake_irq = wake_telemetry::read_wakeup_irq().await;
+        let wake_irq = interrupts::read_wakeup_irq().await;
         let wake_irq_name = wake_irq.and_then(|irq| {
-            interrupts
+            raw_interrupts
                 .as_deref()
-                .and_then(|raw| wake_telemetry::parse_irq_name(raw, irq))
+                .and_then(|raw| interrupts::parse_irq_name(raw, irq))
         });
-        let after_snapshot = interrupts.as_deref().and_then(InterruptSnapshot::parse);
+        let after_snapshot = raw_interrupts.as_deref().and_then(InterruptSnapshot::parse);
         let comparison = state
             .interrupt_baseline()
             .map(|baseline| baseline.compare(after_snapshot.as_ref()));
         let (irq_delta_status, irq_deltas_json, irq_delta_reasons_json) = match &comparison {
             Some(comparison) => comparison.json(),
-            None => wake_telemetry::InterruptDeltas::unavailable().json(),
+            None => interrupts::InterruptDeltas::unavailable().json(),
         };
         let moved_names: Vec<&str> = comparison
             .as_ref()
@@ -1392,7 +1392,7 @@ fn interrupt_delta_json(
     });
     match comparison {
         Some(comparison) => comparison.json(),
-        None => crate::device::linux::wake_telemetry::InterruptDeltas::unavailable().json(),
+        None => crate::device::linux::interrupts::InterruptDeltas::unavailable().json(),
     }
 }
 

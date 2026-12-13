@@ -117,6 +117,9 @@ pub enum TaskId {
     /// Auto frontlight adjustment (kobo builds only).
     #[cfg(any(feature = "kobo", docsrs))]
     AutoFrontlight,
+    /// kx122 accelerometer interrupt latch recovery (kobo builds only).
+    #[cfg(any(feature = "kobo", docsrs))]
+    Kx122Latch,
     /// Test-only task for unit tests.
     #[cfg(test)]
     TestTask,
@@ -145,6 +148,8 @@ impl std::fmt::Display for TaskId {
             TaskId::TimeSync => write!(f, "time_sync"),
             #[cfg(feature = "kobo")]
             TaskId::AutoFrontlight => write!(f, "auto_frontlight"),
+            #[cfg(feature = "kobo")]
+            TaskId::Kx122Latch => write!(f, "kx122_latch"),
             #[cfg(test)]
             TaskId::TestTask => write!(f, "test_task"),
             #[cfg(test)]
@@ -793,8 +798,9 @@ impl Drop for TaskManager {
 /// - [`dbus_monitor::DbusMonitorTask`] - monitors D-Bus signals (test + kobo only, when `settings.logging.enable_dbus_log` is true)
 /// - [`import::ImportTask`] - runs an incremental import of all libraries on startup
 /// - [`dictionary_index::DictionaryIndexTask`] - indexes `.index` dictionary files into SQLite
+/// - [`kobo::kx122::Kx122LatchTask`](crate::device::kobo::kx122::Kx122LatchTask) - releases a latched kx122 interrupt (kobo only)
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(manager, hub, context, dictionary_pool), level = tracing::Level::TRACE))]
-pub fn register_startup_tasks(
+pub async fn register_startup_tasks(
     manager: &mut TaskManager,
     hub: crate::view::Hub,
     context: &AppContext,
@@ -818,6 +824,17 @@ pub fn register_startup_tasks(
             let task = Box::new(auto_frontlight::AutoFrontlightTask);
             if let Err(e) = manager.start(task, hub.clone()) {
                 tracing::warn!(error = %e, "failed to start auto_frontlight task");
+            }
+        }
+        match crate::device::kobo::kx122::system_task().await {
+            Ok(Some(task)) => {
+                if let Err(e) = manager.start(Box::new(task), hub.clone()) {
+                    tracing::warn!(error = %e, "failed to start kx122_latch task");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to initialize kx122_latch task");
             }
         }
     }
