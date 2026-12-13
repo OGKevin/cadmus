@@ -3369,3 +3369,27 @@ async fn install_checks_keep_companion_on_and_success_hands_off_after_the_respon
     });
     assert!(!harness.context.api.is_on());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_rejects_a_malformed_commit_sha() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let token = format!("Bearer {}", exposed_token(&harness).expect("token"));
+
+    for payload in [
+        r#"{"mainBranch":{"runId":1,"headSha":"aaaaaaa\u00e9"}}"#,
+        r#"{"pullRequest":{"number":42,"runId":1,"headSha":"zzzzzzzzzz"}}"#,
+    ] {
+        let authorization = token.clone();
+        let response = drive_request(&mut harness, async move {
+            ota_call(addr, Some(&authorization), "Install", payload).await
+        })
+        .await;
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+        assert!(response.contains("head_sha"), "{response}");
+    }
+}

@@ -700,6 +700,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "getrandom 0.3.4",
+ "gix-hash",
  "globset",
  "h2",
  "http",

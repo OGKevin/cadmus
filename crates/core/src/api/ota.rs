@@ -29,6 +29,7 @@ use cadmus_api_proto::cadmus::api::public::v1::{
 };
 use chrono::{DateTime, Utc};
 use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
+use gix_hash::ObjectId;
 use http::StatusCode;
 use secrecy::SecretString;
 use std::collections::HashMap;
@@ -496,6 +497,15 @@ impl OtaRpc {
     }
 }
 
+/// A full Git commit SHA, the only form the OTA client can prefix safely.
+fn validate_head_sha(head_sha: &str) -> Result<(), ConnectError> {
+    ObjectId::from_hex(head_sha.as_bytes())
+        .map(|_| ())
+        .map_err(|_| {
+            ConnectError::invalid_argument("head_sha must be a 40-character hexadecimal commit SHA")
+        })
+}
+
 fn install_target(request: &InstallRequest) -> Result<OtaDownloadKind, ConnectError> {
     use cadmus_api_proto::cadmus::api::public::v1::install_request;
 
@@ -504,16 +514,20 @@ fn install_target(request: &InstallRequest) -> Result<OtaDownloadKind, ConnectEr
             tag: stable.tag.clone(),
         }),
         Some(install_request::Target::PullRequest(build)) => {
+            validate_head_sha(&build.head_sha)?;
             Ok(OtaDownloadKind::PullRequestBuild {
                 number: build.number,
                 run_id: build.run_id,
                 head_sha: build.head_sha.clone(),
             })
         }
-        Some(install_request::Target::MainBranch(build)) => Ok(OtaDownloadKind::MainBranchBuild {
-            run_id: build.run_id,
-            head_sha: build.head_sha.clone(),
-        }),
+        Some(install_request::Target::MainBranch(build)) => {
+            validate_head_sha(&build.head_sha)?;
+            Ok(OtaDownloadKind::MainBranchBuild {
+                run_id: build.run_id,
+                head_sha: build.head_sha.clone(),
+            })
+        }
         None => Err(ConnectError::invalid_argument("install target is required")),
     }
 }
