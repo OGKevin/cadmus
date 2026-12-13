@@ -2,8 +2,8 @@
 //!
 //! Opened from the main-menu Companion entry, which starts the public listener.
 //! It covers the whole display with a QR code pointing at this device's
-//! companion page, the six-digit PIN below it, and the page's web address by
-//! name and by number. The Stop Companion button closes it via
+//! companion page, the scan hint and six-digit PIN below it, and the page's web
+//! address by name and by number. The Stop Companion button closes it via
 //! `Event::Close(ViewId::Companion)`, which also stops the listener; other
 //! taps do nothing.
 
@@ -64,9 +64,9 @@ fn qr_pixmap(url: &str, budget: u32) -> Option<(Pixmap, u32)> {
     Some((pixmap, scale))
 }
 
-/// Companion view: the QR code, the PIN line, the hint, the name and number
-/// addresses, the line saying whether Companion keeps the device awake, and
-/// the Stop Companion button.
+/// Companion view: the QR code, the scan hint, the PIN line, the name and
+/// number addresses, the line saying whether Companion keeps the device awake,
+/// and the Stop Companion button.
 ///
 /// `children` holds the QR image (0), the hint label (1), the awake label (2),
 /// and the Stop Companion button (3). The address lines are not children:
@@ -207,9 +207,8 @@ impl CompanionView {
         self.url_size = if fits { URL_LARGE_SIZE } else { URL_SMALL_SIZE };
     }
 
-    /// Largest QR pixel size that keeps the code, the PIN, the hint, the
-    /// address lines, the awake line, and the Stop Companion button zone on
-    /// the screen.
+    /// Largest QR pixel size that keeps the hint, the PIN, the address lines,
+    /// the awake line, and the Stop Companion button zone on the screen.
     ///
     /// Depends on the PIN and address sizes, so it runs after
     /// [`Self::pick_pin_size`] and [`Self::pick_url_size`].
@@ -222,14 +221,13 @@ impl CompanionView {
                     &NORMAL_STYLE.with_size(self.pin_size),
                     dpi,
                 );
-                (font.line_height().max(0) as u32, font.x_heights.0)
+                (
+                    font.line_height().max(0) as u32,
+                    (font.x_heights.0 / 2).max(1),
+                )
             };
             let hint_line = {
-                let font = font_from_style(
-                    &mut context.fonts,
-                    &NORMAL_STYLE.with_size(self.pin_size),
-                    dpi,
-                );
+                let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
                 font.line_height().max(0) as u32
             };
             let url_line = {
@@ -246,7 +244,7 @@ impl CompanionView {
         (width / 2).min(height.saturating_sub(zone + below))
     }
 
-    /// Places the QR image, PIN line, hint label, awake label, address lines,
+    /// Places the QR image, hint label, PIN line, address lines, awake label,
     /// and the Stop Companion button from the display dimensions.
     ///
     /// The QR code and the text block below it are centered together in the
@@ -263,14 +261,10 @@ impl CompanionView {
                 &NORMAL_STYLE.with_size(self.pin_size),
                 dpi,
             );
-            (font.line_height(), font.x_heights.0 as i32)
+            (font.line_height(), (font.x_heights.0 / 2).max(1) as i32)
         };
         let hint_line = {
-            let font = font_from_style(
-                &mut context.fonts,
-                &NORMAL_STYLE.with_size(self.pin_size),
-                dpi,
-            );
+            let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
             font.line_height()
         };
         let url_line = {
@@ -288,14 +282,11 @@ impl CompanionView {
         let top = (usable_height - qr - below) / 2;
         let left = (width as i32 - qr) / 2;
         *self.children[0].rect_mut() = rect![left, top, left + qr, top + qr];
-        self.code_rect = rect![0, top + qr + gap, width as i32, top + qr + gap + code_line];
-        *self.children[1].rect_mut() = rect![
-            0,
-            self.code_rect.max.y,
-            width as i32,
-            self.code_rect.max.y + hint_line
-        ];
-        let mut line_top = self.children[1].rect().max.y;
+        let mut line_top = top + qr + gap;
+        *self.children[1].rect_mut() = rect![0, line_top, width as i32, line_top + hint_line];
+        line_top += hint_line;
+        self.code_rect = rect![0, line_top, width as i32, line_top + code_line];
+        line_top += code_line;
         self.url_rects.clear();
         for _ in 0..self.url_texts.len() {
             self.url_rects
@@ -534,6 +525,32 @@ mod tests {
             full.data(),
             short.data(),
             "the QR code encodes the page path too"
+        );
+
+        let qr = *view.children[0].rect();
+        let hint = *view.children[1].rect();
+        let awake = *view.children[2].rect();
+        assert!(hint.min.y > qr.max.y, "the hint sits under the QR code");
+        assert!(
+            hint.min.y - qr.max.y <= 16,
+            "the QR-to-hint gap stays tight, got {}",
+            hint.min.y - qr.max.y
+        );
+        assert_eq!(
+            hint.max.y, view.code_rect.min.y,
+            "the code follows the hint"
+        );
+        assert_eq!(
+            view.code_rect.max.y, view.url_rects[0].min.y,
+            "the first address follows the code"
+        );
+        for pair in view.url_rects.windows(2) {
+            assert_eq!(pair[0].max.y, pair[1].min.y, "address lines touch");
+        }
+        assert_eq!(
+            view.url_rects.last().expect("addresses").max.y,
+            awake.min.y,
+            "the awake line follows the addresses"
         );
     }
 
