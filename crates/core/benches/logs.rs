@@ -7,9 +7,10 @@
 //! `CADMUS_BENCH_DIR` (default: the system temporary directory) as
 //! `cadmus-logs-bench.json` and overwritten by the next run. A name filter or
 //! `--load-baseline` that selects no measured closure never writes it.
-//! `CADMUS_BENCH_LOG_BYTES` sets its size, 1 GiB by default; use a small value
-//! for a quick local run. `CADMUS_BENCH_BUNDLE_BYTES` sets how much of it the
-//! two deflate cases compress, 16 MiB by default.
+//! `CADMUS_BENCH_LOG_BYTES` sets its size, 1 GiB by default; the run needs that
+//! plus a 64 MiB margin free. Use a smaller value for a quick local run.
+//! `CADMUS_BENCH_BUNDLE_BYTES` sets how much of it the two deflate cases
+//! compress, 16 MiB by default, capped at the fixture size.
 //!
 //! On a Kobo the temporary directory is RAM, so `cadmuscli kobo bench` points
 //! `CADMUS_BENCH_DIR` at flash.
@@ -134,14 +135,15 @@ fn other_line(rng: &mut Rng, line: u64) -> String {
 /// when the filesystem cannot hold it.
 fn write_fixture(dir: &Path, bytes: u64) -> Fixture {
     fs::create_dir_all(dir).expect("create CADMUS_BENCH_DIR");
+    let path = dir.join("cadmus-logs-bench.json");
+    let existing = fs::metadata(&path).map_or(0, |metadata| metadata.len());
     let have = free_bytes(dir);
     assert!(
-        have >= bytes + FREE_MARGIN,
+        have.saturating_add(existing) >= bytes + FREE_MARGIN,
         "{} needs {} bytes free for the {bytes}-byte log fixture but has {have}; set CADMUS_BENCH_DIR to a directory on a larger filesystem or lower CADMUS_BENCH_LOG_BYTES",
         dir.display(),
         bytes + FREE_MARGIN,
     );
-    let path = dir.join("cadmus-logs-bench.json");
     let mut fixture = Fixture { path, size: 0 };
     let mut out = BufWriter::with_capacity(1 << 20, File::create(&fixture.path).expect("create"));
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
@@ -209,7 +211,7 @@ fn bench_logs(c: &mut Criterion) {
     });
 
     let bundled = bundle_bytes();
-    group.throughput(Throughput::Bytes(bundled));
+    group.throughput(Throughput::Bytes(bundled.min(configured)));
     for (index, level) in BUNDLE_LEVELS.into_iter().enumerate() {
         group.bench_function(format!("bundle/deflate_level_{level}"), |b| {
             b.iter(|| {

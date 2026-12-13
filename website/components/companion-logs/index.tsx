@@ -178,6 +178,7 @@ export function CompanionLogs({
   if (opened) {
     return (
       <LogViewer
+        key={opened.id}
         token={token}
         log={opened}
         api={api}

@@ -71,14 +71,16 @@ impl Text {
     }
 
     fn in_bytes(&self, haystack: &[u8]) -> bool {
-        self.lower.is_ascii() && find_ascii_ci(haystack, self.lower.as_bytes())
+        if self.lower.is_ascii() && haystack.is_ascii() {
+            find_ascii_ci(haystack, self.lower.as_bytes())
+        } else {
+            true
+        }
     }
 
     fn in_str(&self, haystack: &str) -> bool {
-        if self.lower.is_ascii() {
+        if self.lower.is_ascii() && haystack.is_ascii() {
             find_ascii_ci(haystack.as_bytes(), self.lower.as_bytes())
-        } else if haystack.is_ascii() {
-            false
         } else {
             fold(haystack).contains(&self.lower)
         }
@@ -119,6 +121,13 @@ struct Record<'a> {
 struct TargetOnly<'a> {
     #[serde(borrow, default)]
     target: Cow<'a, str>,
+}
+
+/// The line's own level, so a level-only filter still rejects malformed lines.
+#[derive(Deserialize)]
+struct LevelRecord<'a> {
+    #[serde(borrow, default)]
+    level: Cow<'a, str>,
 }
 
 /// A JSON string deserialized from a raw value.
@@ -189,7 +198,10 @@ impl LineFilter {
             return false;
         }
         if self.targets.is_empty() && self.text.is_none() {
-            return true;
+            return serde_json::from_slice::<LevelRecord>(line).is_ok_and(|record| {
+                level_from_name(record.level.as_bytes())
+                    .is_some_and(|level| self.levels & level_bit(level) != 0)
+            });
         }
         if let Some(searches) = &self.target_searches
             && !searches
@@ -481,6 +493,24 @@ mod tests {
     fn text_with_json_escapes_matches_the_decoded_value() {
         assert!(filter(&[], &[], "said \"hello\"").matches(ERROR_QUOTED));
         assert!(filter(&[], &[], "\\wifi").matches(ERROR_QUOTED));
+    }
+
+    #[test]
+    fn an_ascii_needle_matches_a_unicode_fold_equivalent() {
+        let line = r#"{"timestamp":"t","level":"INFO","fields":{"message":"K"},"target":"a"}"#;
+        assert!(filter(&[], &[], "k").matches(line.as_bytes()));
+    }
+
+    #[test]
+    fn a_unicode_needle_matches_an_ascii_fold_equivalent() {
+        let line = r#"{"timestamp":"t","level":"INFO","fields":{"message":"k"},"target":"a"}"#;
+        assert!(filter(&[], &[], "\u{212a}").matches(line.as_bytes()));
+    }
+
+    #[test]
+    fn a_malformed_line_with_a_level_key_is_not_a_record() {
+        let broken = br#"{"level":"INFO","fields":{"message":"wifi""#;
+        assert!(!filter(&[LogLevel::LOG_LEVEL_INFO], &[], "").matches(broken));
     }
 
     #[test]

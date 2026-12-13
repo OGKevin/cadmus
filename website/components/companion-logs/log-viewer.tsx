@@ -29,6 +29,8 @@ export function LogViewer({
 }) {
   const t = useTranslations("companion");
   const [summary, setSummary] = useState<LogSummary | null>(null);
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
+  const [summaryError, setSummaryError] = useState(false);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const debounced = useDebouncedFilter();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -61,9 +63,11 @@ export function LogViewer({
         (next) => setSummary(next),
         controller.signal,
       )
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setSummaryError(true);
+      });
     return () => controller.abort();
-  }, [token, log.id, api]);
+  }, [token, log.id, api, summaryAttempt]);
 
   function back() {
     list.stopLoad();
@@ -104,7 +108,11 @@ export function LogViewer({
             type="button"
             variant="secondary"
             disabled={locked}
-            onClick={list.loadEnd}
+            onClick={() => {
+              list.loadEnd();
+              setSummaryError(false);
+              setSummaryAttempt((attempt) => attempt + 1);
+            }}
           >
             {t("logsRefresh")}
           </Button>
@@ -140,6 +148,21 @@ export function LogViewer({
         onTextApply={debounced.applyText}
         locked={locked}
       />
+      {summaryError ? (
+        <div className="flex items-center gap-2">
+          <Text variant="secondary">{t("logsLoadError")}</Text>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setSummaryError(false);
+              setSummaryAttempt((attempt) => attempt + 1);
+            }}
+          >
+            {t("retry")}
+          </Button>
+        </div>
+      ) : null}
       {summary ? (
         <Text variant="secondary">
           {summary.done

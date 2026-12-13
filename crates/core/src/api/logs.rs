@@ -194,6 +194,11 @@ impl PublicRpc {
             if !metadata.is_file() {
                 return Err(log_not_found());
             }
+            if metadata.len() > u64::from(u32::MAX) {
+                return Err(ConnectError::invalid_argument(
+                    "logs over 4 GiB cannot be bundled",
+                ));
+            }
             files.push(BundleFile {
                 name: name.to_string_lossy().into_owned(),
                 size: metadata.len(),
@@ -204,6 +209,11 @@ impl PublicRpc {
                     .map_or(0, |elapsed| elapsed.as_secs()),
                 path,
             });
+        }
+        if files.iter().map(|file| file.size).sum::<u64>() > u64::from(u32::MAX) {
+            return Err(ConnectError::invalid_argument(
+                "logs over 4 GiB cannot be bundled",
+            ));
         }
         Ok(files)
     }

@@ -57,8 +57,19 @@ impl LogSources {
                         let Some(run_id) = run_id_of(&name) else {
                             continue;
                         };
-                        let Ok(metadata) = entry.metadata().await else {
-                            continue;
+                        let metadata = match entry.metadata().await {
+                            Ok(metadata) => metadata,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                continue;
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    error = %error,
+                                    name = %name,
+                                    "run log metadata unreadable"
+                                );
+                                continue;
+                            }
                         };
                         if metadata.is_file() {
                             runs.push(self.run_log(name, run_id, &metadata));

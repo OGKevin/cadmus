@@ -234,7 +234,12 @@ fn forward(
             partial = true;
             break;
         }
-        let read = file.read(&mut block)?;
+        let remaining = size.saturating_sub(cursor.saturating_add(read_total));
+        if remaining == 0 {
+            break;
+        }
+        let take = (remaining as usize).min(block.len());
+        let read = file.read(&mut block[..take])?;
         if read == 0 {
             break;
         }

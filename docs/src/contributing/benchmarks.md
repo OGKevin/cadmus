@@ -43,6 +43,12 @@ The benchmark gets these environment variables:
   Kobo, so a large fixture must never go there. The directory is wiped before
   the run and removed afterwards, even when the benchmark fails. The free space
   on the device is printed first.
+- On the host, `CADMUS_BENCH_DIR` defaults to the system temporary directory.
+  Point it at a larger filesystem for the log viewer benchmark, which writes a
+  1 GiB fixture there by default and needs that plus a 64 MiB margin free.
+  `CADMUS_BENCH_LOG_BYTES` lowers the fixture and
+  `CADMUS_BENCH_BUNDLE_BYTES` (16 MiB by default) caps the slice the deflate
+  cases compress.
 - `CRITERION_HOME` points at `<name>/criterion`, which is wiped before each run.
 - `LD_LIBRARY_PATH` points at the synced `libs/`.
 

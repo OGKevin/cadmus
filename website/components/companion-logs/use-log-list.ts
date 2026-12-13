@@ -292,6 +292,12 @@ export function useLogList({
   }
 
   useEffect(() => {
+    windowRef.current = null;
+    setWindow(null);
+    pendingAnchor.current = null;
+  }, [filter]);
+
+  useEffect(() => {
     void runLoad("jump", "backward");
   }, [runLoad]);
 

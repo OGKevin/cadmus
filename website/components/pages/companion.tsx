@@ -46,7 +46,12 @@ function hashRoute(): Route | null {
   const [view, ...rest] = window.location.hash.slice(1).split("/");
   if (!Object.hasOwn(HASH_VIEWS, view)) return null;
   const sub = rest.join("/");
-  return { view: HASH_VIEWS[view], sub: sub ? decodeURIComponent(sub) : null };
+  if (!sub) return { view: HASH_VIEWS[view], sub: null };
+  try {
+    return { view: HASH_VIEWS[view], sub: decodeURIComponent(sub) };
+  } catch {
+    return null;
+  }
 }
 
 function routeUrl(route: Route): string {

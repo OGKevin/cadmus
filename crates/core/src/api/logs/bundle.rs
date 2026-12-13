@@ -44,10 +44,17 @@ struct Exact<'a> {
     inner: File,
     remaining: u64,
     read: &'a AtomicU64,
+    cancelled: &'a dyn Fn() -> bool,
 }
 
 impl Read for Exact<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if (self.cancelled)() {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the client went away",
+            ));
+        }
         if self.remaining == 0 {
             return Ok(0);
         }
@@ -74,6 +81,7 @@ impl Read for Exact<'_> {
 ///
 /// Returns the I/O error of a log or of the sink. A sink error ends the bundle
 /// at once.
+#[cfg(test)]
 pub(super) fn write_bundle<W: Write>(
     files: &[BundleFile],
     sink: W,
@@ -88,11 +96,36 @@ pub(super) fn write_bundle<W: Write>(
 /// # Errors
 ///
 /// Returns the I/O error of a log or of the sink.
+#[cfg(any(test, feature = "bench"))]
 pub(super) fn write_bundle_with<W: Write>(
     files: &[BundleFile],
     sink: W,
     read: &AtomicU64,
     deflate_level: i64,
+) -> io::Result<W> {
+    write_bundle_while(files, sink, read, deflate_level, &|| false)
+}
+
+/// [`write_bundle`] that stops before the next log read once `cancelled`
+/// reports true.
+///
+/// The download uses this to notice a browser that went away even while the
+/// encoder has no full chunk to send.
+pub(super) fn write_bundle_cancellable<W: Write>(
+    files: &[BundleFile],
+    sink: W,
+    read: &AtomicU64,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<W> {
+    write_bundle_while(files, sink, read, DEFLATE_LEVEL, cancelled)
+}
+
+fn write_bundle_while<W: Write>(
+    files: &[BundleFile],
+    sink: W,
+    read: &AtomicU64,
+    deflate_level: i64,
+    cancelled: &dyn Fn() -> bool,
 ) -> io::Result<W> {
     let mut archive = ZipWriter::new_stream(sink);
     for file in files {
@@ -106,6 +139,7 @@ pub(super) fn write_bundle_with<W: Write>(
             inner: File::open(&file.path)?,
             remaining: file.size,
             read,
+            cancelled,
         };
         io::copy(&mut reader, &mut archive)?;
     }

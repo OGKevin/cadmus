@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type {
   LogDownloadEvent,
   LogFile,
@@ -288,7 +288,11 @@ export const ViewerExpanded: Story = {
   args: { initialLog: currentRun },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const [entry] = canvas.getAllByRole("button", { name: /Show entry/ });
+    const [entry] = await canvas.findAllByRole(
+      "button",
+      { name: /Show entry/ },
+      { timeout: 3000 },
+    );
     await userEvent.click(entry);
   },
 };
@@ -297,8 +301,19 @@ export const ViewerSelecting: Story = {
   args: { initialLog: currentRun },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Select lines" }));
-    await userEvent.click(canvas.getByText("Cadmus started with ID test"));
+    const select = await canvas.findByRole(
+      "button",
+      { name: "Select lines" },
+      { timeout: 3000 },
+    );
+    await waitFor(() => expect(select).toBeEnabled(), { timeout: 3000 });
+    await userEvent.click(select);
+    const line = await canvas.findByText(
+      "Cadmus started with ID test",
+      undefined,
+      { timeout: 3000 },
+    );
+    await userEvent.click(line);
   },
 };
 

@@ -368,18 +368,21 @@ function createHandler(discover) {
     }
     const body = isSpec ? Buffer.alloc(0) : await readBody(req);
     const streaming = procedure?.type === STREAM_TYPE;
+    const cancel = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) cancel.abort();
+    });
     for (let attempt = 0; attempt < 2 && port; attempt += 1) {
-      const abort = new AbortController();
+      if (res.destroyed) return;
       let upstream;
       try {
-        upstream = await forward(port, req, body, abort.signal);
+        upstream = await forward(port, req, body, cancel.signal);
       } catch {
-        abort.abort();
+        if (cancel.signal.aborted || res.destroyed) return;
         port = await resolvePort(true);
         continue;
       }
       note(`emulator :${port}`);
-      res.on("close", () => abort.abort());
       if (streaming) {
         res.writeHead(upstream.status, {
           "content-type": upstream.headers.get("content-type") ?? STREAM_TYPE,
@@ -399,12 +402,14 @@ function createHandler(discover) {
       try {
         bytes = Buffer.from(await upstream.arrayBuffer());
       } catch (error) {
+        if (res.destroyed || cancel.signal.aborted) return;
         console.error(
           `companion-dev-proxy: emulator response was cut off: ${error.message}`,
         );
         sendJson(res, 502, {});
         return;
       }
+      if (res.destroyed) return;
       res.writeHead(upstream.status, {
         "content-type":
           upstream.headers.get("content-type") ?? "application/json",
@@ -414,6 +419,7 @@ function createHandler(discover) {
       res.end(bytes);
       return;
     }
+    if (res.destroyed || cancel.signal.aborted) return;
     note("down");
     sendJson(res, 503, downBody);
   };

@@ -6,7 +6,7 @@
 //! happens when the browser disconnects or Companion stops and drops the
 //! response stream. Nothing is staged on disk.
 
-use super::bundle::{BundleFile, write_bundle};
+use super::bundle::{BundleFile, write_bundle_cancellable};
 use cadmus_api_proto::cadmus::api::public::v1::DownloadEvent;
 use connectrpc::{ConnectError, ServiceStream};
 use std::io::{self, Write};
@@ -65,7 +65,8 @@ fn run(files: &[BundleFile], name: String, total: u64, tx: &Events) {
         name: Some(name),
         buffer: Vec::with_capacity(CHUNK_BYTES),
     };
-    let outcome = write_bundle(files, sink, &read).and_then(ChunkSink::finish);
+    let outcome = write_bundle_cancellable(files, sink, &read, &|| tx.is_closed())
+        .and_then(ChunkSink::finish);
     if let Err(error) = outcome
         && error.kind() != io::ErrorKind::BrokenPipe
     {
