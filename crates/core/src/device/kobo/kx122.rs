@@ -284,6 +284,7 @@ pub(crate) struct Kx122LatchTask<S: Kx122Source> {
     source: S,
     state: LogOnChange<PollState>,
     errors: LogOnChange<String>,
+    not_cleared: bool,
     poll_interval: Duration,
     confirm_delay: Duration,
 }
@@ -304,6 +305,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
             source,
             state: LogOnChange::default(),
             errors: LogOnChange::default(),
+            not_cleared: false,
             poll_interval: POLL_INTERVAL,
             confirm_delay: CONFIRM_DELAY,
         }
@@ -311,10 +313,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
 
     async fn poll_once(&mut self, cancel: &CancellationToken) {
         let stat = match self.source.read_stat().await {
-            Ok(stat) => {
-                self.errors.reset();
-                stat
-            }
+            Ok(stat) => stat,
             Err(error) => {
                 self.report_error(error);
                 return;
@@ -322,11 +321,15 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
         };
 
         if stat & STAT_INT == 0 {
+            self.errors.reset();
+            self.not_cleared = false;
             self.report(PollState::Idle);
             return;
         }
 
-        self.report(PollState::Interrupt);
+        if !self.not_cleared {
+            self.report(PollState::Interrupt);
+        }
         let before = match self.source.irq_count().await {
             Ok(count) => count,
             Err(error) => {
@@ -355,6 +358,8 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
         };
 
         if stat_after & STAT_INT == 0 || before != after {
+            self.errors.reset();
+            self.not_cleared = false;
             self.report(PollState::Handled);
             return;
         }
@@ -379,12 +384,16 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
         };
 
         if cleared & STAT_INT != 0 {
-            if self.report(PollState::NotCleared) {
+            if !self.not_cleared {
+                self.not_cleared = true;
                 tracing::warn!(stat = cleared, "kx122 interrupt remained set after INT_REL");
             }
+            self.report(PollState::NotCleared);
             return;
         }
 
+        self.errors.reset();
+        self.not_cleared = false;
         tracing::info!(
             stat = stat as u16,
             ins2 = ins2 as u16,
@@ -395,12 +404,9 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
         self.report(PollState::Released);
     }
 
-    fn report(&mut self, state: PollState) -> bool {
+    fn report(&mut self, state: PollState) {
         if self.state.changed(state) {
             tracing::trace!(state = ?state, "kx122 latch watchdog state");
-            true
-        } else {
-            false
         }
     }
 
@@ -479,6 +485,7 @@ mod tests {
             source,
             state: LogOnChange::default(),
             errors: LogOnChange::default(),
+            not_cleared: false,
             poll_interval: Duration::ZERO,
             confirm_delay: Duration::ZERO,
         }
@@ -584,6 +591,42 @@ mod tests {
         watchdog.poll_once(&CancellationToken::new()).await;
 
         assert_eq!(released.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn not_cleared_history_survives_an_intermediate_interrupt() {
+        let released = Arc::new(AtomicUsize::new(0));
+        let mut watchdog = watchdog(FakeSource {
+            stats: VecDeque::from([Ok(0x10), Ok(0x10), Ok(0x10), Ok(0x10)]),
+            irqs: VecDeque::from([Ok(100), Ok(100), Err(Kx122Error::MissingIrq(IRQ))]),
+            ins2: Some(Ok(0x01)),
+            release: Some(Ok(0x00)),
+            released: Arc::clone(&released),
+        });
+
+        watchdog.poll_once(&CancellationToken::new()).await;
+        assert!(watchdog.not_cleared);
+
+        watchdog.poll_once(&CancellationToken::new()).await;
+        assert!(watchdog.not_cleared);
+    }
+
+    #[tokio::test]
+    async fn not_cleared_resets_after_idle() {
+        let released = Arc::new(AtomicUsize::new(0));
+        let mut watchdog = watchdog(FakeSource {
+            stats: VecDeque::from([Ok(0x10), Ok(0x10), Ok(0x10), Ok(0x00)]),
+            irqs: VecDeque::from([Ok(100), Ok(100)]),
+            ins2: Some(Ok(0x01)),
+            release: Some(Ok(0x00)),
+            released: Arc::clone(&released),
+        });
+
+        watchdog.poll_once(&CancellationToken::new()).await;
+        assert!(watchdog.not_cleared);
+
+        watchdog.poll_once(&CancellationToken::new()).await;
+        assert!(!watchdog.not_cleared);
     }
 
     #[tokio::test]
