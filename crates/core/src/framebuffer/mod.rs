@@ -25,6 +25,7 @@ pub(crate) use self::image::set_wait_hook_for_test;
 pub use self::kobo1::KoboFramebuffer1;
 #[cfg(any(feature = "kobo", docsrs))]
 pub use self::kobo2::KoboFramebuffer2;
+pub use self::transform::noise_bit;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Display {

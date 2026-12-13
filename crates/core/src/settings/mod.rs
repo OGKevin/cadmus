@@ -34,6 +34,14 @@ const CALENDAR_SPECIAL_PATH: &str = "calendar:";
 const BLANK_SPECIAL_PATH: &str = "blank:";
 const BLANK_INVERTED_SPECIAL_PATH: &str = "blank-inverted:";
 
+/// Settings tables this build does not compile support for.
+///
+/// Values under these keys are dropped on load and omitted from the next save.
+pub(crate) const UNSUPPORTED_SETTINGS_TABLES: &[&str] = &[
+    #[cfg(not(feature = "terminal"))]
+    "terminal",
+];
+
 /// How to display intermission screens.
 /// Logo, Cover, Calendar, Blank and BlankInverted are special values that map
 /// to built-in displays.
@@ -485,6 +493,8 @@ pub struct Settings {
     pub dictionary: DictionarySettings,
     pub sketch: SketchSettings,
     pub calculator: CalculatorSettings,
+    #[cfg(feature = "terminal")]
+    pub terminal: TerminalSettings,
     pub battery: BatterySettings,
     pub frontlight_levels: LightLevels,
     pub ota: OtaSettings,
@@ -501,6 +511,19 @@ impl Settings {
     pub fn sanitize(&mut self) -> bool {
         let mut changed = self.intermissions.sanitize();
         changed |= self.sanitize_wifi_idle_timeout();
+        #[cfg(feature = "terminal")]
+        {
+            let clamped = if self.terminal.dither_intensity.is_finite() {
+                self.terminal.dither_intensity.clamp(
+                    TerminalSettings::DITHER_INTENSITY_MIN,
+                    TerminalSettings::DITHER_INTENSITY_MAX,
+                )
+            } else {
+                1.0
+            };
+            changed |= self.terminal.dither_intensity != clamped;
+            self.terminal.dither_intensity = clamped;
+        }
         changed
     }
 
@@ -597,6 +620,41 @@ pub struct CalculatorSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
+#[cfg(feature = "terminal")]
+pub struct TerminalSettings {
+    pub font_size: f32,
+    /// How densely textured-color text renders; 1 is the default.
+    pub dither_intensity: f32,
+}
+
+#[cfg(feature = "terminal")]
+impl TerminalSettings {
+    pub const DITHER_INTENSITY_STEP: f32 = 0.1;
+    pub const DITHER_INTENSITY_MIN: f32 = 0.1;
+    pub const DITHER_INTENSITY_MAX: f32 = 1.5;
+
+    /// Scales how densely the texture-encoded text colors (green, warm,
+    /// red…) render; higher values keep more of the pattern's dots.
+    /// Values clamp to `DITHER_INTENSITY_MIN ..= DITHER_INTENSITY_MAX` and
+    /// snap to one decimal so repeated adjustments land on exact steps.
+    pub fn adjust_dither_intensity(&mut self, intensity: f32) -> bool {
+        if !intensity.is_finite() {
+            return false;
+        }
+        let adjusted = (intensity.clamp(Self::DITHER_INTENSITY_MIN, Self::DITHER_INTENSITY_MAX)
+            * 10.0)
+            .round()
+            / 10.0;
+        if (adjusted - self.dither_intensity).abs() < f32::EPSILON {
+            return false;
+        }
+        self.dither_intensity = adjusted;
+        true
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
 pub struct Pen {
     pub size: i32,
     pub color: Color,
@@ -635,6 +693,16 @@ impl Default for CalculatorSettings {
             font_size: 8.0,
             margin_width: 2,
             history_size: 4096,
+        }
+    }
+}
+
+#[cfg(feature = "terminal")]
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        TerminalSettings {
+            font_size: 12.0,
+            dither_intensity: 1.0,
         }
     }
 }
@@ -1068,6 +1136,8 @@ impl Default for Settings {
             dictionary: DictionarySettings::default(),
             sketch: SketchSettings::default(),
             calculator: CalculatorSettings::default(),
+            #[cfg(feature = "terminal")]
+            terminal: TerminalSettings::default(),
             battery: BatterySettings::default(),
             frontlight_levels: LightLevels::default(),
             frontlight_presets: Vec::new(),
@@ -1103,6 +1173,47 @@ mod tests {
             serialized.is_empty(),
             "OtaSettings should serialize to an empty string"
         );
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn terminal_dither_intensity_clamps_to_its_range() {
+        let mut settings = Settings::default();
+        // Adjusting within the range steps toward the value and reports a change.
+        assert!(
+            settings
+                .terminal
+                .adjust_dither_intensity(2.0 - f32::EPSILON)
+        );
+        assert_eq!(settings.terminal.dither_intensity, 1.5);
+
+        // Values beyond the ceiling clamp instead of saturating to solid ink.
+        assert!(!settings.terminal.adjust_dither_intensity(9.0));
+        assert_eq!(settings.terminal.dither_intensity, 1.5);
+
+        // The floor keeps colored text from vanishing entirely.
+        assert!(settings.terminal.adjust_dither_intensity(0.05));
+        assert_eq!(settings.terminal.dither_intensity, 0.1);
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn sanitize_clamps_terminal_dither_intensity() {
+        let mut settings = Settings::default();
+        settings.terminal.dither_intensity = 12.0;
+        assert!(settings.sanitize());
+        assert_eq!(settings.terminal.dither_intensity, 1.5);
+
+        settings.terminal.dither_intensity = 0.0;
+        assert!(settings.sanitize());
+        assert_eq!(settings.terminal.dither_intensity, 0.1);
+
+        settings.terminal.dither_intensity = f32::NAN;
+        assert!(settings.sanitize());
+        assert_eq!(settings.terminal.dither_intensity, 1.0);
+
+        settings.terminal.dither_intensity = 1.0;
+        assert!(!settings.sanitize());
     }
 
     #[test]

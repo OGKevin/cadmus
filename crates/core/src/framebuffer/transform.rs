@@ -74,13 +74,40 @@ fn quantize_g2(gray: u8, drift: i8) -> Color {
     Color::Gray(if c < 128 { 0 } else { 255 })
 }
 
+lazy_static! {
+    /// Raw values of the tileable blue-noise matrix, in {0 .. 255}; they
+    /// double as per-pixel thresholds for sparse ink patterns.
+    ///
+    /// The matrix lives in the crate instead of the runtime `resources/`
+    /// bundle so every build — including host tests and CI jobs that skip
+    /// `cadmuscli download-assets` — can embed it at compile time.
+    pub static ref BLUE_NOISE: Vec<u8> = {
+        Pixmap::from_png_bytes(include_bytes!("../../assets/blue_noise-128.png"))
+            .unwrap()
+            .data()
+            .to_vec()
+    };
+}
+
+/// Whether a pixel carrying `ink` coverage ({0 .. 255}, the combined glyph
+/// blackness times the pattern's fill fraction) turns on when spread over
+/// the tileable blue-noise matrix, so a fractional fill renders as an
+/// ordered pattern instead of an e-ink modulation gray.
+pub fn noise_bit(x: u32, y: u32, ink: u8) -> bool {
+    if ink == 0 {
+        return false;
+    }
+    let addr = (x % DITHER_PITCH) + (y % DITHER_PITCH) * DITHER_PITCH;
+    BLUE_NOISE[addr as usize] < ink
+}
+
 #[cfg(any(feature = "kobo", docsrs))]
 pub fn transform_identity(_x: u32, _y: u32, color: Color) -> Color {
     color
 }
 #[cfg(test)]
 mod tests {
-    use super::quantize_g2;
+    use super::{BLUE_NOISE, quantize_g2};
     use crate::color::Color;
 
     #[test]
@@ -88,6 +115,60 @@ mod tests {
         for drift in i8::MIN..=i8::MAX {
             for gray in 0..=u8::MAX {
                 assert!(matches!(quantize_g2(gray, drift), Color::Gray(0 | 255)));
+            }
+        }
+    }
+
+    #[test]
+    fn noise_bit_spreads_scaled_coverage_over_the_pitch() {
+        assert!(!super::noise_bit(0, 0, 0));
+        let lit = |ink: u8| {
+            (0..128u32)
+                .flat_map(|y| (0..128u32).map(move |x| (x, y)))
+                .filter(|&(x, y)| super::noise_bit(x, y, ink))
+                .count()
+        };
+        // Each of the 256 matrix values appears 64 times, so the fraction of
+        // lit pixels tracks the threshold against a uniform value grid.
+        assert_eq!(lit(1), 64);
+        assert_eq!(lit(120), 7680);
+        assert_eq!(lit(200), 12800);
+        // Full ink lights all pixels but the 64 that hold the top value.
+        assert_eq!(lit(255), 16320);
+    }
+
+    #[test]
+    fn noise_bit_coverages_order_by_density() {
+        let lit = |ink: u8| {
+            (0..128u32)
+                .flat_map(|y| (0..128u32).map(move |x| (x, y)))
+                .filter(|&(x, y)| super::noise_bit(x, y, ink))
+                .count()
+        };
+        assert!(lit(200) > lit(120));
+        assert!(lit(120) > lit(0));
+    }
+
+    #[test]
+    fn blue_noise_matrix_covers_the_threshold_range() {
+        assert_eq!(BLUE_NOISE.len(), 128 * 128);
+        assert_eq!(
+            (
+                *BLUE_NOISE.iter().min().unwrap(),
+                *BLUE_NOISE.iter().max().unwrap()
+            ),
+            (0, 255)
+        );
+    }
+
+    #[test]
+    fn noise_bit_is_stable_across_pitch_tiles() {
+        for x in 0..256u32 {
+            for y in 0..256u32 {
+                assert_eq!(
+                    super::noise_bit(x, y, 100),
+                    super::noise_bit(x % 128, y % 128, 100)
+                );
             }
         }
     }
