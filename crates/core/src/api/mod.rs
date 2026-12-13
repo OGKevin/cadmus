@@ -251,9 +251,10 @@ fn push_starting_view(rq: &mut RenderQueue, context: &mut AppContext, view: &mut
 /// [`CompanionView`](crate::view::companion::CompanionView) once the listener bound.
 ///
 /// The running view takes the starting view's place among the root children and
-/// a full render is queued. A Companion view that is already open (resume) is
-/// kept, and nothing is pushed when no starting view is open: the debug
-/// emulator's automatic startup session never shows the view.
+/// a full render is queued. A Companion view that is already open (resume) keeps
+/// its place and only has its awake line refreshed, and nothing is pushed when
+/// no starting view is open: the debug emulator's automatic startup session
+/// never shows the view.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 async fn show_running_view(
     hub: &Hub,
@@ -261,6 +262,14 @@ async fn show_running_view(
     context: &mut AppContext,
     view: &mut Box<dyn View>,
 ) {
+    let awake = public::companion_keeps_awake(context);
+    if let Some(index) = crate::view::common::locate_by_id(view.as_ref(), ViewId::Companion)
+        && let Some(companion) =
+            view.children_mut()[index].downcast_mut::<crate::view::companion::CompanionView>()
+    {
+        companion.set_awake(awake, rq);
+        return;
+    }
     let Some(starting) = context.api.starting_view.take() else {
         return;
     };
@@ -274,7 +283,6 @@ async fn show_running_view(
     let dialog = match (context.api.token(), public::companion_url(context)) {
         (Some(pin), Some(url)) => {
             let ip_url = public::companion_ip_url(context);
-            let awake = public::companion_keeps_awake(context);
             crate::view::companion::CompanionView::new(
                 context,
                 &url,

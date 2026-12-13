@@ -145,6 +145,30 @@ impl CompanionView {
         Some(dialog)
     }
 
+    /// Replaces the line that says whether Companion keeps the device awake.
+    ///
+    /// Returns whether the text changed, so a restart that kept the same lease
+    /// result redraws nothing.
+    pub(crate) fn set_awake(&mut self, awake: bool, rq: &mut RenderQueue) -> bool {
+        let text = if awake {
+            fl!("companion-view-awake").to_string()
+        } else {
+            fl!("companion-view-low-battery").to_string()
+        };
+        let Some(label) = self
+            .children
+            .get_mut(2)
+            .and_then(|child| child.downcast_mut::<Label>())
+        else {
+            return false;
+        };
+        if label.text() == text {
+            return false;
+        }
+        label.update(&text, rq);
+        true
+    }
+
     /// Uses the large PIN size only when the code line fits the width.
     fn pick_pin_size(&mut self, context: &mut AppContext) {
         let dpi = context.device.dpi();
