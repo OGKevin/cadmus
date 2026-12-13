@@ -278,6 +278,29 @@ pub(super) fn companion_ip_url(context: &AppContext) -> Option<String> {
     ))
 }
 
+/// Re-reads the Wi-Fi address when the listener started before DHCP assigned one.
+///
+/// Companion captures the address once at start, because the view and the mDNS
+/// record need it without blocking on Wi-Fi. A slow DHCP handshake can leave it
+/// unset for the whole session; refreshing when the running view appears gives
+/// the number address a second chance.
+pub(super) async fn refresh_ip(context: &mut AppContext) {
+    if !context
+        .api
+        .public
+        .as_ref()
+        .is_some_and(|running| running.ip.is_none())
+    {
+        return;
+    }
+    let ip = device_ip(context).await;
+    if let Some(ip) = ip
+        && let Some(running) = context.api.public.as_mut()
+    {
+        running.ip = Some(ip);
+    }
+}
+
 /// Register mDNS, serve the site, and store the running listener.
 async fn complete_start(
     hub: &Hub,
@@ -372,6 +395,7 @@ async fn complete_start(
     tracing::info!(
         port = local_addr.port(),
         locale = serve::locale_dir(locale),
+        ip = ?ip,
         "public api listening"
     );
     Ok(())

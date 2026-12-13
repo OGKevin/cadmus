@@ -262,6 +262,7 @@ async fn show_running_view(
     context: &mut AppContext,
     view: &mut Box<dyn View>,
 ) {
+    public::refresh_ip(context).await;
     let awake = public::companion_keeps_awake(context);
     if let Some(index) = crate::view::common::locate_by_id(view.as_ref(), ViewId::Companion)
         && let Some(companion) =

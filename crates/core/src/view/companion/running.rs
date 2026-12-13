@@ -39,8 +39,7 @@ const URL_SMALL_SIZE: u32 = FONT_SIZES[0];
 
 /// Height that fits the font's glyphs, even when its line metric undershoots.
 fn text_line(font: &crate::font::Font) -> i32 {
-    font.line_height()
-        .max(font.ascender() - font.descender())
+    font.line_height().max(font.ascender() - font.descender())
 }
 
 /// Renders the QR code for `url` as a grayscale pixmap plus its pixel scale.
@@ -227,10 +226,7 @@ impl CompanionView {
                     &NORMAL_STYLE.with_size(self.pin_size),
                     dpi,
                 );
-                (
-                    text_line(font).max(0) as u32,
-                    (font.x_heights.0 / 2).max(1),
-                )
+                (text_line(font).max(0) as u32, (font.x_heights.0 / 2).max(1))
             };
             let hint_line = {
                 let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);

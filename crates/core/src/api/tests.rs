@@ -3393,3 +3393,27 @@ async fn install_rejects_a_malformed_commit_sha() {
         assert!(response.contains("head_sha"), "{response}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_ip_fills_an_address_that_arrived_after_start() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    harness.context.api.public.as_mut().unwrap().ip = None;
+
+    harness
+        .context
+        .device
+        .wifi_manager_for_test()
+        .set_network_info(Ok(Some(NetworkInfo {
+            ip: "192.168.1.128".parse().unwrap(),
+            essid: Essid::new("test"),
+        })));
+    super::public::refresh_ip(&mut harness.context).await;
+    assert_eq!(
+        harness.context.api.public.as_ref().unwrap().ip,
+        Some("192.168.1.128".parse().unwrap())
+    );
+}
