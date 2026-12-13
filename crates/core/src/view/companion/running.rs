@@ -243,15 +243,15 @@ impl CompanionView {
             gap + code_line + 2 * hint_line + self.url_texts.len() as u32 * url_line
         };
         let zone = stop_metrics(context).zone() as u32;
-        (width / 2).min(height.saturating_sub(zone + 2 * below))
+        (width / 2).min(height.saturating_sub(zone + below))
     }
 
     /// Places the QR image, PIN line, hint label, awake label, address lines,
     /// and the Stop Companion button from the display dimensions.
     ///
-    /// The QR block is centered in the area above the button zone; the PIN,
-    /// the hint, and the address lines sit directly below it, and the button
-    /// is centered at the bottom.
+    /// The QR code and the text block below it are centered together in the
+    /// area above the button zone, so the code keeps the space the text does
+    /// not need; the button is centered at the bottom.
     fn layout(&mut self, context: &mut AppContext) {
         self.pick_pin_size(context);
         self.pick_url_size(context);
@@ -283,8 +283,9 @@ impl CompanionView {
         };
         let stop = stop_metrics(context);
         let qr = self.qr_side;
+        let below = gap + code_line + 2 * hint_line + self.url_texts.len() as i32 * url_line;
         let usable_height = height as i32 - stop.zone();
-        let top = (usable_height - qr) / 2;
+        let top = (usable_height - qr - below) / 2;
         let left = (width as i32 - qr) / 2;
         *self.children[0].rect_mut() = rect![left, top, left + qr, top + qr];
         self.code_rect = rect![0, top + qr + gap, width as i32, top + qr + gap + code_line];
@@ -524,6 +525,11 @@ mod tests {
         let (full, _) = qr_pixmap(&name_url, budget).expect("url encodes");
         let (short, _) = qr_pixmap("http://cadmus.local:40123", budget).expect("address encodes");
         assert_eq!(view.qr_side, full.width as i32);
+        assert!(
+            view.qr_side >= width as i32 / 2 - 8,
+            "the QR keeps its half-width size, got {}",
+            view.qr_side
+        );
         assert_ne!(
             full.data(),
             short.data(),
