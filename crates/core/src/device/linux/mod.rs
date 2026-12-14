@@ -2,6 +2,7 @@
 
 #[cfg(any(feature = "kobo", docsrs))]
 pub(crate) mod interrupts;
+#[cfg(any(feature = "kobo", docsrs))]
 pub(crate) mod loopback;
 #[cfg(any(feature = "kobo", docsrs))]
 pub(crate) mod mounts;
