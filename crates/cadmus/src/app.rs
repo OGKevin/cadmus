@@ -1239,10 +1239,10 @@ pub async fn run() -> Result<(), Error> {
                     &mut hand_off_runtime,
                 )
                 .await;
-                show_ota_view_for(target, view.as_mut(), &tx, &mut rq, &mut context);
+                show_ota_view_for(target, view.as_mut(), &tx, &mut rq, &mut context).await;
             }
             Event::Select(EntryId::CheckForUpdates) => {
-                show_ota_view(view.as_mut(), &tx, &mut rq, &mut context);
+                show_ota_view(view.as_mut(), &tx, &mut rq, &mut context).await;
             }
             Event::Select(EntryId::TakeScreenshot) => {
                 let name = Local::now().format("screenshot-%Y%m%d_%H%M%S.png");

@@ -43,13 +43,5 @@
   "language": {
     "name": "Anglais",
     "change": "Changer la langue"
-  },
-  "companion": {
-    "connection": {
-      "pinLockout": "Le code PIN est verrouillé après trop de tentatives erronées. Ouvrez à nouveau Companion sur l’appareil et utilisez le nouveau code PIN.",
-      "otaHandOff": "Companion s’est arrêté sur l’appareil pour installer la mise à jour. Suivez la progression sur l’appareil.",
-      "pinCheckFailed": "Le code PIN n’a pas pu être vérifié avec l’appareil.",
-      "retry": "Réessayer"
-    }
   }
 }

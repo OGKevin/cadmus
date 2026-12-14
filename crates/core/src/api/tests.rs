@@ -2914,7 +2914,9 @@ async fn a_signed_out_overview_returns_only_the_stable_release() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
+        .await
+        .unwrap();
     let server = MockGithub::start(|target| {
         if target.ends_with("/releases/latest") {
             MockResponse::json(r#"{"tag_name":"v99.0.0","assets":[]}"#)
@@ -3055,6 +3057,7 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
     assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert!(
         crate::github::device_flow::load_token(&install_dir)
+            .await
             .unwrap()
             .is_none(),
         "the rejected sign-in must be deleted"
@@ -3072,7 +3075,9 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
+        .await
+        .unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     let flow = Arc::new(
@@ -3140,7 +3145,9 @@ async fn approval_is_visible_through_get_sign_in() {
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::delete_token(&install_dir).unwrap();
+    crate::github::device_flow::delete_token(&install_dir)
+        .await
+        .unwrap();
     let flow_token = secrecy::SecretString::from("approved-token".to_owned());
     let flow = Arc::new(
         move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
@@ -3178,6 +3185,7 @@ async fn approval_is_visible_through_get_sign_in() {
     );
     assert!(
         crate::github::device_flow::load_token(&install_dir)
+            .await
             .unwrap()
             .is_some()
     );
@@ -3188,7 +3196,9 @@ async fn a_delayed_401_keeps_a_newer_saved_token() {
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::delete_token(&install_dir).unwrap();
+    crate::github::device_flow::delete_token(&install_dir)
+        .await
+        .unwrap();
     crate::github::device_flow::save_token(
         &secrecy::SecretString::from("old-token".to_owned()),
         &install_dir,
@@ -3207,6 +3217,7 @@ async fn a_delayed_401_keeps_a_newer_saved_token() {
     state.reject_sign_in(&used).await;
 
     let saved = crate::github::device_flow::load_token(&install_dir)
+        .await
         .unwrap()
         .expect("the newer token must survive the delayed 401");
     assert_eq!(saved.expose_secret(), "new-token");
@@ -3222,7 +3233,9 @@ async fn a_stale_sign_in_report_cannot_replace_the_newer_attempt() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
+        .await
+        .unwrap();
     let sinks: Arc<Mutex<Vec<super::ota::FlowSink>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&sinks);
     let flow = Arc::new(
@@ -3284,7 +3297,9 @@ async fn stopping_companion_abandons_a_pending_sign_in() {
     let _shared = SHARED_SIGN_IN.lock().await;
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
+        .await
+        .unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     super::ota::set_flow_override(Some(Arc::new(
@@ -3410,12 +3425,8 @@ async fn install_checks_keep_companion_on_and_success_hands_off_after_the_respon
     assert!(polled.starts_with("HTTP/1.1 200"), "{polled}");
 
     harness.context.device.battery().set_capacity(100.0);
-    harness
-        .view
-        .children_mut()
-        .push(Box::new(crate::view::ota::OtaView::new(
-            &mut harness.context,
-        )));
+    let ota_view = crate::view::ota::OtaView::new(&mut harness.context).await;
+    harness.view.children_mut().push(Box::new(ota_view));
     let response = install!("v99");
     assert_eq!(
         response.result.as_known(),

@@ -74,7 +74,7 @@ pub enum OtaEntryId {
         ret(level = tracing::Level::TRACE)
     )
 )]
-pub fn show_ota_view(
+pub async fn show_ota_view(
     view: &mut dyn View,
     hub: &Hub,
     rq: &mut RenderQueue,
@@ -87,7 +87,7 @@ pub fn show_ota_view(
         return false;
     }
 
-    let ota_view = OtaView::new(context);
+    let ota_view = OtaView::new(context).await;
     view.children_mut()
         .push(Box::new(ota_view) as Box<dyn View>);
     true
@@ -108,7 +108,7 @@ pub fn show_ota_view(
         ret(level = tracing::Level::TRACE)
     )
 )]
-pub fn show_ota_view_for(
+pub async fn show_ota_view_for(
     target: OtaDownloadKind,
     view: &mut dyn View,
     hub: &Hub,
@@ -122,7 +122,7 @@ pub fn show_ota_view_for(
         return false;
     }
 
-    let mut ota_view = OtaView::new(context);
+    let mut ota_view = OtaView::new(context).await;
     ota_view.start_target_download(target, hub, rq, context);
     view.children_mut()
         .push(Box::new(ota_view) as Box<dyn View>);
@@ -264,12 +264,12 @@ impl OtaView {
     ///
     /// * `context` - Application context containing fonts and device information
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    pub fn new(context: &mut AppContext) -> OtaView {
+    pub async fn new(context: &mut AppContext) -> OtaView {
         let id = ID_FEEDER.next();
         let view_id = ViewId::Ota(OtaViewId::Main);
         let (width, height) = context.device.dims();
 
-        let auth = match device_flow::ResolvedAuth::load(&context.device.install_dir()) {
+        let auth = match device_flow::ResolvedAuth::load(&context.device.install_dir()).await {
             Ok(auth) => auth,
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to load saved GitHub token");
@@ -1432,8 +1432,7 @@ impl OtaView {
             }
             Some(device_flow::AuthOrigin::Saved) => {
                 tracing::warn!("Saved GitHub token is invalid — clearing and re-authenticating");
-                if let Err(e) = device_flow::delete_token_async(&context.device.install_dir()).await
-                {
+                if let Err(e) = device_flow::delete_token(&context.device.install_dir()).await {
                     tracing::error!(error = %e, "Failed to delete stale token");
                 }
             }
@@ -1595,8 +1594,8 @@ mod tests {
     use crate::view::keyboard::Keyboard;
     use std::collections::VecDeque;
 
-    fn create_ota_view(context: &mut AppContext) -> OtaView {
-        OtaView::new(context)
+    async fn create_ota_view(context: &mut AppContext) -> OtaView {
+        OtaView::new(context).await
     }
 
     /// A minimal parent view that mimics Home/Reader keyboard behavior.
@@ -1674,7 +1673,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_ota_view_consumes_own_focus_event() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let (hub, _rx) = crate::view::hub_channel();
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
@@ -1694,7 +1693,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_ota_view_does_not_consume_foreign_focus_event() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let (hub, _rx) = crate::view::hub_channel();
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
@@ -1720,7 +1719,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_progress_screen_shows_cancel_button() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(0);
         ota.build_progress_screen(&label, &mut context);
@@ -1737,7 +1736,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_cancel_during_download_shows_canceling_label() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let mut rq = RenderQueue::new();
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(0);
@@ -1760,7 +1759,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_shift_child_indices_after_remove_updates_cancel_button_index() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(0);
         ota.build_progress_screen(&label, &mut context);
@@ -1778,7 +1777,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_close_during_download_sets_cancel_flag() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let (hub, _rx) = crate::view::hub_channel();
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
@@ -1873,7 +1872,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_close_after_commit_does_not_cancel() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let (hub, _rx) = crate::view::hub_channel();
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
@@ -1898,7 +1897,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_progress_non_cancelable_hides_cancel_and_marks_committed() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let mut rq = RenderQueue::new();
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(50);
@@ -1923,7 +1922,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_progress_100_cancelable_keeps_bar_for_decompression() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let mut rq = RenderQueue::new();
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(0);
@@ -1942,7 +1941,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_progress_100_then_hide_cancel_does_not_panic() {
         let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         let mut rq = RenderQueue::new();
 
         let label = OtaDownloadKind::DefaultBranch.progress_label(0);
@@ -1967,7 +1966,7 @@ mod tests {
         let mut rq = RenderQueue::new();
 
         let mut parent = FakeParentView::new(rect![0, 0, 600, 800]);
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         ota.auth
             .set_saved(SecretString::from("test-token".to_owned()));
         parent.children.push(Box::new(ota) as Box<dyn View>);
@@ -2221,13 +2220,7 @@ mod tests {
             head_sha: "cafebabe".to_owned(),
         };
 
-        assert!(show_ota_view_for(
-            target.clone(),
-            &mut parent,
-            &hub,
-            &mut rq,
-            &mut context
-        ));
+        assert!(show_ota_view_for(target.clone(), &mut parent, &hub, &mut rq, &mut context).await);
 
         let ota = parent
             .children
@@ -2278,7 +2271,7 @@ mod tests {
             head_sha: "deadbeefdeadbeef".to_owned(),
         };
 
-        let mut ota = create_ota_view(&mut context);
+        let mut ota = create_ota_view(&mut context).await;
         ota.auth = device_flow::ResolvedAuth::empty();
         ota.auth.set_saved(SecretString::from("stale-token"));
         ota.start_target_download(target.clone(), &hub, &mut rq, &mut context);

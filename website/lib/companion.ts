@@ -1835,7 +1835,11 @@ export async function getOtaBuildStatus(
   force = false,
 ): Promise<OtaBuildStatus> {
   return parseOtaBuildStatus(
-    await postJson(token, otaGetBuildStatusUrl, { number, headSha, force }),
+    await postJson(token, otaGetBuildStatusUrl, {
+      number,
+      headSha,
+      forceRenewCache: force,
+    }),
   );
 }
 

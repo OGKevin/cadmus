@@ -273,7 +273,7 @@ impl OtaRpc {
     /// Loads the session's credential choice and records a saved-token change.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn load_auth(&self) -> Result<LoadedAuth, ConnectError> {
-        let mut auth = ResolvedAuth::load_async(&self.install_dir)
+        let mut auth = ResolvedAuth::load(&self.install_dir)
             .await
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
         let mut credentials = lock(&self.credentials);
@@ -356,7 +356,7 @@ impl OtaRpc {
             }
         }
 
-        match device_flow::load_token_async(&self.install_dir).await {
+        match device_flow::load_token(&self.install_dir).await {
             Ok(Some(current)) if current.expose_secret() != auth.token.expose_secret() => {
                 tracing::debug!("ignoring a 401 for a replaced saved token");
                 return;
@@ -367,7 +367,7 @@ impl OtaRpc {
             }
         }
 
-        if let Err(error) = device_flow::delete_token_async(&self.install_dir).await {
+        if let Err(error) = device_flow::delete_token(&self.install_dir).await {
             tracing::warn!(error = %error, "Failed to delete the GitHub sign-in");
         }
 
@@ -506,7 +506,7 @@ impl OtaRpc {
         &self,
         number: u32,
         head_sha: &str,
-        force: bool,
+        force_renew_cache: bool,
     ) -> Result<ProtoBuildStatus, ConnectError> {
         if head_sha.is_empty() || !head_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ConnectError::invalid_argument(
@@ -516,7 +516,7 @@ impl OtaRpc {
         let auth = self.require_token().await?;
         let client = self.client(Some(auth.token.clone()))?;
         let status = self
-            .pull_request_status(&client, number, head_sha, force, &auth)
+            .pull_request_status(&client, number, head_sha, force_renew_cache, &auth)
             .await?;
         Ok(build_status_proto(&status))
     }
@@ -527,14 +527,14 @@ impl OtaRpc {
         client: &GithubClient,
         number: u32,
         head_sha: &str,
-        force: bool,
+        force_renew_cache: bool,
         auth: &SessionToken,
     ) -> Result<GithubBuildStatus, ConnectError> {
         let key = (number, head_sha.to_owned());
-        if !force && let Some(status) = lock(&self.completed).get(&key) {
+        if !force_renew_cache && let Some(status) = lock(&self.completed).get(&key) {
             return Ok(status.clone());
         }
-        if force {
+        if force_renew_cache {
             lock(&self.completed).remove(&key);
         }
         let status = self
@@ -1028,9 +1028,9 @@ impl Ota for OtaRpc {
     {
         let number = request.number;
         let head_sha = request.head_sha.to_owned();
-        let force = request.force;
+        let force_renew_cache = request.force_renew_cache;
         async move {
-            self.build_status(number, &head_sha, force)
+            self.build_status(number, &head_sha, force_renew_cache)
                 .await
                 .and_then(connectrpc::Response::ok)
         }

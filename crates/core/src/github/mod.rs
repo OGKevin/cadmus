@@ -4,7 +4,7 @@
 //! - [`GithubClient`] — GitHub REST and device-flow calls through `octocrab` on
 //!   the shared HTTP client
 //! - [`device_flow`] — token persistence helpers ([`device_flow::save_token`],
-//!   [`device_flow::load_token`], [`device_flow::resolve_auth_token`]) and
+//!   [`device_flow::load_token`], [`device_flow::delete_token`]) and
 //!   debug-build [`device_flow::token_from_env`] resolution
 //! - Shared types used by both the client and callers
 

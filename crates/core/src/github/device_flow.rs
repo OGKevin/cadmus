@@ -2,8 +2,6 @@ use super::{DeviceCodeResponse, GithubClient, TokenPollResult};
 use crate::device::wifi::WifiSession;
 use crate::runtime::Job;
 use secrecy::{ExposeSecret, SecretString};
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -85,29 +83,15 @@ pub(crate) struct ResolvedAuth {
 impl ResolvedAuth {
     /// Loads the token saved under [`crate::device::DevicePaths::install_dir()`]
     /// and, in debug builds, a [`DEV_TOKEN_ENV`] override via [`token_from_env`].
-    pub(crate) fn load(install_dir: &std::path::Path) -> Result<Self, String> {
-        Self::load_with(install_dir, token_from_env())
+    pub(crate) async fn load(install_dir: &std::path::Path) -> Result<Self, String> {
+        Self::load_with(install_dir, token_from_env()).await
     }
 
-    /// Async variant of [`Self::load`] for request handlers.
-    pub(crate) async fn load_async(install_dir: &std::path::Path) -> Result<Self, String> {
-        let from_env = token_from_env();
-        let saved = match load_token_async(install_dir).await {
-            Ok(token) => token,
-            Err(e) if from_env.is_some() => {
-                tracing::warn!(error = %e, "Failed to load saved GitHub token");
-                None
-            }
-            Err(e) => return Err(e),
-        };
-        Ok(Self::from_parts(saved, from_env))
-    }
-
-    fn load_with(
+    pub(crate) async fn load_with(
         install_dir: &std::path::Path,
         from_env: Option<SecretString>,
     ) -> Result<Self, String> {
-        let saved = match load_token(install_dir) {
+        let saved = match load_token(install_dir).await {
             Ok(token) => token,
             Err(e) if from_env.is_some() => {
                 tracing::warn!(error = %e, "Failed to load saved GitHub token");
@@ -182,16 +166,6 @@ impl ResolvedAuth {
     }
 }
 
-/// Loads a GitHub token for OTA authentication.
-///
-/// In debug builds, checks [`DEV_TOKEN_ENV`] first via [`token_from_env`] so
-/// local emulator runs can skip device flow when `GH_OAUTH_CLIENT_ID` was not
-/// baked in at compile time. Otherwise falls back to the token saved under
-/// [`crate::device::DevicePaths::install_dir()`].
-pub fn resolve_auth_token(install_dir: &std::path::Path) -> Result<Option<SecretString>, String> {
-    Ok(ResolvedAuth::load(install_dir)?.effective())
-}
-
 /// Persists a GitHub OAuth token to disk for reuse across app restarts.
 ///
 /// Writes [`TOKEN_FILENAME`] under [`crate::device::DevicePaths::install_dir()`]
@@ -238,39 +212,7 @@ pub async fn save_token(token: &SecretString, install_dir: &std::path::Path) -> 
 /// # Errors
 ///
 /// Returns an error string if the file exists but cannot be read.
-pub fn load_token(install_dir: &std::path::Path) -> Result<Option<SecretString>, String> {
-    let path = install_dir.join(TOKEN_FILENAME);
-    tracing::debug!(path = %path.display(), "Loading GitHub token");
-
-    if !path.exists() {
-        tracing::debug!("No saved token found");
-        return Ok(None);
-    }
-
-    let mut contents = String::new();
-    File::open(&path)
-        .map_err(|e| format!("Failed to open token file: {}", e))?
-        .read_to_string(&mut contents)
-        .map_err(|e| format!("Failed to read token file: {}", e))?;
-
-    let token = contents.trim().to_owned();
-    if token.is_empty() {
-        tracing::warn!("Token file exists but is empty");
-        return Ok(None);
-    }
-
-    tracing::info!("GitHub token loaded from disk");
-    Ok(Some(SecretString::from(token)))
-}
-
-/// Async variant of [`load_token`] for request handlers.
-///
-/// # Errors
-///
-/// Returns an error string if the file exists but cannot be read.
-pub async fn load_token_async(
-    install_dir: &std::path::Path,
-) -> Result<Option<SecretString>, String> {
+pub async fn load_token(install_dir: &std::path::Path) -> Result<Option<SecretString>, String> {
     let path = install_dir.join(TOKEN_FILENAME);
     tracing::debug!(path = %path.display(), "Loading GitHub token");
 
@@ -304,28 +246,7 @@ pub async fn load_token_async(
 /// # Errors
 ///
 /// Returns an error string if the file exists but cannot be removed.
-pub fn delete_token(install_dir: &std::path::Path) -> Result<(), String> {
-    let path = install_dir.join(TOKEN_FILENAME);
-    tracing::debug!(path = %path.display(), "Deleting GitHub token");
-
-    match std::fs::remove_file(&path) {
-        Ok(()) => {
-            tracing::info!("GitHub token deleted");
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Failed to delete token file: {error}")),
-    }
-}
-
-/// Async variant of [`delete_token`] for request handlers.
-///
-/// Returns `Ok(())` if the file was deleted or did not exist.
-///
-/// # Errors
-///
-/// Returns an error string if the file exists but cannot be removed.
-pub async fn delete_token_async(install_dir: &std::path::Path) -> Result<(), String> {
+pub async fn delete_token(install_dir: &std::path::Path) -> Result<(), String> {
     let path = install_dir.join(TOKEN_FILENAME);
     tracing::debug!(path = %path.display(), "Deleting GitHub token");
 
@@ -624,6 +545,7 @@ mod tests {
         assert!(auth.effective().is_none());
         assert!(
             load_token(tmp.path())
+                .await
                 .expect("load")
                 .is_some_and(|token| token.expose_secret() == "file-token")
         );
@@ -635,11 +557,12 @@ mod tests {
         tmp
     }
 
-    #[test]
-    fn load_with_env_token_ignores_saved_token_read_error() {
+    #[tokio::test]
+    async fn load_with_env_token_ignores_saved_token_read_error() {
         let tmp = unreadable_token_dir();
         let auth =
             ResolvedAuth::load_with(tmp.path(), Some(SecretString::from("env-token".to_owned())))
+                .await
                 .expect("load");
 
         assert_eq!(auth.origin(), Some(AuthOrigin::Environment));
@@ -649,10 +572,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn load_without_env_token_preserves_saved_token_read_error() {
+    #[tokio::test]
+    async fn load_without_env_token_preserves_saved_token_read_error() {
         let tmp = unreadable_token_dir();
-        assert!(ResolvedAuth::load_with(tmp.path(), None).is_err());
+        assert!(ResolvedAuth::load_with(tmp.path(), None).await.is_err());
     }
 
     struct ApprovalApi {
@@ -708,6 +631,7 @@ mod tests {
         ));
         assert!(
             load_token(tmp.path())
+                .await
                 .expect("load")
                 .is_some_and(|token| token.expose_secret() == "gho_approved")
         );
