@@ -9,12 +9,15 @@ import {
   useState,
 } from "react";
 import { Text } from "@cloudflare/kumo/components/text";
+import { Button } from "@cloudflare/kumo/components/button";
 import { useTranslations } from "next-intl";
 import {
   attachPinGate,
   checkPin,
+  clearPinCheck,
   confirmPin,
   currentPinSession,
+  failPinGate,
   isPinRejected,
   isUnauthorized,
   markPinRejected,
@@ -40,7 +43,7 @@ export const liveConnectionApi: CompanionConnectionApi = {
   checkPin,
 };
 
-export type PinState = "unknown" | "valid" | "invalid";
+export type PinState = "unknown" | "valid" | "invalid" | "error";
 
 export type Link =
   | { state: "connecting" }
@@ -50,6 +53,7 @@ export type Link =
 
 const silenceMs = 15_000;
 const retryMs = 2_000;
+const pinCheckRetryDelays = [500, 1_000];
 
 export function useCompanionConnection(
   api: CompanionConnectionApi | null,
@@ -144,22 +148,47 @@ export function useCompanionConnection(
 
   useEffect(() => {
     if (!api || !token || session === 0 || isPinRejected(token)) return;
+    const source = api;
+    const checkedPin = token;
     const checkedSession = currentPinSession();
     let cancelled = false;
-    api.checkPin(token).then(
-      () => {
+    let retryTimer = 0;
+
+    function fail(error: unknown, retryIndex: number) {
+      if (cancelled) return;
+      if (isUnauthorized(error)) {
+        markPinRejected(checkedPin);
+        setPin("invalid");
+        return;
+      }
+      const delay = pinCheckRetryDelays[retryIndex];
+      if (delay === undefined) {
+        clearPinCheck(checkedPin);
+        failPinGate();
+        setPin("error");
+        return;
+      }
+      clearPinCheck(checkedPin);
+      retryTimer = window.setTimeout(() => {
+        if (!cancelled) void attempt(retryIndex + 1);
+      }, delay);
+    }
+
+    async function attempt(retryIndex: number) {
+      try {
+        await source.checkPin(checkedPin);
         if (cancelled) return;
-        confirmPin(token, checkedSession);
+        confirmPin(checkedPin, checkedSession);
         setPin("valid");
-      },
-      (error: unknown) => {
-        if (!isUnauthorized(error)) return;
-        markPinRejected(token);
-        if (!cancelled) setPin("invalid");
-      },
-    );
+      } catch (error) {
+        fail(error, retryIndex);
+      }
+    }
+
+    void attempt(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
     };
   }, [api, token, session, revision]);
 
@@ -175,21 +204,30 @@ export function useCompanionConnection(
   const rejectPin = useCallback(() => {
     if (token) markPinRejected(token);
   }, [token]);
+  const retryPin = useCallback(() => {
+    if (token) clearPinCheck(token);
+    setPin("unknown");
+    setSession((count) => count + 1);
+  }, [token]);
   const handOff = useCallback(() => {
     handedOff.current = true;
     setLink({ state: "handedOff" });
   }, []);
 
-  return { status, seen, link, pin, rejectPin, handOff };
+  return { status, seen, link, pin, session, rejectPin, retryPin, handOff };
 }
 
 const disconnectMessages: Partial<
-  Record<GoodbyeReason, "stopped" | "sleep" | "pinLockout" | "usbShare">
+  Record<
+    GoodbyeReason,
+    "stopped" | "sleep" | "pinLockout" | "usbShare" | "otaHandOff"
+  >
 > = {
   stopped: "stopped",
   sleep: "sleep",
   pinLockout: "pinLockout",
   usbShare: "usbShare",
+  otaHandOff: "otaHandOff",
 };
 
 export function DisconnectedOverlay({
@@ -202,6 +240,20 @@ export function DisconnectedOverlay({
   return (
     <Overlay>
       <Text>{t(key)}</Text>
+    </Overlay>
+  );
+}
+
+export function PinCheckFailedOverlay({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslations("companion.connection");
+  return (
+    <Overlay>
+      <div className="flex flex-col items-start gap-4">
+        <Text>{t("pinCheckFailed")}</Text>
+        <Button onClick={onRetry} variant="primary">
+          {t("retry")}
+        </Button>
+      </div>
     </Overlay>
   );
 }

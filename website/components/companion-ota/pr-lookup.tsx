@@ -17,13 +17,18 @@ export function PrNumberLookup({
 }) {
   const t = useTranslations("companion.ota");
   const [draft, setDraft] = useState("");
+  const number = Number(draft);
+  const valid =
+    draft !== "" &&
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    number <= 0xffffffff;
   return (
     <form
       className="flex flex-col gap-1"
       onSubmit={(event) => {
         event.preventDefault();
-        const number = Number(draft);
-        if (!number) return;
+        if (!valid) return;
         onFind(number);
       }}
     >
@@ -36,7 +41,7 @@ export function PrNumberLookup({
           value={draft}
           onChange={(event) => setDraft(event.target.value.replace(/\D/g, ""))}
         />
-        <Button disabled={!draft || busy} type="submit" variant="primary">
+        <Button disabled={!valid || busy} type="submit" variant="primary">
           {t("find")}
         </Button>
       </div>

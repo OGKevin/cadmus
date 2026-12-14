@@ -78,6 +78,7 @@
 
 - [Index](contributing/adr/index.md)
 - [0001: Async device I/O with serial event handling](contributing/adr/0001-async-device-io-serial-event-handling.md)
+- [0002: PIN-free Connection watch on the Companion listener](contributing/adr/0002-companion-connection-watch.md)
 
 ---
 

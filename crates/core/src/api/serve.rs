@@ -807,27 +807,32 @@ impl Service<Request<Incoming>> for Auth {
         let inhibitor = Arc::clone(&self.inhibitor);
         let after = AfterResponse::new();
         req.extensions_mut().insert(after.clone());
+        let holds_lease = !long_lived_watch(req.uri().path());
         let mut inner = self.inner.clone();
         Box::pin(async move {
-            let lease = match inhibitor
-                .acquire(Kind::SoftSuspend, SoftSuspendName::Api)
-                .await
-            {
-                Ok(guard) => guard,
-                Err(error) => {
-                    tracing::error!(
-                        error = %error,
-                        soft_suspend_lease = %SoftSuspendName::Api,
-                        "failed to acquire soft-suspend lease for api request"
-                    );
-                    let response =
-                        ConnectError::unavailable("api stopped").into_http_response(req.headers());
-                    return Ok(leased_response(response, None, None));
+            let lease = if holds_lease {
+                match inhibitor
+                    .acquire(Kind::SoftSuspend, SoftSuspendName::Api)
+                    .await
+                {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        tracing::error!(
+                            error = %error,
+                            soft_suspend_lease = %SoftSuspendName::Api,
+                            "failed to acquire soft-suspend lease for api request"
+                        );
+                        let response = ConnectError::unavailable("api stopped")
+                            .into_http_response(req.headers());
+                        return Ok(leased_response(response, None, None));
+                    }
                 }
+            } else {
+                None
             };
             Service::call(&mut inner, req)
                 .await
-                .map(|response| leased_response(response, Some(lease), Some(after)))
+                .map(|response| leased_response(response, lease, Some(after)))
         })
     }
 }
@@ -887,6 +892,16 @@ fn open_status(path: &str) -> bool {
     let path = path.trim_end_matches('/');
     path.ends_with("/cadmus.api.public.v1.Status/GetStatus")
         || path.ends_with("/cadmus.api.public.v1.Status/Watch")
+}
+
+/// Whether `path` is the long-lived Status/Watch stream.
+///
+/// An idle Watch ends only when Content stops or the client disconnects, so a
+/// request lease would hold the device awake past the low-battery fallback.
+/// The open Companion view already holds its own lease.
+fn long_lived_watch(path: &str) -> bool {
+    path.trim_end_matches('/')
+        .ends_with("/cadmus.api.public.v1.Status/Watch")
 }
 
 /// Tells the main loop that a request presented a bad credential.

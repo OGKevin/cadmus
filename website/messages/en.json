@@ -53,9 +53,12 @@
     "connection": {
       "stopped": "Companion stopped on the device. Start it again to continue.",
       "sleep": "The device is asleep. Wake it to continue.",
-      "pinLockout": "The PIN is locked after too many wrong tries. Unlock the device to continue.",
+      "pinLockout": "The PIN is locked after too many wrong tries. Open Companion again on the device and use the new PIN.",
       "usbShare": "The device is shared over USB. Disconnect USB to continue.",
-      "lost": "The device cannot be reached. Reconnecting…"
+      "otaHandOff": "Companion stopped on the device to install the update. Follow the progress on the device.",
+      "lost": "The device cannot be reached. Reconnecting…",
+      "pinCheckFailed": "The PIN could not be checked with the device.",
+      "retry": "Try again"
     },
     "loading": "Loading.",
     "loadError": "Could not load settings.",

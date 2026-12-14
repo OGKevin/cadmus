@@ -9,7 +9,7 @@ import {
   GithubLogoIcon,
 } from "@phosphor-icons/react";
 import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Section } from "@/components/section";
 import type { OtaSignIn } from "@/lib/companion";
 import { copyText } from "@/lib/companion-logs";
@@ -29,8 +29,19 @@ export function SignInCard({
 }) {
   const t = useTranslations("companion.ota");
   const locale = useLocale();
-  const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const pending = signIn?.state === "pending";
+  const userCode = signIn?.userCode ?? null;
+  const userCodeRef = useRef(userCode);
+
+  useEffect(() => {
+    userCodeRef.current = userCode;
+  }, [userCode]);
+
+  function markCopied(code: string, copied: boolean) {
+    if (code !== userCodeRef.current) return;
+    setCopiedCode(copied ? code : null);
+  }
 
   async function copyAndOpen() {
     const code = signIn?.userCode ?? "";
@@ -40,7 +51,7 @@ export function SignInCard({
       "_blank",
       "noopener,noreferrer",
     );
-    setCopied(await copying);
+    markCopied(code, await copying);
   }
 
   const message =
@@ -69,10 +80,13 @@ export function SignInCard({
                 type="button"
                 variant="secondary"
                 onClick={() => {
-                  void copyText(signIn.userCode).then(setCopied);
+                  const code = signIn.userCode;
+                  void copyText(code).then((copied) =>
+                    markCopied(code, copied),
+                  );
                 }}
               >
-                {copied ? t("copied") : t("copy")}
+                {copiedCode === signIn.userCode ? t("copied") : t("copy")}
               </Button>
             </div>
             <div className="flex flex-wrap gap-2">

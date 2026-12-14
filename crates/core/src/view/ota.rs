@@ -1386,7 +1386,7 @@ impl OtaView {
     ) -> bool {
         tracing::info!("Device auth complete, saving token");
 
-        if let Err(e) = device_flow::save_token(token, &context.device.install_dir()) {
+        if let Err(e) = device_flow::save_token(token, &context.device.install_dir()).await {
             tracing::error!(error = %e, "Failed to save GitHub token");
         }
 
@@ -1432,7 +1432,8 @@ impl OtaView {
             }
             Some(device_flow::AuthOrigin::Saved) => {
                 tracing::warn!("Saved GitHub token is invalid — clearing and re-authenticating");
-                if let Err(e) = device_flow::delete_token(&context.device.install_dir()) {
+                if let Err(e) = device_flow::delete_token_async(&context.device.install_dir()).await
+                {
                     tracing::error!(error = %e, "Failed to delete stale token");
                 }
             }
@@ -1588,7 +1589,8 @@ impl View for OtaView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::test_helpers::create_test_context;
+    use crate::context::test_helpers::{create_test_context, create_test_context_from_device};
+    use crate::device::test_device::TestDevice;
     use crate::view::handle_event;
     use crate::view::keyboard::Keyboard;
     use std::collections::VecDeque;
@@ -2204,7 +2206,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn show_ota_view_for_starts_the_exact_target_without_a_dialog() {
-        let mut context = create_test_context().await;
+        let install = tempfile::tempdir().expect("tempdir");
+        let mut device = TestDevice::new();
+        device.set_install_root(install.path());
+        let mut context = create_test_context_from_device(device).await;
         context.online = true;
         let (hub, _rx) = crate::view::hub_channel();
         let mut rq = RenderQueue::new();
@@ -2259,7 +2264,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn sign_in_rejection_resumes_the_same_exact_target() {
-        let mut context = create_test_context().await;
+        let install = tempfile::tempdir().expect("tempdir");
+        let mut device = TestDevice::new();
+        device.set_install_root(install.path());
+        let mut context = create_test_context_from_device(device).await;
         context.online = true;
         let (hub, _rx) = crate::view::hub_channel();
         let mut bus: Bus = VecDeque::new();

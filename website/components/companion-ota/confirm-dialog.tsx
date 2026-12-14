@@ -43,7 +43,10 @@ export function ConfirmDialog({
         if (!next && !installing) onCancel();
       }}
     >
-      <Dialog className="flex flex-col gap-4 p-6" size="lg">
+      <Dialog
+        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-hidden p-6"
+        size="lg"
+      >
         <Dialog.Title className="text-lg font-semibold">
           {installable
             ? t("confirmTitle", { target: label })
@@ -51,15 +54,17 @@ export function ConfirmDialog({
         </Dialog.Title>
         <Dialog.Description className="sr-only">{label}</Dialog.Description>
         {pr ? (
-          <div className="flex flex-col gap-2">
-            <Text>{pr.title}</Text>
+          <div className="flex min-h-0 flex-col gap-2 overflow-hidden">
+            <Text DANGEROUS_className="line-clamp-2 break-words">
+              {pr.title}
+            </Text>
             <Text variant="secondary" size="sm">
               @{pr.author} · <code>{shortSha(pr.headSha)}</code>
             </Text>
             <PrBadges pr={pr} />
             {layout === "compact" ? (
               <>
-                <p className="line-clamp-6 whitespace-pre-line text-sm text-kumo-subtle">
+                <p className="line-clamp-4 break-words whitespace-pre-line text-sm text-kumo-subtle">
                   {pr.description}
                 </p>
                 <BuildProgress status={pr.status} />
@@ -83,7 +88,7 @@ export function ConfirmDialog({
             {error}
           </Text>
         ) : null}
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {pr ? (
             <LinkButton
               external

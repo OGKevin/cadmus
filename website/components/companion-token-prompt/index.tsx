@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Text } from "@cloudflare/kumo/components/text";
@@ -15,6 +15,15 @@ export function TokenPrompt({
 }) {
   const t = useTranslations("companion");
   const [draft, setDraft] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    input.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
 
   return (
     <form
@@ -27,6 +36,7 @@ export function TokenPrompt({
     >
       <Text>{invalid ? t("tokenInvalid") : t("tokenPrompt")}</Text>
       <Input
+        ref={input}
         aria-label={t("tokenPrompt")}
         className="w-full sm:w-auto"
         autoComplete="one-time-code"

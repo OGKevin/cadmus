@@ -75,9 +75,11 @@ pub fn generate_openapi(root: &Path, out: &Path) -> Result<PathBuf> {
 /// Runs `protoc` with `protoc-gen-connect-openapi` over `files`, then stamps
 /// the version and documents authentication failures.
 ///
-/// The document covers the shared and Companion surfaces: `cadmus.api.shared.v1`
-/// is served by both listeners, `cadmus.api.public.v1` by the Companion listener,
-/// and `cadmus.api.internal.v1` is documented for plugin authors.
+/// The document covers the shared and Companion surfaces:
+/// `cadmus.api.shared.v1` (Settings and FileOps) is served by the Companion
+/// listener only, `cadmus.api.public.v1` by the same Companion listener, and
+/// `cadmus.api.internal.v1` is documented for plugin authors and served by the
+/// loopback listener only.
 /// The gnostic annotations are only visible to `protoc-gen-connect-openapi`,
 /// so this runs `protoc` separately from the Rust codegen.
 ///

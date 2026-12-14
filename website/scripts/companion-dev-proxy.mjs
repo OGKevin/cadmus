@@ -664,6 +664,31 @@ async function check() {
   streamingProxy.close();
   streamingStub.close();
 
+  const watchStub = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": STREAM_TYPE });
+    res.write(firstFrame);
+    res.write(secondFrame);
+    res.end(endFrame);
+  });
+  await new Promise((resolve) => watchStub.listen(0, "127.0.0.1", resolve));
+  const watchProxy = listen(async () => watchStub.address().port);
+  await new Promise((resolve) => watchProxy.listen(0, "127.0.0.1", resolve));
+  const watched = await fetch(
+    `http://127.0.0.1:${watchProxy.address().port}/cadmus.api.public.v1.Status/Watch`,
+    {
+      method: "POST",
+      headers: { "content-type": STREAM_TYPE },
+      body: frame(0, "{}"),
+    },
+  );
+  assert.equal(watched.status, 200);
+  assert.deepEqual(
+    Buffer.from(await watched.arrayBuffer()),
+    Buffer.concat([firstFrame, secondFrame, endFrame]),
+  );
+  watchProxy.close();
+  watchStub.close();
+
   let resolveClientClosed;
   const clientClosed = new Promise((resolve) => {
     resolveClientClosed = resolve;

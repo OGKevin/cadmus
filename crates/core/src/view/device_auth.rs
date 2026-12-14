@@ -21,12 +21,11 @@ use crate::font::{NORMAL_STYLE, font_from_style};
 use crate::geom::Rectangle;
 use crate::gesture::GestureEvent;
 use crate::github::GithubClient;
-use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport};
+use crate::github::device_flow::{DeviceFlowJob, DeviceFlowReport};
 use crate::http::CancelFlag;
 use crate::unit::scale_by_dpi;
 use crate::view::github::GithubEvent;
 use crate::view::ota::OtaViewId;
-use std::path::Path;
 use std::sync::Arc;
 
 /// Displays the GitHub device auth flow user code and polls for authorization.
@@ -59,7 +58,7 @@ pub struct DeviceAuthView {
 }
 
 /// Maps a device-flow report to the [`GithubEvent`] `OtaView` handles.
-fn report_event(report: DeviceFlowReport, install_dir: &Path) -> Event {
+fn report_event(report: DeviceFlowReport) -> Event {
     let event = match report {
         DeviceFlowReport::Started {
             user_code,
@@ -69,13 +68,7 @@ fn report_event(report: DeviceFlowReport, install_dir: &Path) -> Event {
             verification_uri,
             user_code,
         },
-        DeviceFlowReport::Approved => match device_flow::load_token(install_dir) {
-            Ok(Some(token)) => GithubEvent::DeviceAuthComplete(token),
-            Ok(None) => GithubEvent::DeviceAuthError(
-                "GitHub sign-in file is missing after approval".to_owned(),
-            ),
-            Err(error) => GithubEvent::DeviceAuthError(error),
-        },
+        DeviceFlowReport::Approved { token } => GithubEvent::DeviceAuthComplete(token),
         DeviceFlowReport::Expired => GithubEvent::DeviceAuthExpired,
         DeviceFlowReport::Failed(message) => GithubEvent::DeviceAuthError(message),
     };
@@ -156,12 +149,9 @@ impl DeviceAuthView {
         )));
 
         let install_dir = context.device.install_dir();
-        let report_install_dir = install_dir.clone();
         let report_hub = hub.clone();
         let report = move |report: DeviceFlowReport| {
-            report_hub
-                .send(report_event(report, &report_install_dir).into())
-                .ok();
+            report_hub.send(report_event(report).into()).ok();
         };
 
         let poll = match GithubClient::new(None) {

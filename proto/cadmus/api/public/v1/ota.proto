@@ -141,6 +141,9 @@ message GetBuildStatusRequest {
   uint32 number = 1;
   // Head commit the status is for, as listed.
   string head_sha = 2;
+  // Bypass and replace the completed-status cache. Send on an explicit
+  // refresh or revalidation, not on automatic polling.
+  bool force = 3;
 }
 
 message PullRequest {

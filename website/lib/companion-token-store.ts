@@ -59,14 +59,15 @@ export function remember(next: string) {
 }
 
 /**
- * Adopts a PIN stored by another tab. A removal means the PIN this tab holds was
- * refused there, so it is rejected locally; a new PIN is allowed and held, which
- * makes the connection hook check it once.
+ * Adopts a PIN stored by another tab. A removal means the PIN named by
+ * `removed` was refused there, so it is rejected locally only when this tab
+ * still holds that PIN; a new PIN is allowed and held, which makes the
+ * connection hook check it once.
  */
-export function adoptStoredToken(next: string) {
+export function adoptStoredToken(next: string, removed: string) {
   if (next === "") {
     const held = currentHeldToken();
-    if (held) markPinRejected(held);
+    if (held && removed === held) markPinRejected(held);
     return;
   }
   if (next === currentHeldToken()) return;

@@ -2952,6 +2952,7 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
         &secrecy::SecretString::from("test-token".to_owned()),
         &install_dir,
     )
+    .await
     .unwrap();
     let pulls = r#"[{"number":7,"title":"Fix","user":{"login":"octo"},"draft":false,"head":{"sha":"abc1234","repo":{"full_name":"ogkevin/cadmus"}},"base":{"repo":{"full_name":"ogkevin/cadmus"}},"updated_at":"2026-01-01T00:00:00Z","body":"Body","html_url":"https://github.com/ogkevin/cadmus/pull/7","state":"open"}]"#.to_owned();
     let job_name = crate::github::builds::kobo_job_name().to_owned();
@@ -2993,7 +2994,7 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
     );
 
     let first = state
-        .build_status(7, "abc1234")
+        .build_status(7, "abc1234", false)
         .await
         .expect("first status");
     assert_eq!(first.state.to_i32(), public_proto::BuildState::Ready as i32);
@@ -3001,7 +3002,7 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
     let after_first = server.requests().len();
 
     let second = state
-        .build_status(7, "abc1234")
+        .build_status(7, "abc1234", false)
         .await
         .expect("second status");
     assert_eq!(second, first);
@@ -3012,8 +3013,19 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
         server.requests()
     );
 
+    let forced = state
+        .build_status(7, "abc1234", true)
+        .await
+        .expect("forced status");
+    assert_eq!(forced, first);
+    assert!(
+        server.requests().len() > after_first,
+        "force must bypass the completed cache: {:?}",
+        server.requests()
+    );
+
     let error = state
-        .build_status(7, "abc&event=push")
+        .build_status(7, "abc&event=push", false)
         .await
         .expect_err("non-hex commit");
     assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
@@ -3030,6 +3042,7 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
         &secrecy::SecretString::from("revoked-token".to_owned()),
         &install_dir,
     )
+    .await
     .unwrap();
     let server = MockGithub::start(|_| MockResponse {
         status: 401,
@@ -3083,18 +3096,18 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
         None,
         Some(flow),
     );
-    let first = state.start_sign_in();
+    let first = state.start_sign_in().await;
     assert_eq!(
         first.state.to_i32(),
         public_proto::SignInState::Pending as i32
     );
     for _ in 0..100 {
-        if !state.sign_in().user_code.is_empty() {
+        if !state.sign_in().await.user_code.is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let second = state.start_sign_in();
+    let second = state.start_sign_in().await;
     assert_eq!(
         second.state.to_i32(),
         public_proto::SignInState::Pending as i32
@@ -3128,15 +3141,16 @@ async fn approval_is_visible_through_get_sign_in() {
     let harness = DeviceRuntimeHarness::new().await;
     let install_dir = harness.context.device.install_dir();
     crate::github::device_flow::delete_token(&install_dir).unwrap();
+    let flow_token = secrecy::SecretString::from("approved-token".to_owned());
     let flow = Arc::new(
         move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
-            crate::github::device_flow::save_token(
-                &secrecy::SecretString::from("approved-token".to_owned()),
-                &dir,
-            )
-            .unwrap();
-            sink(DeviceFlowReport::Approved);
-            Job::spawn(|_| async {})
+            let token = flow_token.clone();
+            Job::spawn(move |_| async move {
+                crate::github::device_flow::save_token(&token, &dir)
+                    .await
+                    .expect("save approved token");
+                sink(DeviceFlowReport::Approved { token });
+            })
         },
     );
     let state = super::ota::OtaRpc::test(
@@ -3146,12 +3160,18 @@ async fn approval_is_visible_through_get_sign_in() {
         None,
         Some(flow),
     );
-    let started = state.start_sign_in();
+    let started = state.start_sign_in().await;
     assert_eq!(
         started.state.to_i32(),
-        public_proto::SignInState::SignedIn as i32
+        public_proto::SignInState::Pending as i32
     );
-    let sign_in = state.sign_in();
+    for _ in 0..100 {
+        if state.sign_in().await.state.to_i32() == public_proto::SignInState::SignedIn as i32 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let sign_in = state.sign_in().await;
     assert_eq!(
         sign_in.state.to_i32(),
         public_proto::SignInState::SignedIn as i32
@@ -3161,6 +3181,95 @@ async fn approval_is_visible_through_get_sign_in() {
             .unwrap()
             .is_some()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_401_keeps_a_newer_saved_token() {
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::delete_token(&install_dir).unwrap();
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("old-token".to_owned()),
+        &install_dir,
+    )
+    .await
+    .unwrap();
+    let state = ota_state(&harness, None);
+    let used = state.require_token().await.expect("loaded token");
+
+    crate::github::device_flow::save_token(
+        &secrecy::SecretString::from("new-token".to_owned()),
+        &install_dir,
+    )
+    .await
+    .unwrap();
+    state.reject_sign_in(&used).await;
+
+    let saved = crate::github::device_flow::load_token(&install_dir)
+        .unwrap()
+        .expect("the newer token must survive the delayed 401");
+    assert_eq!(saved.expose_secret(), "new-token");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_sign_in_report_cannot_replace_the_newer_attempt() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    crate::github::device_flow::delete_token(&harness.context.device.install_dir()).unwrap();
+    let sinks: Arc<Mutex<Vec<super::ota::FlowSink>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&sinks);
+    let flow = Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+            captured.lock().unwrap().push(sink);
+            Job::spawn(|cancel| async move { cancel.cancelled().await })
+        },
+    );
+    let state = super::ota::OtaRpc::test(
+        harness.context.device.install_dir(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+
+    let first = state.start_sign_in().await;
+    assert_eq!(
+        first.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    let sink_a = sinks.lock().unwrap()[0].clone();
+    sink_a(DeviceFlowReport::Failed("first flow ended".to_owned()));
+    assert_eq!(
+        state.sign_in().await.state.to_i32(),
+        public_proto::SignInState::Failed as i32
+    );
+
+    let second = state.start_sign_in().await;
+    assert_eq!(
+        second.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    let sink_b = sinks.lock().unwrap()[1].clone();
+    sink_b(DeviceFlowReport::Started {
+        user_code: "NEW-CODE".to_owned(),
+        verification_uri: "https://github.com/login/device".to_owned(),
+        expires_at: std::time::SystemTime::now() + Duration::from_secs(900),
+    });
+
+    sink_a(DeviceFlowReport::Failed("stale".to_owned()));
+    let current = state.sign_in().await;
+    assert_eq!(
+        current.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    assert_eq!(current.user_code, "NEW-CODE");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3339,16 +3448,20 @@ async fn install_checks_keep_companion_on_and_success_hands_off_after_the_respon
         response.result.as_known(),
         Some(public_proto::InstallResult::Ok)
     );
-    let hand_off = loop {
-        let events = harness.drain_hub();
-        if let Some(event) = events
-            .into_iter()
-            .find(|event| matches!(event, Event::OtaHandOff(_)))
-        {
-            break event;
+    let hand_off = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let events = harness.drain_hub();
+            if let Some(event) = events
+                .into_iter()
+                .find(|event| matches!(event, Event::OtaHandOff(_)))
+            {
+                break event;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    })
+    .await
+    .expect("OtaHandOff event was not published");
     assert!(matches!(
         hand_off,
         Event::OtaHandOff(crate::view::ota::OtaDownloadKind::StableRelease { ref tag }) if tag == "v99"

@@ -730,23 +730,45 @@ let gateUsers = 0;
 let gateSession = 0;
 let confirmedPin: string | null = null;
 let rejectedPins = new Set<string>();
-let gateWaiters: Array<() => void> = [];
+type GateWaiter = { resolve: () => void; reject: (error: Error) => void };
+let gateWaiters: GateWaiter[] = [];
 const rejectionListeners = new Set<(pin: string) => void>();
 
-type PinCheck = { pin: string; session: number; outcome: Promise<void> };
+type PinCheck = {
+  pin: string;
+  session: number;
+  outcome: Promise<void>;
+  settled: boolean;
+};
 let lastPinCheck: PinCheck | null = null;
+
+function abortedError(): Error {
+  return Object.assign(new Error("Companion request was aborted"), {
+    name: "AbortError",
+  });
+}
+
+function rejectGateWaiters(error: Error) {
+  const waiters = gateWaiters;
+  gateWaiters = [];
+  for (const waiter of waiters) waiter.reject(error);
+}
 
 function wakeGateWaiters() {
   const waiters = gateWaiters;
   gateWaiters = [];
-  for (const wake of waiters) wake();
+  for (const waiter of waiters) waiter.resolve();
 }
 
 function resetPinGate() {
   gateSession += 1;
   confirmedPin = null;
   rejectedPins = new Set();
-  gateWaiters = [];
+  rejectGateWaiters(
+    Object.assign(new Error("Companion connection closed"), {
+      name: "AbortError",
+    }),
+  );
 }
 
 /** Closes the gate for a new connection hook; the returned function detaches it. */
@@ -786,6 +808,7 @@ export function markPinRejected(pin: string): void {
   if (gateUsers === 0 || rejectedPins.has(pin)) return;
   rejectedPins.add(pin);
   if (confirmedPin === pin) confirmedPin = null;
+  if (lastPinCheck?.pin === pin && lastPinCheck.settled) lastPinCheck = null;
   wakeGateWaiters();
   for (const listener of rejectionListeners) listener(pin);
 }
@@ -793,6 +816,21 @@ export function markPinRejected(pin: string): void {
 /** Lets a PIN the user typed again be presented even though it was rejected before. */
 export function allowPin(pin: string): void {
   rejectedPins.delete(pin);
+  if (lastPinCheck?.pin === pin) lastPinCheck = null;
+}
+
+/** Forgets a CheckPin outcome so the next check contacts the device again. */
+export function clearPinCheck(pin: string): void {
+  if (lastPinCheck?.pin === pin) lastPinCheck = null;
+}
+
+/** Fails every request waiting for PIN confirmation when no check can complete. */
+export function failPinGate(): void {
+  rejectGateWaiters(
+    Object.assign(new Error("Companion PIN could not be checked"), {
+      code: "unavailable",
+    }),
+  );
 }
 
 export function isPinRejected(pin: string): boolean {
@@ -813,14 +851,33 @@ function localUnauthorized(): Error {
   });
 }
 
-async function admitPin(pin: string, probe: boolean): Promise<void> {
+async function admitPin(
+  pin: string,
+  probe: boolean,
+  signal?: AbortSignal,
+): Promise<void> {
   for (;;) {
     if (gateUsers === 0) return;
+    if (signal?.aborted) throw abortedError();
     if (rejectedPins.has(pin)) throw localUnauthorized();
     if (probe || confirmedPin === pin) return;
-    const { promise, resolve } = Promise.withResolvers<void>();
-    gateWaiters.push(resolve);
-    await promise;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const waiter: GateWaiter = {
+      resolve: () => resolve(),
+      reject,
+    };
+    gateWaiters.push(waiter);
+    const onAbort = () => {
+      const index = gateWaiters.indexOf(waiter);
+      if (index !== -1) gateWaiters.splice(index, 1);
+      reject(abortedError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      await promise;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 }
 
@@ -828,8 +885,10 @@ async function withPin<T>(
   pin: string,
   probe: boolean,
   send: () => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
-  await admitPin(pin, probe);
+  await admitPin(pin, probe, signal);
+  if (signal?.aborted) throw abortedError();
   try {
     return await send();
   } catch (error) {
@@ -1109,9 +1168,19 @@ export function checkPin(token: string): Promise<void> {
   if (lastPinCheck?.pin === token && lastPinCheck.session === session) {
     return lastPinCheck.outcome;
   }
-  const outcome = postJson(token, checkPinUrl, {}, true).then(() => undefined);
-  lastPinCheck = { pin: token, session, outcome };
-  return outcome;
+  const check: PinCheck = {
+    pin: token,
+    session,
+    outcome: Promise.resolve(),
+    settled: false,
+  };
+  check.outcome = postJson(token, checkPinUrl, {}, true)
+    .then(() => undefined)
+    .finally(() => {
+      check.settled = true;
+    });
+  lastPinCheck = check;
+  return check.outcome;
 }
 
 export type LogKind = "run" | "launcher";
@@ -1391,7 +1460,7 @@ async function postStream(
     await readConnectMessages(response, onMessage);
   };
   if (token === null) return send();
-  return withPin(token, false, send);
+  return withPin(token, false, send, signal);
 }
 
 export async function listLogs(token: string): Promise<LogFile[]> {
@@ -1763,9 +1832,10 @@ export async function getOtaBuildStatus(
   token: string,
   number: number,
   headSha: string,
+  force = false,
 ): Promise<OtaBuildStatus> {
   return parseOtaBuildStatus(
-    await postJson(token, otaGetBuildStatusUrl, { number, headSha }),
+    await postJson(token, otaGetBuildStatusUrl, { number, headSha, force }),
   );
 }
 

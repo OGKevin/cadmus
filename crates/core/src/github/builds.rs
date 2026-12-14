@@ -281,28 +281,34 @@ impl GithubClient {
         }))
     }
 
-    /// The newest successful push run on `branch` whose artifact is present.
+    /// The newest recent push run on `branch` whose Kobo build job is ready.
+    ///
+    /// The query does not filter by the workflow's overall status: another
+    /// job in the run (for example the test job) may have failed while the
+    /// Kobo job still produced an installable artifact.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn latest_ready_build(&self, branch: &str) -> Result<Option<Build>, ApiCallError> {
         let encoded = utf8_percent_encode(branch, NON_ALPHANUMERIC);
         let url = self.repo_url(&format!(
-            "/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&status=success&per_page=1"
+            "/actions/workflows/cargo.yml/runs?branch={encoded}&event=push&per_page=10"
         ));
         let runs: BuildRunsResponse = self.get_json(&url).await?;
-        let Some(run) = runs.workflow_runs.first() else {
-            return Ok(None);
-        };
-        match self
-            .status_for_run(run, ArtifactScope::Commit, kobo_job_name())
-            .await?
-        {
-            BuildStatus::Ready { run_id, finished } => Ok(Some(Build {
-                run_id,
-                head_sha: run.head_sha.clone().unwrap_or_default(),
-                finished,
-            })),
-            _ => Ok(None),
+        for run in &runs.workflow_runs {
+            match self
+                .status_for_run(run, ArtifactScope::Commit, kobo_job_name())
+                .await?
+            {
+                BuildStatus::Ready { run_id, finished } => {
+                    return Ok(Some(Build {
+                        run_id,
+                        head_sha: run.head_sha.clone().unwrap_or_default(),
+                        finished,
+                    }));
+                }
+                _ => {}
+            }
         }
+        Ok(None)
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
@@ -784,7 +790,7 @@ mod tests {
         );
     }
 
-    /// Serves the newest push run, its jobs and the older success run.
+    /// Serves the newest push run, its jobs and the fallback run list.
     async fn main_server(
         newest: String,
         newest_jobs: String,
@@ -792,14 +798,7 @@ mod tests {
         older_success: Option<(u64, String, String)>,
     ) -> MockGithub {
         MockGithub::start(move |target| {
-            if target.contains("status=success") {
-                match &older_success {
-                    Some((_, run, _)) => runs(run),
-                    None => runs(""),
-                }
-            } else if target.contains("/actions/workflows/cargo.yml/runs?") {
-                runs(&newest)
-            } else if target.contains("/jobs?") {
+            if target.contains("/jobs?") {
                 match &older_success {
                     Some((run_id, _, jobs_body))
                         if target.contains(&format!("/runs/{run_id}/")) =>
@@ -808,6 +807,13 @@ mod tests {
                     }
                     _ => jobs(&newest_jobs),
                 }
+            } else if target.contains("per_page=10") {
+                match &older_success {
+                    Some((_, run, _)) => runs(run),
+                    None => runs(""),
+                }
+            } else if target.contains("/actions/workflows/cargo.yml/runs?") {
+                runs(&newest)
             } else if target.contains("/artifacts?") {
                 artifacts(&artifact_body)
             } else {
@@ -870,6 +876,31 @@ mod tests {
         let ready = status.latest_ready.expect("older ready build");
         assert_eq!(ready.run_id, 19);
         assert_eq!(ready.head_sha, HEAD_SHA);
+    }
+
+    #[tokio::test]
+    async fn a_failed_workflow_with_a_ready_kobo_job_is_offered_by_the_fallback() {
+        let older_jobs = job(
+            kobo_job_name(),
+            "completed",
+            Some("success"),
+            &step("completed"),
+        );
+        let server = main_server(
+            run(24, "in_progress", None),
+            job(kobo_job_name(), "in_progress", None, &step("completed")),
+            pr_artifact_commit(false),
+            Some((23, run(23, "completed", Some("failure")), older_jobs)),
+        )
+        .await;
+        let status = client(&server)
+            .main_branch_status("main")
+            .await
+            .expect("status");
+        let ready = status
+            .latest_ready
+            .expect("the fallback must judge the Kobo job, not the workflow status");
+        assert_eq!(ready.run_id, 23);
     }
 
     #[tokio::test]

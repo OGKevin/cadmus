@@ -11,13 +11,16 @@ The device has to join the same Wi-Fi network as the Kobo.
 Several wrong codes in a row close the Companion view and turn Companion off.
 Open Companion again to get a new code.
 
-While Companion is on and the battery is at 20% or more, the e-reader does not go
-to sleep by itself. On a lower battery, Companion still runs, but the e-reader may
-go to sleep by itself. The Companion view says which. Pressing the power
-button, closing the cover, or choosing **Suspend** from the menu still puts it
-to sleep. The Companion view stays open while the e-reader sleeps, and after it
-wakes, Companion comes back with the same code. If it cannot reconnect, the
-view closes.
+When Companion starts or resumes with the battery at 20% or more, the e-reader
+does not go to sleep by itself. This is a decision made at start or resume, not
+a threshold that is checked continuously: a device that starts below 20% keeps
+no sleep lease even if the battery later rises, and one that started at 20% or
+more keeps its lease if the battery later falls. On a lower battery, Companion
+still runs, but the e-reader may go to sleep by itself. The Companion view says
+which. Pressing the power button, closing the cover, or choosing **Suspend** from
+the menu still puts it to sleep. The Companion view stays open while the e-reader
+sleeps, and after it wakes, Companion comes back with the same code. If it
+cannot reconnect, the view closes.
 
 ## Logs
 

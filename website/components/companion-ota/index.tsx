@@ -57,6 +57,7 @@ export type CompanionOtaApi = {
     token: string,
     number: number,
     headSha: string,
+    force: boolean,
   ) => Promise<OtaBuildStatus>;
   getPullRequest: (token: string, number: number) => Promise<OtaPullRequest>;
   startSignIn: (token: string) => Promise<OtaSignIn>;
@@ -94,6 +95,9 @@ export function CompanionOta({
   const tCommon = useTranslations("companion");
   const alive = useRef(true);
   const pagesRef = useRef(1);
+  const pendingTargetRef = useRef<Target | null>(null);
+  const targetRef = useRef<Target | null>(null);
+  const loadingMoreRef = useRef(false);
   const [overview, setOverview] = useState<OtaOverview | null>(null);
   const [pulls, setPulls] = useState<OtaPullRequest[]>([]);
   const [statuses, setStatuses] = useState<Record<string, OtaBuildStatus>>({});
@@ -106,6 +110,7 @@ export function CompanionOta({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [chosenLayout, setChosenLayout] = useState<Layout | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [handedOff, setHandedOff] = useState<Target | null>(null);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
@@ -123,6 +128,10 @@ export function CompanionOta({
       alive.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    targetRef.current = target;
+  }, [target]);
 
   const handleFailure = useCallback(
     (error: unknown): string => {
@@ -149,9 +158,9 @@ export function CompanionOta({
   );
 
   const loadStatuses = useCallback(
-    (entries: OtaPullRequest[]) => {
+    (entries: OtaPullRequest[], force = false) => {
       for (const pr of entries) {
-        api.getBuildStatus(token, pr.number, pr.headSha).then(
+        api.getBuildStatus(token, pr.number, pr.headSha, force).then(
           (status) => {
             if (!alive.current) return;
             setStatuses((current) => ({
@@ -206,12 +215,22 @@ export function CompanionOta({
         setSignInRejected(false);
         const lists = await listing;
         if (!alive.current) return;
+        if (pagesRef.current !== count) return;
         const listed = lists.flatMap((list) => list.pullRequests);
         setPulls(listed);
         setHasMore(lists.at(-1)?.hasMore ?? false);
         setPages(count);
         pagesRef.current = count;
-        loadStatuses(listed);
+        loadStatuses(listed, announce);
+        const dialogTarget = targetRef.current;
+        if (
+          dialogTarget?.kind === "pr" &&
+          !listed.some(
+            (pr) => buildStatusKey(pr) === buildStatusKey(dialogTarget.pr),
+          )
+        ) {
+          loadStatuses([dialogTarget.pr], announce);
+        }
       } catch (error) {
         if (!alive.current) return;
         const message = handleFailure(error);
@@ -225,6 +244,34 @@ export function CompanionOta({
     },
     [api, token, handleFailure, loadStatuses],
   );
+
+  const reopenPendingTarget = useCallback(async () => {
+    const pending = pendingTargetRef.current;
+    if (!pending) return;
+    if (pending.kind === "pr") {
+      try {
+        const status = await api.getBuildStatus(
+          token,
+          pending.pr.number,
+          pending.pr.headSha,
+          true,
+        );
+        if (!alive.current) return;
+        setStatuses((current) => ({
+          ...current,
+          [buildStatusKey(pending.pr)]: status,
+        }));
+      } catch (error) {
+        if (!alive.current) return;
+        const message = handleFailure(error);
+        if (message) setLoadError(message);
+        return;
+      }
+    }
+    if (!alive.current) return;
+    pendingTargetRef.current = null;
+    setTarget(pending);
+  }, [api, token, handleFailure]);
 
   useEffect(() => {
     void Promise.resolve().then(() => refresh(false));
@@ -241,6 +288,7 @@ export function CompanionOta({
           if (!alive.current) return;
           if (next.state === "signedIn") {
             await refresh(false);
+            await reopenPendingTarget();
           } else {
             setSignIn(next);
           }
@@ -252,11 +300,25 @@ export function CompanionOta({
       })();
     }, SIGN_IN_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [pendingSignIn, handedOff, api, token, refresh, handleFailure]);
+  }, [
+    pendingSignIn,
+    handedOff,
+    api,
+    token,
+    refresh,
+    handleFailure,
+    reopenPendingTarget,
+  ]);
 
+  const resolvedTarget = target ? resolveTarget(target, statuses) : null;
   const anyBuilding =
     overview?.mainBranch?.status.state === "building" ||
-    shownPulls.some((pr) => pr.status.state === "building");
+    shownPulls.some((pr) => pr.status.state === "building") ||
+    (resolvedTarget?.kind === "pr"
+      ? resolvedTarget.pr.status.state === "building"
+      : resolvedTarget?.kind === "main"
+        ? resolvedTarget.branch.status.state === "building"
+        : false);
 
   useEffect(() => {
     if (!anyBuilding || handedOff) return;
@@ -266,7 +328,15 @@ export function CompanionOta({
     return () => window.clearInterval(timer);
   }, [anyBuilding, handedOff, refresh]);
 
+  function openTarget(next: Target) {
+    pendingTargetRef.current = null;
+    setTarget(next);
+  }
+
   async function loadMore() {
+    if (loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
     const page = pages + 1;
     try {
       const list = await api.listPullRequests(token, page);
@@ -280,6 +350,9 @@ export function CompanionOta({
       if (!alive.current) return;
       const message = handleFailure(error);
       if (message) setLoadError(message);
+    } finally {
+      loadingMoreRef.current = false;
+      if (alive.current) setLoadingMore(false);
     }
   }
 
@@ -289,7 +362,7 @@ export function CompanionOta({
     try {
       const pr = await api.getPullRequest(token, number);
       if (!alive.current) return;
-      setTarget({ kind: "pr", pr });
+      openTarget({ kind: "pr", pr });
       loadStatuses([pr]);
     } catch (error) {
       if (!alive.current) return;
@@ -308,6 +381,11 @@ export function CompanionOta({
     try {
       const next = await api.startSignIn(token);
       if (!alive.current) return;
+      if (next.state === "signedIn") {
+        await refresh(false);
+        await reopenPendingTarget();
+        return;
+      }
       setSignIn(next);
       setSignInRejected(false);
     } catch (error) {
@@ -337,15 +415,33 @@ export function CompanionOta({
 
   async function confirmInstall() {
     if (!target) return;
-    const request = installRequestFor(target, statuses);
-    if (!request) return;
     setInstalling(true);
     setInstallError(null);
     try {
+      let nextStatuses = statuses;
+      if (target.kind === "pr") {
+        const status = await api.getBuildStatus(
+          token,
+          target.pr.number,
+          target.pr.headSha,
+          true,
+        );
+        if (!alive.current) return;
+        nextStatuses = {
+          ...statuses,
+          [buildStatusKey(target.pr)]: status,
+        };
+        setStatuses(nextStatuses);
+      }
+      const request = installRequestFor(target, nextStatuses);
+      if (!request) {
+        setInstallError(t("buildUnavailable"));
+        return;
+      }
       const response = await api.install(token, request);
       if (!alive.current) return;
       if (response.result === "ok") {
-        setHandedOff(resolveTarget(target, statuses));
+        setHandedOff(resolveTarget(target, nextStatuses));
         setTarget(null);
         onHandOff?.();
       } else {
@@ -354,8 +450,12 @@ export function CompanionOta({
     } catch (error) {
       if (!alive.current) return;
       const message = handleFailure(error);
-      if (message) setInstallError(message);
-      else setTarget(null);
+      if (message) {
+        setInstallError(message);
+      } else {
+        pendingTargetRef.current = target;
+        setTarget(null);
+      }
     } finally {
       if (alive.current) setInstalling(false);
     }
@@ -435,7 +535,7 @@ export function CompanionOta({
                 <StableCard
                   release={overview.stable}
                   onInstall={() =>
-                    setTarget({ kind: "stable", release: overview.stable! })
+                    openTarget({ kind: "stable", release: overview.stable! })
                   }
                 />
               ) : (
@@ -453,7 +553,7 @@ export function CompanionOta({
               <MainCard
                 branch={overview.mainBranch}
                 onInstall={() =>
-                  setTarget({ kind: "main", branch: overview.mainBranch! })
+                  openTarget({ kind: "main", branch: overview.mainBranch! })
                 }
               />
             </Section>
@@ -495,7 +595,7 @@ export function CompanionOta({
                   <li key={pr.number} className="flex">
                     <PrCard
                       pr={pr}
-                      onInstall={() => setTarget({ kind: "pr", pr })}
+                      onInstall={() => openTarget({ kind: "pr", pr })}
                     />
                   </li>
                 ))}
@@ -506,7 +606,7 @@ export function CompanionOta({
                   <li key={pr.number}>
                     <PrRow
                       pr={pr}
-                      onOpen={() => setTarget({ kind: "pr", pr })}
+                      onOpen={() => openTarget({ kind: "pr", pr })}
                     />
                   </li>
                 ))}
@@ -515,6 +615,7 @@ export function CompanionOta({
             {hasMore ? (
               <Button
                 className="self-start"
+                disabled={loadingMore}
                 type="button"
                 variant="secondary"
                 onClick={() => void loadMore()}
@@ -538,12 +639,13 @@ export function CompanionOta({
 
       {target ? (
         <ConfirmDialog
-          target={resolveTarget(target, statuses)}
+          target={resolvedTarget ?? target}
           layout={layout}
           label={targetLabel(target)}
           error={installError}
           installing={installing}
           onCancel={() => {
+            pendingTargetRef.current = null;
             setTarget(null);
             setInstallError(null);
           }}

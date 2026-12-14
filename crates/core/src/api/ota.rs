@@ -11,7 +11,7 @@ use crate::github::GithubClient;
 use crate::github::builds::{
     Build, BuildStatus as GithubBuildStatus, MainBranchStatus, NoBuildReason,
 };
-use crate::github::device_flow::{self, DeviceFlowJob, DeviceFlowReport, resolve_auth_token};
+use crate::github::device_flow::{self, AuthOrigin, DeviceFlowJob, DeviceFlowReport, ResolvedAuth};
 use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState};
 use crate::ota::{InstallTarget, OtaClient, OtaError};
 use crate::runtime::Job;
@@ -31,11 +31,11 @@ use chrono::{DateTime, Utc};
 use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
 use gix_hash::ObjectId;
 use http::StatusCode;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
@@ -70,6 +70,8 @@ pub(crate) type FlowSpawner =
 enum SignInStatus {
     Idle,
     Pending {
+        /// Monotonic identity of the flow that owns this slot.
+        attempt: u64,
         user_code: String,
         verification_uri: String,
         expires_at: SystemTime,
@@ -77,6 +79,53 @@ enum SignInStatus {
     Approved,
     Expired,
     Failed(String),
+}
+
+impl SignInStatus {
+    /// The attempt that owns the slot, while a flow is running.
+    fn pending_attempt(&self) -> Option<u64> {
+        match self {
+            Self::Pending { attempt, .. } => Some(*attempt),
+            _ => None,
+        }
+    }
+}
+
+/// Session-scoped GitHub credential choice.
+///
+/// A token saved or deleted from elsewhere does not bump the generation on its
+/// own; [`OtaRpc::load_auth`] notices the change when it next reads the file,
+/// so a request that loaded an older token cannot clear a newer one.
+struct SessionCredentials {
+    /// Bumped whenever the saved credential changes or is rejected.
+    generation: u64,
+    /// `GH_TOKEN` was rejected this session, so requests use the saved token.
+    ignore_env: bool,
+    /// Last saved token seen, to detect a sign-in saved by another view.
+    saved: Option<SecretString>,
+}
+
+impl SessionCredentials {
+    fn new() -> Self {
+        Self {
+            generation: 0,
+            ignore_env: false,
+            saved: None,
+        }
+    }
+}
+
+/// The credential one request selected, and the generation it belongs to.
+pub(crate) struct SessionToken {
+    token: SecretString,
+    origin: AuthOrigin,
+    generation: u64,
+}
+
+/// Credentials loaded for one request, with the session generation they saw.
+struct LoadedAuth {
+    auth: ResolvedAuth,
+    generation: u64,
 }
 
 /// Companion Ota handler state.
@@ -94,7 +143,12 @@ pub(crate) struct OtaRpc {
     /// Shared with the flow job so its reports reach the handlers. It never
     /// holds the job, which would keep the job alive from inside its own task.
     sign_in: Arc<Mutex<SignInStatus>>,
-    sign_in_job: Mutex<Option<Job<()>>>,
+    /// The job for the attempt named by the first field, if it is still owned.
+    sign_in_job: Mutex<Option<(u64, Job<()>)>>,
+    /// Monotonic source of sign-in attempt identities.
+    next_attempt: AtomicU64,
+    /// Saved token, the session's `GH_TOKEN` decision, and the generation.
+    credentials: Arc<Mutex<SessionCredentials>>,
     tx: mpsc::UnboundedSender<super::Command>,
     hub: Hub,
     inhibitor: Arc<Inhibitor>,
@@ -164,6 +218,8 @@ impl OtaRpc {
             completed: Mutex::new(HashMap::new()),
             sign_in: Arc::new(Mutex::new(SignInStatus::Idle)),
             sign_in_job: Mutex::new(None),
+            next_attempt: AtomicU64::new(0),
+            credentials: Arc::new(Mutex::new(SessionCredentials::new())),
             tx,
             hub,
             inhibitor,
@@ -214,41 +270,114 @@ impl OtaRpc {
         Ok(client)
     }
 
+    /// Loads the session's credential choice and records a saved-token change.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn require_token(&self) -> Result<SecretString, ConnectError> {
-        resolve_auth_token(&self.install_dir)
-            .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?
-            .ok_or_else(|| ConnectError::failed_precondition("GitHub sign-in required"))
+    async fn load_auth(&self) -> Result<LoadedAuth, ConnectError> {
+        let mut auth = ResolvedAuth::load_async(&self.install_dir)
+            .await
+            .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
+        let mut credentials = lock(&self.credentials);
+        let saved = auth.saved_token();
+        let unchanged = match (&credentials.saved, saved) {
+            (None, None) => true,
+            (Some(seen), Some(loaded)) => seen.expose_secret() == loaded.expose_secret(),
+            _ => false,
+        };
+        if !unchanged {
+            credentials.generation = credentials.generation.wrapping_add(1);
+            credentials.saved = saved.cloned();
+        }
+        auth.set_ignore_env(credentials.ignore_env);
+        let generation = credentials.generation;
+        drop(credentials);
+        Ok(LoadedAuth { auth, generation })
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) async fn require_token(&self) -> Result<SessionToken, ConnectError> {
+        let loaded = self.load_auth().await?;
+        match (loaded.auth.effective(), loaded.auth.origin()) {
+            (Some(token), Some(origin)) => Ok(SessionToken {
+                token,
+                origin,
+                generation: loaded.generation,
+            }),
+            _ => Err(ConnectError::failed_precondition("GitHub sign-in required")),
+        }
     }
 
     /// Maps a failed GitHub call, deleting the sign-in when GitHub rejects it.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn map_github<T, E>(
+    async fn map_github<T, E>(
         &self,
         result: Result<T, E>,
         status: impl FnOnce(&E) -> Option<StatusCode>,
         detail: impl FnOnce(&E) -> String,
         not_found: Option<&'static str>,
+        auth: &SessionToken,
     ) -> Result<T, ConnectError> {
-        result.map_err(|error| match status(&error) {
-            Some(StatusCode::UNAUTHORIZED) => {
-                self.reject_sign_in();
-                ConnectError::failed_precondition("GitHub sign-in is no longer valid")
-            }
-            Some(StatusCode::NOT_FOUND) => {
-                ConnectError::not_found(not_found.unwrap_or("not found"))
-            }
-            _ => {
-                tracing::warn!(error = %detail(&error), "GitHub request failed");
-                ConnectError::unavailable("GitHub request failed")
-            }
-        })
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => match status(&error) {
+                Some(StatusCode::UNAUTHORIZED) => {
+                    self.reject_sign_in(auth).await;
+                    Err(ConnectError::failed_precondition(
+                        "GitHub sign-in is no longer valid",
+                    ))
+                }
+                Some(StatusCode::NOT_FOUND) => {
+                    Err(ConnectError::not_found(not_found.unwrap_or("not found")))
+                }
+                _ => {
+                    tracing::warn!(error = %detail(&error), "GitHub request failed");
+                    Err(ConnectError::unavailable("GitHub request failed"))
+                }
+            },
+        }
     }
 
+    /// Clears the credential a request used, unless a newer one replaced it.
+    ///
+    /// A rejected `GH_TOKEN` is ignored for the rest of the session without
+    /// touching the saved token, so `StartSignIn` can still recover.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn reject_sign_in(&self) {
-        if let Err(error) = device_flow::delete_token(&self.install_dir) {
+    pub(crate) async fn reject_sign_in(&self, auth: &SessionToken) {
+        if auth.origin == AuthOrigin::Environment {
+            lock(&self.credentials).ignore_env = true;
+            tracing::warn!("GH_TOKEN was rejected; ignoring it for this session");
+            return;
+        }
+
+        {
+            let credentials = lock(&self.credentials);
+            if credentials.generation != auth.generation {
+                tracing::debug!("ignoring a 401 for a replaced credential");
+                return;
+            }
+        }
+
+        match device_flow::load_token_async(&self.install_dir).await {
+            Ok(Some(current)) if current.expose_secret() != auth.token.expose_secret() => {
+                tracing::debug!("ignoring a 401 for a replaced saved token");
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(error = %error, "Failed to read the GitHub sign-in");
+            }
+        }
+
+        if let Err(error) = device_flow::delete_token_async(&self.install_dir).await {
             tracing::warn!(error = %error, "Failed to delete the GitHub sign-in");
+        }
+
+        {
+            let mut credentials = lock(&self.credentials);
+            if credentials.generation != auth.generation {
+                return;
+            }
+            credentials.generation = credentials.generation.wrapping_add(1);
+            credentials.saved = None;
         }
         *lock(&self.sign_in_job) = None;
         *lock(&self.sign_in) = SignInStatus::Idle;
@@ -256,40 +385,72 @@ impl OtaRpc {
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn overview(&self) -> Result<Overview, ConnectError> {
-        let token = resolve_auth_token(&self.install_dir)
-            .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
-        let signed_in = token.is_some();
+        let loaded = self.load_auth().await.ok();
+        let (effective, origin, saved_present, generation) = match &loaded {
+            Some(loaded) => (
+                loaded.auth.effective(),
+                loaded.auth.origin(),
+                loaded.auth.saved_token().is_some(),
+                loaded.generation,
+            ),
+            None => (None, None, false, lock(&self.credentials).generation),
+        };
+        let mut signed_in = effective.is_some();
         let (stable, main_branch) = tokio::join!(self.stable_release(), async {
-            match token {
-                Some(token) => self.main_branch(token).await.map(Some),
-                None => Ok(None),
+            match (effective, origin) {
+                (Some(token), Some(origin)) => {
+                    let auth = SessionToken {
+                        token,
+                        origin,
+                        generation,
+                    };
+                    self.main_branch(&auth).await.map(Some)
+                }
+                _ => Ok(None),
             }
         });
+        let main_branch = match main_branch {
+            Ok(branch) => branch,
+            Err(error) => {
+                if error.code == connectrpc::ErrorCode::FailedPrecondition {
+                    signed_in = origin == Some(AuthOrigin::Environment) && saved_present;
+                } else {
+                    tracing::warn!(error = %error, "Main branch lookup failed");
+                }
+                None
+            }
+        };
         let mut overview = Overview {
             installed_version: get_current_version().to_string(),
             signed_in,
             ..Default::default()
         };
         overview.stable = stable.into();
-        overview.main_branch = main_branch?.into();
+        overview.main_branch = main_branch.into();
         Ok(overview)
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    async fn main_branch(&self, token: SecretString) -> Result<MainBranch, ConnectError> {
-        let client = self.client(Some(token))?;
-        let branch = self.map_github(
-            client.default_branch().await,
-            |error| error.status_code(),
-            |error| error.to_string(),
-            None,
-        )?;
-        let status = self.map_github(
-            client.main_branch_status(&branch).await,
-            |error| error.status_code(),
-            |error| error.to_string(),
-            None,
-        )?;
+    async fn main_branch(&self, auth: &SessionToken) -> Result<MainBranch, ConnectError> {
+        let client = self.client(Some(auth.token.clone()))?;
+        let branch = self
+            .map_github(
+                client.default_branch().await,
+                |error| error.status_code(),
+                |error| error.to_string(),
+                None,
+                auth,
+            )
+            .await?;
+        let status = self
+            .map_github(
+                client.main_branch_status(&branch).await,
+                |error| error.status_code(),
+                |error| error.to_string(),
+                None,
+                auth,
+            )
+            .await?;
         Ok(main_branch_proto(status))
     }
 
@@ -317,15 +478,18 @@ impl OtaRpc {
     /// show it after a single GitHub call.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn pull_requests(&self, page: u32) -> Result<PullRequestList, ConnectError> {
-        let token = self.require_token()?;
-        let client = self.client(Some(token))?;
+        let auth = self.require_token().await?;
+        let client = self.client(Some(auth.token.clone()))?;
         let page = page.max(1);
-        let listed = self.map_github(
-            client.list_pull_requests(page).await,
-            |error| error.status_code(),
-            |error| error.to_string(),
-            None,
-        )?;
+        let listed = self
+            .map_github(
+                client.list_pull_requests(page).await,
+                |error| error.status_code(),
+                |error| error.to_string(),
+                None,
+                &auth,
+            )
+            .await?;
         Ok(PullRequestList {
             pull_requests: listed
                 .pull_requests
@@ -342,15 +506,18 @@ impl OtaRpc {
         &self,
         number: u32,
         head_sha: &str,
+        force: bool,
     ) -> Result<ProtoBuildStatus, ConnectError> {
         if head_sha.is_empty() || !head_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ConnectError::invalid_argument(
                 "head_sha must be a hexadecimal commit",
             ));
         }
-        let token = self.require_token()?;
-        let client = self.client(Some(token))?;
-        let status = self.pull_request_status(&client, number, head_sha).await?;
+        let auth = self.require_token().await?;
+        let client = self.client(Some(auth.token.clone()))?;
+        let status = self
+            .pull_request_status(&client, number, head_sha, force, &auth)
+            .await?;
         Ok(build_status_proto(&status))
     }
 
@@ -360,17 +527,25 @@ impl OtaRpc {
         client: &GithubClient,
         number: u32,
         head_sha: &str,
+        force: bool,
+        auth: &SessionToken,
     ) -> Result<GithubBuildStatus, ConnectError> {
         let key = (number, head_sha.to_owned());
-        if let Some(status) = lock(&self.completed).get(&key) {
+        if !force && let Some(status) = lock(&self.completed).get(&key) {
             return Ok(status.clone());
         }
-        let status = self.map_github(
-            client.pull_request_build_status(number, head_sha).await,
-            |error| error.status_code(),
-            |error| error.to_string(),
-            None,
-        )?;
+        if force {
+            lock(&self.completed).remove(&key);
+        }
+        let status = self
+            .map_github(
+                client.pull_request_build_status(number, head_sha).await,
+                |error| error.status_code(),
+                |error| error.to_string(),
+                None,
+                auth,
+            )
+            .await?;
         if status_is_completed(&status) {
             lock(&self.completed).insert(key, status.clone());
         }
@@ -378,8 +553,12 @@ impl OtaRpc {
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    pub(crate) fn sign_in(&self) -> SignIn {
-        let saved = resolve_auth_token(&self.install_dir).ok().flatten();
+    pub(crate) async fn sign_in(&self) -> SignIn {
+        let saved = self
+            .load_auth()
+            .await
+            .ok()
+            .and_then(|loaded| loaded.auth.effective());
         if saved.is_some() {
             return signed_in_proto();
         }
@@ -390,6 +569,7 @@ impl OtaRpc {
                 user_code,
                 verification_uri,
                 expires_at,
+                ..
             } => pending_proto(&user_code, &verification_uri, expires_at),
             SignInStatus::Expired => SignIn {
                 state: SignInState::Expired.into(),
@@ -404,47 +584,71 @@ impl OtaRpc {
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    pub(crate) fn start_sign_in(&self) -> SignIn {
-        if resolve_auth_token(&self.install_dir)
+    pub(crate) async fn start_sign_in(&self) -> SignIn {
+        if self
+            .load_auth()
+            .await
             .ok()
-            .flatten()
+            .and_then(|loaded| loaded.auth.effective())
             .is_some()
         {
             return signed_in_proto();
         }
+        let attempt = self
+            .next_attempt
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         {
             let mut status = lock(&self.sign_in);
             if let SignInStatus::Pending {
                 user_code,
                 verification_uri,
                 expires_at,
+                ..
             } = status.clone()
             {
                 return pending_proto(&user_code, &verification_uri, expires_at);
             }
             *status = SignInStatus::Pending {
+                attempt,
                 user_code: String::new(),
                 verification_uri: String::new(),
                 expires_at: UNIX_EPOCH,
             };
         }
-        let sink = flow_sink(Arc::clone(&self.sign_in));
+        let sink = flow_sink(
+            Arc::clone(&self.sign_in),
+            Arc::clone(&self.credentials),
+            attempt,
+        );
         let job = (self.flow)(
             self.install_dir.clone(),
             Arc::clone(&self.wifi_session),
             sink,
         );
-        let mut job_slot = lock(&self.sign_in_job);
-        if matches!(*lock(&self.sign_in), SignInStatus::Pending { .. }) {
-            *job_slot = Some(job);
+        {
+            let mut job_slot = lock(&self.sign_in_job);
+            let owner = lock(&self.sign_in).pending_attempt();
+            match owner {
+                Some(owner) if owner == attempt => *job_slot = Some((attempt, job)),
+                Some(_) => {}
+                None => {
+                    if matches!(*lock(&self.sign_in), SignInStatus::Pending { .. }) {
+                        *lock(&self.sign_in) = SignInStatus::Idle;
+                    }
+                }
+            }
         }
-        drop(job_slot);
-        self.sign_in()
+        self.sign_in().await
     }
 
     /// Turns a failed pre-download check into its `InstallResult`.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    fn map_install_error(&self, error: OtaError) -> Result<InstallResponse, ConnectError> {
+    async fn map_install_error(
+        &self,
+        error: OtaError,
+        auth: Option<&SessionToken>,
+    ) -> Result<InstallResponse, ConnectError> {
         match error {
             OtaError::ArtifactsNotFound(_) | OtaError::PrNotFound(_) => {
                 Ok(install_response(InstallResult::BuildUnavailable))
@@ -463,7 +667,9 @@ impl OtaRpc {
                 ..Default::default()
             }),
             OtaError::Unauthorized => {
-                self.reject_sign_in();
+                if let Some(auth) = auth {
+                    self.reject_sign_in(auth).await;
+                }
                 Err(ConnectError::failed_precondition(
                     "GitHub sign-in is no longer valid",
                 ))
@@ -582,23 +788,40 @@ fn pending_proto(user_code: &str, verification_uri: &str, expires_at: SystemTime
     }
 }
 
-fn flow_sink(slot: Arc<Mutex<SignInStatus>>) -> FlowSink {
+fn flow_sink(
+    slot: Arc<Mutex<SignInStatus>>,
+    credentials: Arc<Mutex<SessionCredentials>>,
+    attempt: u64,
+) -> FlowSink {
     Arc::new(move |report| {
-        let status = match report {
+        let mut status = lock(&slot);
+        if status.pending_attempt() != Some(attempt) {
+            tracing::debug!(attempt, "ignoring a stale sign-in report");
+            return;
+        }
+        match report {
             DeviceFlowReport::Started {
                 user_code,
                 verification_uri,
                 expires_at,
-            } => SignInStatus::Pending {
-                user_code,
-                verification_uri,
-                expires_at,
-            },
-            DeviceFlowReport::Approved => SignInStatus::Approved,
-            DeviceFlowReport::Expired => SignInStatus::Expired,
-            DeviceFlowReport::Failed(message) => SignInStatus::Failed(message),
-        };
-        *lock(&slot) = status;
+            } => {
+                *status = SignInStatus::Pending {
+                    attempt,
+                    user_code,
+                    verification_uri,
+                    expires_at,
+                };
+            }
+            DeviceFlowReport::Approved { token } => {
+                *status = SignInStatus::Approved;
+                drop(status);
+                let mut credentials = lock(&credentials);
+                credentials.generation = credentials.generation.wrapping_add(1);
+                credentials.saved = Some(token);
+            }
+            DeviceFlowReport::Expired => *status = SignInStatus::Expired,
+            DeviceFlowReport::Failed(message) => *status = SignInStatus::Failed(message),
+        }
     })
 }
 
@@ -805,8 +1028,9 @@ impl Ota for OtaRpc {
     {
         let number = request.number;
         let head_sha = request.head_sha.to_owned();
+        let force = request.force;
         async move {
-            self.build_status(number, &head_sha)
+            self.build_status(number, &head_sha, force)
                 .await
                 .and_then(connectrpc::Response::ok)
         }
@@ -821,14 +1045,17 @@ impl Ota for OtaRpc {
     {
         let number = request.number;
         async move {
-            let token = self.require_token()?;
-            let client = self.client(Some(token))?;
-            let pull_request = self.map_github(
-                client.pull_request(number).await,
-                |error| error.status_code(),
-                |error| error.to_string(),
-                Some("pull request not found"),
-            )?;
+            let auth = self.require_token().await?;
+            let client = self.client(Some(auth.token.clone()))?;
+            let pull_request = self
+                .map_github(
+                    client.pull_request(number).await,
+                    |error| error.status_code(),
+                    |error| error.to_string(),
+                    Some("pull request not found"),
+                    &auth,
+                )
+                .await?;
             connectrpc::Response::ok(pull_request_proto(pull_request))
         }
     }
@@ -839,8 +1066,10 @@ impl Ota for OtaRpc {
         _ctx: RequestContext,
         _request: ServiceRequest<'_, StartSignInRequest>,
     ) -> impl Future<Output = ServiceResult<impl Encodable<SignIn> + Send + use<'a>>> + Send {
-        let sign_in = self.start_sign_in();
-        async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
+        async move {
+            Ok::<SignIn, ConnectError>(self.start_sign_in().await)
+                .and_then(connectrpc::Response::ok)
+        }
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
@@ -849,8 +1078,9 @@ impl Ota for OtaRpc {
         _ctx: RequestContext,
         _request: ServiceRequest<'_, GetSignInRequest>,
     ) -> impl Future<Output = ServiceResult<impl Encodable<SignIn> + Send + use<'a>>> + Send {
-        let sign_in = self.sign_in();
-        async move { Ok::<SignIn, ConnectError>(sign_in).and_then(connectrpc::Response::ok) }
+        async move {
+            Ok::<SignIn, ConnectError>(self.sign_in().await).and_then(connectrpc::Response::ok)
+        }
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
@@ -866,18 +1096,19 @@ impl Ota for OtaRpc {
             if self.hand_off_pending.load(Ordering::SeqCst) {
                 return connectrpc::Response::ok(install_response(InstallResult::OtaRunning));
             }
-            let token = match target {
+            let auth = match target {
                 OtaDownloadKind::StableRelease { .. } => None,
-                _ => Some(self.require_token()?),
+                _ => Some(self.require_token().await?),
             };
-            let client = self.client(token)?;
+            let client = self.client(auth.as_ref().map(|auth| auth.token.clone()))?;
             let ota = OtaClient::new(client, self.tmp_dir.clone(), self.install_dir.clone());
             if let Err(error) = ota
                 .check_install_target(install_check_target(&target))
                 .await
             {
                 return self
-                    .map_install_error(error)
+                    .map_install_error(error, auth.as_ref())
+                    .await
                     .and_then(connectrpc::Response::ok);
             }
             let outcome = self.check_hand_off(&target).await?;

@@ -2,8 +2,8 @@ use super::{DeviceCodeResponse, GithubClient, TokenPollResult};
 use crate::device::wifi::WifiSession;
 use crate::runtime::Job;
 use secrecy::{ExposeSecret, SecretString};
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -89,6 +89,20 @@ impl ResolvedAuth {
         Self::load_with(install_dir, token_from_env())
     }
 
+    /// Async variant of [`Self::load`] for request handlers.
+    pub(crate) async fn load_async(install_dir: &std::path::Path) -> Result<Self, String> {
+        let from_env = token_from_env();
+        let saved = match load_token_async(install_dir).await {
+            Ok(token) => token,
+            Err(e) if from_env.is_some() => {
+                tracing::warn!(error = %e, "Failed to load saved GitHub token");
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(Self::from_parts(saved, from_env))
+    }
+
     fn load_with(
         install_dir: &std::path::Path,
         from_env: Option<SecretString>,
@@ -142,6 +156,16 @@ impl ResolvedAuth {
         self.saved = Some(token);
     }
 
+    /// The token currently saved on disk, if any.
+    pub(crate) fn saved_token(&self) -> Option<&SecretString> {
+        self.saved.as_ref()
+    }
+
+    /// Carries a session's decision to stop using [`DEV_TOKEN_ENV`].
+    pub(crate) fn set_ignore_env(&mut self, ignore: bool) {
+        self.ignore_env = ignore;
+    }
+
     /// Marks the currently effective token as rejected.
     ///
     /// [`AuthOrigin::Environment`] tokens are ignored for the rest of this
@@ -176,23 +200,29 @@ pub fn resolve_auth_token(install_dir: &std::path::Path) -> Result<Option<Secret
 /// # Errors
 ///
 /// Returns an error string if directory creation or file write fails.
-pub fn save_token(token: &SecretString, install_dir: &std::path::Path) -> Result<(), String> {
+pub async fn save_token(token: &SecretString, install_dir: &std::path::Path) -> Result<(), String> {
     let path = install_dir.join(TOKEN_FILENAME);
     tracing::debug!(path = %path.display(), "Saving GitHub token");
 
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create token dir: {}", e))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Failed to create token dir: {}", e))?;
     }
 
-    let mut file =
-        File::create(&path).map_err(|e| format!("Failed to create token file: {}", e))?;
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .map_err(|e| format!("Failed to create token file: {}", e))?;
+    use tokio::io::AsyncWriteExt as _;
     file.write_all(token.expose_secret().as_bytes())
+        .await
         .map_err(|e| format!("Failed to write token: {}", e))?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .await
             .map_err(|e| format!("Failed to set token file permissions: {}", e))?;
     }
 
@@ -233,6 +263,36 @@ pub fn load_token(install_dir: &std::path::Path) -> Result<Option<SecretString>,
     Ok(Some(SecretString::from(token)))
 }
 
+/// Async variant of [`load_token`] for request handlers.
+///
+/// # Errors
+///
+/// Returns an error string if the file exists but cannot be read.
+pub async fn load_token_async(
+    install_dir: &std::path::Path,
+) -> Result<Option<SecretString>, String> {
+    let path = install_dir.join(TOKEN_FILENAME);
+    tracing::debug!(path = %path.display(), "Loading GitHub token");
+
+    let contents = match tokio::fs::read_to_string(&path).await {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            tracing::debug!("No saved token found");
+            return Ok(None);
+        }
+        Err(error) => return Err(format!("Failed to read token file: {error}")),
+    };
+
+    let token = contents.trim().to_owned();
+    if token.is_empty() {
+        tracing::warn!("Token file exists but is empty");
+        return Ok(None);
+    }
+
+    tracing::info!("GitHub token loaded from disk");
+    Ok(Some(SecretString::from(token)))
+}
+
 /// Deletes the saved GitHub OAuth token from disk.
 ///
 /// Removes [`TOKEN_FILENAME`] under [`crate::device::DevicePaths::install_dir()`].
@@ -248,13 +308,35 @@ pub fn delete_token(install_dir: &std::path::Path) -> Result<(), String> {
     let path = install_dir.join(TOKEN_FILENAME);
     tracing::debug!(path = %path.display(), "Deleting GitHub token");
 
-    if !path.exists() {
-        return Ok(());
+    match std::fs::remove_file(&path) {
+        Ok(()) => {
+            tracing::info!("GitHub token deleted");
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Failed to delete token file: {error}")),
     }
+}
 
-    fs::remove_file(&path).map_err(|e| format!("Failed to delete token file: {}", e))?;
-    tracing::info!("GitHub token deleted");
-    Ok(())
+/// Async variant of [`delete_token`] for request handlers.
+///
+/// Returns `Ok(())` if the file was deleted or did not exist.
+///
+/// # Errors
+///
+/// Returns an error string if the file exists but cannot be removed.
+pub async fn delete_token_async(install_dir: &std::path::Path) -> Result<(), String> {
+    let path = install_dir.join(TOKEN_FILENAME);
+    tracing::debug!(path = %path.display(), "Deleting GitHub token");
+
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => {
+            tracing::info!("GitHub token deleted");
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Failed to delete token file: {error}")),
+    }
 }
 
 /// Wi-Fi lease name held for the whole device-flow request sequence.
@@ -264,7 +346,7 @@ const DEVICE_AUTH_LEASE: &str = "device-auth";
 const MAX_CONSECUTIVE_POLL_ERRORS: u32 = 8;
 
 /// One report from [`DeviceFlowJob`], for whoever owns the sign-in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum DeviceFlowReport {
     /// GitHub issued a code; show it to the user until `expires_at`.
     Started {
@@ -272,8 +354,8 @@ pub(crate) enum DeviceFlowReport {
         verification_uri: String,
         expires_at: SystemTime,
     },
-    /// The user authorized and [`save_token`] wrote the sign-in file.
-    Approved,
+    /// The user authorized and the token was saved.
+    Approved { token: SecretString },
     /// The code expired before the user authorized.
     Expired,
     /// The flow could not complete; carries a message for the user.
@@ -397,8 +479,8 @@ async fn run_flow(
             }
             Ok(TokenPollResult::Complete(token)) => {
                 tracing::info!("Device flow authorization complete");
-                match save_token(&token, install_dir) {
-                    Ok(()) => report(DeviceFlowReport::Approved),
+                match save_token(&token, install_dir).await {
+                    Ok(()) => report(DeviceFlowReport::Approved { token }),
                     Err(error) => {
                         tracing::error!(error = %error, "Failed to save GitHub token");
                         report(DeviceFlowReport::Failed(error));
@@ -528,10 +610,12 @@ mod tests {
         assert!(auth.effective().is_none());
     }
 
-    #[test]
-    fn reject_saved_token_clears_memory_only() {
+    #[tokio::test]
+    async fn reject_saved_token_clears_memory_only() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        save_token(&SecretString::from("file-token".to_owned()), tmp.path()).unwrap();
+        save_token(&SecretString::from("file-token".to_owned()), tmp.path())
+            .await
+            .unwrap();
 
         let mut auth =
             ResolvedAuth::from_parts(Some(SecretString::from("file-token".to_owned())), None);
@@ -617,7 +701,11 @@ mod tests {
                 ..
             }) if user_code == "WDJB-MJHT" && *expires_at > SystemTime::now()
         ));
-        assert_eq!(reports.last(), Some(&DeviceFlowReport::Approved));
+        assert!(matches!(
+            reports.last(),
+            Some(DeviceFlowReport::Approved { token })
+                if token.expose_secret() == "gho_approved"
+        ));
         assert!(
             load_token(tmp.path())
                 .expect("load")

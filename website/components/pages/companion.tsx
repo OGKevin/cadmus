@@ -14,6 +14,7 @@ import {
   type CompanionConnectionApi,
   DisconnectedOverlay,
   Overlay,
+  PinCheckFailedOverlay,
   type Link,
   liveConnectionApi,
   type PinState,
@@ -92,11 +93,15 @@ export function CompanionPage({
   const { route, navigate, up } = useRouteHistory(initialView);
   const view = route.view;
   const [pinRevision, setPinRevision] = useState(0);
+  const [installSession, setInstallSession] = useState<number | null>(null);
   const live = useCompanionConnection(connection ?? null, token, pinRevision);
+  const { session: liveSession, handOff: handOffConnection, retryPin } = live;
   const shown = status ?? live.status;
   const link: Link = connection ? live.link : { state: "connected" };
   const pin: PinState = connection ? live.pin : "unknown";
   const absent = link.state === "lost" && !live.seen;
+  const otaTargetVisible =
+    installSession !== null && installSession === liveSession && view === "ota";
   const submitToken = onToken
     ? (next: string) => {
         allowPin(next);
@@ -104,49 +109,63 @@ export function CompanionPage({
         setPinRevision((revision) => revision + 1);
       }
     : undefined;
+  const handOff = useCallback(() => {
+    setInstallSession(liveSession);
+    handOffConnection();
+  }, [liveSession, handOffConnection]);
 
   let overlay: ReactNode = null;
   if (link.state === "lost" && live.seen) {
     overlay = <DisconnectedOverlay reason={link.reason} />;
+  } else if (link.state === "handedOff" && !otaTargetVisible) {
+    overlay = <DisconnectedOverlay reason="otaHandOff" />;
   } else if (pin === "invalid" && token && submitToken) {
     overlay = (
       <Overlay>
         <TokenPrompt invalid onToken={submitToken} />
       </Overlay>
     );
+  } else if (pin === "error" && token) {
+    overlay = <PinCheckFailedOverlay onRetry={retryPin} />;
   }
 
   return (
     <div className="companion relative flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
-      <CompanionTopBar
-        settingsCurrent={view === "settings"}
-        logsCurrent={view === "logs"}
-        otaCurrent={view === "ota"}
-        version={shown?.version ?? ""}
-        onHome={() => navigate({ view: "home", sub: null })}
-        onSettings={() => navigate({ view: "settings", sub: null })}
-        onLogs={() => navigate({ view: "logs", sub: null })}
-        onOta={() => navigate({ view: "ota", sub: null })}
-      />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
-        <CompanionBody
-          settings={settings}
-          status={shown}
-          absent={absent}
-          token={token}
-          view={view}
-          sub={route.sub}
-          otaApi={otaApi}
+      <div
+        className="contents"
+        inert={overlay !== null}
+        aria-hidden={overlay !== null}
+      >
+        <CompanionTopBar
+          settingsCurrent={view === "settings"}
+          logsCurrent={view === "logs"}
+          otaCurrent={view === "ota"}
+          version={shown?.version ?? ""}
+          onHome={() => navigate({ view: "home", sub: null })}
           onSettings={() => navigate({ view: "settings", sub: null })}
           onLogs={() => navigate({ view: "logs", sub: null })}
           onOta={() => navigate({ view: "ota", sub: null })}
-          onOpenSub={(sub) => navigate({ view, sub })}
-          onCloseSub={up}
-          onToken={submitToken}
-          onTokenRejected={live.rejectPin}
-          onHandOff={live.handOff}
         />
-      </main>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
+          <CompanionBody
+            settings={settings}
+            status={shown}
+            absent={absent}
+            token={token}
+            view={view}
+            sub={route.sub}
+            otaApi={otaApi}
+            onSettings={() => navigate({ view: "settings", sub: null })}
+            onLogs={() => navigate({ view: "logs", sub: null })}
+            onOta={() => navigate({ view: "ota", sub: null })}
+            onOpenSub={(sub) => navigate({ view, sub })}
+            onCloseSub={up}
+            onToken={submitToken}
+            onTokenRejected={live.rejectPin}
+            onHandOff={handOff}
+          />
+        </main>
+      </div>
       {overlay}
     </div>
   );
@@ -307,7 +326,10 @@ export function CompanionQuery({
   useEffect(() => {
     function onStorage(event: StorageEvent) {
       if (event.key !== TOKEN_KEY) return;
-      adoptStoredToken(event.newValue?.trim() ?? "");
+      adoptStoredToken(
+        event.newValue?.trim() ?? "",
+        event.oldValue?.trim() ?? "",
+      );
     }
     window.addEventListener("storage", onStorage);
     return () => {

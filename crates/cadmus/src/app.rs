@@ -1215,6 +1215,11 @@ pub async fn run() -> Result<(), Error> {
                 context.load_dictionaries().await;
             }
             Event::OtaHandOff(target) => {
+                if let Some(index) = locate_by_id(view.as_ref(), ViewId::Companion) {
+                    let rect = overlapping_rectangle(view.child(index));
+                    rq.add(RenderData::expose(rect, UpdateMode::Gui));
+                    view.children_mut().remove(index);
+                }
                 cadmus_core::api::hand_off(&mut context).await;
                 let mut hand_off_runtime = DeviceRuntime {
                     view: &mut view,
