@@ -294,18 +294,15 @@ impl GithubClient {
         ));
         let runs: BuildRunsResponse = self.get_json(&url).await?;
         for run in &runs.workflow_runs {
-            match self
+            if let BuildStatus::Ready { run_id, finished } = self
                 .status_for_run(run, ArtifactScope::Commit, kobo_job_name())
                 .await?
             {
-                BuildStatus::Ready { run_id, finished } => {
-                    return Ok(Some(Build {
-                        run_id,
-                        head_sha: run.head_sha.clone().unwrap_or_default(),
-                        finished,
-                    }));
-                }
-                _ => {}
+                return Ok(Some(Build {
+                    run_id,
+                    head_sha: run.head_sha.clone().unwrap_or_default(),
+                    finished,
+                }));
             }
         }
         Ok(None)

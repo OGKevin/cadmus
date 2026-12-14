@@ -1060,6 +1060,13 @@ impl Ota for OtaRpc {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "tracing"),
+        expect(
+            clippy::manual_async_fn,
+            reason = "an async fn cannot satisfy the generated trait's capture set"
+        )
+    )]
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn start_sign_in<'a>(
         &'a self,
@@ -1072,6 +1079,13 @@ impl Ota for OtaRpc {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "tracing"),
+        expect(
+            clippy::manual_async_fn,
+            reason = "an async fn cannot satisfy the generated trait's capture set"
+        )
+    )]
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn get_sign_in<'a>(
         &'a self,

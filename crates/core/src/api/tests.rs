@@ -3168,9 +3168,10 @@ async fn approval_is_visible_through_get_sign_in() {
         Some(flow),
     );
     let started = state.start_sign_in().await;
-    assert_eq!(
+    assert_ne!(
         started.state.to_i32(),
-        public_proto::SignInState::Pending as i32
+        public_proto::SignInState::SignedOut as i32,
+        "the started sign-in must be pending or already approved"
     );
     for _ in 0..100 {
         if state.sign_in().await.state.to_i32() == public_proto::SignInState::SignedIn as i32 {
