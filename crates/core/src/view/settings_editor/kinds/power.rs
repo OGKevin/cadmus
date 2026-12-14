@@ -5,14 +5,15 @@ use super::{
     WidgetKind,
 };
 use crate::device::AppContext;
+use crate::device::inhibitor::Inhibitor;
 use crate::device::reschedule_auto_suspend_alarm;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
 use crate::device::soft_suspend::mode::AutosleepMode;
 use crate::fl;
 use crate::i18n::I18nDisplay;
 use crate::settings::Settings;
+use crate::settings::validate;
 use crate::view::{Bus, EntryId, EntryKind, Event, NotificationEvent, ToggleEvent, ViewId};
-use std::time::Duration;
 
 /// Auto suspend timeout setting
 pub struct AutoSuspend;
@@ -86,7 +87,11 @@ impl InputSettingKind for AutoSuspend {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>() {
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::auto_suspend_minutes(value).ok())
+        {
             settings.auto_suspend = value;
         }
         if settings.auto_suspend == 0.0 {
@@ -153,7 +158,11 @@ impl InputSettingKind for AutoPowerOff {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>() {
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::auto_power_off_days(value).ok())
+        {
             settings.auto_power_off = value;
         }
         if settings.auto_power_off == 0.0 {
@@ -222,27 +231,37 @@ fn resolve_autosleep_mode(saved: AutosleepMode, available: &[AutosleepMode]) -> 
     }
 }
 
+/// Pushes autosleep settings to the soft-suspend backend.
+///
+/// The backend error is returned so each caller decides how to report it.
+pub(crate) async fn push_autosleep_settings(
+    inhibitor: &Inhibitor,
+    mode: AutosleepMode,
+    indicate_led: bool,
+    grace: std::time::Duration,
+) -> Result<(), std::io::Error> {
+    inhibitor.apply_settings(mode, indicate_led, grace).await
+}
+
 /// Pushes the current autosleep settings to the soft-suspend backend.
 ///
 /// A failed write leaves the backend on its previous configuration. The setting is
 /// reverted to the mode actually in effect and the failure is reported, so the
 /// screen never shows a mode the device refused.
-async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
-    let result = context
-        .inhibitor
-        .apply_settings(
-            context.settings.autosleep_mode,
-            context.settings.indicate_autosleep_led,
-            Duration::from_secs_f32(context.settings.autosleep_grace.max(0.0)),
-        )
-        .await;
-
+pub(crate) async fn apply_autosleep_settings(context: &mut AppContext, bus: &mut Bus) {
+    let result = push_autosleep_settings(
+        &context.inhibitor,
+        context.settings.autosleep_mode,
+        context.settings.indicate_autosleep_led,
+        context.settings.autosleep_grace_duration(),
+    )
+    .await;
     if let Err(error) = result {
         tracing::warn!(error = %error, "Failed to apply soft-suspend settings");
-        context.settings.autosleep_mode = context.inhibitor.mode();
         bus.push_back(Event::Notification(NotificationEvent::Show(fl!(
             "soft-suspend-mode-failed"
         ))));
+        context.settings.autosleep_mode = context.inhibitor.mode();
     }
 }
 
@@ -398,8 +417,12 @@ impl InputSettingKind for AutosleepGrace {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>() {
-            settings.autosleep_grace = value.max(0.0);
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::autosleep_grace_seconds(value).ok())
+        {
+            settings.autosleep_grace = value;
         }
         format!("{:.1}", settings.autosleep_grace)
     }
@@ -887,6 +910,7 @@ mod tests {
         use super::*;
         use crate::context::test_helpers::create_test_context;
         use crate::view::settings_editor::kinds::{InputSettingKind, SettingsFetchData};
+        use std::time::Duration;
 
         #[test]
         fn identity_and_label() {
@@ -949,14 +973,17 @@ mod tests {
         }
 
         #[test]
-        fn apply_text_clamps_negative_to_zero() {
+        fn apply_text_ignores_negative_input() {
             let setting = AutosleepGrace;
-            let mut settings = Settings::default();
+            let mut settings = Settings {
+                autosleep_grace: 5.0,
+                ..Default::default()
+            };
 
             let display = setting.apply_text("-1", &mut settings);
 
-            assert_eq!(display, "0.0");
-            assert_eq!(settings.autosleep_grace, 0.0);
+            assert_eq!(display, "5.0");
+            assert_eq!(settings.autosleep_grace, 5.0);
         }
 
         #[test]
@@ -1009,6 +1036,47 @@ mod tests {
 
             assert!(result.0.is_none());
             assert!(!result.1);
+        }
+
+        #[test]
+        fn validation_rejects_unrepresentable_durations() {
+            assert!(validate::autosleep_grace_seconds(1e30).is_err());
+            assert!(validate::autosleep_grace_seconds(f32::NAN).is_err());
+            assert!(validate::autosleep_grace_seconds(2.5).is_ok());
+        }
+
+        #[test]
+        fn apply_text_ignores_unrepresentable_values() {
+            let setting = AutosleepGrace;
+            let mut settings = Settings {
+                autosleep_grace: 30.0,
+                ..Default::default()
+            };
+
+            let display = setting.apply_text("1e30", &mut settings);
+
+            assert_eq!(settings.autosleep_grace, 30.0);
+            assert_eq!(display, "30.0");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn handle_submit_with_huge_value_keeps_setting() {
+            let setting = AutosleepGrace;
+            let mut context = create_test_context().await;
+            context.settings.autosleep_grace = 30.0;
+            let mut bus: Bus = VecDeque::new();
+
+            let (display, handled) = setting
+                .handle(
+                    &Event::Submit(ViewId::AutosleepGraceInput, "1e30".to_string()),
+                    &mut context,
+                    &mut bus,
+                )
+                .await;
+
+            assert!(handled);
+            assert_eq!(context.settings.autosleep_grace, 30.0);
+            assert_eq!(display.as_deref(), Some("30.0"));
         }
     }
 }

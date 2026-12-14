@@ -227,12 +227,7 @@ impl InputSettingKind for OtlpEndpoint {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        let trimmed = text.trim();
-        settings.logging.otlp_endpoint = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
+        settings.logging.otlp_endpoint = crate::settings::validate::endpoint(text);
         settings
             .logging
             .otlp_endpoint
@@ -301,12 +296,7 @@ impl InputSettingKind for PyroscopeEndpoint {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        let trimmed = text.trim();
-        settings.logging.pyroscope_endpoint = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
+        settings.logging.pyroscope_endpoint = crate::settings::validate::endpoint(text);
         settings
             .logging
             .pyroscope_endpoint

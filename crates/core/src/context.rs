@@ -1,3 +1,4 @@
+use crate::api::ApiSession;
 use crate::db::Database;
 use crate::device::Device;
 use crate::device::DeviceHardware;
@@ -13,12 +14,12 @@ use crate::font::Fonts;
 use crate::framebuffer::{Display, Framebuffer};
 use crate::frontlight::Frontlight as _;
 use crate::geom::Rectangle;
-use crate::helpers::{Fingerprint, IsHidden, load_json};
+use crate::helpers::{Fingerprint, IsHidden};
 use crate::library::Library;
 use crate::mdns::MdnsSession;
 use crate::settings::Settings;
 use crate::view::ViewId;
-use crate::view::keyboard::Layout;
+use crate::view::keyboard::{Layout, bundled};
 use chrono::Local;
 use globset::Glob;
 use rand_core::SeedableRng;
@@ -31,15 +32,28 @@ use std::env;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::error;
-
 use walkdir::WalkDir;
 
-const KEYBOARD_LAYOUTS_DIRNAME: &str = "keyboard-layouts";
 #[cfg(feature = "bench")]
 pub const DICTIONARIES_DIRNAME: &str = "dictionaries";
 #[cfg(not(feature = "bench"))]
 pub(crate) const DICTIONARIES_DIRNAME: &str = "dictionaries";
 const INPUT_HISTORY_SIZE: usize = 32;
+
+/// Parses every keyboard layout compiled into the binary, keyed by name.
+fn bundled_keyboard_layouts() -> BTreeMap<String, Layout> {
+    bundled::Layout::all()
+        .iter()
+        .copied()
+        .filter_map(|variant| match variant.parse() {
+            Ok(layout) => Some((layout.name.clone(), layout)),
+            Err(error) => {
+                error!(layout = variant.name(), error = %error, "bundled keyboard layout is invalid");
+                None
+            }
+        })
+        .collect()
+}
 
 pub struct Context<D: Device> {
     pub device: D,
@@ -82,6 +96,8 @@ pub struct Context<D: Device> {
     #[cfg(any(feature = "kobo", docsrs))]
     pub(crate) deferred_suspend: Option<DeferredSuspend>,
     pub wifi_session: std::sync::Arc<crate::device::wifi::WifiSession>,
+    /// In-memory public API listener for this boot. A reboot leaves it off.
+    pub(crate) api: crate::api::ApiSession,
     /// Process-wide mDNS responder.
     pub mdns: MdnsSession,
     /// Top-level inhibitor: SoftSuspend settings, Full and Sleep holders, wake locks, LED.
@@ -159,7 +175,7 @@ impl<D: Device> Context<D> {
             .apply_settings(
                 settings.autosleep_mode,
                 settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(settings.autosleep_grace.max(0.0)),
+                settings.autosleep_grace_duration(),
             )
             .await
         {
@@ -178,7 +194,7 @@ impl<D: Device> Context<D> {
             settings,
             fonts,
             dictionaries: BTreeMap::new(),
-            keyboard_layouts: BTreeMap::new(),
+            keyboard_layouts: bundled_keyboard_layouts(),
             input_history: FxHashMap::default(),
             notification_index: 0,
             kb_rect: Rectangle::default(),
@@ -193,6 +209,7 @@ impl<D: Device> Context<D> {
             #[cfg(any(feature = "kobo", docsrs))]
             deferred_suspend: None,
             wifi_session,
+            api: ApiSession::new(),
             mdns: MdnsSession::new(),
             inhibitor,
             #[cfg(all(test, feature = "kobo"))]
@@ -209,51 +226,6 @@ impl<D: Device> Context<D> {
     /// is a no-op.
     pub fn release_startup_lease(&mut self) {
         self.startup_lease.take();
-    }
-
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), level = tracing::Level::TRACE))]
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-    pub async fn load_keyboard_layouts(&mut self) {
-        #[cfg(test)]
-        let path = Path::new(
-            &env::var("TEST_ROOT_DIR")
-                .expect("TEST_ROOT_DIR must be set for test using keyboard layouts"),
-        )
-        .join(KEYBOARD_LAYOUTS_DIRNAME);
-
-        #[cfg(not(test))]
-        let path = self.device.install_path(KEYBOARD_LAYOUTS_DIRNAME);
-
-        let layouts = match crate::runtime::spawn_blocking(move || {
-            let glob = Glob::new("**/*.json").unwrap().compile_matcher();
-            let mut layouts = Vec::new();
-            for entry in WalkDir::new(path)
-                .min_depth(1)
-                .into_iter()
-                .filter_entry(|e| !e.is_hidden())
-            {
-                let Ok(entry) = entry else { continue };
-                let path = entry.path();
-                if !glob.is_match(path) {
-                    continue;
-                }
-                match load_json::<Layout, _>(path) {
-                    Ok(layout) => layouts.push((layout.name.clone(), layout)),
-                    Err(e) => error!("Can't load {}: {:#?}.", path.display(), e),
-                }
-            }
-            layouts
-        })
-        .await
-        {
-            Ok(layouts) => layouts,
-            Err(e) => {
-                error!(error = %e, "keyboard layout load task failed");
-                return;
-            }
-        };
-
-        self.keyboard_layouts.extend(layouts);
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
@@ -569,7 +541,7 @@ pub mod test_helpers {
             .apply_settings(
                 context.settings.autosleep_mode,
                 context.settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(context.settings.autosleep_grace.max(0.0)),
+                context.settings.autosleep_grace_duration(),
             )
             .await
             .expect("apply soft-suspend settings");
@@ -630,7 +602,7 @@ pub mod test_helpers {
         assert!(context.suspend.is_none());
         assert_eq!(context.notification_index, 0);
         assert!(context.dictionaries.is_empty());
-        assert!(context.keyboard_layouts.is_empty());
+        assert!(context.keyboard_layouts.contains_key("English"));
         assert!(context.input_history.is_empty());
         assert_eq!(context.kb_rect, Rectangle::default());
         assert!(!context.inhibitor.is_supported());

@@ -19,7 +19,6 @@
 //! ├── fonts/
 //! ├── icons/
 //! ├── css/
-//! ├── keyboard-layouts/
 //! ├── hyphenation-patterns/
 //! ├── bin/
 //! ├── resources/
@@ -113,7 +112,6 @@ pub(crate) fn copy_libraries(root: &Path, dist_dir: &Path) -> Result<()> {
 fn copy_assets(root: &Path, dist_dir: &Path) -> Result<()> {
     let dirs = [
         "hyphenation-patterns",
-        "keyboard-layouts",
         "bin",
         "icons",
         "resources",
@@ -199,11 +197,7 @@ pub(crate) fn strip_and_patch_files(root: &Path, binary: &Path, libs_dir: &Path)
 
 /// Removes user-specific files that should not be distributed.
 fn clean_user_files(dist_dir: &Path) -> Result<()> {
-    let patterns: &[(&str, &str)] = &[
-        ("css", "*-user.css"),
-        ("keyboard-layouts", "*-user.json"),
-        ("hyphenation-patterns", "*.bounds"),
-    ];
+    let patterns: &[(&str, &str)] = &[("css", "*-user.css"), ("hyphenation-patterns", "*.bounds")];
 
     for (subdir, pattern) in patterns {
         let dir = dist_dir.join(subdir);

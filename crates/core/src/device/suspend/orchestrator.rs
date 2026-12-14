@@ -2022,6 +2022,9 @@ pub(in crate::device::suspend) async fn finish_cycle(
     } else {
         tracing::warn!("resume called but no intermission view found to remove");
     }
+    if context.api.is_on() {
+        hub.send(Event::ApiResume.into()).ok();
+    }
     hub.send((Event::ClockTick).into()).ok();
     hub.send((Event::BatteryTick).into()).ok();
 }

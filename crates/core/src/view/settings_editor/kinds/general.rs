@@ -7,13 +7,11 @@ use super::{
 use crate::device::AppContext;
 use crate::fl;
 use crate::frontlight::LightLevel;
-use crate::geolocation::Coordinates;
 use crate::i18n::I18nDisplay;
+use crate::settings::validate;
 use crate::settings::{Settings, StartupMode};
+use crate::view::keyboard::bundled;
 use crate::view::{Bus, EntryId, EntryKind, Event, ToggleEvent, ViewId};
-use anyhow::Error;
-use std::fs;
-use std::path::Path;
 
 /// Language and locale selection setting
 pub struct Locale;
@@ -42,7 +40,7 @@ impl SettingKind for Locale {
                 EntryKind::RadioButton(
                     tag.to_string(),
                     EntryId::SetLocale(lang_id),
-                    current.as_deref() == Some(tag),
+                    display.as_str() == tag,
                 )
             })
             .collect::<Vec<_>>();
@@ -87,11 +85,10 @@ impl SettingKind for KeyboardLayout {
 
     fn fetch(&self, data: SettingsFetchData) -> SettingData {
         let current_layout = data.settings.keyboard_layout.clone();
-        let layouts_dir = data
-            .install_dir
-            .map(|d| d.join("keyboard-layouts"))
-            .expect("install_dir should not be None");
-        let available_layouts = get_available_layouts(&layouts_dir).unwrap_or_default();
+        let available_layouts: Vec<String> = bundled::Layout::all()
+            .iter()
+            .map(|layout| layout.name().to_string())
+            .collect();
 
         let entries = available_layouts
             .iter()
@@ -180,7 +177,11 @@ impl InputSettingKind for WifiIdleTimeout {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.parse::<f32>() {
+        if let Some(value) = text
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::wifi_idle_timeout_minutes(value).ok())
+        {
             settings.wifi_idle_timeout = value;
             settings.sanitize_wifi_idle_timeout();
         }
@@ -316,10 +317,7 @@ impl InputSettingKind for NtpServer {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            settings.ntp_server = crate::network_address::NetworkAddress::ntp_cloudflare();
-        } else if let Ok(addr) = trimmed.parse() {
+        if let Ok(addr) = validate::ntp_server(text) {
             settings.ntp_server = addr;
         }
         settings.ntp_server.to_string()
@@ -502,8 +500,13 @@ impl InputSettingKind for AutoFrontlightBrightness {
     }
 
     fn apply_text(&self, text: &str, settings: &mut Settings) -> String {
-        if let Ok(value) = text.trim().parse::<f32>() {
-            settings.auto_frontlight_night_brightness = Some(value.into());
+        if let Some(level) = text
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .and_then(|value| validate::night_brightness(value).ok())
+        {
+            settings.auto_frontlight_night_brightness = Some(level);
         }
         self.display_value(settings)
     }
@@ -589,7 +592,7 @@ impl InputSettingKind for AutoFrontlightManualCoordinates {
     fn current_text(&self, settings: &Settings) -> String {
         settings
             .auto_frontlight_manual_coordinates
-            .map(|coordinates| coordinates.to_string())
+            .map(|coordinates| format!("{}, {}", coordinates.latitude(), coordinates.longitude()))
             .unwrap_or_default()
     }
 
@@ -601,18 +604,17 @@ impl InputSettingKind for AutoFrontlightManualCoordinates {
         }
 
         let mut parts = trimmed.split(',').map(str::trim);
-        let parsed_coordinates =
-            parts
-                .next()
-                .zip(parts.next())
-                .and_then(|(latitude, longitude)| {
-                    let latitude = latitude.parse::<f64>().ok()?;
-                    let longitude = longitude.parse::<f64>().ok()?;
-                    Coordinates::new(latitude, longitude).ok()
-                });
-
-        if parsed_coordinates.is_some() && parts.next().is_none() {
-            settings.auto_frontlight_manual_coordinates = parsed_coordinates;
+        let parsed = match (parts.next(), parts.next(), parts.next()) {
+            (Some(latitude), Some(longitude), None) => latitude
+                .parse::<f64>()
+                .ok()
+                .zip(longitude.parse::<f64>().ok()),
+            _ => None,
+        };
+        if let Some(coordinates) =
+            parsed.and_then(|(latitude, longitude)| validate::coordinates(latitude, longitude).ok())
+        {
+            settings.auto_frontlight_manual_coordinates = Some(coordinates);
         }
 
         self.display_value(settings)
@@ -773,38 +775,6 @@ impl SettingKind for StartupModeSetting {
     }
 }
 
-/// Scans the keyboard-layouts directory for available keyboard layouts
-fn get_available_layouts(layouts_dir: &Path) -> Result<Vec<String>, Error> {
-    let mut layouts = Vec::new();
-
-    if layouts_dir.exists() {
-        for entry in fs::read_dir(&layouts_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    let layout_name = stem
-                        .chars()
-                        .enumerate()
-                        .map(|(i, c)| {
-                            if i == 0 {
-                                c.to_uppercase().collect::<String>()
-                            } else {
-                                c.to_string()
-                            }
-                        })
-                        .collect::<String>();
-                    layouts.push(layout_name);
-                }
-            }
-        }
-    }
-
-    layouts.sort();
-    Ok(layouts)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -946,6 +916,7 @@ mod tests {
 
     mod auto_frontlight {
         use super::*;
+        use crate::geolocation::Coordinates;
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn brightness_apply_text_parses_and_updates() {
@@ -1157,6 +1128,50 @@ mod tests {
             };
 
             assert_eq!(setting.current_text(&settings), "pool.ntp.org");
+        }
+
+        #[test]
+        fn apply_text_ignores_garbage() {
+            let setting = NtpServer;
+            let mut settings = Settings {
+                ntp_server: "pool.ntp.org".parse().unwrap(),
+                ..Default::default()
+            };
+
+            let display = setting.apply_text("!!!", &mut settings);
+
+            assert_eq!(display, "pool.ntp.org");
+            assert_eq!(settings.ntp_server.as_str(), "pool.ntp.org");
+        }
+
+        #[test]
+        fn apply_text_stores_hostname_and_ipv4() {
+            let setting = NtpServer;
+            let mut settings = Settings::default();
+
+            assert_eq!(
+                setting.apply_text("time.cloudflare.com", &mut settings),
+                "time.cloudflare.com"
+            );
+            assert_eq!(settings.ntp_server.as_str(), "time.cloudflare.com");
+
+            assert_eq!(
+                setting.apply_text("192.168.1.1", &mut settings),
+                "192.168.1.1"
+            );
+            assert_eq!(settings.ntp_server.as_str(), "192.168.1.1");
+        }
+
+        #[test]
+        fn ntp_server_rejects_garbage_and_accepts_empty_host_and_ip() {
+            assert!(validate::ntp_server("!!!").is_err());
+            assert!(validate::ntp_server("not a host").is_err());
+            assert!(validate::ntp_server("time..cloudflare.com").is_err());
+            assert!(validate::ntp_server("").is_ok());
+            assert!(validate::ntp_server("   ").is_ok());
+            assert!(validate::ntp_server("time.cloudflare.com").is_ok());
+            assert!(validate::ntp_server("192.168.1.1").is_ok());
+            assert!(validate::ntp_server("pool.ntp.org").is_ok());
         }
     }
 

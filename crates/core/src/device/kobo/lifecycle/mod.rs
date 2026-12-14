@@ -222,7 +222,7 @@ impl DeviceLifecycle for Device {
             .apply_settings(
                 context.settings.autosleep_mode,
                 context.settings.indicate_autosleep_led,
-                std::time::Duration::from_secs_f32(context.settings.autosleep_grace.max(0.0)),
+                context.settings.autosleep_grace_duration(),
             )
             .await
         {
@@ -426,6 +426,7 @@ mod suspend_tests;
 #[cfg(all(test, feature = "kobo"))]
 mod tests {
     use super::*;
+    use crate::device::ExitStatus;
     use crate::device::inhibitor::Kind;
     use crate::device::rtc::{AlarmType, shutdown_rtc, shutdown_rtc_with_deadline};
     use crate::device::test_harness::DeviceRuntimeHarness;

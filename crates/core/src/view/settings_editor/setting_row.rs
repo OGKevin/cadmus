@@ -75,7 +75,7 @@ impl View for SettingRow {
         _context: &mut AppContext,
     ) -> bool {
         match evt {
-            Event::UpdateLibrary(index, library) => {
+            Event::UpdateLibrary(index, _, library) => {
                 if let SettingIdentity::LibraryInfo(our_index) = self.identity {
                     if *index == our_index {
                         if let Some(name_view) = self.children.get_mut(0) {
@@ -172,7 +172,7 @@ mod tests {
             ..Default::default()
         };
 
-        let event = Event::UpdateLibrary(0, Box::new(updated_library));
+        let event = Event::UpdateLibrary(0, None, Box::new(updated_library));
         let handled = row
             .handle_event(&event, &hub, &mut bus, &mut rq, &mut context)
             .await;
@@ -211,7 +211,7 @@ mod tests {
             ..Default::default()
         };
 
-        let event = Event::UpdateLibrary(1, Box::new(updated_library));
+        let event = Event::UpdateLibrary(1, None, Box::new(updated_library));
         let handled = row
             .handle_event(&event, &hub, &mut bus, &mut rq, &mut context)
             .await;

@@ -28,6 +28,21 @@ pub struct Layout {
     pub widths: Vec<Vec<f32>>,
 }
 
+/// Keyboard layouts compiled into the binary from `keyboard-layouts/`.
+pub mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/keyboard_layouts.rs"));
+}
+
+/// Layout used when the stored setting names no bundled layout.
+pub const DEFAULT_LAYOUT_NAME: &str = "English";
+
+impl bundled::Layout {
+    /// Parses the embedded JSON into the layout the keyboard view draws.
+    pub fn parse(self) -> Result<Layout, serde_json::Error> {
+        serde_json::from_str(self.json())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ModifierState {
     #[default]
@@ -90,7 +105,12 @@ impl Keyboard {
         let mut children = Vec::new();
         let dpi = context.device.dpi();
 
-        let layout = context.keyboard_layouts[&context.settings.keyboard_layout].clone();
+        let layout = context
+            .keyboard_layouts
+            .get(&context.settings.keyboard_layout)
+            .or_else(|| context.keyboard_layouts.get(DEFAULT_LAYOUT_NAME))
+            .expect("bundled default keyboard layout")
+            .clone();
 
         let mut state = State::default();
 
