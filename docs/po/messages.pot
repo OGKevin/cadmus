@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-13T18:57:01+01:00\n"
+"POT-Creation-Date: 2026-12-15T12:17:55+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -194,7 +194,7 @@ msgstr ""
 msgid "API"
 msgstr ""
 
-#: src/SUMMARY.md:55 src/installation/migration.md:117 src/companion.md:22
+#: src/SUMMARY.md:55 src/installation/migration.md:117 src/companion.md:25
 #: src/troubleshooting/index.md:3
 msgid "Logs"
 msgstr ""
@@ -291,27 +291,31 @@ msgstr ""
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:84
+#: src/SUMMARY.md:81
+msgid "0002: PIN-free Connection watch on the Companion listener"
+msgstr ""
+
+#: src/SUMMARY.md:85
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:86
+#: src/SUMMARY.md:87
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:87
+#: src/SUMMARY.md:88
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:88
+#: src/SUMMARY.md:89
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:89
+#: src/SUMMARY.md:90
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
-#: src/SUMMARY.md:90
+#: src/SUMMARY.md:91
 msgid "kx122 interrupt latch after deep sleep"
 msgstr ""
 
@@ -436,109 +440,138 @@ msgid ""
 "out changes that haven't been released yet"
 msgstr ""
 
-#: src/installation/index.md:25 src/installation/ota.md:97
-msgid "First-time setup"
+#: src/installation/index.md:25
+msgid "Automated install via browser"
 msgstr ""
 
 #: src/installation/index.md:27
+msgid ""
+"The easiest way to install Cadmus is with the [KoboPatch Web "
+"UI](https://kp.nicoverbruggen.be/). It's a browser-based installer that does "
+"everything for you."
+msgstr ""
+
+#: src/installation/index.md:29
+msgid ""
+"**On your computer:** Open [KoboPatch Web UI](https://kp.nicoverbruggen.be/) "
+"in Chrome, Edge, or Opera."
+msgstr ""
+
+#: src/installation/index.md:30
+msgid ""
+"Follow the steps on the website and choose **Cadmus** as the app to install."
+msgstr ""
+
+#: src/installation/index.md:33
+msgid ""
+"Other browsers can't write directly to your Kobo, but KoboPatch Web UI can "
+"still build a ZIP file you can copy over yourself. See [Manual "
+"install](#manual-install) if you prefer to install manually."
+msgstr ""
+
+#: src/installation/index.md:35
+msgid "Manual install"
+msgstr ""
+
+#: src/installation/index.md:37
 msgid ""
 "Go to the [latest "
 "release](https://github.com/OGKevin/cadmus/releases/latest)."
 msgstr ""
 
-#: src/installation/index.md:28
+#: src/installation/index.md:38
 msgid "Download the package you want from the table above."
 msgstr ""
 
-#: src/installation/index.md:29 src/installation/index.md:54
+#: src/installation/index.md:39 src/installation/index.md:64
 #: src/installation/uninstall.md:5
 msgid "Connect your Kobo to your computer via USB."
 msgstr ""
 
-#: src/installation/index.md:30
+#: src/installation/index.md:40
 msgid "Rename the downloaded file to `KoboRoot.tgz`."
 msgstr ""
 
-#: src/installation/index.md:31
+#: src/installation/index.md:41
 msgid ""
 "Copy that renamed file to `/mnt/onboard/.kobo/KoboRoot.tgz` on the device."
 msgstr ""
 
-#: src/installation/index.md:32 src/installation/test-builds.md:15
+#: src/installation/index.md:42 src/installation/test-builds.md:15
 msgid "Eject the device and reboot."
 msgstr ""
 
-#: src/installation/index.md:35
+#: src/installation/index.md:45
 msgid ""
 "You must rename the file to `KoboRoot.tgz` before copying it to your Kobo. "
 "For example, `KoboRoot-nm.tgz` and `KoboRoot-test.tgz` will not install "
 "until you rename them."
 msgstr ""
 
-#: src/installation/index.md:39
+#: src/installation/index.md:49
 msgid "Updating"
 msgstr ""
 
-#: src/installation/index.md:41
+#: src/installation/index.md:51
 msgid "There are two ways to update Cadmus once it's installed."
 msgstr ""
 
-#: src/installation/index.md:43
+#: src/installation/index.md:53
 msgid "Wirelessly (OTA)"
 msgstr ""
 
-#: src/installation/index.md:45
+#: src/installation/index.md:55
 msgid ""
 "The easiest way — no computer needed, just WiFi. Open **Main Menu → Check "
 "for Updates** and follow the prompts. See [OTA updates](./ota.md) for "
 "details."
 msgstr ""
 
-#: src/installation/index.md:49
+#: src/installation/index.md:59
 msgid "Via USB"
 msgstr ""
 
-#: src/installation/index.md:51
+#: src/installation/index.md:61
 msgid ""
 "You can also update by copying a new package over USB, the same way you did "
 "the first-time install."
 msgstr ""
 
-#: src/installation/index.md:55
+#: src/installation/index.md:65
 msgid "When Cadmus asks \"Share storage via USB?\", tap **Share**."
 msgstr ""
 
-#: src/installation/index.md:56
+#: src/installation/index.md:66
 msgid ""
 "Download the package you want from the [latest "
 "release](https://github.com/OGKevin/cadmus/releases/latest)."
 msgstr ""
 
-#: src/installation/index.md:57
+#: src/installation/index.md:67
 msgid "Copy it to `/mnt/onboard/.kobo/KoboRoot.tgz` on your Kobo."
 msgstr ""
 
-#: src/installation/index.md:58
+#: src/installation/index.md:68
 msgid "Eject and disconnect the USB cable."
 msgstr ""
 
-#: src/installation/index.md:61
+#: src/installation/index.md:71
 msgid ""
 "Always name the file `KoboRoot.tgz` on the device, regardless of which "
 "package you downloaded (e.g. `KoboRoot-nm.tgz` must be renamed)."
 msgstr ""
 
-#: src/installation/index.md:64
+#: src/installation/index.md:74
 msgid ""
 "Cadmus detects the file automatically and reboots your Kobo to install the "
 "update. You don't need to do anything else."
 msgstr ""
 
-#: src/installation/index.md:67
+#: src/installation/index.md:77
 msgid "Uninstalling"
 msgstr ""
 
-#: src/installation/index.md:69
+#: src/installation/index.md:79
 msgid "See [Uninstalling Cadmus](./uninstall.md)."
 msgstr ""
 
@@ -822,6 +855,10 @@ msgstr ""
 msgid ""
 "See the [available packages](./index.md#available-packages) table for all "
 "options."
+msgstr ""
+
+#: src/installation/ota.md:97
+msgid "First-time setup"
 msgstr ""
 
 #: src/installation/ota.md:99
@@ -3061,7 +3098,7 @@ msgstr ""
 msgid "Statuses"
 msgstr ""
 
-#: src/ui/settings/dictionaries.md:30 src/companion.md:55
+#: src/ui/settings/dictionaries.md:30 src/companion.md:58
 msgid "Status"
 msgstr ""
 
@@ -3789,135 +3826,139 @@ msgstr ""
 
 #: src/companion.md:14
 msgid ""
-"While Companion is on and the battery is at 20% or more, the e-reader does "
-"not go to sleep by itself. On a lower battery, Companion still runs, but the "
-"e-reader may go to sleep by itself. The Companion view says which. Pressing "
-"the power button, closing the cover, or choosing **Suspend** from the menu "
-"still puts it to sleep. The Companion view stays open while the e-reader "
-"sleeps, and after it wakes, Companion comes back with the same code. If it "
-"cannot reconnect, the view closes."
+"When Companion starts or resumes with the battery at 20% or more, the "
+"e-reader does not go to sleep by itself. This is a decision made at start or "
+"resume, not a threshold that is checked continuously: a device that starts "
+"below 20% keeps no sleep lease even if the battery later rises, and one that "
+"started at 20% or more keeps its lease if the battery later falls. On a "
+"lower battery, Companion still runs, but the e-reader may go to sleep by "
+"itself. The Companion view says which. Pressing the power button, closing "
+"the cover, or choosing **Suspend** from the menu still puts it to sleep. The "
+"Companion view stays open while the e-reader sleeps, and after it wakes, "
+"Companion comes back with the same code. If it cannot reconnect, the view "
+"closes."
 msgstr ""
 
-#: src/companion.md:24
+#: src/companion.md:27
 msgid ""
 "Open the **Logs** page from the Companion page to read the Cadmus logs on "
 "your e-reader from the browser."
 msgstr ""
 
-#: src/companion.md:27
+#: src/companion.md:30
 msgid ""
 "![The Logs page listing the Current run and older "
 "runs](screenshots/companion-logs-list.png)"
 msgstr ""
 
-#: src/companion.md:29
+#: src/companion.md:32
 msgid ""
 "The page lists the logs with the Current run first, then older runs newest "
 "first, and then the Launcher logs. The run that is going now is marked as "
 "the Current run. Open a log to read it."
 msgstr ""
 
-#: src/companion.md:33
+#: src/companion.md:36
 msgid ""
 "![A log open in the viewer, with level colours and target "
 "pills](screenshots/companion-logs-viewer.png)"
 msgstr ""
 
-#: src/companion.md:35
+#: src/companion.md:38
 msgid "Tap **Show entry** under a line to see its full JSON record."
 msgstr ""
 
-#: src/companion.md:37
+#: src/companion.md:40
 msgid ""
 "![An expanded log entry showing its JSON "
 "fields](screenshots/companion-logs-entry.png)"
 msgstr ""
 
-#: src/companion.md:39
+#: src/companion.md:42
 msgid "How to download logs"
 msgstr ""
 
-#: src/companion.md:41
+#: src/companion.md:44
 msgid ""
 "Tick one or more logs in the list and tap **Download**. Cadmus packs them "
 "into one `.zip` file, which your device saves. The file is not encrypted, so "
 "share it only with people you trust."
 msgstr ""
 
-#: src/companion.md:45
+#: src/companion.md:48
 msgid ""
 "![Downloading selected logs, with progress and a Cancel "
 "button](screenshots/companion-logs-download.png)"
 msgstr ""
 
-#: src/companion.md:47
+#: src/companion.md:50
 msgid "OTA update"
 msgstr ""
 
-#: src/companion.md:49
+#: src/companion.md:52
 msgid "Open **OTA update** in Companion to install an update on the e-reader."
 msgstr ""
 
-#: src/companion.md:51
+#: src/companion.md:54
 msgid ""
 "The page shows the version installed on the e-reader, the Stable release, "
 "the Main branch, and the 10 most recently updated open Pull requests. Each "
 "shows where its Build stands:"
 msgstr ""
 
-#: src/companion.md:55 src/soft-suspend.md:30
+#: src/companion.md:58 src/soft-suspend.md:30
 msgid "Meaning"
 msgstr ""
 
-#: src/companion.md:57
+#: src/companion.md:60
 msgid "**Ready**"
 msgstr ""
 
-#: src/companion.md:57
+#: src/companion.md:60
 msgid "The Build is finished and can be installed"
 msgstr ""
 
-#: src/companion.md:58
+#: src/companion.md:61
 msgid "**Building**"
 msgstr ""
 
-#: src/companion.md:58
+#: src/companion.md:61
 msgid "The Build is running, with the steps done out of the total"
 msgstr ""
 
-#: src/companion.md:59
+#: src/companion.md:62
 msgid "**Waiting to build**"
 msgstr ""
 
-#: src/companion.md:59
+#: src/companion.md:62
 msgid "The Kobo build has not started yet"
 msgstr ""
 
-#: src/companion.md:60
+#: src/companion.md:63
 msgid "**Failed**"
 msgstr ""
 
-#: src/companion.md:60
+#: src/companion.md:63
 msgid "The Build failed; open the Pull request to see why"
 msgstr ""
 
-#: src/companion.md:61
+#: src/companion.md:64
 msgid "**No Build**"
 msgstr ""
 
-#: src/companion.md:61
+#: src/companion.md:64
 msgid "Nothing builds this commit, for example a docs-only change"
 msgstr ""
 
-#: src/companion.md:62
+#: src/companion.md:65
 msgid "**Expired**"
 msgstr ""
 
-#: src/companion.md:62
+#: src/companion.md:65
 msgid "The Build is more than 7 days old"
 msgstr ""
 
-#: src/companion.md:64
+#: src/companion.md:67
 msgid ""
 "Tap **Load more** for older Pull requests, or look one up by its number. A "
 "Pull request that was closed without merging can still be installed while "
@@ -3925,7 +3966,7 @@ msgid ""
 "Build instead: it contains the merged change."
 msgstr ""
 
-#: src/companion.md:69
+#: src/companion.md:72
 msgid ""
 "The Stable release installs without signing in. The Main branch and Pull "
 "requests need a GitHub sign-in. The page shows a code and opens GitHub; sign "
@@ -3933,24 +3974,24 @@ msgid ""
 "leave the page while you are on GitHub and come back to it."
 msgstr ""
 
-#: src/companion.md:74
+#: src/companion.md:77
 msgid "![The OTA update page listing Builds](screenshots/companion-ota-list.png)"
 msgstr ""
 
-#: src/companion.md:76
+#: src/companion.md:79
 msgid ""
 "Tap **Install** next to the Build you want, then confirm. A Pull request "
 "from someone else's fork gets a warning, because its Build runs code that "
 "fork's author wrote."
 msgstr ""
 
-#: src/companion.md:80
+#: src/companion.md:83
 msgid ""
 "![The confirmation box naming the "
 "Build](screenshots/companion-ota-confirm.png)"
 msgstr ""
 
-#: src/companion.md:82
+#: src/companion.md:85
 msgid ""
 "Installing hands the Build to the e-reader. Companion closes, the Kobo's own "
 "update screen takes over and downloads that Build, and the e-reader reboots "
@@ -3959,7 +4000,7 @@ msgid ""
 "updates](installation/ota.md)."
 msgstr ""
 
-#: src/companion.md:88
+#: src/companion.md:91
 msgid ""
 "Builds stay on GitHub for 7 days. An older Pull request shows **Expired** "
 "until someone pushes to it again."

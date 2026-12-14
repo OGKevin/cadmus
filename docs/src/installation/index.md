@@ -22,7 +22,17 @@ Cadmus comes in different packages. Pick the one that matches your needs.
 - **Testing a new feature**: Use test packages (`-test` versions) for trying
   out changes that haven't been released yet
 
-## First-time setup
+## Automated install via browser
+
+The easiest way to install Cadmus is with the [KoboPatch Web UI](https://kp.nicoverbruggen.be/). It's a browser-based installer that does everything for you.
+
+1. **On your computer:** Open [KoboPatch Web UI](https://kp.nicoverbruggen.be/) in Chrome, Edge, or Opera.
+2. Follow the steps on the website and choose **Cadmus** as the app to install.
+
+> [!NOTE]
+> Other browsers can't write directly to your Kobo, but KoboPatch Web UI can still build a ZIP file you can copy over yourself. See [Manual install](#manual-install) if you prefer to install manually.
+
+## Manual install
 
 1. Go to the [latest release](https://github.com/OGKevin/cadmus/releases/latest).
 2. Download the package you want from the table above.
