@@ -54,6 +54,11 @@ with the [gnostic](https://github.com/google/gnostic) annotations. It needs no
 PIN; a method needs the PIN unless its proto sets
 `option (openapi.v3.operation) = { security: [{}] };`.
 
+The explorer sends requests only when a device running Companion serves it, for
+example at `http://cadmus.local/en/api-explorer/`, and fills the bearer field
+with the saved PIN. The hosted site documents the operations without sending
+requests.
+
 Clients can use Connect over HTTP/1.1 (JSON or binary), gRPC-Web, or cleartext
 gRPC over HTTP/2 with prior knowledge.
 
