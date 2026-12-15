@@ -1,5 +1,7 @@
 //! Real-time clock and alarm management.
 
+#[cfg(any(target_os = "linux", docsrs))]
+pub(crate) mod linux;
 mod manager;
 mod wake_alarm;
 
@@ -16,7 +18,43 @@ pub(crate) use wake_alarm::PreSleepAlarms;
 ))]
 mod test;
 
-pub use manager::Rtc;
+pub use manager::{Rtc, RtcAlarm};
+
+/// Alarm flag bit (`RTC_AF` from `<linux/rtc.h>`) in the data word read from
+/// an RTC device, as reported by the emulator and test RTCs. Re-exported from
+/// the generated bindings on Linux; elsewhere a stand-in that is never
+/// exchanged with a kernel.
+#[cfg(all(
+    target_os = "linux",
+    any(
+        test,
+        docsrs,
+        feature = "emulator",
+        all(feature = "deviceless", not(feature = "kobo"))
+    )
+))]
+pub(crate) use crate::device::linux::sys::RTC_AF;
+
+/// Alarm flag bit (`RTC_AF` from `<linux/rtc.h>`) in the data word read from
+/// an RTC device, as reported by the emulator and test RTCs. Stand-in for
+/// targets without Linux headers; never exchanged with a kernel.
+#[cfg(all(
+    not(target_os = "linux"),
+    any(
+        test,
+        docsrs,
+        feature = "emulator",
+        all(feature = "deviceless", not(feature = "kobo"))
+    )
+))]
+pub(crate) const RTC_AF: u32 = RTC_AF_STANDIN;
+
+/// `RTC_AF` value used where Linux headers are unavailable. On Linux a
+/// compile-time assert checks it against the generated value.
+const RTC_AF_STANDIN: u32 = 0x20;
+
+#[cfg(target_os = "linux")]
+const _: () = assert!(RTC_AF_STANDIN == crate::device::linux::sys::RTC_AF);
 
 #[cfg(any(
     test,
@@ -28,9 +66,8 @@ pub use manager::Rtc;
 pub use test::TestRtc;
 
 use anyhow::Error;
-use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Duration, Utc};
 use std::collections::BTreeMap;
-use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration as StdDuration;
@@ -40,98 +77,6 @@ use std::time::Duration as StdDuration;
 /// alarm-manager or descriptor lock, so each stage is bounded and a timeout
 /// skips the release instead of letting shutdown hang.
 const RTC_SHUTDOWN_DEADLINE: StdDuration = StdDuration::from_secs(5);
-
-#[repr(C)]
-#[derive(Debug, Clone)]
-pub struct RtcTime {
-    tm_sec: libc::c_int,
-    tm_min: libc::c_int,
-    tm_hour: libc::c_int,
-    tm_mday: libc::c_int,
-    tm_mon: libc::c_int,
-    tm_year: libc::c_int,
-    tm_wday: libc::c_int,
-    tm_yday: libc::c_int,
-    tm_isdst: libc::c_int,
-}
-
-impl Default for RtcWkalrm {
-    fn default() -> Self {
-        unsafe { mem::zeroed() }
-    }
-}
-
-#[repr(C)]
-#[derive(Debug, Clone)]
-pub struct RtcWkalrm {
-    enabled: libc::c_uchar,
-    pending: libc::c_uchar,
-    time: RtcTime,
-}
-
-impl RtcTime {
-    fn year(&self) -> i32 {
-        1900 + self.tm_year
-    }
-}
-
-impl TryFrom<RtcTime> for DateTime<Utc> {
-    type Error = Error;
-
-    fn try_from(rt: RtcTime) -> Result<Self, Self::Error> {
-        Utc.with_ymd_and_hms(
-            rt.year(),
-            (rt.tm_mon as u32) + 1,
-            rt.tm_mday as u32,
-            rt.tm_hour as u32,
-            rt.tm_min as u32,
-            rt.tm_sec as u32,
-        )
-        .single()
-        .ok_or_else(|| anyhow::anyhow!("invalid RTC date/time fields"))
-    }
-}
-
-impl From<DateTime<Utc>> for RtcTime {
-    fn from(dt: DateTime<Utc>) -> Self {
-        RtcTime {
-            tm_sec: dt.second() as libc::c_int,
-            tm_min: dt.minute() as libc::c_int,
-            tm_hour: dt.hour() as libc::c_int,
-            tm_mday: dt.day() as libc::c_int,
-            tm_mon: dt.month0() as libc::c_int,
-            tm_year: (dt.year() - 1900) as libc::c_int,
-            tm_wday: -1,
-            tm_yday: -1,
-            tm_isdst: -1,
-        }
-    }
-}
-
-impl RtcWkalrm {
-    #[cfg(any(target_os = "linux", docsrs))]
-    pub(crate) fn for_wake_time(wake_time: DateTime<Utc>) -> Self {
-        Self {
-            enabled: 1,
-            pending: 0,
-            time: wake_time.into(),
-        }
-    }
-
-    #[cfg(any(feature = "emulator", docsrs))]
-    pub(crate) fn from_parts(enabled: bool, wake_time: DateTime<Utc>) -> Self {
-        Self {
-            enabled: u8::from(enabled),
-            pending: 0,
-            time: wake_time.into(),
-        }
-    }
-
-    /// Returns whether the alarm is currently enabled.
-    pub fn enabled(&self) -> bool {
-        self.enabled == 1
-    }
-}
 
 /// Identifies a logical alarm managed by [`AlarmManager`].
 ///
@@ -838,6 +783,7 @@ impl<R: Rtc> Drop for AlarmManager<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     fn test_alarm_manager() -> (TestRtc, AlarmManager<TestRtc>) {
         let rtc = TestRtc::new();
@@ -1257,7 +1203,7 @@ mod tests {
         tokio::time::sleep(StdDuration::from_millis(50)).await;
         rtc.simulate_alarm_fired();
         let data = handle.await.unwrap();
-        assert_eq!(data, Some(0x20));
+        assert_eq!(data, Some(RTC_AF));
     }
 
     #[tokio::test]

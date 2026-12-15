@@ -1,12 +1,28 @@
 //! RTC trait definition.
 
+use super::wake_alarm::HardwareWakeAlarm;
 use anyhow::Error;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::RtcWkalrm;
-use super::wake_alarm::HardwareWakeAlarm;
+/// Wake-alarm state reported by [`Rtc::alarm`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtcAlarm {
+    enabled: bool,
+}
+
+impl RtcAlarm {
+    /// Creates an alarm state with the given enabled flag.
+    pub fn new(enabled: bool) -> Self {
+        Self { enabled }
+    }
+
+    /// Returns whether the alarm is currently enabled.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+}
 
 /// Battery-backed real-time clock and wake-alarm operations.
 ///
@@ -31,14 +47,13 @@ use super::wake_alarm::HardwareWakeAlarm;
 pub trait Rtc: Send + Sync {
     /// Returns the current wake-alarm configuration.
     ///
-    /// The returned [`RtcWkalrm`] reports whether a wake alarm is enabled,
-    /// whether one is pending, and the programmed wake time. [`super::AlarmManager`]
-    /// uses this after wake to decide whether the hardware alarm fired.
+    /// The returned [`RtcAlarm`] reports whether a wake alarm is enabled.
+    /// [`super::AlarmManager`] uses this after wake to decide whether the hardware alarm fired.
     ///
     /// # Errors
     ///
     /// Returns an error when the alarm state cannot be read.
-    fn alarm(&self) -> impl Future<Output = Result<RtcWkalrm, Error>> + Send;
+    fn alarm(&self) -> impl Future<Output = Result<RtcAlarm, Error>> + Send;
 
     /// Returns the wake-alarm slot as the kernel reports it.
     ///
@@ -158,7 +173,7 @@ pub trait Rtc: Send + Sync {
 }
 
 impl<T: Rtc + ?Sized> Rtc for std::sync::Arc<T> {
-    fn alarm(&self) -> impl Future<Output = Result<RtcWkalrm, Error>> + Send {
+    fn alarm(&self) -> impl Future<Output = Result<RtcAlarm, Error>> + Send {
         (**self).alarm()
     }
 

@@ -7,7 +7,16 @@ use std::fs::OpenOptions;
 use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
 
-ioctl_write_int_bad!(write_frontlight_intensity, 241);
+/// Netronix `CM_FRONT_LIGHT_SET` request on `/dev/ntx_io`.
+///
+/// No header defines it: it exists only in the Kobo kernel source,
+/// `kobolabs/Kobo-Reader` `hw/imx6sll-clara/kernel.tar.bz2`,
+/// `arch/arm/mach-imx/imx_ntx_io.c:100` (`#define CM_FRONT_LIGHT_SET 241`).
+/// It is listed in the FFI exceptions register
+/// (`docs/src/contributing/thirdparty/ffi-bindings.md`).
+const NTX_IO_FRONT_LIGHT_SET: libc::c_int = 241;
+
+ioctl_write_int_bad!(write_frontlight_intensity, NTX_IO_FRONT_LIGHT_SET);
 cfg_select! {
     test => {
 

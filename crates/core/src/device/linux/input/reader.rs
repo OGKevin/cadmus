@@ -9,13 +9,15 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_util::sync::CancellationToken;
 
 use crate::framebuffer::Display;
+use crate::input::TouchProto;
+use crate::input::read_fd;
 
 use super::discovery::parse_raw_events;
-use super::event::{EventSource, InputEvent, SourceId, TaggedInputEvent};
+use super::event::{EventSource, SourceId, TaggedInputEvent, input_event};
 use super::profile::DeviceProfile;
-use super::sys::read_fd;
-use super::touch::TouchProto;
 
+/// Starts the discovery and reader loop over `/dev/input/event*` and returns
+/// the channel pair carrying tagged evdev events.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(screen)))]
 pub fn raw_events(
     screen: Display,
@@ -115,7 +117,7 @@ async fn wait_readable<'a>(
 /// device among all open devices.
 ///
 /// `AsyncFd` only says the fd is readable. A single `read` may still return
-/// fewer bytes than `size_of::<InputEvent>()`. Treating
+/// fewer bytes than `size_of::<input_event>()`. Treating
 /// that short read as EOF would drop the device for the rest of the session.
 /// `pending` / `filled` keep those bytes across `readable()` waits until one
 /// full record is available. A zero-length read is the only EOF.
@@ -131,7 +133,7 @@ pub(super) async fn read_input_events(
     tx: &UnboundedSender<TaggedInputEvent>,
 ) -> ReaderExit {
     let opened_at = Instant::now();
-    let mut pending = [0_u8; mem::size_of::<InputEvent>()];
+    let mut pending = [0_u8; mem::size_of::<input_event>()];
     let mut filled = 0usize;
     let mut events_read = 0u64;
     let mut silence = if tracing::enabled!(tracing::Level::TRACE) {
@@ -228,19 +230,19 @@ fn reader_exit(reason: ExitReason, events_read: u64, opened_at: Instant) -> Read
     }
 }
 
-/// Reads one `InputEvent`, keeping a short read in `pending` until the next
+/// Reads one `input_event`, keeping a short read in `pending` until the next
 /// readiness wake. A zero-length read is EOF. `WouldBlock` leaves `filled` as-is.
 ///
-/// `InputEvent` is a C layout with no safe constructor from raw bytes, so this
+/// `input_event` is a C layout with no safe constructor from raw bytes, so this
 /// builds one with `MaybeUninit`. The copy is sound because `pending` only
 /// reaches `assume_init` once the read has filled all
-/// `size_of::<InputEvent>()` bytes, so every byte is written first.
+/// `size_of::<input_event>()` bytes, so every byte is written first.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(pending), level = tracing::Level::TRACE))]
 fn read_input_event(
     file: &File,
-    pending: &mut [u8; mem::size_of::<InputEvent>()],
+    pending: &mut [u8; mem::size_of::<input_event>()],
     filled: &mut usize,
-) -> std::io::Result<InputEvent> {
+) -> std::io::Result<input_event> {
     debug_assert!(*filled < pending.len(), "pending record is never left full");
     let n = read_fd(file.as_raw_fd(), &mut pending[*filled..])?;
     if n == 0 {
@@ -258,7 +260,7 @@ fn read_input_event(
     }
     let bytes = *pending;
     *filled = 0;
-    let mut input_event = MaybeUninit::<InputEvent>::uninit();
+    let mut input_event = MaybeUninit::<input_event>::uninit();
     unsafe {
         ptr::copy_nonoverlapping(
             bytes.as_ptr(),
@@ -278,7 +280,8 @@ mod tests {
 
     use tokio::io::Interest;
 
-    use crate::input::codes::{EV_KEY, KEY_HOME, KEY_UP, VAL_PRESS};
+    use super::super::codes::{EV_KEY, KEY_HOME, KEY_UP};
+    use crate::input::VAL_PRESS;
 
     /// Registers a fifo `File` for readable readiness.
     ///
@@ -296,7 +299,6 @@ mod tests {
     /// Linux-only: epoll reports a FIFO at EOF with no buffered data as
     /// readable, so the reader observes the zero-byte read. macOS kqueue never
     /// signals that state, so the fixture would wait forever.
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn raw_reader_forwards_one_evdev_event() {
         let path = std::env::temp_dir().join(format!(
@@ -338,18 +340,18 @@ mod tests {
         .expect("writer task")
         .expect("open fifo");
 
-        let event = InputEvent {
+        let event = input_event {
             time: libc::timeval {
                 tv_sec: 4,
                 tv_usec: 5,
             },
-            kind: EV_KEY,
+            type_: EV_KEY,
             code: KEY_HOME,
             value: VAL_PRESS,
         };
-        let mut bytes = vec![0u8; mem::size_of::<InputEvent>()];
+        let mut bytes = vec![0u8; mem::size_of::<input_event>()];
         unsafe {
-            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<InputEvent>(), event);
+            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<input_event>(), event);
         }
         let mut writer = writer;
         writer.write_all(&bytes).expect("write event");
@@ -360,7 +362,7 @@ mod tests {
             .expect("timed out waiting for evdev event")
             .expect("reader closed");
         assert_eq!(got.profile, DeviceProfile::built_in());
-        assert_eq!(got.event.kind, EV_KEY);
+        assert_eq!(got.event.type_, EV_KEY);
         assert_eq!(got.event.code, KEY_HOME);
         assert_eq!(got.event.value, VAL_PRESS);
         assert_eq!(got.event.time.tv_sec, 4);
@@ -380,7 +382,6 @@ mod tests {
     ///
     /// Linux-only for the readiness reason documented on
     /// [`raw_reader_forwards_one_evdev_event`].
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn read_input_events_reports_eof_for_empty_device() {
         let path = std::env::temp_dir().join(format!(
@@ -478,18 +479,18 @@ mod tests {
         .expect("writer task")
         .expect("open fifo");
 
-        let event = InputEvent {
+        let event = input_event {
             time: libc::timeval {
                 tv_sec: 4,
                 tv_usec: 5,
             },
-            kind: EV_KEY,
+            type_: EV_KEY,
             code: KEY_HOME,
             value: VAL_PRESS,
         };
-        let mut bytes = vec![0u8; mem::size_of::<InputEvent>()];
+        let mut bytes = vec![0u8; mem::size_of::<input_event>()];
         unsafe {
-            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<InputEvent>(), event);
+            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<input_event>(), event);
         }
         writer.write_all(&bytes).expect("write event");
         writer.flush().expect("flush event");
@@ -562,18 +563,18 @@ mod tests {
         .expect("writer task")
         .expect("open fifo");
 
-        let event = InputEvent {
+        let event = input_event {
             time: libc::timeval {
                 tv_sec: 7,
                 tv_usec: 2,
             },
-            kind: EV_KEY,
+            type_: EV_KEY,
             code: KEY_UP,
             value: VAL_PRESS,
         };
-        let mut bytes = vec![0u8; mem::size_of::<InputEvent>()];
+        let mut bytes = vec![0u8; mem::size_of::<input_event>()];
         unsafe {
-            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<InputEvent>(), event);
+            std::ptr::write_unaligned(bytes.as_mut_ptr().cast::<input_event>(), event);
         }
         writer.write_all(&bytes).expect("write event");
         writer.flush().expect("flush event");
@@ -632,22 +633,22 @@ mod tests {
         .expect("writer task")
         .expect("open fifo");
 
-        let mut bytes = vec![0u8; mem::size_of::<InputEvent>()];
+        let mut bytes = vec![0u8; mem::size_of::<input_event>()];
         unsafe {
             std::ptr::write_unaligned(
-                bytes.as_mut_ptr().cast::<InputEvent>(),
-                InputEvent {
+                bytes.as_mut_ptr().cast::<input_event>(),
+                input_event {
                     time: libc::timeval {
                         tv_sec: 9,
                         tv_usec: 1,
                     },
-                    kind: EV_KEY,
+                    type_: EV_KEY,
                     code: KEY_HOME,
                     value: VAL_PRESS,
                 },
             );
         }
-        let split = mem::size_of::<InputEvent>() / 2;
+        let split = mem::size_of::<input_event>() / 2;
 
         writer.write_all(&bytes[..split]).expect("write first half");
         writer.flush().expect("flush first half");

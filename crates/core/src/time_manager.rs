@@ -426,7 +426,7 @@ async fn query_ntp(server: &NetworkAddress) -> Result<DateTime<Utc>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::rtc::{AlarmManager, AlarmType, RtcWkalrm, TestRtc};
+    use crate::device::rtc::{AlarmManager, AlarmType, RtcAlarm, TestRtc};
     use crate::task::{BackgroundTask, TaskId, TaskManager};
     use chrono::TimeZone;
     use tokio_util::sync::CancellationToken;
@@ -506,7 +506,7 @@ mod tests {
     }
 
     impl Rtc for SignallingRtc {
-        fn alarm(&self) -> impl Future<Output = Result<RtcWkalrm, Error>> + Send {
+        fn alarm(&self) -> impl Future<Output = Result<RtcAlarm, Error>> + Send {
             self.inner.alarm()
         }
 

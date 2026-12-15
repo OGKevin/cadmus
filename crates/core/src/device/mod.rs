@@ -105,9 +105,11 @@ pub use test_device::TestDevice as AppDevice;
 pub type AppContext = crate::context::Context<AppDevice>;
 pub use crate::context::ShutdownContext;
 
+#[cfg(any(target_os = "linux", docsrs))]
+use crate::device::linux::input::TaggedInputEvent;
 use crate::device::metadata::DeviceMetadata;
+use crate::input::DeviceEvent;
 use crate::input::TouchProto;
-use crate::input::{DeviceEvent, TaggedInputEvent};
 use crate::settings::ButtonScheme;
 use crate::settings::versioned::SettingsManager;
 use crate::task::TaskManager;
@@ -211,7 +213,8 @@ pub trait InputSource: Send {
     /// Callers use this after [`Self::start`] to push synthetic kernel-style
     /// events without going through hardware.
     ///
-    /// Default: no-op.
+    /// Default: no-op. Linux only: the event is a kernel `input_event`.
+    #[cfg(any(target_os = "linux", docsrs))]
     fn send_raw(&self, _event: TaggedInputEvent) {}
 
     /// Injects a [`DeviceEvent`] into the device-event channel.

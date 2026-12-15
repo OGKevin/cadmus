@@ -1,9 +1,6 @@
 use serde::Serialize;
 
-use super::codes::{
-    KEY_CAPSLOCK, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_NUMLOCK,
-    KEY_RIGHTALT, KEY_RIGHTCTRL, KEY_RIGHTMETA, KEY_RIGHTSHIFT, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
-};
+use super::codes::{VAL_PRESS, VAL_RELEASE, VAL_REPEAT};
 
 /// XKB real modifier indices, matching the bit positions used in Wayland's
 /// `wl_keyboard.modifiers` event (`mods_depressed`, `mods_latched`,
@@ -31,23 +28,6 @@ impl Modifier {
     /// fields of a Wayland `wl_keyboard.modifiers` event.
     pub const fn bit(self) -> u32 {
         1 << (self as u32)
-    }
-
-    /// Maps an evdev keycode to the modifier it controls, if any.
-    ///
-    /// `KEY_LEFTALT` / `KEY_RIGHTALT` map to [`Modifier::Alt`]; on layouts
-    /// where the right Alt acts as AltGr, a future keymap-aware path can
-    /// remap it to [`Modifier::AltGr`].
-    pub const fn from_evdev_code(code: u16) -> Option<Modifier> {
-        match code {
-            KEY_LEFTSHIFT | KEY_RIGHTSHIFT => Some(Modifier::Shift),
-            KEY_CAPSLOCK => Some(Modifier::Caps),
-            KEY_LEFTCTRL | KEY_RIGHTCTRL => Some(Modifier::Ctrl),
-            KEY_LEFTALT | KEY_RIGHTALT => Some(Modifier::Alt),
-            KEY_NUMLOCK => Some(Modifier::NumLock),
-            KEY_LEFTMETA | KEY_RIGHTMETA => Some(Modifier::Super),
-            _ => None,
-        }
     }
 }
 
@@ -183,7 +163,6 @@ pub struct KeyEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::codes::{KEY_HOME, KEY_POWER, KEY_SPACE};
 
     #[test]
     fn modifier_bit_positions_match_xkb_real_mod_order() {
@@ -195,49 +174,6 @@ mod tests {
         assert_eq!(Modifier::Mod3.bit(), 1 << 5);
         assert_eq!(Modifier::Super.bit(), 1 << 6);
         assert_eq!(Modifier::AltGr.bit(), 1 << 7);
-    }
-    #[test]
-    fn modifier_from_evdev_code_maps_known_keys() {
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_LEFTSHIFT),
-            Some(Modifier::Shift)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_RIGHTSHIFT),
-            Some(Modifier::Shift)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_CAPSLOCK),
-            Some(Modifier::Caps)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_LEFTCTRL),
-            Some(Modifier::Ctrl)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_RIGHTCTRL),
-            Some(Modifier::Ctrl)
-        );
-        assert_eq!(Modifier::from_evdev_code(KEY_LEFTALT), Some(Modifier::Alt));
-        assert_eq!(Modifier::from_evdev_code(KEY_RIGHTALT), Some(Modifier::Alt));
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_NUMLOCK),
-            Some(Modifier::NumLock)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_LEFTMETA),
-            Some(Modifier::Super)
-        );
-        assert_eq!(
-            Modifier::from_evdev_code(KEY_RIGHTMETA),
-            Some(Modifier::Super)
-        );
-    }
-    #[test]
-    fn modifier_from_evdev_code_returns_none_for_non_modifier() {
-        assert_eq!(Modifier::from_evdev_code(KEY_SPACE), None);
-        assert_eq!(Modifier::from_evdev_code(KEY_POWER), None);
-        assert_eq!(Modifier::from_evdev_code(KEY_HOME), None);
     }
     #[test]
     fn modifiers_default_is_empty() {
@@ -315,19 +251,6 @@ mod tests {
         );
         assert_eq!(KeyState::from_evdev_value(42), None);
         assert_eq!(KeyState::from_evdev_value(-1), None);
-    }
-    #[test]
-    fn key_event_serializes_with_camel_case() {
-        let mut modifiers = Modifiers::default();
-        modifiers.set_depressed(Modifier::Ctrl, true);
-        let key_event = KeyEvent {
-            keycode: KEY_SPACE as u32,
-            modifiers,
-        };
-        let json = serde_json::to_string(&key_event).unwrap();
-        assert!(json.contains("\"keycode\""));
-        assert!(json.contains("\"modifiers\""));
-        assert!(json.contains("\"modsDepressed\""));
     }
     #[test]
     fn modifiers_serialize_with_camel_case() {

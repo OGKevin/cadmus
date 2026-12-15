@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::device::linux::interrupts::read_irq_count;
+use crate::device::linux::sys;
 use crate::logging::LogOnChange;
 use crate::task::{BackgroundTask, TaskId, sleep_unless_cancelled};
 use crate::view::Hub;
@@ -25,16 +26,22 @@ const IRQ: u32 = 45;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const CONFIRM_DELAY: Duration = Duration::from_millis(150);
 
-const REG_INS2: u8 = 0x13;
-const REG_STAT: u8 = 0x15;
-const REG_INT_REL: u8 = 0x17;
-const STAT_INT: u8 = 1 << 4;
-const INS2_TPS: u8 = 1;
+/// Register addresses and status bits generated from FBInk's
+/// `kx122-kobo.h` by the `kx122` unit of the build-deps bindings.
+mod kx122_sys {
+    #![allow(
+        non_upper_case_globals,
+        non_camel_case_types,
+        non_snake_case,
+        dead_code
+    )]
 
-const I2C_SLAVE_FORCE: libc::c_ulong = 0x0706;
-const I2C_SMBUS: libc::c_ulong = 0x0720;
-const I2C_SMBUS_READ: u8 = 1;
-const I2C_SMBUS_BYTE_DATA: u32 = 2;
+    include!(concat!(env!("OUT_DIR"), "/kx122.rs"));
+}
+
+use kx122_sys::{
+    KX122_INS2, KX122_INS2_TPS, KX122_INT_REL, KX122_STATUS_REG, KX122_STATUS_REG_INT,
+};
 
 /// Bus and address of a discovered kx122.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,10 +186,15 @@ impl I2cKx122 {
 /// The `ioctl` is unsafe because it passes a raw file descriptor and a request
 /// code to the kernel. The descriptor comes from an open `/dev/i2c-N` file that
 /// stays alive through the `Arc` held by the blocking worker, and
-/// `I2C_SLAVE_FORCE` takes the 7-bit address as an unsigned long.
+/// `sys::I2C_SLAVE_FORCE` takes the 7-bit address as an unsigned long.
 fn select_slave_address(file: &std::fs::File, address: u16) -> Result<(), Kx122Error> {
-    let result =
-        unsafe { libc::ioctl(file.as_raw_fd(), I2C_SLAVE_FORCE, address as libc::c_ulong) };
+    let result = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            sys::I2C_SLAVE_FORCE,
+            address as libc::c_ulong,
+        )
+    };
     if result < 0 {
         return Err(Kx122Error::SelectAddress {
             address,
@@ -190,21 +202,6 @@ fn select_slave_address(file: &std::fs::File, address: u16) -> Result<(), Kx122E
         });
     }
     Ok(())
-}
-
-/// Mirrors Linux `struct i2c_smbus_ioctl_data`.
-#[repr(C)]
-struct I2cSmbusIoctlData {
-    read_write: u8,
-    command: u8,
-    size: u32,
-    data: *mut I2cSmbusData,
-}
-
-/// Mirrors the byte member of Linux `union i2c_smbus_data`.
-#[repr(C)]
-struct I2cSmbusData {
-    byte: u8,
 }
 
 /// Reads one SMBus byte from `register`.
@@ -215,20 +212,20 @@ struct I2cSmbusData {
 ///
 /// The `ioctl` is unsafe because it passes a raw file descriptor and a pointer
 /// to a stack-owned request. The request is alive for the duration of the call,
-/// and its layout mirrors the Linux `i2c-dev` UAPI.
+/// and its layout is the generated Linux `i2c-dev` UAPI.
 fn read_smbus_byte(file: &std::fs::File, register: u8) -> Result<u8, Kx122Error> {
-    let mut data = I2cSmbusData { byte: 0 };
-    let mut request = I2cSmbusIoctlData {
-        read_write: I2C_SMBUS_READ,
+    let mut data = sys::i2c_smbus_data::default();
+    let mut request = sys::i2c_smbus_ioctl_data {
+        read_write: sys::I2C_SMBUS_READ,
         command: register,
-        size: I2C_SMBUS_BYTE_DATA,
-        data: &mut data as *mut I2cSmbusData,
+        size: sys::I2C_SMBUS_BYTE_DATA,
+        data: &mut data as *mut sys::i2c_smbus_data,
     };
     let result = unsafe {
         libc::ioctl(
             file.as_raw_fd(),
-            I2C_SMBUS,
-            &mut request as *mut I2cSmbusIoctlData,
+            sys::I2C_SMBUS,
+            &mut request as *mut sys::i2c_smbus_ioctl_data,
         )
     };
     if result < 0 {
@@ -237,7 +234,7 @@ fn read_smbus_byte(file: &std::fs::File, register: u8) -> Result<u8, Kx122Error>
             source: std::io::Error::last_os_error(),
         });
     }
-    Ok(data.byte)
+    Ok(unsafe { data.byte })
 }
 
 /// Hardware-facing operations the watchdog needs.
@@ -253,15 +250,15 @@ pub(crate) trait Kx122Source: Send {
 
 impl Kx122Source for I2cKx122 {
     async fn read_stat(&mut self) -> Result<u8, Kx122Error> {
-        self.read_register(REG_STAT).await
+        self.read_register(KX122_STATUS_REG).await
     }
 
     async fn read_ins2(&mut self) -> Result<u8, Kx122Error> {
-        self.read_register(REG_INS2).await
+        self.read_register(KX122_INS2).await
     }
 
     async fn release_interrupt(&mut self) -> Result<u8, Kx122Error> {
-        self.read_register(REG_INT_REL).await
+        self.read_register(KX122_INT_REL).await
     }
 
     async fn irq_count(&mut self) -> Result<u64, Kx122Error> {
@@ -320,7 +317,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
             }
         };
 
-        if stat & STAT_INT == 0 {
+        if stat & KX122_STATUS_REG_INT == 0 {
             self.errors.reset();
             self.not_cleared = false;
             self.report(PollState::Idle);
@@ -357,7 +354,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
             }
         };
 
-        if stat_after & STAT_INT == 0 || before != after {
+        if stat_after & KX122_STATUS_REG_INT == 0 || before != after {
             self.errors.reset();
             self.not_cleared = false;
             self.report(PollState::Handled);
@@ -383,7 +380,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
             }
         };
 
-        if cleared & STAT_INT != 0 {
+        if cleared & KX122_STATUS_REG_INT != 0 {
             if !self.not_cleared {
                 self.not_cleared = true;
                 tracing::warn!(stat = cleared, "kx122 interrupt remained set after INT_REL");
@@ -397,7 +394,7 @@ impl<S: Kx122Source> Kx122LatchTask<S> {
         tracing::info!(
             stat = stat as u16,
             ins2 = ins2 as u16,
-            tps = ins2 & INS2_TPS != 0,
+            tps = ins2 & KX122_INS2_TPS != 0,
             irq = IRQ,
             "released latched kx122 interrupt"
         );

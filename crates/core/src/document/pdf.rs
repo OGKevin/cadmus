@@ -20,6 +20,18 @@ use tracing::error;
 
 const USER_STYLESHEET: &str = "css/html-user.css";
 
+/// MuPDF metadata key for the document title, validated as a NUL-terminated string at compile time.
+const META_TITLE: &CStr = match CStr::from_bytes_with_nul(FZ_META_INFO_TITLE) {
+    Ok(key) => key,
+    Err(_) => panic!("FZ_META_INFO_TITLE must be NUL-terminated"),
+};
+
+/// MuPDF metadata key for the document author, validated as a NUL-terminated string at compile time.
+const META_AUTHOR: &CStr = match CStr::from_bytes_with_nul(FZ_META_INFO_AUTHOR) {
+    Ok(key) => key,
+    Err(_) => panic!("FZ_META_INFO_AUTHOR must be NUL-terminated"),
+};
+
 /// Error returned when MuPDF fails to open a document.
 #[derive(Debug, Error)]
 pub enum PdfOpenError {
@@ -29,27 +41,27 @@ pub enum PdfOpenError {
     Unknown,
 }
 
-impl Into<Boundary> for FzRect {
-    fn into(self) -> Boundary {
+impl From<fz_rect> for Boundary {
+    fn from(rect: fz_rect) -> Boundary {
         Boundary {
-            min: vec2!(self.x0, self.y0),
-            max: vec2!(self.x1, self.y1),
+            min: vec2!(rect.x0, rect.y0),
+            max: vec2!(rect.x1, rect.y1),
         }
     }
 }
 
-struct PdfContext(*mut FzContext);
+struct PdfContext(*mut fz_context);
 
 pub struct PdfOpener(Rc<PdfContext>);
 
 pub struct PdfDocument {
     ctx: Rc<PdfContext>,
-    doc: *mut FzDocument,
+    doc: *mut fz_document,
 }
 
 pub struct PdfPage<'a> {
     ctx: Rc<PdfContext>,
-    page: *mut FzPage,
+    page: *mut fz_page,
     index: usize,
     _doc: &'a PdfDocument,
 }
@@ -58,8 +70,12 @@ impl PdfOpener {
     #[cfg_attr(feature = "tracing", tracing::instrument)]
     pub fn new() -> Option<PdfOpener> {
         unsafe {
-            let version = CString::new(FZ_VERSION).unwrap();
-            let ctx = fz_new_context_imp(ptr::null(), ptr::null(), CACHE_SIZE, version.as_ptr());
+            let ctx = fz_new_context_imp(
+                ptr::null(),
+                ptr::null(),
+                CACHE_SIZE,
+                FZ_VERSION.as_ptr() as *const libc::c_char,
+            );
 
             if ctx.is_null() {
                 None
@@ -70,10 +86,12 @@ impl PdfOpener {
         }
     }
 
-    // TODO(OGKevin): atm, if the path does not exist, this yields an unhandled exception:
-    // warning: UNHANDLED EXCEPTION!
-    // system error: cannot open /home/kevin/code/github.com/ogkevin/plato/icons/.svg: No such file or directory
-    // This should be handled gracefully, but not sure what the consequences are for returning an error.
+    /// Opens a document from `path`.
+    ///
+    /// TODO(OGKevin): atm, if the path does not exist, this yields an unhandled exception:
+    /// warning: UNHANDLED EXCEPTION!
+    /// system error: cannot open /home/kevin/code/github.com/ogkevin/plato/icons/.svg: No such file or directory
+    /// This should be handled gracefully, but not sure what the consequences are for returning an error.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, path), fields(path = %path.as_ref().display())))]
     pub fn open<P: AsRef<Path>>(&self, path: P) -> Result<PdfDocument, PdfOpenError> {
         tracing::trace!(path = %path.as_ref().display(), "Opening PDF document");
@@ -92,7 +110,7 @@ impl PdfOpener {
             let mut err_buf: [libc::c_char; 256] = [0; 256];
             let doc = mp_open_document_with_error(
                 (self.0).0,
-                c_path.as_ptr(),
+                c_path.as_ptr() as *mut libc::c_char,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as libc::c_int,
             );
@@ -114,14 +132,10 @@ impl PdfOpener {
         }
     }
 
-    // *magic* is a filename or a MIME type.
+    /// Opens a document from an in-memory buffer. `magic` is a filename or a MIME type.
     pub fn open_memory(&self, magic: &str, buf: &[u8]) -> Option<PdfDocument> {
         unsafe {
-            let stream = fz_open_memory(
-                (self.0).0,
-                buf.as_ptr() as *const libc::c_uchar,
-                buf.len() as libc::size_t,
-            );
+            let stream = fz_open_memory((self.0).0, buf.as_ptr(), buf.len());
             let c_magic = CString::new(magic).unwrap();
             let doc = mp_open_document_with_stream((self.0).0, c_magic.as_ptr(), stream);
             fz_drop_stream((self.0).0, stream);
@@ -170,7 +184,7 @@ impl PdfDocument {
         }
     }
 
-    fn walk_toc(&self, outline: *mut FzOutline, index: &mut usize) -> Vec<TocEntry> {
+    fn walk_toc(&self, outline: *mut fz_outline, index: &mut usize) -> Vec<TocEntry> {
         unsafe {
             let mut vec = Vec::new();
             let mut cur = outline;
@@ -210,6 +224,24 @@ impl PdfDocument {
 
     pub fn is_protected(&self) -> bool {
         unsafe { fz_needs_password(self.ctx.0, self.doc) == 1 }
+    }
+
+    fn metadata_cstr(&self, key: &CStr) -> Option<String> {
+        unsafe {
+            let mut buf: [libc::c_char; 256] = [0; 256];
+            let len = fz_lookup_metadata(
+                self.ctx.0,
+                self.doc,
+                key.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len(),
+            );
+            if len == -1 {
+                None
+            } else {
+                Some(CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned())
+            }
+        }
     }
 }
 
@@ -297,22 +329,8 @@ impl Document for PdfDocument {
     }
 
     fn metadata(&self, key: &str) -> Option<String> {
-        unsafe {
-            let key = CString::new(key).unwrap();
-            let mut buf: [libc::c_char; 256] = [0; 256];
-            let len = fz_lookup_metadata(
-                self.ctx.0,
-                self.doc,
-                key.as_ptr(),
-                buf.as_mut_ptr(),
-                buf.len() as libc::c_int,
-            );
-            if len == -1 {
-                None
-            } else {
-                Some(CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned())
-            }
-        }
+        let key = CString::new(key).unwrap();
+        self.metadata_cstr(&key)
     }
 
     fn words(&mut self, loc: Location) -> Option<(Vec<BoundedText>, usize)> {
@@ -344,11 +362,11 @@ impl Document for PdfDocument {
     }
 
     fn title(&self) -> Option<String> {
-        self.metadata(FZ_META_INFO_TITLE)
+        self.metadata_cstr(META_TITLE)
     }
 
     fn author(&self) -> Option<String> {
-        self.metadata(FZ_META_INFO_AUTHOR)
+        self.metadata_cstr(META_AUTHOR)
     }
 
     fn is_reflowable(&self) -> bool {
@@ -391,12 +409,13 @@ impl<'a> PdfPage<'a> {
     pub fn images(&self) -> Option<Vec<Boundary>> {
         unsafe {
             let mut images: Vec<Boundary> = Vec::new();
-            let opts = FzTextOptions {
-                flags: FZ_TEXT_PRESERVE_IMAGES,
+            let mut opts = fz_stext_options {
+                flags: FZ_STEXT_PRESERVE_IMAGES as libc::c_int,
                 scale: 1.0,
-                clip: FzRect::default(),
+                clip: fz_empty_rect,
+                ..Default::default()
             };
-            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, &opts);
+            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, &mut opts);
             if tp.is_null() {
                 return None;
             }
@@ -404,7 +423,7 @@ impl<'a> PdfPage<'a> {
             let mut block = (*tp).first_block;
 
             while !block.is_null() {
-                if (*block).kind == FZ_PAGE_BLOCK_IMAGE {
+                if (*block).type_ == FZ_STEXT_BLOCK_IMAGE as libc::c_int {
                     let bnd: Boundary = (*block).bbox.into();
                     images.retain(|img| !img.overlaps(&bnd));
                     images.push(bnd);
@@ -421,7 +440,7 @@ impl<'a> PdfPage<'a> {
     pub fn lines(&self) -> Option<Vec<BoundedText>> {
         unsafe {
             let mut lines = Vec::new();
-            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, ptr::null());
+            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, ptr::null_mut());
             if tp.is_null() {
                 return None;
             }
@@ -429,8 +448,8 @@ impl<'a> PdfPage<'a> {
             let mut block = (*tp).first_block;
 
             while !block.is_null() {
-                if (*block).kind == FZ_PAGE_BLOCK_TEXT {
-                    let text_block = (*block).u.text;
+                if (*block).type_ == FZ_STEXT_BLOCK_TEXT as libc::c_int {
+                    let text_block = (*block).u.t;
                     let mut line = text_block.first_line;
 
                     while !line.is_null() {
@@ -456,7 +475,7 @@ impl<'a> PdfPage<'a> {
     pub fn words(&self) -> Option<Vec<BoundedText>> {
         unsafe {
             let mut words = Vec::new();
-            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, ptr::null());
+            let tp = mp_new_stext_page_from_page(self.ctx.0, self.page, ptr::null_mut());
             if tp.is_null() {
                 return None;
             }
@@ -464,14 +483,14 @@ impl<'a> PdfPage<'a> {
             let mut offset = 0;
 
             while !block.is_null() {
-                if (*block).kind == FZ_PAGE_BLOCK_TEXT {
-                    let text_block = (*block).u.text;
+                if (*block).type_ == FZ_STEXT_BLOCK_TEXT as libc::c_int {
+                    let text_block = (*block).u.t;
                     let mut line = text_block.first_line;
 
                     while !line.is_null() {
                         let mut chr = (*line).first_char;
                         let mut text = String::default();
-                        let mut rect = FzRect::default();
+                        let mut rect = fz_empty_rect;
 
                         while !chr.is_null() {
                             while !chr.is_null() {
@@ -495,7 +514,7 @@ impl<'a> PdfPage<'a> {
                                     location: TextLocation::Static(self.index, offset),
                                 });
                                 text.clear();
-                                rect = FzRect::default();
+                                rect = fz_empty_rect;
                                 offset += 1;
                             }
                         }
@@ -579,7 +598,7 @@ impl<'a> PdfPage<'a> {
 
     pub fn boundary_box(&self) -> Option<Boundary> {
         unsafe {
-            let mut rect = FzRect::default();
+            let mut rect = fz_empty_rect;
             let dev = fz_new_bbox_device(self.ctx.0, &mut rect);
             if dev.is_null() {
                 None

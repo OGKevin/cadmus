@@ -3,6 +3,7 @@ use super::mxcfb_sys::*;
 use super::transform::*;
 use super::{Framebuffer, UpdateMode};
 use crate::color::Color;
+use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
 use crate::geom::Rectangle;
 use anyhow::{Context, Error};
 use std::fs::{File, OpenOptions};
@@ -15,9 +16,20 @@ use std::slice;
 use std::sync::Arc;
 use tracing::{error, info};
 
-impl Into<MxcfbRect> for Rectangle {
-    fn into(self) -> MxcfbRect {
-        MxcfbRect {
+impl Into<mxcfb_rect> for Rectangle {
+    fn into(self) -> mxcfb_rect {
+        mxcfb_rect {
+            top: self.min.y as u32,
+            left: self.min.x as u32,
+            width: self.width(),
+            height: self.height(),
+        }
+    }
+}
+
+impl Into<hwtcon_rect> for Rectangle {
+    fn into(self) -> hwtcon_rect {
+        hwtcon_rect {
             top: self.min.y as u32,
             left: self.min.x as u32,
             width: self.width(),
@@ -47,8 +59,8 @@ pub struct KoboFramebuffer1 {
     green_index: usize,
     blue_index: usize,
     bytes_per_pixel: u8,
-    var_info: VarScreenInfo,
-    fix_info: FixScreenInfo,
+    var_info: fb_var_screeninfo,
+    fix_info: fb_fix_screeninfo,
     mark: u8,
     color_samples: usize,
     model: crate::device::kobo::Model,
@@ -264,18 +276,18 @@ impl Framebuffer for KoboFramebuffer1 {
         }
 
         let result = if mark >= 11 {
-            let mut dither_mode = 0;
+            let mut dither_mode: libc::c_int = 0;
 
             if dithered {
                 flags |= HWTCON_FLAG_USE_DITHERING;
                 if monochrome {
-                    dither_mode = HWTCON_FLAG_USE_DITHERING_Y8_Y1_S
+                    dither_mode = HWTCON_FLAG_USE_DITHERING_Y8_Y1_S as libc::c_int;
                 } else {
-                    dither_mode = HWTCON_FLAG_USE_DITHERING_Y8_Y4_S;
+                    dither_mode = HWTCON_FLAG_USE_DITHERING_Y8_Y4_S as libc::c_int;
                 }
             }
 
-            let update_data = HwtConUpdateData {
+            let update_data = hwtcon_update_data {
                 update_region: (*rect).into(),
                 waveform_mode,
                 update_mode,
@@ -286,18 +298,18 @@ impl Framebuffer for KoboFramebuffer1 {
             unsafe { send_update_v3(self.file.as_raw_fd(), &update_data) }
         } else if mark >= 7 {
             let mut quant_bit = 0;
-            let mut dither_mode = EPDC_FLAG_USE_DITHERING_PASSTHROUGH;
+            let mut dither_mode = EPDC_FLAG_USE_DITHERING_PASSTHROUGH as libc::c_int;
 
             if dithered {
                 if monochrome {
                     flags |= EPDC_FLAG_USE_DITHERING_Y1;
                 } else if mode == UpdateMode::Partial || mode == UpdateMode::Full {
-                    dither_mode = EPDC_FLAG_USE_DITHERING_ORDERED;
+                    dither_mode = EPDC_FLAG_USE_DITHERING_ORDERED as libc::c_int;
                     quant_bit = 7;
                 }
             }
 
-            let update_data = MxcfbUpdateDataV2 {
+            let update_data = mxcfb_update_data {
                 update_region: (*rect).into(),
                 waveform_mode,
                 update_mode,
@@ -306,7 +318,7 @@ impl Framebuffer for KoboFramebuffer1 {
                 flags,
                 dither_mode,
                 quant_bit,
-                alt_buffer_data: MxcfbAltBufferDataV2::default(),
+                alt_buffer_data: mxcfb_alt_buffer_data::default(),
             };
             unsafe { send_update_v2(self.file.as_raw_fd(), &update_data) }
         } else {
@@ -314,14 +326,14 @@ impl Framebuffer for KoboFramebuffer1 {
                 flags |= EPDC_FLAG_FORCE_MONOCHROME;
             }
 
-            let update_data = MxcfbUpdateDataV1 {
+            let update_data = mxcfb_update_data_v1_ntx {
                 update_region: (*rect).into(),
                 waveform_mode,
                 update_mode,
                 update_marker,
                 temp: TEMP_USE_AMBIENT,
                 flags,
-                alt_buffer_data: MxcfbAltBufferDataV1::default(),
+                alt_buffer_data: mxcfb_alt_buffer_data_ntx::default(),
             };
             unsafe { send_update_v1(self.file.as_raw_fd(), &update_data) }
         };
@@ -341,7 +353,7 @@ impl Framebuffer for KoboFramebuffer1 {
         let mark = self.mark;
         crate::runtime::spawn_blocking(move || {
             let result = if mark >= 7 {
-                let mut marker_data = MxcfbUpdateMarkerData {
+                let mut marker_data = mxcfb_update_marker_data {
                     update_marker: token,
                     collision_test: 0,
                 };

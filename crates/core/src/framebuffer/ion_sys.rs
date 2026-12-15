@@ -1,31 +1,18 @@
-use nix::ioctl_readwrite;
+//! ION memory allocator declarations.
+//!
+//! Generated from FBInk's `ion-kobo.h` by the `ion` unit of the build-deps bindings; the `ION_IOC_*`
+//! request numbers are evaluated by clang from the header.
+#![allow(
+    non_upper_case_globals,
+    non_camel_case_types,
+    non_snake_case,
+    dead_code
+)]
 
-const MAGIC: u8 = b'I';
+use nix::ioctl_readwrite_bad;
 
-ioctl_readwrite!(ion_alloc, MAGIC, 0, IonAllocationData);
-ioctl_readwrite!(ion_free, MAGIC, 1, IonHandleData);
-ioctl_readwrite!(ion_map, MAGIC, 2, IonFdData);
+include!(concat!(env!("OUT_DIR"), "/ion.rs"));
 
-pub const ION_HEAP_MASK_CARVEOUT: libc::c_uint = 4;
-
-type IonUserHandle = libc::c_int;
-
-#[repr(C)]
-pub struct IonAllocationData {
-    pub len: libc::size_t,
-    pub align: libc::size_t,
-    pub heap_id_mask: libc::c_uint,
-    pub flags: libc::c_uint,
-    pub handle: IonUserHandle,
-}
-
-#[repr(C)]
-pub struct IonHandleData {
-    pub handle: IonUserHandle,
-}
-
-#[repr(C)]
-pub struct IonFdData {
-    pub handle: IonUserHandle,
-    pub fd: libc::c_int,
-}
+ioctl_readwrite_bad!(ion_alloc, ION_IOC_ALLOC, ion_allocation_data);
+ioctl_readwrite_bad!(ion_free, ION_IOC_FREE, ion_handle_data);
+ioctl_readwrite_bad!(ion_map, ION_IOC_MAP, ion_fd_data);

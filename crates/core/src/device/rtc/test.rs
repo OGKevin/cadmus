@@ -7,9 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use super::manager::Rtc;
-use super::{RtcTime, RtcWkalrm};
-
-const RTC_AF: u32 = 0x20;
+use super::{RTC_AF, RtcAlarm};
 
 #[derive(Debug)]
 struct TestRtcState {
@@ -167,20 +165,12 @@ impl Default for TestRtc {
 }
 
 impl Rtc for TestRtc {
-    async fn alarm(&self) -> Result<RtcWkalrm, Error> {
+    async fn alarm(&self) -> Result<RtcAlarm, Error> {
         let state = self
             .state
             .lock()
             .map_err(|e| anyhow::anyhow!("lock poisoned: {}", e))?;
-        let wake_time = state
-            .alarm_wake_time
-            .map(RtcTime::from)
-            .unwrap_or_else(|| RtcTime::from(state.current_time));
-        Ok(RtcWkalrm {
-            enabled: u8::from(state.alarm_enabled),
-            pending: 0,
-            time: wake_time,
-        })
+        Ok(RtcAlarm::new(state.alarm_enabled))
     }
 
     fn name(&self) -> Option<Arc<str>> {
