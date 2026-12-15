@@ -92,7 +92,60 @@ fn parse_tag(name: &str) -> Option<(u64, u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::{git_version, parse_tag, version_inputs};
+    use gix::actor::Signature;
+    use gix::objs::tree::EntryKind;
+    use gix::refs::transaction::PreviousValue;
     use std::path::Path;
+
+    fn signature() -> Signature {
+        Signature {
+            name: "Test".into(),
+            email: "test@example.com".into(),
+            time: gix::date::Time::new(0, 0),
+        }
+    }
+
+    fn commit(
+        repo: &gix::Repository,
+        message: &str,
+        tree: gix::ObjectId,
+        parents: impl IntoIterator<Item = gix::ObjectId>,
+    ) -> gix::ObjectId {
+        let signature = signature();
+        let mut time_buf = gix::date::parse::TimeBuf::default();
+        let signature_ref = signature.to_ref(&mut time_buf);
+        repo.commit_as(signature_ref, signature_ref, "HEAD", message, tree, parents)
+            .expect("commit")
+            .detach()
+    }
+
+    fn commit_file(
+        repo: &gix::Repository,
+        dir: &Path,
+        message: &str,
+        content: &[u8],
+        parents: impl IntoIterator<Item = gix::ObjectId>,
+    ) -> gix::ObjectId {
+        std::fs::write(dir.join("tracked.txt"), content).expect("write tracked file");
+        let blob = repo.write_blob(content).expect("write blob").detach();
+        let mut editor = repo.empty_tree().edit().expect("edit tree");
+        editor
+            .upsert("tracked.txt", EntryKind::Blob, blob)
+            .expect("upsert file");
+        let tree = editor.write().expect("write tree").detach();
+        let mut index = repo.index_from_tree(&tree).expect("index from tree");
+        index
+            .write(gix::index::write::Options::default())
+            .expect("write index");
+        commit(repo, message, tree, parents)
+    }
+
+    fn repo_with_commit() -> (tempfile::TempDir, gix::Repository, gix::ObjectId) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = gix::init(dir.path()).expect("init repository");
+        let head = commit_file(&repo, dir.path(), "initial", b"initial\n", []);
+        (dir, repo, head)
+    }
 
     #[test]
     fn parse_tag_accepts_exactly_three_numbers() {
@@ -105,11 +158,45 @@ mod tests {
     }
 
     #[test]
-    fn describes_the_workspace_checkout() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let version = git_version(&root);
-        assert!(version.starts_with("v0."), "{version}");
-        assert!(version.split('.').count() >= 3, "{version}");
+    fn tag_at_head_yields_tag_version() {
+        let (dir, repo, head) = repo_with_commit();
+        repo.tag_reference("v1.2.3", head, PreviousValue::MustNotExist)
+            .expect("tag");
+        assert_eq!(git_version(dir.path()), "v1.2.3");
+    }
+
+    #[test]
+    fn commits_ahead_of_tag_yield_depth_and_short_hash() {
+        let (dir, repo, head) = repo_with_commit();
+        repo.tag_reference("v1.2.3", head, PreviousValue::MustNotExist)
+            .expect("tag");
+        let second = commit_file(&repo, dir.path(), "second", b"second\n", [head]);
+        let head = commit_file(&repo, dir.path(), "third", b"third\n", [second]);
+        let short = repo
+            .find_commit(head)
+            .expect("find head")
+            .id()
+            .shorten()
+            .expect("shorten")
+            .to_string();
+        assert_eq!(git_version(dir.path()), format!("v1.2.3-2-g{short}"));
+    }
+
+    #[test]
+    fn dirty_tracked_file_appends_dirty_suffix() {
+        let (dir, repo, head) = repo_with_commit();
+        repo.tag_reference("v1.2.3", head, PreviousValue::MustNotExist)
+            .expect("tag");
+        std::fs::write(dir.path().join("tracked.txt"), b"changed\n").expect("modify tracked file");
+        assert_eq!(git_version(dir.path()), "v1.2.3-dirty");
+    }
+
+    #[test]
+    fn non_semver_tag_yields_zero_version() {
+        let (dir, repo, head) = repo_with_commit();
+        repo.tag_reference("release-1", head, PreviousValue::MustNotExist)
+            .expect("tag");
+        assert_eq!(git_version(dir.path()), "v0.0.0");
     }
 
     #[test]
