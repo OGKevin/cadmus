@@ -1,4 +1,4 @@
-#include <mupdf/fitz.h>
+#include "mupdf_wrapper.h"
 
 #define WRAP(name, ret_type, failure_val, call, ...) \
     ret_type mp_##name(fz_context *ctx, ##__VA_ARGS__) { \

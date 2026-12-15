@@ -11,10 +11,13 @@ use anyhow::{Context, Result};
 
 use crate::cmd;
 
+/// Cross C compiler for the Kobo (`arm-linux-gnueabihf`) toolchain.
+pub(crate) const KOBO_CC: &str = "arm-linux-gnueabihf-gcc";
+
 /// Common cross-compilation environment used by most recipes.
 fn cross_env() -> [(&'static str, &'static str); 12] {
     [
-        ("CC", "arm-linux-gnueabihf-gcc"),
+        ("CC", KOBO_CC),
         ("CC_BUILD", "cc"),
         ("CXX", "arm-linux-gnueabihf-g++"),
         ("AR", "arm-linux-gnueabihf-ar"),

@@ -19,7 +19,27 @@ use crate::utils;
 use crate::versions::MUPDF_VERSION;
 
 const XCFLAGS_NATIVE: &str = "-DFZ_ENABLE_ICC=0 -DFZ_ENABLE_SPOT_RENDERING=0 \
-    -DFZ_ENABLE_ODT_OUTPUT=0 -DFZ_ENABLE_OCR_OUTPUT=0";
+    -DFZ_ENABLE_ODT_OUTPUT=0 -DFZ_ENABLE_OCR_OUTPUT=0 -DTOFU_CJK_LANG -DTOFU_CJK_EXT";
+
+/// File next to the MuPDF `.built` marker that records [`mupdf_native_flags`].
+///
+/// The `.built` marker only holds the submodule SHA, so a flag change
+/// would otherwise keep a stale `libmupdf.a`.
+const XCFLAGS_MARKER: &str = ".xcflags";
+
+/// MuPDF `XCFLAGS` for the native build: the native-only flags plus
+/// [`mupdf::XCFLAGS_SHARED`].
+fn mupdf_native_flags() -> String {
+    format!("{XCFLAGS_NATIVE} {}", mupdf::XCFLAGS_SHARED)
+}
+
+/// Returns `true` when the native MuPDF in `dir` was built from the current
+/// submodule revision with the current [`mupdf_native_flags`].
+fn mupdf_native_is_built(root: &Path, dir: &Path) -> bool {
+    markers::is_built(root, dir, "thirdparty/mupdf")
+        && std::fs::read_to_string(dir.join(XCFLAGS_MARKER))
+            .is_ok_and(|s| s == mupdf_native_flags())
+}
 
 /// Default Cargo target triple when `TARGET` is unset (build script context
 /// outside of `cargo build`).
@@ -89,7 +109,7 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
             build_libwebp_native(root)?;
         }
 
-        if !markers::is_built(root, &mupdf_build, "thirdparty/mupdf") {
+        if !mupdf_native_is_built(root, &mupdf_build) {
             remove_build_dir(&mupdf_build)?;
             utils::cp_r(&mupdf_src, &mupdf_build).context("failed to copy mupdf source")?;
             mupdf::apply_mupdf_patches_if_needed(
@@ -139,7 +159,7 @@ pub(crate) fn native_cache_complete_at(git_root: &Path, artifact_root: &Path) ->
         && libwebp_libs_dir.is_dir()
         && libwebp_sharpyuv_libs_dir.is_dir()
         && libwebp_demux_libs_dir.is_dir()
-        && markers::is_built(git_root, &mupdf_dir, "thirdparty/mupdf")
+        && mupdf_native_is_built(git_root, &mupdf_dir)
         && mupdf_a.exists()
         && mupdf_third_a.exists()
         && mupdf_include.is_dir()
@@ -374,7 +394,7 @@ pub fn build_mupdf_native(root: &Path) -> Result<()> {
     let build_root = build_root(root);
     let mupdf_dir = build_root.join("mupdf");
 
-    if markers::is_built(root, &mupdf_dir, "thirdparty/mupdf") {
+    if mupdf_native_is_built(root, &mupdf_dir) {
         println!("MuPDF already built for native.");
         return Ok(());
     }
@@ -419,6 +439,8 @@ pub fn build_mupdf_native(root: &Path) -> Result<()> {
     cmd::run("make", &make_refs, &mupdf_dir, &[]).context("failed to build MuPDF libs")?;
 
     markers::mark_built(root, &mupdf_dir, "mupdf", "thirdparty/mupdf")?;
+    std::fs::write(mupdf_dir.join(XCFLAGS_MARKER), mupdf_native_flags())
+        .context("failed to write MuPDF xcflags marker")?;
     Ok(())
 }
 
@@ -447,7 +469,7 @@ fn collect_system_cflags() -> Result<String> {
 
     let mut flags = String::new();
     for lib in libs {
-        if let Ok(f) = cmd::output("pkg-config", &["--cflags", lib], Path::new("."), &[])
+        if let Ok(f) = pkg_config_cflags(lib)
             && !f.is_empty()
         {
             flags.push(' ');
@@ -456,6 +478,11 @@ fn collect_system_cflags() -> Result<String> {
     }
 
     Ok(flags.trim().to_owned())
+}
+
+/// Returns the `pkg-config --cflags` output for `lib`.
+pub(crate) fn pkg_config_cflags(lib: &str) -> Result<String> {
+    cmd::output("pkg-config", &["--cflags", lib], Path::new("."), &[])
 }
 
 /// Symlink the freshly built `libmupdf.a` and `libmupdf-third.a` into
@@ -563,6 +590,7 @@ mod tests {
             std::fs::create_dir_all(mupdf_dir.join("include")).unwrap();
             std::fs::write(release.join("libmupdf.a"), b"").unwrap();
             std::fs::write(release.join("libmupdf-third.a"), b"").unwrap();
+            std::fs::write(mupdf_dir.join(XCFLAGS_MARKER), mupdf_native_flags()).unwrap();
             Self { mupdf_dir }
         }
     }

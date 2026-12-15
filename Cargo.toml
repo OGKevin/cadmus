@@ -14,6 +14,7 @@ members = [
 [workspace.dependencies]
 async-trait = "0.1"
 async_zip = { version = "0.0.19", default-features = false, features = ["deflate", "tokio"] }
+bindgen = { version = "0.72", default-features = false, features = ["runtime"] }
 blake3 = "1"
 buffa = { version = "0.9", default-features = false, features = ["std", "json"] }
 buffa-types = { version = "0.9", default-features = false, features = ["std", "json"] }

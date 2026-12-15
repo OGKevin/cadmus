@@ -73,6 +73,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - uses: ./.github/actions/clone-needed-cargo-submodules
+
+      - name: Clone header submodules for FFI bindings
+        run: git submodule update --init --depth 1 thirdparty/mupdf thirdparty/freetype2 thirdparty/harfbuzz thirdparty/djvulibre thirdparty/fbink
+
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         id: rust-toolchain
         with:

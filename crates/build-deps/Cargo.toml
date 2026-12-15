@@ -10,9 +10,11 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow = "1"
+bindgen = { workspace = true }
 blake3 = { workspace = true }
 cc = { workspace = true }
 gix = { workspace = true }
+regex = "1"
 rust-embed = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"

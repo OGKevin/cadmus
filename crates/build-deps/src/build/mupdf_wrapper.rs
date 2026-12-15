@@ -9,12 +9,21 @@
 //! The include path passed to the compiler must always point at the
 //! MuPDF headers that match the source tree that was actually
 //! compiled. For native builds that is the patched tree under
-//! `target/cadmus-build-deps/<TARGET>/mupdf/include/`. For Kobo the
-//! submodule headers at `thirdparty/mupdf/include/` are used as-is.
+//! `target/cadmus-build-deps/<TARGET>/mupdf/include/`. For Kobo it is the
+//! patched include directory under the Kobo build root (see
+//! [`build_kobo`]), not the raw submodule headers.
 //!
 //! The compilation step goes through the [`cc`] crate so the build
 //! system handles dependency caching, parallel compilation, compiler
 //! detection and archive creation in one place.
+//!
+//! Header and definition agreement is enforced at compile time:
+//! `mupdf_wrapper.c` includes `mupdf_wrapper.h` first, so a mismatched
+//! signature is a hard conflicting-types error, and the wrapper is
+//! compiled with `-Wmissing-prototypes` promoted to an error, so an
+//! exported function added to the `.c` without a header prototype
+//! fails the build. Rust declarations are generated from the header,
+//! so they cannot drift from it.
 
 use std::path::Path;
 
@@ -93,7 +102,9 @@ fn build(
     build
         .file(wrapper_dir.join("mupdf_wrapper.c"))
         .include(include)
-        .out_dir(&build_dir);
+        .out_dir(&build_dir)
+        .flag("-Wmissing-prototypes")
+        .flag("-Werror=missing-prototypes");
 
     for flag in extra_cflags {
         build.flag(flag);

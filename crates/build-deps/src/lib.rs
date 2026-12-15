@@ -33,6 +33,7 @@
 //! the working copy is ready before any other function is called.
 
 pub mod api_codegen;
+pub mod bindings;
 pub mod build;
 pub mod build_metadata;
 pub mod cargo_features;
