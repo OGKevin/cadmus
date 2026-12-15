@@ -17,6 +17,19 @@ runs:
           libjbig2dec0-dev libgumbo-dev libfreetype6-dev libharfbuzz-dev
           libdjvulibre-dev libsdl3-dev
         version: 1.2
+    - name: Verify apt packages
+      shell: bash
+      run: |
+        set -euo pipefail
+        missing=()
+        for lib in djvulibre freetype harfbuzz bz2 jpeg png16 gumbo openjp2 jbig2dec; do
+          path=$(gcc -print-file-name="lib${lib}.so")
+          [ "$path" != "lib${lib}.so" ] || missing+=("-l${lib}")
+        done
+        if [ "${#missing[@]}" -ne 0 ]; then
+          echo "::error::Missing apt packages/libraries: ${missing[*]}. The cache-apt-pkgs_* apt cache entry is likely poisoned; delete it and rerun."
+          exit 1
+        fi
     - name: Set LIBCLANG_PATH
       shell: bash
       run: |
