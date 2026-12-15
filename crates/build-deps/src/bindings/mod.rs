@@ -28,7 +28,7 @@ mod sunxi;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
@@ -131,8 +131,11 @@ const UNITS: &[UnitFn] = &[
 /// MuPDF UCDN values.
 ///
 /// Units returning `None` produce no file.
+///
+/// The thirdparty submodules whose headers the active units read are
+/// initialised before bindgen runs.
 pub fn generate(ctx: &Context) -> Result<()> {
-    let seen = Rc::new(RefCell::new(ScriptSeen::default()));
+    let mut units = Vec::new();
     for unit_fn in UNITS {
         let Some(unit) = unit_fn(ctx)? else {
             continue;
@@ -140,8 +143,14 @@ pub fn generate(ctx: &Context) -> Result<()> {
         if unit.linux_only && ctx.target_os != "linux" {
             continue;
         }
+        units.push(unit);
+    }
 
-        let bindings = builder(ctx, &unit, &seen)?
+    ensure_header_submodules(ctx, &units)?;
+
+    let seen = Rc::new(RefCell::new(ScriptSeen::default()));
+    for unit in &units {
+        let bindings = builder(ctx, unit, &seen)?
             .generate()
             .map_err(|err| anyhow::anyhow!("bindgen failed for {}: {err}", unit.name))?;
         let path = ctx.out_dir.join(format!("{}.rs", unit.name));
@@ -150,6 +159,47 @@ pub fn generate(ctx: &Context) -> Result<()> {
             .with_context(|| format!("failed to write {}", path.display()))?;
     }
     write_script_map(ctx, &seen.borrow())
+}
+
+/// Initialises the thirdparty submodules that supply the headers of `units`.
+fn ensure_header_submodules(ctx: &Context, units: &[Unit]) -> Result<()> {
+    let include_dirs: Vec<PathBuf> = units
+        .iter()
+        .flat_map(|unit| unit.include_dirs.iter().cloned())
+        .collect();
+    let missing = missing_submodules(&ctx.root, &include_dirs);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    crate::ensure_submodule_paths(&ctx.root, &missing)
+}
+
+/// Returns the sorted, de-duplicated `thirdparty/<name>` submodule paths read
+/// by `include_dirs` whose checkout is uninitialised.
+///
+/// Include directories outside `<root>/thirdparty/` are ignored. A submodule
+/// counts as missing when `<root>/thirdparty/<name>` does not open as a git
+/// repository, which also catches a `.git` file pointing at a missing git dir.
+fn missing_submodules(root: &Path, include_dirs: &[PathBuf]) -> Vec<String> {
+    let thirdparty = root.join("thirdparty");
+    let mut missing = BTreeSet::new();
+    for dir in include_dirs {
+        let Ok(rel) = dir.strip_prefix(&thirdparty) else {
+            continue;
+        };
+        let Some(Component::Normal(name)) = rel.components().next() else {
+            continue;
+        };
+        if crate::git::open_repo(&thirdparty.join(name)).is_none() {
+            missing.insert(
+                PathBuf::from("thirdparty")
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    missing.into_iter().collect()
 }
 
 /// HarfBuzz and MuPDF script constants seen while generating the units.
@@ -546,6 +596,51 @@ mod tests {
         assert_eq!(
             mupdf_include_dir(&Mode::SkipNative, Path::new("/root")),
             PathBuf::from("/root/thirdparty/mupdf/include")
+        );
+    }
+
+    #[test]
+    fn missing_submodules_tracks_uninitialised_thirdparty_checkouts() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let root_path = root.path();
+        let thirdparty = root_path.join("thirdparty");
+        let freetype = thirdparty.join("freetype2/include");
+        let harfbuzz = thirdparty.join("harfbuzz/src");
+        let fbink = thirdparty.join("fbink/eink");
+        std::fs::create_dir_all(&freetype).expect("freetype dir");
+        std::fs::create_dir_all(&harfbuzz).expect("harfbuzz dir");
+        std::fs::create_dir_all(&fbink).expect("fbink dir");
+        gix::ThreadSafeRepository::init_opts(
+            thirdparty.join("harfbuzz"),
+            gix::create::Kind::WithWorktree,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .expect("init harfbuzz repo");
+        std::fs::write(
+            thirdparty.join("fbink/.git"),
+            "gitdir: ../../.git/modules/thirdparty/fbink",
+        )
+        .expect("stale fbink .git file");
+
+        let include_dirs = vec![
+            freetype,
+            harfbuzz,
+            fbink.clone(),
+            fbink.clone(),
+            fbink,
+            root_path.join("target/cadmus-build-deps/mupdf/include"),
+            root_path.join("thirdparty/mupdf/include"),
+            PathBuf::from("/usr/include"),
+        ];
+
+        assert_eq!(
+            missing_submodules(root_path, &include_dirs),
+            vec![
+                "thirdparty/fbink".to_owned(),
+                "thirdparty/freetype2".to_owned(),
+                "thirdparty/mupdf".to_owned(),
+            ]
         );
     }
 }

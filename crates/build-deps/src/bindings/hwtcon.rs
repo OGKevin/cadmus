@@ -40,6 +40,7 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
             ),
         ],
         provenance: PROVENANCE.to_owned(),
+        linux_only: true,
         ..Default::default()
     }))
 }
