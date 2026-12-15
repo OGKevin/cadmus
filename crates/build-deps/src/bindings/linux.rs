@@ -18,7 +18,7 @@
 
 use bindgen::callbacks::IntKind;
 
-use super::{Context, Unit};
+use super::{Context, Mode, Unit, kobo_sysroot};
 
 /// Request numbers Cadmus issues, evaluated by clang from the UAPI headers.
 ///
@@ -40,6 +40,25 @@ const COMPUTED: [(&str, &str); 11] = [
     ("CADMUS_EV_ABS", "EV_ABS"),
 ];
 
+const PROVENANCE: &str = "\
+Source headers: <linux/fb.h>, <linux/rtc.h>, <linux/input.h> (which includes
+<linux/input-event-codes.h>), <linux/i2c.h>, <linux/i2c-dev.h>, <time.h>.
+Linux UAPI headers come from {source}.
+Evdev event, key, button and axis codes are allowlisted by exact name from
+<linux/input-event-codes.h>. I2C SMBus ioctl types and constants are
+allowlisted by exact name from <linux/i2c.h> and <linux/i2c-dev.h>. Ioctl
+request numbers, including the parameterised EVIOC* instances named CADMUS_*,
+are evaluated by clang from these headers.
+Licence of the UAPI headers: GPL-2.0 WITH Linux-syscall-note.";
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    let source = match ctx.mode {
+        Mode::Kobo => format!("the Kobo sysroot at {}", kobo_sysroot()?),
+        Mode::Native { .. } | Mode::SkipNative => "host system headers".to_owned(),
+    };
+    Ok(PROVENANCE.replace("{source}", &source))
+}
+
 pub(super) fn unit(_ctx: &Context) -> anyhow::Result<Option<Unit>> {
     let headers = vec![
         "#include <linux/fb.h>".to_string(),
@@ -49,19 +68,6 @@ pub(super) fn unit(_ctx: &Context) -> anyhow::Result<Option<Unit>> {
         "#include <linux/i2c-dev.h>".to_string(),
         "#include <time.h>".to_string(),
     ];
-
-    let provenance = "\
-Source headers: <linux/fb.h>, <linux/rtc.h>, <linux/input.h> (which includes
-<linux/input-event-codes.h>), <linux/i2c.h>, <linux/i2c-dev.h>, <time.h>.
-Linux UAPI headers come from the target sysroot (Kobo cross build) or from the
-host system (native and skip builds); no version is pinned for them.
-Evdev event, key, button and axis codes are allowlisted by exact name from
-<linux/input-event-codes.h>. I2C SMBus ioctl types and constants are
-allowlisted by exact name from <linux/i2c.h> and <linux/i2c-dev.h>. Ioctl
-request numbers, including the parameterised EVIOC* instances named CADMUS_*,
-are evaluated by clang from these headers.
-Licence of the UAPI headers: GPL-2.0 WITH Linux-syscall-note."
-        .to_string();
 
     Ok(Some(Unit {
         name: "linux",
@@ -109,7 +115,6 @@ Licence of the UAPI headers: GPL-2.0 WITH Linux-syscall-note."
             ("^I2C_SMBUS_READ$", IntKind::U8),
             ("^I2C_SMBUS_BYTE_DATA$", IntKind::U32),
         ],
-        provenance,
         linux_only: true,
         computed_constants: COMPUTED.to_vec(),
         ..Default::default()

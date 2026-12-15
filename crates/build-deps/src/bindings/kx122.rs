@@ -6,13 +6,17 @@
 
 use bindgen::callbacks::IntKind;
 
-use super::{Context, Unit};
+use super::{Context, Unit, submodule_provenance_line};
 
 const PROVENANCE: &str = "\
-Source: thirdparty/fbink/eink/kx122-kobo.h (FBInk, submodule pinned by the superproject).
-FBInk submodule pinned commit: bab62e96716ef978dab52048eb4d1c79a8eecfa7.
+Source: thirdparty/fbink/eink/kx122-kobo.h (FBInk).
+{revision}
 Derived from Kionix KX122 register map (Copyright (c) 2016 Kionix Inc., Rohm Semiconductor).
 Licence: MIT (Kionix/Rohm).";
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    Ok(PROVENANCE.replace("{revision}", &submodule_provenance_line(ctx, "fbink")))
+}
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     Ok(Some(Unit {
@@ -23,7 +27,6 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
         allow_types: vec![],
         allow_vars: vec!["^KX122_(INS2|STATUS_REG|INT_REL|STATUS_REG_INT|INS2_TPS)$"],
         macro_types: vec![("^KX122_.*$", IntKind::U8)],
-        provenance: PROVENANCE.to_owned(),
         linux_only: true,
         ..Default::default()
     }))

@@ -13,12 +13,12 @@ mod sys;
 mod touch;
 mod usb;
 
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 pub(crate) use codes::VAL_REPEAT;
 pub use codes::{KEY_ROTATE_DISPLAY, VAL_PRESS, VAL_RELEASE};
 pub use event::{ButtonCode, ButtonStatus, DeviceEvent, FingerStatus, PowerSource};
 pub use keyboard::{KeyEvent, KeyState, Modifier, Modifiers};
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 pub(crate) use sys::read_fd;
 pub use touch::TouchProto;
 pub use usb::usb_events;

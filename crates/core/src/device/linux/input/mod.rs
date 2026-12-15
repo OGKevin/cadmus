@@ -19,7 +19,10 @@ mod touch;
 
 #[cfg(all(
     target_os = "linux",
-    any(all(feature = "kobo", not(feature = "emulator")), docsrs)
+    any(
+        all(feature = "kobo", not(feature = "emulator")),
+        all(docsrs, target_os = "linux")
+    )
 ))]
 pub(crate) use codes::EV_KEY;
 pub use decoder::device_events;

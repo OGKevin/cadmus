@@ -21,12 +21,12 @@ pub mod rtc;
 mod tasks;
 mod types;
 
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 pub mod linux;
 pub mod soft_suspend;
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 pub use linux::LinuxRtc;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub mod suspend;
 pub mod usb;
 pub mod wifi;
@@ -50,7 +50,10 @@ pub(crate) mod test_harness;
 
 #[cfg(all(
     target_os = "linux",
-    any(all(feature = "kobo", not(feature = "emulator")), docsrs)
+    any(
+        all(feature = "kobo", not(feature = "emulator")),
+        all(docsrs, target_os = "linux")
+    )
 ))]
 pub(crate) mod kobo;
 
@@ -105,7 +108,7 @@ pub use test_device::TestDevice as AppDevice;
 pub type AppContext = crate::context::Context<AppDevice>;
 pub use crate::context::ShutdownContext;
 
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 use crate::device::linux::input::TaggedInputEvent;
 use crate::device::metadata::DeviceMetadata;
 use crate::input::DeviceEvent;
@@ -214,7 +217,7 @@ pub trait InputSource: Send {
     /// events without going through hardware.
     ///
     /// Default: no-op. Linux only: the event is a kernel `input_event`.
-    #[cfg(any(target_os = "linux", docsrs))]
+    #[cfg(target_os = "linux")]
     fn send_raw(&self, _event: TaggedInputEvent) {}
 
     /// Injects a [`DeviceEvent`] into the device-event channel.

@@ -2,28 +2,16 @@
 //! Include path: `thirdparty/djvulibre` (Kobo and skip), or
 //! `pkg-config ddjvuapi` (native).
 
-use super::{Context, Mode, Unit, includes_for};
+use super::{
+    Context, Mode, Unit, includes_for, pkg_config_provenance_line, submodule_provenance_line,
+};
+
+const SOURCE_HEADERS: &str = "Source headers: libdjvu/ddjvuapi.h, libdjvu/miniexp.h (DjVuLibre).";
+const LICENCE: &str = "Licence: GPL-2.0-or-later (DjVuLibre). Only interface facts are \
+                       generated: function signatures, layouts and constants.";
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     let includes = includes_for(ctx, "djvulibre", "ddjvuapi")?;
-
-    let source = match ctx.mode {
-        Mode::Native { .. } => {
-            "Headers: system libdjvu, found through `pkg-config ddjvuapi` (unpinned).".to_owned()
-        }
-        Mode::Kobo | Mode::SkipNative => {
-            "Headers: thirdparty/djvulibre submodule, pinned to release.3.5.30 \
-             (.gitmodules)."
-                .to_owned()
-        }
-    };
-
-    let provenance = format!(
-        "Source headers: libdjvu/ddjvuapi.h, libdjvu/miniexp.h (DjVuLibre-3.5).\n\
-         {source}\n\
-         Licence: GPL-2.0-or-later (DjVuLibre). Only interface facts are \
-         generated: function signatures, layouts and constants."
-    );
 
     Ok(Some(Unit {
         name: "djvulibre",
@@ -88,9 +76,22 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
             "miniexp_t",
         ],
         allow_vars: vec!["^DDJVU_.*"],
-        provenance,
         extra_clang_args: includes.clang_args,
         linux_only: false,
         ..Default::default()
     }))
+}
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    let headers = match ctx.mode {
+        Mode::Native { .. } => format!(
+            "Headers: system libdjvu, found through `pkg-config ddjvuapi`.\n{}",
+            pkg_config_provenance_line("ddjvuapi")?
+        ),
+        Mode::Kobo | Mode::SkipNative => format!(
+            "Headers: thirdparty/djvulibre submodule.\n{}",
+            submodule_provenance_line(ctx, "djvulibre")
+        ),
+    };
+    Ok(format!("{SOURCE_HEADERS}\n{headers}\n{LICENCE}"))
 }

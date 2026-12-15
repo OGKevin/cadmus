@@ -485,6 +485,11 @@ pub(crate) fn pkg_config_cflags(lib: &str) -> Result<String> {
     cmd::output("pkg-config", &["--cflags", lib], Path::new("."), &[])
 }
 
+/// Returns the `pkg-config --modversion` output for `lib`.
+pub(crate) fn pkg_config_modversion(lib: &str) -> Result<String> {
+    cmd::output("pkg-config", &["--modversion", lib], Path::new("."), &[])
+}
+
 /// Symlink the freshly built `libmupdf.a` and `libmupdf-third.a` into
 /// `target/mupdf_wrapper/<platform>/` so the Rust build script can
 /// pick them up via `cargo:rustc-link-search`.

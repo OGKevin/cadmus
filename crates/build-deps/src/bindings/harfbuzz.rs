@@ -4,32 +4,18 @@
 //! `pkg-config harfbuzz` (native). The FreeType include path is added for
 //! `hb-ft.h`.
 
-use super::{Context, Mode, Unit, includes_for};
+use super::{
+    Context, Mode, Unit, includes_for, pkg_config_provenance_line, submodule_provenance_line,
+};
+
+const SOURCE_HEADERS: &str = "Source headers: hb.h, hb-ft.h (HarfBuzz).";
+const LICENCE: &str = "Licence: HarfBuzz is licensed under the Old MIT licence (COPYING). \
+                       Only interface facts are generated: function signatures, layouts and \
+                       constants.";
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     let harfbuzz = includes_for(ctx, "harfbuzz/src", "harfbuzz")?;
     let freetype = includes_for(ctx, "freetype2/include", "freetype2")?;
-
-    let source = match ctx.mode {
-        Mode::Native { .. } => {
-            "Headers: system HarfBuzz and FreeType, found through `pkg-config harfbuzz` \
-             and `pkg-config freetype2` (unpinned)."
-                .to_owned()
-        }
-        Mode::Kobo | Mode::SkipNative => {
-            "Headers: thirdparty/harfbuzz submodule, pinned to 15.1.0 (.gitmodules), \
-             and thirdparty/freetype2 submodule, pinned to VER-2-14-1 (.gitmodules)."
-                .to_owned()
-        }
-    };
-
-    let provenance = format!(
-        "Source headers: hb.h, hb-ft.h (HarfBuzz 15.1.0).\n\
-         {source}\n\
-         Licence: HarfBuzz is licensed under the Old MIT licence (COPYING). Only \
-         interface facts are generated: function signatures, layouts and \
-         constants."
-    );
 
     let mut include_dirs = harfbuzz.dirs;
     include_dirs.extend(freetype.dirs);
@@ -76,10 +62,31 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
             "hb_tag_t",
         ],
         allow_vars: vec!["^HB_DIRECTION_.*", "^HB_SCRIPT_.*"],
-        provenance,
         extra_clang_args,
         linux_only: false,
         blocklist_types: vec!["^FT_.*", "^TT_.*"],
         ..Default::default()
     }))
+}
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    let headers = match ctx.mode {
+        Mode::Native { .. } => {
+            let harfbuzz = pkg_config_provenance_line("harfbuzz")?;
+            let freetype = pkg_config_provenance_line("freetype2")?;
+            format!(
+                "Headers: system HarfBuzz and FreeType, found through `pkg-config harfbuzz` \
+                 and `pkg-config freetype2`.\n{harfbuzz}\n{freetype}"
+            )
+        }
+        Mode::Kobo | Mode::SkipNative => {
+            let harfbuzz = submodule_provenance_line(ctx, "harfbuzz");
+            let freetype = submodule_provenance_line(ctx, "freetype2");
+            format!(
+                "Headers: thirdparty/harfbuzz and thirdparty/freetype2 submodules.\n\
+                 {harfbuzz}\n{freetype}"
+            )
+        }
+    };
+    Ok(format!("{SOURCE_HEADERS}\n{headers}\n{LICENCE}"))
 }

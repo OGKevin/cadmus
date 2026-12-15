@@ -4,13 +4,17 @@
 
 use bindgen::callbacks::IntKind;
 
-use super::{Context, Unit};
+use super::{Context, Unit, submodule_provenance_line};
 
 const PROVENANCE: &str = "\
-Source: thirdparty/fbink/eink/mxcfb-kobo.h (FBInk, submodule pinned by the superproject).
-FBInk submodule pinned commit: bab62e96716ef978dab52048eb4d1c79a8eecfa7.
+Source: thirdparty/fbink/eink/mxcfb-kobo.h (FBInk).
+{revision}
 Derived from the Kobo-Reader kernel uapi headers (mxcfb / epdc).
 Licence: GPL-2.0-or-later.";
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    Ok(PROVENANCE.replace("{revision}", &submodule_provenance_line(ctx, "fbink")))
+}
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     Ok(Some(Unit {
@@ -51,7 +55,6 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
             ),
         ],
         macro_types: vec![("^TEMP_USE_AMBIENT$", IntKind::Int)],
-        provenance: PROVENANCE.to_owned(),
         linux_only: true,
         ..Default::default()
     }))

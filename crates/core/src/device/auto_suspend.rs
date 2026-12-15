@@ -7,7 +7,7 @@
 use crate::AlarmType;
 use crate::chrono::Duration as ChronoDuration;
 use crate::device::AppContext;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 use crate::device::suspend::clear_deferred_suspend;
 
 /// Converts a second count to a chrono duration of at least one second.
@@ -48,7 +48,7 @@ pub(crate) async fn set_auto_suspend_alarm(
         .await
         .unwrap_or_else(|| Err(anyhow::anyhow!("RTC transaction worker failed")))?;
     }
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     clear_deferred_suspend(context, "auto_suspend_reschedule");
     Ok(())
 }

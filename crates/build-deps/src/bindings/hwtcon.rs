@@ -2,13 +2,17 @@
 //! `<mtk-kobo.h>`, included from `thirdparty/fbink/eink` in every mode. Licence:
 //! GPL-2.0-only.
 
-use super::{Context, Unit};
+use super::{Context, Unit, submodule_provenance_line};
 
 const PROVENANCE: &str = "\
-Source: thirdparty/fbink/eink/mtk-kobo.h (FBInk, submodule pinned by the superproject).
-FBInk submodule pinned commit: bab62e96716ef978dab52048eb4d1c79a8eecfa7.
+Source: thirdparty/fbink/eink/mtk-kobo.h (FBInk).
+{revision}
 Derived from <linux/hwtcon_ioctl_cmd.h> (MediaTek, Kobo Elipsa 2E kernel).
 Licence: GPL-2.0-only.";
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    Ok(PROVENANCE.replace("{revision}", &submodule_provenance_line(ctx, "fbink")))
+}
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     Ok(Some(Unit {
@@ -39,7 +43,6 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
                 "HWTCON_WAIT_FOR_UPDATE_COMPLETE",
             ),
         ],
-        provenance: PROVENANCE.to_owned(),
         linux_only: true,
         ..Default::default()
     }))

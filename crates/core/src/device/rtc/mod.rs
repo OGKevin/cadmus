@@ -1,6 +1,6 @@
 //! Real-time clock and alarm management.
 
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 pub(crate) mod linux;
 mod manager;
 mod wake_alarm;
@@ -28,7 +28,7 @@ pub use manager::{Rtc, RtcAlarm};
     target_os = "linux",
     any(
         test,
-        docsrs,
+        all(docsrs, target_os = "linux"),
         feature = "emulator",
         all(feature = "deviceless", not(feature = "kobo"))
     )

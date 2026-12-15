@@ -1,11 +1,16 @@
 //! MuPDF unit. Wrapper headers: `mupdf/fitz.h`, `mupdf/ucdn.h`, `mupdf_wrapper.h`.
-//! Include path: the patched MuPDF copy (Kobo and native), or the pinned
+//! Include path: the patched MuPDF copy (Kobo and native), or the checked-out
 //! submodule in skip mode, plus the `mupdf_wrapper` directory.
 //! Licence: MuPDF is AGPL v3 (thirdparty/mupdf/COPYING); Cadmus is AGPL-3.0-or-later (LICENSE).
 
 use anyhow::Result;
 
-use super::{Context, Unit, mupdf_include_dir};
+use super::{Context, Mode, Unit, mupdf_include_dir, submodule_provenance_line};
+
+const SOURCE_HEADERS: &str = "Source headers: mupdf/fitz.h, mupdf/ucdn.h \
+    (FZ_VERSION in mupdf/fitz/version.h) and mupdf_wrapper/mupdf_wrapper.h (Cadmus).";
+const LICENCE: &str = "Licence: MuPDF is AGPL v3 (thirdparty/mupdf/COPYING); \
+    Cadmus is AGPL-3.0-or-later (LICENSE).";
 
 const FUNCTIONS: &[&str] = &[
     "fz_new_context_imp",
@@ -124,7 +129,6 @@ pub(super) fn unit(ctx: &Context) -> Result<Option<Unit>> {
         allow_functions: FUNCTIONS.to_vec(),
         allow_types: TYPES.to_vec(),
         allow_vars: VARS.to_vec(),
-        provenance: provenance(),
         extra_clang_args: Vec::new(),
         linux_only: false,
         opaque_types: vec!["fz_context"],
@@ -132,13 +136,17 @@ pub(super) fn unit(ctx: &Context) -> Result<Option<Unit>> {
     }))
 }
 
-fn provenance() -> String {
-    [
-        "Source headers: mupdf/fitz.h, mupdf/ucdn.h (MuPDF 1.28.6, FZ_VERSION in mupdf/fitz/version.h)",
-        "and mupdf_wrapper/mupdf_wrapper.h (Cadmus).",
-        "MuPDF headers come from target/cadmus-build-deps/<TARGET>/mupdf/include (Kobo and native builds)",
-        "or from thirdparty/mupdf/include (skip builds).",
-        "Licence: MuPDF is AGPL v3 (thirdparty/mupdf/COPYING); Cadmus is AGPL-3.0-or-later (LICENSE).",
-    ]
-    .join("\n")
+pub(super) fn provenance(ctx: &Context) -> Result<String> {
+    let revision = submodule_provenance_line(ctx, "mupdf");
+    let headers = match ctx.mode {
+        Mode::Kobo | Mode::Native { .. } => format!(
+            "{revision} Cadmus patches applied.\n\
+             MuPDF headers come from target/cadmus-build-deps/<TARGET>/mupdf/include, \
+             a patched copy of the submodule."
+        ),
+        Mode::SkipNative => {
+            format!("{revision}\nMuPDF headers come from thirdparty/mupdf/include.")
+        }
+    };
+    Ok(format!("{SOURCE_HEADERS}\n{headers}\n{LICENCE}"))
 }

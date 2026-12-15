@@ -1,15 +1,15 @@
 mod image;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod ion_sys;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod kobo1;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod kobo2;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod linuxfb_sys;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod mxcfb_sys;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod sunxi_sys;
 mod transform;
 
@@ -21,9 +21,9 @@ use anyhow::Error;
 pub use self::image::Pixmap;
 #[cfg(all(test, feature = "kobo", target_os = "linux"))]
 pub(crate) use self::image::set_wait_hook_for_test;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub use self::kobo1::KoboFramebuffer1;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub use self::kobo2::KoboFramebuffer2;
 
 #[derive(Debug, Copy, Clone)]

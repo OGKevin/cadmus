@@ -14,9 +14,10 @@ bindgen = { workspace = true }
 blake3 = { workspace = true }
 cc = { workspace = true }
 gix = { workspace = true }
-regex = "1"
+regex = { workspace = true }
 rust-embed = { workspace = true }
 serde_json = { workspace = true }
+shlex = { workspace = true }
 tempfile = "3"
 uuid = { workspace = true }
 

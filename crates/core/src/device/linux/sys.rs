@@ -2,7 +2,8 @@
 //! their ioctl request numbers, the evdev request numbers, and `tzset`.
 //!
 //! Generated at build time from `<linux/fb.h>`, `<linux/rtc.h>`,
-//! `<linux/input.h>` and `<time.h>` by `build_deps::bindings`.
+//! `<linux/input.h>`, `<linux/i2c.h>`, `<linux/i2c-dev.h>` and `<time.h>` by
+//! `build_deps::bindings`.
 
 #![allow(
     non_upper_case_globals,

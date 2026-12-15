@@ -2551,9 +2551,11 @@ mod tests {
         assert!(width_bold > width_normal);
     }
 
-    /// Every fallback font returns non-empty data that starts with a valid sfnt
-    /// tag, and Sunuwar resolves to its own font rather than the default
-    /// DroidSansFallback.
+    /// Every mapped script and symbol family resolves to non-empty data that
+    /// starts with a valid sfnt tag. Symbol families are looked up directly,
+    /// before the HAN substitution in [`font_data`]. Sunuwar, built from its
+    /// ISO 15924 tag so older HarfBuzz headers compile, resolves to its own
+    /// font rather than the default DroidSansFallback when MuPDF maps it.
     ///
     /// This also guards the NULL `fz_context` assumption in [`font_data`]: MuPDF
     /// 1.28.6 `noto.c` never reads `ctx`, so the lookups pass null. A MuPDF
@@ -2561,32 +2563,68 @@ mod tests {
     #[test]
     fn fallback_fonts_resolve_to_sfnt_data() {
         const SFNT_TAGS: [&[u8; 4]; 4] = [&[0, 1, 0, 0], b"OTTO", b"true", b"ttcf"];
-        let symbols = [
+        let assert_sfnt = |label: &str, data: &[u8]| {
+            assert!(data.len() >= 4, "{label}: empty fallback font");
+            assert!(
+                SFNT_TAGS.iter().any(|tag| data[..4] == tag[..]),
+                "{label}: first bytes {:02x?} are not an sfnt tag",
+                &data[..4]
+            );
+        };
+        for font in [
             FallbackFont::Math,
             FallbackFont::Music,
             FallbackFont::Symbols1,
             FallbackFont::Symbols2,
             FallbackFont::Emoji,
-        ];
-        let fonts = MAPPED_SCRIPTS
-            .iter()
-            .map(|&script| FallbackFont::Script(script))
-            .chain(symbols);
-        for font in fonts {
+        ] {
+            let (data, len) = lookup_font(font);
+            assert!(!data.is_null(), "{font:?}: lookup returned null");
+            assert!(len > 0, "{font:?}: lookup returned empty font");
+            let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) };
+            assert_sfnt(&format!("{font:?}"), bytes);
+        }
+        for &script in MAPPED_SCRIPTS {
+            let font = FallbackFont::Script(script);
             let data = font_data(font);
-            assert!(data.len() >= 4, "{font:?}: empty fallback font");
-            assert!(
-                SFNT_TAGS.iter().any(|tag| data[..4] == tag[..]),
-                "{font:?}: first bytes {:02x?} are not an sfnt tag",
-                &data[..4]
+            assert_sfnt(&format!("{font:?}"), data);
+        }
+        let sunuwar = u32::from_be_bytes(*b"Sunu") as hb_script_t;
+        if MAPPED_SCRIPTS.contains(&sunuwar) {
+            let sunuwar_data = font_data(FallbackFont::Script(sunuwar));
+            let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN));
+            assert_ne!(
+                sunuwar_data.as_ptr(),
+                default.as_ptr(),
+                "Sunuwar resolved to the default fallback"
             );
         }
-        let sunuwar = font_data(FallbackFont::Script(HB_SCRIPT_SUNUWAR));
+    }
+
+    /// A script without a MuPDF UCDN mapping returns no direct font from
+    /// [`lookup_font`], and [`font_data`] substitutes the HAN entry.
+    #[test]
+    fn unmapped_script_falls_back_to_han() {
+        let unmapped = HB_SCRIPT_INVALID;
+        assert!(
+            ucdn_script(unmapped).is_none(),
+            "expected {unmapped:#x} to have no UCDN mapping"
+        );
+        assert!(
+            !MAPPED_SCRIPTS.contains(&unmapped),
+            "expected {unmapped:#x} to be absent from MAPPED_SCRIPTS"
+        );
+        let font = FallbackFont::Script(unmapped);
+        let (data, _) = lookup_font(font);
+        assert!(
+            data.is_null(),
+            "{font:?}: unmapped script resolved directly"
+        );
         let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN));
-        assert_ne!(
-            sunuwar.as_ptr(),
+        assert_eq!(
+            font_data(font).as_ptr(),
             default.as_ptr(),
-            "Sunuwar resolved to the default fallback"
+            "unmapped script did not fall back to the HAN entry"
         );
     }
 }

@@ -7,30 +7,19 @@
 
 use bindgen::callbacks::IntKind;
 
-use super::{Context, Mode, Unit, includes_for};
+use super::{
+    Context, Mode, Unit, includes_for, pkg_config_provenance_line, submodule_provenance_line,
+};
+
+const SOURCE_HEADERS: &str = "Source headers: ft2build.h, freetype/freetype.h, \
+                               freetype/ftmm.h, freetype/ftsnames.h, freetype/tttables.h, \
+                               freetype/ftglyph.h, freetype/ttnameid.h (FreeType).";
+const LICENCE: &str = "Licence: FreeType License (FTL) or GPL-2.0-or-later (dual-licensed). \
+                       Only interface facts are generated: function signatures, layouts and \
+                       constants.";
 
 pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
     let includes = includes_for(ctx, "freetype2/include", "freetype2")?;
-
-    let source = match ctx.mode {
-        Mode::Native { .. } => {
-            "Headers: system FreeType, found through `pkg-config freetype2` (unpinned).".to_owned()
-        }
-        Mode::Kobo | Mode::SkipNative => {
-            "Headers: thirdparty/freetype2 submodule, pinned to VER-2-14-1 (.gitmodules)."
-                .to_owned()
-        }
-    };
-
-    let provenance = format!(
-        "Source headers: ft2build.h, freetype/freetype.h, freetype/ftmm.h, \
-         freetype/ftsnames.h, freetype/tttables.h, freetype/ftglyph.h, \
-         freetype/ttnameid.h (FreeType 2).\n\
-         {source}\n\
-         Licence: FreeType License (FTL) or GPL-2.0-or-later (dual-licensed). Only \
-         interface facts are generated: function signatures, layouts and \
-         constants."
-    );
 
     Ok(Some(Unit {
         name: "freetype",
@@ -106,9 +95,22 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
             ("^FT_LOAD_.*$", IntKind::Int),
             ("^FT_STYLE_FLAG_.*$", IntKind::Long),
         ],
-        provenance,
         extra_clang_args: includes.clang_args,
         linux_only: false,
         ..Default::default()
     }))
+}
+
+pub(super) fn provenance(ctx: &Context) -> anyhow::Result<String> {
+    let headers = match ctx.mode {
+        Mode::Native { .. } => format!(
+            "Headers: system FreeType, found through `pkg-config freetype2`.\n{}",
+            pkg_config_provenance_line("freetype2")?
+        ),
+        Mode::Kobo | Mode::SkipNative => format!(
+            "Headers: thirdparty/freetype2 submodule.\n{}",
+            submodule_provenance_line(ctx, "freetype2")
+        ),
+    };
+    Ok(format!("{SOURCE_HEADERS}\n{headers}\n{LICENCE}"))
 }

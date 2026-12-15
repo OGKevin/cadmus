@@ -12,7 +12,7 @@
 //!   MuPDF copy, with the cross toolchain sysroot.
 //! * [`Mode::Native`] reads the patched MuPDF copy and the system libraries
 //!   through `pkg-config`.
-//! * [`Mode::SkipNative`] reads the pinned submodule sources only, since
+//! * [`Mode::SkipNative`] reads the checked-out submodule sources only, since
 //!   nothing is linked in that mode.
 
 mod djvulibre;
@@ -86,8 +86,6 @@ pub(crate) struct Unit {
     /// `c_ulong`. Entries are tried in order and the first matching pattern
     /// wins. Macros that do not match keep bindgen's default behaviour.
     pub macro_types: Vec<(&'static str, bindgen::callbacks::IntKind)>,
-    /// Header provenance, written as a comment at the top of the output.
-    pub provenance: String,
     /// Extra clang arguments, for example `pkg-config` cflags.
     pub extra_clang_args: Vec<String>,
     /// Skip the unit unless the target OS is Linux.
@@ -110,20 +108,23 @@ pub(crate) struct Unit {
     pub opaque_types: Vec<&'static str>,
 }
 
+/// Computes a unit's header provenance after its headers are prepared.
+type ProvenanceFn = fn(&Context) -> Result<String>;
+
 type UnitFn = fn(&Context) -> Result<Option<Unit>>;
 
-/// Every unit, in generation order.
-const UNITS: &[UnitFn] = &[
-    mupdf::unit,
-    freetype::unit,
-    harfbuzz::unit,
-    djvulibre::unit,
-    linux::unit,
-    mxcfb::unit,
-    hwtcon::unit,
-    sunxi::unit,
-    ion::unit,
-    kx122::unit,
+/// Every unit and its provenance builder, in generation order.
+const UNITS: &[(UnitFn, ProvenanceFn)] = &[
+    (mupdf::unit, mupdf::provenance),
+    (freetype::unit, freetype::provenance),
+    (harfbuzz::unit, harfbuzz::provenance),
+    (djvulibre::unit, djvulibre::provenance),
+    (linux::unit, linux::provenance),
+    (mxcfb::unit, mxcfb::provenance),
+    (hwtcon::unit, hwtcon::provenance),
+    (sunxi::unit, sunxi::provenance),
+    (ion::unit, ion::provenance),
+    (kx122::unit, kx122::provenance),
 ];
 
 /// Generates `OUT_DIR/<unit>.rs` for every unit that returns a [`Unit`], and
@@ -136,21 +137,21 @@ const UNITS: &[UnitFn] = &[
 /// initialised before bindgen runs.
 pub fn generate(ctx: &Context) -> Result<()> {
     let mut units = Vec::new();
-    for unit_fn in UNITS {
+    for &(unit_fn, provenance) in UNITS {
         let Some(unit) = unit_fn(ctx)? else {
             continue;
         };
         if unit.linux_only && ctx.target_os != "linux" {
             continue;
         }
-        units.push(unit);
+        units.push((unit, provenance));
     }
 
     ensure_header_submodules(ctx, &units)?;
 
     let seen = Rc::new(RefCell::new(ScriptSeen::default()));
-    for unit in &units {
-        let bindings = builder(ctx, unit, &seen)?
+    for (unit, provenance) in &units {
+        let bindings = builder(ctx, unit, *provenance, &seen)?
             .generate()
             .map_err(|err| anyhow::anyhow!("bindgen failed for {}: {err}", unit.name))?;
         let path = ctx.out_dir.join(format!("{}.rs", unit.name));
@@ -162,10 +163,10 @@ pub fn generate(ctx: &Context) -> Result<()> {
 }
 
 /// Initialises the thirdparty submodules that supply the headers of `units`.
-fn ensure_header_submodules(ctx: &Context, units: &[Unit]) -> Result<()> {
+fn ensure_header_submodules(ctx: &Context, units: &[(Unit, ProvenanceFn)]) -> Result<()> {
     let include_dirs: Vec<PathBuf> = units
         .iter()
-        .flat_map(|unit| unit.include_dirs.iter().cloned())
+        .flat_map(|(unit, _)| unit.include_dirs.iter().cloned())
         .collect();
     let missing = missing_submodules(&ctx.root, &include_dirs);
     if missing.is_empty() {
@@ -254,17 +255,27 @@ fn write_script_map(ctx: &Context, seen: &ScriptSeen) -> Result<()> {
 
 /// Builds a configured [`bindgen::Builder`] for `unit`.
 ///
-/// Writes the wrapper header into `OUT_DIR` and emits `rerun-if-changed` for
-/// every include directory.
+/// Writes the wrapper header into `OUT_DIR` only when its contents changed,
+/// and emits `rerun-if-changed` for every include directory. The
+/// [`bindgen::CargoCallbacks`](struct@bindgen::CargoCallbacks) callback additionally tracks every header clang
+/// reads, so edits below the include directories rerun the build.
+///
+/// Computes the unit's provenance after the header submodules are ready.
 ///
 /// For Kobo, bindgen's include-path detection is off: it runs the host
 /// `clang -v`, whose wrapper reports the host libc headers. The cross
 /// sysroot and the GCC builtin include directory from [`kobo_cross_args`]
 /// replace it.
-fn builder(ctx: &Context, unit: &Unit, seen: &Rc<RefCell<ScriptSeen>>) -> Result<bindgen::Builder> {
+fn builder(
+    ctx: &Context,
+    unit: &Unit,
+    provenance: ProvenanceFn,
+    seen: &Rc<RefCell<ScriptSeen>>,
+) -> Result<bindgen::Builder> {
     let wrapper = ctx.out_dir.join(format!("{}_wrapper.h", unit.name));
-    std::fs::write(&wrapper, wrapper_contents(unit))
+    write_if_changed(&wrapper, &wrapper_contents(unit))
         .with_context(|| format!("failed to write {}", wrapper.display()))?;
+    let provenance_text = provenance(ctx)?;
 
     let mut builder = bindgen::Builder::default()
         .header(wrapper.to_string_lossy())
@@ -279,7 +290,8 @@ fn builder(ctx: &Context, unit: &Unit, seen: &Rc<RefCell<ScriptSeen>>) -> Result
             seen: Rc::clone(seen),
             macro_types: compile_macro_types(unit.name, &unit.macro_types)?,
         }))
-        .raw_line(provenance_comment(unit));
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+        .raw_line(provenance_comment(unit, &provenance_text));
 
     if let Mode::Kobo = ctx.mode {
         builder = builder.detect_include_paths(false);
@@ -402,12 +414,51 @@ fn macro_int_kind(
         .find_map(|(pattern, kind)| pattern.is_match(name).then_some(*kind))
 }
 
-fn provenance_comment(unit: &Unit) -> String {
+/// Writes `contents` to `path` unless the file already holds those bytes.
+///
+/// Returns whether the file was written. Keeping an unchanged wrapper header's
+/// mtime stable prevents Cargo from rerunning every build now that bindgen
+/// tracks the header files it reads.
+fn write_if_changed(path: &Path, contents: &str) -> std::io::Result<bool> {
+    if let Ok(existing) = std::fs::read(path)
+        && existing == contents.as_bytes()
+    {
+        return Ok(false);
+    }
+    std::fs::write(path, contents)?;
+    Ok(true)
+}
+
+/// Formats the revision of a `thirdparty/<name>` submodule: its full commit
+/// SHA and `git describe` string.
+fn submodule_revision_line(label: &str, commit: &str, describe: &str) -> String {
+    format!("{label} submodule commit: {commit} (git describe: {describe}).")
+}
+
+/// Returns the provenance line for headers from `thirdparty/<name>`.
+pub(crate) fn submodule_provenance_line(ctx: &Context, name: &str) -> String {
+    let (commit, describe) = crate::thirdparty_versions::working_tree_revision(&ctx.root, name);
+    submodule_revision_line(&format!("thirdparty/{name}"), &commit, &describe)
+}
+
+/// Formats a `pkg-config --modversion` provenance line.
+fn pkg_config_version_line(pkg: &str, version: &str) -> String {
+    format!("pkg-config --modversion {pkg}: {version}")
+}
+
+/// Returns the provenance line for a native library resolved by `pkg-config`.
+pub(crate) fn pkg_config_provenance_line(pkg: &str) -> Result<String> {
+    let version = native::pkg_config_modversion(pkg)
+        .with_context(|| format!("failed to read pkg-config version for {pkg}"))?;
+    Ok(pkg_config_version_line(pkg, &version))
+}
+
+fn provenance_comment(unit: &Unit, provenance: &str) -> String {
     let mut out = format!(
         "// Generated by build-deps bindings ({}). Do not edit.",
         unit.name
     );
-    for line in unit.provenance.lines() {
+    for line in provenance.lines() {
         out.push_str("\n// ");
         out.push_str(line);
     }
@@ -433,7 +484,7 @@ pub(crate) struct Includes {
 /// Selects the include source for a library that lives under `thirdparty/`.
 ///
 /// Native builds use `pkg-config` with `pkg`. Kobo and skip builds use the
-/// pinned submodule tree at `thirdparty/<subpath>`.
+/// checked-out submodule tree at `thirdparty/<subpath>`.
 pub(crate) fn include_source(
     mode: &Mode,
     root: &Path,
@@ -448,6 +499,13 @@ pub(crate) fn include_source(
     }
 }
 
+/// Splits `pkg-config --cflags` output into shell-style arguments.
+fn parse_pkg_config_cflags(pkg: &str, cflags: &str) -> Result<Vec<String>> {
+    shlex::split(cflags).ok_or_else(|| {
+        anyhow::anyhow!("pkg-config --cflags for {pkg} returned invalid shell quoting: {cflags:?}")
+    })
+}
+
 /// Resolves the include source for a thirdparty library into [`Includes`].
 pub(crate) fn includes_for(ctx: &Context, subpath: &str, pkg: &'static str) -> Result<Includes> {
     match include_source(&ctx.mode, &ctx.root, subpath, pkg) {
@@ -459,7 +517,7 @@ pub(crate) fn includes_for(ctx: &Context, subpath: &str, pkg: &'static str) -> R
             let cflags = native::pkg_config_cflags(name)?;
             Ok(Includes {
                 dirs: Vec::new(),
-                clang_args: cflags.split_whitespace().map(str::to_owned).collect(),
+                clang_args: parse_pkg_config_cflags(name, &cflags)?,
             })
         }
     }
@@ -469,7 +527,7 @@ pub(crate) fn includes_for(ctx: &Context, subpath: &str, pkg: &'static str) -> R
 ///
 /// Kobo and native builds use the patched copy under
 /// `target/cadmus-build-deps/<TARGET>/mupdf/include`. Native builds use the
-/// path they were given. Skip builds read the pinned submodule.
+/// path they were given. Skip builds read the checked-out submodule.
 pub(crate) fn mupdf_include_dir(mode: &Mode, root: &Path) -> PathBuf {
     match mode {
         Mode::Kobo => kobo::build_root(root).join("mupdf/include"),
@@ -478,10 +536,15 @@ pub(crate) fn mupdf_include_dir(mode: &Mode, root: &Path) -> PathBuf {
     }
 }
 
+/// Returns the Kobo cross-toolchain sysroot path.
+pub(crate) fn kobo_sysroot() -> Result<String> {
+    cmd::output(KOBO_CC, &["-print-sysroot"], Path::new("."), &[])
+}
+
 /// Cross-toolchain clang arguments for the Kobo target: the sysroot and the
 /// GCC internal include directory, so host headers do not leak in.
 fn kobo_cross_args() -> Result<Vec<String>> {
-    let sysroot = cmd::output(KOBO_CC, &["-print-sysroot"], Path::new("."), &[])?;
+    let sysroot = kobo_sysroot()?;
     let include = cmd::output(KOBO_CC, &["-print-file-name=include"], Path::new("."), &[])?;
     Ok(vec![
         format!("--sysroot={sysroot}"),
@@ -596,6 +659,51 @@ mod tests {
         assert_eq!(
             mupdf_include_dir(&Mode::SkipNative, Path::new("/root")),
             PathBuf::from("/root/thirdparty/mupdf/include")
+        );
+    }
+
+    #[test]
+    fn pkg_config_cflags_keep_escaped_spaces_together() {
+        let args = parse_pkg_config_cflags("example", r"-I/tmp/with\ space/include -DFOO=1")
+            .expect("valid cflags");
+        assert_eq!(
+            args,
+            vec!["-I/tmp/with space/include".to_owned(), "-DFOO=1".to_owned()]
+        );
+    }
+
+    #[test]
+    fn pkg_config_cflags_reject_invalid_quoting_with_package_name() {
+        let err = parse_pkg_config_cflags("ddjvuapi", "\"unterminated").unwrap_err();
+        assert!(err.to_string().contains("ddjvuapi"));
+    }
+
+    #[test]
+    fn write_if_changed_rewrites_only_changed_contents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("wrapper.h");
+        assert!(write_if_changed(&path, "first").expect("write"));
+        assert!(!write_if_changed(&path, "first").expect("unchanged"));
+        assert!(write_if_changed(&path, "second").expect("rewrite"));
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "second");
+    }
+
+    #[test]
+    fn submodule_revision_line_formats_commit_and_describe() {
+        let line =
+            submodule_revision_line("thirdparty/example", "commit-sha-value", "describe-value");
+        assert_eq!(
+            line,
+            "thirdparty/example submodule commit: commit-sha-value \
+             (git describe: describe-value)."
+        );
+    }
+
+    #[test]
+    fn pkg_config_version_line_formats_package_and_version() {
+        assert_eq!(
+            pkg_config_version_line("example-pkg", "version-value"),
+            "pkg-config --modversion example-pkg: version-value"
         );
     }
 
