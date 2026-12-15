@@ -180,7 +180,7 @@ impl crate::device::InputSource for InputSource {
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self), level = tracing::Level::TRACE, fields(
-            kind = event.event.kind,
+            kind = event.event.type_,
             code = event.event.code,
             value = event.event.value,
         ))

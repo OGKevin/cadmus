@@ -16,24 +16,24 @@ use std::slice;
 use std::sync::Arc;
 use tracing::{error, info};
 
-impl Into<mxcfb_rect> for Rectangle {
-    fn into(self) -> mxcfb_rect {
+impl From<Rectangle> for mxcfb_rect {
+    fn from(rect: Rectangle) -> mxcfb_rect {
         mxcfb_rect {
-            top: self.min.y as u32,
-            left: self.min.x as u32,
-            width: self.width(),
-            height: self.height(),
+            top: rect.min.y as u32,
+            left: rect.min.x as u32,
+            width: rect.width(),
+            height: rect.height(),
         }
     }
 }
 
-impl Into<hwtcon_rect> for Rectangle {
-    fn into(self) -> hwtcon_rect {
+impl From<Rectangle> for hwtcon_rect {
+    fn from(rect: Rectangle) -> hwtcon_rect {
         hwtcon_rect {
-            top: self.min.y as u32,
-            left: self.min.x as u32,
-            width: self.width(),
-            height: self.height(),
+            top: rect.min.y as u32,
+            left: rect.min.x as u32,
+            width: rect.width(),
+            height: rect.height(),
         }
     }
 }
