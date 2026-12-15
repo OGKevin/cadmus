@@ -321,6 +321,16 @@ impl Inhibitor {
         }
     }
 
+    /// Returns whether the shared battery allows a [`Kind::Full`] or
+    /// [`Kind::Sleep`] lease, without taking one.
+    ///
+    /// Uses the same floor as [`Self::ensure_battery_allows_lease`], so a
+    /// caller can report the refusal before another screen takes the lease.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) async fn battery_allows_lease(&self) -> bool {
+        self.ensure_battery_allows_lease().await.is_ok()
+    }
+
     async fn ensure_battery_allows_lease(&self) -> Result<(), InhibitorError> {
         let capacity = self
             .battery

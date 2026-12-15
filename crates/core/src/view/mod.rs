@@ -60,7 +60,7 @@ pub mod top_bar;
 pub mod touch_events;
 
 use self::calculator::LineOrigin;
-use self::github::GithubEvent;
+use self::github::{GithubEvent, StableReleaseCheckOutcome};
 use self::key::KeyKind;
 use crate::color::Color;
 use crate::device::AppContext;
@@ -633,6 +633,8 @@ pub enum Event {
     SetWifiMode(crate::settings::WifiMode),
     /// Drain public API RPC commands on the main loop.
     Api,
+    /// Companion confirmed an exact Build: stop Companion and open its OTA screen.
+    OtaHandOff(ota::OtaDownloadKind),
     /// Bind the public API listener again after suspend, keeping the token.
     ApiResume,
     /// Periodic check whether Auto-mode WiFi should power down after idle.
@@ -727,6 +729,14 @@ pub enum Event {
     /// This event is sent from the version check thread when the remote version
     /// is newer than the current version, triggering the actual download to begin.
     StartStableReleaseDownload,
+    /// Result of the stable-release version check, with the tag that was checked.
+    ///
+    /// The tag lets the confirmed release be downloaded without resolving
+    /// `/releases/latest` a second time.
+    StableReleaseChecked {
+        outcome: StableReleaseCheckOutcome,
+        tag: String,
+    },
     /// Result of a background dictionary install spawned by `CategoryEditor`.
     ///
     /// Sent from the download thread when the install completes (success or

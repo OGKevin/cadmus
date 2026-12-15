@@ -1,10 +1,12 @@
 //! Companion-only handler: the `cadmus.api.public.v1` services.
 //!
 //! [`PublicRpc`] owns the Logs state; its service logic and the log internals
-//! live in [`super::logs`].
+//! live in [`super::logs`]. The Ota handlers live in [`super::ota`].
 
 use super::logs::{LogSources, SummaryCache};
-use cadmus_api_proto::cadmus::api::public::v1::LogsExt;
+use super::ota::OtaRpc;
+use super::status::CompanionStatus;
+use cadmus_api_proto::cadmus::api::public::v1::{LogsExt, OtaExt, StatusExt};
 use connectrpc::Router;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -30,7 +32,12 @@ pub(super) struct PublicRpc {
 }
 
 /// Add the Companion-only services to `router`.
-pub(super) fn register(router: Router, sources: LogSources) -> Router {
+pub(super) fn register(
+    router: Router,
+    sources: LogSources,
+    ota: OtaRpc,
+    status: Arc<CompanionStatus>,
+) -> Router {
     let logs = Arc::new(PublicRpc {
         sources: Arc::new(sources),
         cache: Arc::new(SummaryCache::default()),
@@ -38,5 +45,7 @@ pub(super) fn register(router: Router, sources: LogSources) -> Router {
         summaries: Arc::new(Semaphore::new(MAX_SUMMARIES)),
         jobs: Arc::new(Semaphore::new(1)),
     });
-    LogsExt::register(logs, router)
+    let router = LogsExt::register(logs, router);
+    let router = OtaExt::register(Arc::new(ota), router);
+    StatusExt::register(status, router)
 }

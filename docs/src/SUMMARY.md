@@ -51,7 +51,10 @@
 - [WiFi Leases](contributing/wifi.md)
 - [mDNS](contributing/mdns.md)
 - [API](contributing/api.md)
-- [Companion logs](contributing/companion/logs.md)
+- [Companion](contributing/companion/index.md)
+  - [Logs](contributing/companion/logs.md)
+  - [Connection watch](contributing/companion/connection-watch.md)
+  - [OTA](contributing/companion/ota.md)
 - [Device](contributing/device/index.md)
   - [Time and RTC](contributing/device/time.md)
   - [Suspend](contributing/device/suspend/index.md)
@@ -75,6 +78,7 @@
 
 - [Index](contributing/adr/index.md)
 - [0001: Async device I/O with serial event handling](contributing/adr/0001-async-device-io-serial-event-handling.md)
+- [0002: PIN-free Connection watch on the Companion listener](contributing/adr/0002-companion-connection-watch.md)
 
 ---
 
