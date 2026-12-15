@@ -15,6 +15,14 @@
 //! `cilix_bat_capacity`, `charge_status`). While connected (`cilix_conn == 1`),
 //! [`Battery::capacity`] and [`Battery::status`] return `[main, cover]`;
 //! otherwise only the main cell.
+//!
+//! On devices that must not sleep on External power,
+//! [`Battery::external_power`] reads `online` from the charger node instead of
+//! the battery's `status`. The MTK driver refreshes `status` every ten seconds
+//! and one second after a cable change, and a suspend in between leaves it out
+//! of date. It also reports `Discharging` with a cable connected while charging
+//! is turned off. `online` is updated before the driver announces the cable
+//! change, and the driver refuses to suspend until then.
 
 use crate::device::battery::{Battery, Status};
 use anyhow::Error;
@@ -29,6 +37,10 @@ const BATTERY_INTERFACES: [&str; 3] = [
     "/sys/class/power_supply/mc13892_bat",
     "/sys/class/power_supply/battery",
 ];
+
+/// Charger node on MTK Kobos.
+#[cfg(not(test))]
+const CHARGER_INTERFACE: &str = "/sys/class/power_supply/bd71827_ac";
 #[cfg(not(test))]
 const POWER_COVER_INTERFACE: &str = "/sys/class/misc/cilix";
 
@@ -36,6 +48,8 @@ const POWER_COVER_INTERFACE: &str = "/sys/class/misc/cilix";
 const BATTERY_CAPACITY: &str = "capacity";
 #[cfg(not(test))]
 const BATTERY_STATUS: &str = "status";
+#[cfg(not(test))]
+const CHARGER_ONLINE: &str = "online";
 
 #[cfg(not(test))]
 const POWER_COVER_CAPACITY: &str = "cilix_bat_capacity";
@@ -61,6 +75,7 @@ pub struct KoboBattery {
     capacity: PathBuf,
     status: PathBuf,
     power_cover: Option<PowerCover>,
+    charger_online: Option<PathBuf>,
 }
 
 impl KoboBattery {
@@ -70,16 +85,21 @@ impl KoboBattery {
     /// recorded; capacity and status reads include a second element only while
     /// the cover reports connected (`cilix_conn == 1`).
     ///
+    /// When `reads_charger` is true, External power is read from the charger
+    /// node. Other devices infer it from the battery status, because their
+    /// charger nodes have not been checked.
+    ///
     /// In unit tests, returns stub `/dev/null` paths so construction succeeds
     /// without hardware.
-    pub fn new(has_power_cover: bool) -> Result<KoboBattery, Error> {
+    pub fn new(has_power_cover: bool, reads_charger: bool) -> Result<KoboBattery, Error> {
         cfg_select! {
             test => {
-                let _ = has_power_cover;
+                let _ = (has_power_cover, reads_charger);
                 Ok(KoboBattery {
                     capacity: PathBuf::from("/dev/null"),
                     status: PathBuf::from("/dev/null"),
                     power_cover: None,
+                    charger_online: None,
                 })
             }
             _ => {
@@ -101,10 +121,24 @@ impl KoboBattery {
                 } else {
                     None
                 };
+                let charger_online = if reads_charger {
+                    let charger = Path::new(CHARGER_INTERFACE);
+                    if charger.exists() {
+                        Some(charger.join(CHARGER_ONLINE))
+                    } else {
+                        tracing::warn!(
+                            "charger node missing, inferring External power from the battery status"
+                        );
+                        None
+                    }
+                } else {
+                    None
+                };
                 Ok(KoboBattery {
                     capacity,
                     status,
                     power_cover,
+                    charger_online,
                 })
             }
         }
@@ -170,6 +204,72 @@ impl Battery for KoboBattery {
             Ok(vec![status, aux_status])
         } else {
             Ok(vec![status])
+        }
+    }
+
+    async fn external_power(&self) -> Result<Option<bool>, Error> {
+        let Some(charger_online) = self.charger_online.as_ref() else {
+            let statuses = self.status().await?;
+            return Ok(statuses.first().and_then(|status| status.external_power()));
+        };
+        let online = read_sysfs(charger_online).await?;
+        Ok(online.trim_end().parse::<u8>().ok().map(|kind| kind != 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn battery_with(dir: &Path, status: &str, online: Option<&str>) -> KoboBattery {
+        let status_path = dir.join("status");
+        std::fs::write(&status_path, status).expect("write status");
+        let charger_online = online.map(|online| {
+            let path = dir.join("online");
+            std::fs::write(&path, online).expect("write online");
+            path
+        });
+        KoboBattery {
+            capacity: dir.join("capacity"),
+            status: status_path,
+            power_cover: None,
+            charger_online,
+        }
+    }
+
+    #[tokio::test]
+    async fn charger_online_wins_over_battery_status() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (status, online, expected) in [
+            ("Charging\n", "0\n", Some(false)),
+            ("Discharging\n", "1\n", Some(true)),
+            ("Discharging\n", "2\n", Some(true)),
+            ("Charging\n", "\n", None),
+        ] {
+            let battery = battery_with(dir.path(), status, Some(online));
+            assert_eq!(
+                battery.external_power().await.expect("readable charger"),
+                expected,
+                "status {status:?}, online {online:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn battery_status_is_used_without_a_charger_node() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (status, expected) in [
+            ("Charging\n", Some(true)),
+            ("Not charging\n", Some(true)),
+            ("Discharging\n", Some(false)),
+            ("Unknown\n", None),
+        ] {
+            let battery = battery_with(dir.path(), status, None);
+            assert_eq!(
+                battery.external_power().await.expect("readable status"),
+                expected,
+                "status {status:?}"
+            );
         }
     }
 }

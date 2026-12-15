@@ -1386,4 +1386,254 @@ mod session {
             "unlock must not precede the updated grace"
         );
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn kernel_sleep_blocks_pause_and_keeps_kernel_lock() {
+        let (_dir, paths) = temp_paths();
+        let inhibitor = Inhibitor::with_paths(
+            paths.clone(),
+            None,
+            Arc::new(crate::device::battery::FakeBattery::new()),
+        );
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::fs::read_to_string(&paths.wake_lock)
+                .await
+                .expect("read")
+                .trim(),
+            WAKE_LOCK_NAME
+        );
+        tokio::fs::write(&paths.wake_unlock, "")
+            .await
+            .expect("clear unlock");
+
+        assert_eq!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::BlockedByKernelSleep
+        );
+        assert!(inhibitor.kernel_sleep_active());
+        assert_eq!(
+            tokio::fs::read_to_string(&paths.wake_lock)
+                .await
+                .expect("read")
+                .trim(),
+            WAKE_LOCK_NAME,
+            "the kernel wake lock must stay held while the lease is live"
+        );
+        assert_eq!(unlock_name(&paths).await, "");
+
+        drop(guard);
+        assert!(matches!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::Paused(_)
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn full_wins_when_full_and_kernel_sleep_are_held() {
+        let (_dir, paths) = temp_paths();
+        let inhibitor = Inhibitor::with_paths(
+            paths.clone(),
+            None,
+            Arc::new(crate::device::battery::FakeBattery::new()),
+        );
+        let _full = inhibitor.acquire(Kind::Full, "ota").await.unwrap();
+        let _kernel = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::BlockedByFull
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn kernel_sleep_during_suppression_restores_lock_and_stales_epoch() {
+        let (_dir, paths) = temp_paths();
+        let inhibitor = Inhibitor::with_paths(
+            paths.clone(),
+            None,
+            Arc::new(crate::device::battery::FakeBattery::new()),
+        );
+        let _thumbnail = inhibitor
+            .acquire(Kind::SoftSuspend, SoftSuspendName::Thumbnail)
+            .await
+            .unwrap();
+        let crate::device::inhibitor::WakeLockPauseOutcome::Paused(epoch) =
+            inhibitor.pause_soft_suspend_wake_lock().await
+        else {
+            panic!("the sleep window must suppress the kernel lock")
+        };
+        assert!(inhibitor.wake_lock_epoch_is_current(epoch));
+        tokio::fs::write(&paths.wake_lock, "")
+            .await
+            .expect("clear lock");
+
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .unwrap();
+
+        assert!(!inhibitor.wake_lock_epoch_is_current(epoch));
+        assert_eq!(
+            tokio::fs::read_to_string(&paths.wake_lock)
+                .await
+                .expect("read")
+                .trim(),
+            WAKE_LOCK_NAME,
+            "a KernelSleep lease ends suppression and re-takes cadmus"
+        );
+        assert_eq!(
+            inhibitor.pause_soft_suspend_wake_lock().await,
+            crate::device::inhibitor::WakeLockPauseOutcome::BlockedByKernelSleep
+        );
+        assert!(inhibitor.interrupted_by_kernel_sleep());
+
+        drop(guard);
+        assert!(
+            inhibitor.interrupted_by_kernel_sleep(),
+            "the interruption outlives its holder until the next pause"
+        );
+        let crate::device::inhibitor::WakeLockPauseOutcome::Paused(next) =
+            inhibitor.pause_soft_suspend_wake_lock().await
+        else {
+            panic!("the last release must allow a new pause")
+        };
+        assert_ne!(epoch, next);
+        assert!(!inhibitor.interrupted_by_kernel_sleep());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pause_racing_kernel_sleep_reports_kernel_sleep() {
+        let (_dir, paths) = temp_paths();
+        let (unlock_started_tx, unlock_started_rx) = std::sync::mpsc::channel();
+        let (unlock_release_tx, unlock_release_rx) = std::sync::mpsc::channel();
+        let (lock_started_tx, lock_started_rx) = std::sync::mpsc::channel();
+        let (lock_release_tx, lock_release_rx) = std::sync::mpsc::channel();
+        let unlock_release_rx = std::sync::Arc::new(std::sync::Mutex::new(unlock_release_rx));
+        let lock_release_rx = std::sync::Arc::new(std::sync::Mutex::new(lock_release_rx));
+        let hook_stage = Arc::new(AtomicU32::new(0));
+        let inhibitor = inhibitor_with_writer_result(&paths, move |path, value| {
+            if path.ends_with("wake_unlock") && hook_stage.load(Ordering::SeqCst) == 0 {
+                hook_stage.store(1, Ordering::SeqCst);
+                unlock_started_tx.send(()).expect("signal unlock start");
+                unlock_release_rx
+                    .lock()
+                    .unwrap()
+                    .recv()
+                    .expect("wait for unlock release");
+                Ok(SysfsWrite::Written)
+            } else if path.ends_with("wake_lock") && hook_stage.load(Ordering::SeqCst) == 1 {
+                hook_stage.store(2, Ordering::SeqCst);
+                lock_started_tx.send(()).expect("signal lock start");
+                lock_release_rx
+                    .lock()
+                    .unwrap()
+                    .recv()
+                    .expect("wait for lock release");
+                write_sysfs_blocking(path, value)
+            } else {
+                write_sysfs_blocking(path, value)
+            }
+        });
+        let _thumbnail = inhibitor
+            .acquire(Kind::SoftSuspend, SoftSuspendName::Thumbnail)
+            .await
+            .unwrap();
+        let pausing = Arc::clone(&inhibitor);
+        let pause =
+            crate::runtime::spawn(async move { pausing.pause_soft_suspend_wake_lock().await });
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::runtime::spawn_blocking(move || unlock_started_rx.recv()),
+        )
+        .await
+        .expect("unlock barrier start")
+        .expect("unlock worker join")
+        .expect("unlock started");
+
+        let kernel_backend = Arc::clone(&inhibitor);
+        let kernel = crate::runtime::spawn(async move {
+            kernel_backend.acquire(Kind::KernelSleep, "usb-power").await
+        });
+        wait_for(|| inhibitor.kernel_sleep_active()).await;
+
+        unlock_release_tx.send(()).expect("release unlock barrier");
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::runtime::spawn_blocking(move || lock_started_rx.recv()),
+        )
+        .await
+        .expect("lock barrier start")
+        .expect("lock worker join")
+        .expect("lock started");
+
+        kernel.abort();
+        wait_for(|| !inhibitor.kernel_sleep_active()).await;
+        lock_release_tx.send(()).expect("release lock barrier");
+
+        assert_eq!(
+            pause.await.expect("pause join"),
+            crate::device::inhibitor::WakeLockPauseOutcome::BlockedByKernelSleep,
+            "a KernelSleep interruption must never report Paused or Full, even after release"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_kernel_wake_lock_write_keeps_kernel_sleep_lease() {
+        let (_dir, paths) = temp_paths();
+        let inhibitor = inhibitor_with_writer_result(&paths, |path, _value| {
+            if path.ends_with("wake_lock") {
+                Err(SysfsWriteError::missing(path))
+            } else {
+                write_sysfs_blocking(path, "cadmus")
+            }
+        });
+
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .expect("a failed kernel write must not drop the lease");
+        assert!(inhibitor.kernel_sleep_active());
+        assert_eq!(
+            tokio::fs::read_to_string(&paths.wake_lock)
+                .await
+                .expect("read")
+                .trim(),
+            "",
+            "a failed write must not claim the lock was taken"
+        );
+        drop(guard);
+        assert!(!inhibitor.kernel_sleep_active());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn kernel_sleep_keeps_lease_when_confirmation_worker_stopped() {
+        let (_dir, paths) = temp_paths();
+        let inhibitor = Inhibitor::with_paths(
+            paths.clone(),
+            None,
+            Arc::new(crate::device::battery::FakeBattery::new()),
+        );
+        inhibitor.shutdown().await.expect("clean shutdown");
+
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .expect("confirmation failure must keep the lease");
+        assert!(inhibitor.kernel_sleep_active());
+        assert!(
+            inhibitor
+                .holders()
+                .iter()
+                .any(|name| name.as_str() == "kernel-sleep-inhibit")
+        );
+        drop(guard);
+    }
 }

@@ -6,7 +6,9 @@
 //! `wake_unlock` is written. The last [`Kind::Full`] drop also releases the
 //! nested `"full-inhibit"` wake lock / LED and may fire the Full last-release
 //! notifier. The last [`Kind::Sleep`] drop releases the nested `"sleep-inhibit"`
-//! wake lock and may fire the Sleep last-release notifier.
+//! wake lock and may fire the Sleep last-release notifier. The last
+//! [`Kind::KernelSleep`] drop releases the nested `"kernel-sleep-inhibit"` wake
+//! lock and may fire the KernelSleep last-release notifier.
 
 use super::Kind;
 use crate::lease::Lease;
@@ -20,6 +22,9 @@ use crate::lease::Lease;
 /// On [`Kind::Sleep`], dropping the last named holder (for example
 /// `"main-menu"`) releases the nested `"sleep-inhibit"` wake lock and may fire
 /// the Sleep last-release notifier.
+/// On [`Kind::KernelSleep`], dropping the last named holder (for example
+/// `"usb-power"`) releases the nested `"kernel-sleep-inhibit"` wake lock and
+/// may fire the KernelSleep last-release notifier.
 ///
 /// Holders that reboot must drop Full **first**, then send the reboot event,
 /// so the notifier does not start a suspend cycle across reboot. OTA sends
@@ -50,6 +55,13 @@ impl InhibitorGuard {
     pub(crate) fn sleep(lease: Lease) -> Self {
         Self {
             kind: Kind::Sleep,
+            lease: Some(lease),
+        }
+    }
+
+    pub(crate) fn kernel_sleep(lease: Lease) -> Self {
+        Self {
+            kind: Kind::KernelSleep,
             lease: Some(lease),
         }
     }

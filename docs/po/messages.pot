@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-19T18:26:22+01:00\n"
+"POT-Creation-Date: 2026-12-22T20:07:59+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -102,7 +102,7 @@ msgstr ""
 msgid "WiFi"
 msgstr ""
 
-#: src/SUMMARY.md:27 src/SUMMARY.md:57 src/companion.md:1
+#: src/SUMMARY.md:27 src/SUMMARY.md:58 src/companion.md:1
 msgid "Companion"
 msgstr ""
 
@@ -114,7 +114,7 @@ msgstr ""
 msgid "Automatic Frontlight"
 msgstr ""
 
-#: src/SUMMARY.md:30 src/soft-suspend.md:1 src/soft-suspend.md:84
+#: src/SUMMARY.md:30 src/soft-suspend.md:1 src/soft-suspend.md:99
 msgid "Soft Suspend"
 msgstr ""
 
@@ -179,164 +179,172 @@ msgid "Benchmarks"
 msgstr ""
 
 #: src/SUMMARY.md:50
-msgid "E-ink update latency on the Kobo Libra Colour"
+msgid "Results"
 msgstr ""
 
 #: src/SUMMARY.md:51
-msgid "Code Style and Linting"
+msgid "E-ink update latency on the Kobo Libra Colour"
 msgstr ""
 
 #: src/SUMMARY.md:52
-msgid "Event System"
+msgid "Code Style and Linting"
 msgstr ""
 
 #: src/SUMMARY.md:53
-msgid "Input Pipeline"
+msgid "Event System"
 msgstr ""
 
 #: src/SUMMARY.md:54
-msgid "WiFi Leases"
+msgid "Input Pipeline"
 msgstr ""
 
 #: src/SUMMARY.md:55
-msgid "mDNS"
+msgid "WiFi Leases"
 msgstr ""
 
 #: src/SUMMARY.md:56
+msgid "mDNS"
+msgstr ""
+
+#: src/SUMMARY.md:57
 msgid "API"
 msgstr ""
 
-#: src/SUMMARY.md:58 src/installation/migration.md:117 src/companion.md:25
+#: src/SUMMARY.md:59 src/installation/migration.md:117 src/companion.md:25
 #: src/troubleshooting/index.md:3
 msgid "Logs"
 msgstr ""
 
-#: src/SUMMARY.md:59
+#: src/SUMMARY.md:60
 msgid "Connection watch"
 msgstr ""
 
-#: src/SUMMARY.md:60 src/settings/index.md:1159
+#: src/SUMMARY.md:61 src/settings/index.md:1159
 msgid "OTA"
 msgstr ""
 
-#: src/SUMMARY.md:61
+#: src/SUMMARY.md:62
 msgid "Device"
 msgstr ""
 
-#: src/SUMMARY.md:62
+#: src/SUMMARY.md:63
 msgid "Time and RTC"
 msgstr ""
 
-#: src/SUMMARY.md:63
+#: src/SUMMARY.md:64
 msgid "Suspend"
 msgstr ""
 
-#: src/SUMMARY.md:64
+#: src/SUMMARY.md:65
 msgid "Suspend orchestrator"
 msgstr ""
 
-#: src/SUMMARY.md:65
+#: src/SUMMARY.md:66
 msgid "Soft suspend"
 msgstr ""
 
-#: src/SUMMARY.md:66
+#: src/SUMMARY.md:67
 msgid "Inhibitor"
 msgstr ""
 
-#: src/SUMMARY.md:67
+#: src/SUMMARY.md:68
 msgid "Kobo suspend"
 msgstr ""
 
-#: src/SUMMARY.md:68 src/settings/index.md:1175
+#: src/SUMMARY.md:69 src/settings/index.md:1175
 msgid "Telemetry"
 msgstr ""
 
-#: src/SUMMARY.md:69
+#: src/SUMMARY.md:70
 msgid "Logging"
 msgstr ""
 
-#: src/SUMMARY.md:70
+#: src/SUMMARY.md:71
 msgid "Tracing"
 msgstr ""
 
-#: src/SUMMARY.md:71
+#: src/SUMMARY.md:72
 msgid "Profiling"
 msgstr ""
 
-#: src/SUMMARY.md:72
+#: src/SUMMARY.md:73
 msgid "Website"
 msgstr ""
 
-#: src/SUMMARY.md:73
+#: src/SUMMARY.md:74
 msgid "User guide"
 msgstr ""
 
-#: src/SUMMARY.md:74
+#: src/SUMMARY.md:75
 msgid "Storybook tests"
 msgstr ""
 
-#: src/SUMMARY.md:75
+#: src/SUMMARY.md:76
 msgid "Translations"
 msgstr ""
 
-#: src/SUMMARY.md:76
+#: src/SUMMARY.md:77
 msgid "For developers"
 msgstr ""
 
-#: src/SUMMARY.md:77
+#: src/SUMMARY.md:78
 msgid "SQLite & SQLx"
 msgstr ""
 
-#: src/SUMMARY.md:78
+#: src/SUMMARY.md:79
 msgid "Library Database"
 msgstr ""
 
-#: src/SUMMARY.md:79
+#: src/SUMMARY.md:80
 msgid "Runtime Migrations"
 msgstr ""
 
-#: src/SUMMARY.md:80
+#: src/SUMMARY.md:81
 msgid "Sensitive data"
 msgstr ""
 
-#: src/SUMMARY.md:82
+#: src/SUMMARY.md:83
 msgid "Architecture Decisions"
 msgstr ""
 
-#: src/SUMMARY.md:84
+#: src/SUMMARY.md:85
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:85
+#: src/SUMMARY.md:86
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:86
+#: src/SUMMARY.md:87
 msgid "0002: PIN-free Connection watch on the Companion listener"
 msgstr ""
 
-#: src/SUMMARY.md:90
+#: src/SUMMARY.md:91
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:92
+#: src/SUMMARY.md:93
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:93
+#: src/SUMMARY.md:94
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:94
+#: src/SUMMARY.md:95
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:95
+#: src/SUMMARY.md:96
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
-#: src/SUMMARY.md:96
+#: src/SUMMARY.md:97
 msgid "kx122 interrupt latch after deep sleep"
+msgstr ""
+
+#: src/SUMMARY.md:98
+msgid "Display stops updating after suspend on external power (MTK)"
 msgstr ""
 
 #: src/index.md:3
@@ -3110,6 +3118,12 @@ msgstr ""
 msgid "**Enable Sleep Cover** — suspend when the cover closes."
 msgstr ""
 
+#: src/ui/settings/index.md:37
+msgid ""
+"Some Kobo models do not sleep while connected to a charger or computer. See "
+"[On a charger or computer](../../soft-suspend.md#on-a-charger-or-computer)."
+msgstr ""
+
 #: src/ui/settings/dictionaries.md:3
 msgid ""
 "Cadmus supports offline word definitions. Dictionaries are stored on your "
@@ -4339,7 +4353,7 @@ msgstr ""
 msgid "Option"
 msgstr ""
 
-#: src/soft-suspend.md:32 src/soft-suspend.md:87
+#: src/soft-suspend.md:32 src/soft-suspend.md:102
 msgid "Off"
 msgstr ""
 
@@ -4403,68 +4417,92 @@ msgid ""
 msgstr ""
 
 #: src/soft-suspend.md:82
+msgid "On a charger or computer"
+msgstr ""
+
+#: src/soft-suspend.md:84
+msgid ""
+"On Kobo Libra Colour, Clara BW and Clara Colour, pressing the power button "
+"or reaching Auto Suspend while connected to a charger or computer shows the "
+"sleep screen, turns off the front light and Wi-Fi, and leaves the status LED "
+"on, but the device does not actually sleep. Sleeping on external power can "
+"freeze the screen on these models until a restart. Unplugging makes the "
+"device sleep with the sleep screen still showing; the power button wakes it "
+"as usual, and Auto Power Off still applies. This happens whether or not soft "
+"suspend is on. While connected, soft suspend also stops sleeping between "
+"taps on these models. Other models sleep as before."
+msgstr ""
+
+#: src/soft-suspend.md:94
+msgid ""
+"While Cadmus shares its storage with a computer, the power button does "
+"nothing and Auto Suspend waits until sharing ends, so the sleep screen does "
+"not appear."
+msgstr ""
+
+#: src/soft-suspend.md:97
 msgid "Soft suspend vs Auto Suspend"
 msgstr ""
 
-#: src/soft-suspend.md:84
+#: src/soft-suspend.md:99
 msgid "Feature"
 msgstr ""
 
-#: src/soft-suspend.md:84
+#: src/soft-suspend.md:99
 msgid "Auto Suspend"
 msgstr ""
 
-#: src/soft-suspend.md:86
+#: src/soft-suspend.md:101
 msgid "Purpose"
 msgstr ""
 
-#: src/soft-suspend.md:86
+#: src/soft-suspend.md:101
 msgid "Opportunistic battery saving"
 msgstr ""
 
-#: src/soft-suspend.md:86
+#: src/soft-suspend.md:101
 msgid "Timed sleep after inactivity"
 msgstr ""
 
-#: src/soft-suspend.md:87
+#: src/soft-suspend.md:102
 msgid "Default"
 msgstr ""
 
-#: src/soft-suspend.md:87
+#: src/soft-suspend.md:102
 msgid "On by default (30 minutes)"
 msgstr ""
 
-#: src/soft-suspend.md:88
+#: src/soft-suspend.md:103
 msgid "Settings tab"
 msgstr ""
 
-#: src/soft-suspend.md:88
+#: src/soft-suspend.md:103
 msgid "Power → Soft Suspend"
 msgstr ""
 
-#: src/soft-suspend.md:88
+#: src/soft-suspend.md:103
 msgid "Power → Auto Suspend"
 msgstr ""
 
-#: src/soft-suspend.md:89
+#: src/soft-suspend.md:104
 msgid "User action"
 msgstr ""
 
-#: src/soft-suspend.md:89
+#: src/soft-suspend.md:104
 msgid "Opt-in"
 msgstr ""
 
-#: src/soft-suspend.md:89
+#: src/soft-suspend.md:104
 msgid "Happens after idle timeout"
 msgstr ""
 
-#: src/soft-suspend.md:91
+#: src/soft-suspend.md:106
 msgid ""
 "You can use both together. Soft suspend naps between events; after the idle "
 "timeout, Auto Suspend still puts the device into a deeper sleep."
 msgstr ""
 
-#: src/soft-suspend.md:94
+#: src/soft-suspend.md:109
 msgid ""
 "If the kernel refuses that deep sleep, Cadmus falls back to the normal "
 "suspend cycle instead of repeatedly asking the kernel to autosleep."

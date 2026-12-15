@@ -1,13 +1,15 @@
 //! Explicit suspend cycle kind and phase.
 //!
 //! An active cycle is stored as [`Option`]`<`[`SuspendCycle`]`>` on
-//! [`crate::device::AppContext`]. Interactive use is `None`. Kind is chosen
-//! once in [`super::orchestrator::start_cycle`] and must not be re-selected by
-//! mid-cycle `is_armed()` probes.
+//! [`crate::device::AppContext`]. Interactive use is `None`. Kind is chosen in
+//! [`super::orchestrator::start_cycle`] and re-picked from soft-suspend
+//! armedness only when a cycle parks, because a Classic fallback may have
+//! stored its armed mode for restoration.
 
 use super::orchestrator::{ClassicCommit, DeferredSuspend};
 use crate::device::inhibitor::InhibitorGuard;
 use crate::device::inhibitor::soft_suspend::SuppressionEpoch;
+use crate::device::leds::StatusLedGuard;
 #[cfg(target_os = "linux")]
 use crate::device::linux::interrupts::InterruptSnapshot;
 use crate::device::rtc::PreSleepAlarms;
@@ -19,8 +21,9 @@ use std::time::{Duration, Instant};
 /// Sleep backend for one explicit suspend cycle.
 ///
 /// Selected when the cycle starts from soft-suspend armedness (`DeepIdle` when
-/// armed, otherwise `Classic`) and kept for WakeDebounce / CalendarUpdate
-/// re-entry.
+/// armed, otherwise `Classic`), re-picked when parking after restoring a
+/// Classic fallback's stashed mode, and used for WakeDebounce /
+/// CalendarUpdate re-entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::device::suspend) enum SuspendKind {
     /// Blocking [`crate::device::power::PowerManager::suspend`] / `resume`.
@@ -32,7 +35,9 @@ pub(in crate::device::suspend) enum SuspendKind {
 /// Progress through an explicit suspend cycle.
 ///
 /// Transitions are driven by [`super::orchestrator`]:
-/// `Preparing` → `ArmingSleep` → (`InSleep` for DeepIdle) → `PostWakeDebounce`.
+/// `Preparing` → `ArmingSleep` → (`InSleep` for DeepIdle) → `PostWakeDebounce`,
+/// with `Parked` entered whenever a KernelSleep inhibition lease blocks the
+/// kernel-sleep step and left by release, wake, Full abort, or power-off.
 #[derive(Debug, Clone)]
 pub(in crate::device::suspend) enum SuspendPhase {
     /// Intermission shown; waiting for [`crate::view::Event::PrepareSuspend`].
@@ -41,6 +46,9 @@ pub(in crate::device::suspend) enum SuspendPhase {
     ArmingSleep,
     /// DeepIdle non-blocking wait (lease dropped; poll for wake/timeout).
     InSleep { wait: DeepIdleWaitState },
+    /// Kernel sleep refused by a KernelSleep inhibition lease; sleep screen and
+    /// parked LED stay up until release, wake, Full abort, or power-off.
+    Parked,
     /// Left sleep; WakeDebounce / CalendarUpdate may re-enter or user cancels.
     PostWakeDebounce,
 }
@@ -142,6 +150,9 @@ pub(crate) struct SuspendCycle {
     /// Consecutive deep-idle wait timeouts in this cycle; caps autosleep
     /// retries before the Classic fallback.
     pub(in crate::device::suspend) consecutive_deep_idle_timeouts: u32,
+    /// Solid-on status-LED guard while [`SuspendPhase::Parked`]; dropped with
+    /// the cycle or when parking ends.
+    pub(in crate::device::suspend) parked_led: Option<StatusLedGuard>,
 }
 
 impl SuspendCycle {
@@ -156,6 +167,7 @@ impl SuspendCycle {
             wake_lock_epoch: None,
             classic_commit: None,
             consecutive_deep_idle_timeouts: 0,
+            parked_led: None,
         }
     }
 
@@ -165,6 +177,11 @@ impl SuspendCycle {
             self.phase,
             SuspendPhase::InSleep { .. } | SuspendPhase::PostWakeDebounce
         )
+    }
+
+    /// True while the cycle is parked by a KernelSleep inhibition lease.
+    pub(crate) fn is_parked(&self) -> bool {
+        matches!(self.phase, SuspendPhase::Parked)
     }
 
     /// DeepIdle wait anchors when phase is [`SuspendPhase::InSleep`].

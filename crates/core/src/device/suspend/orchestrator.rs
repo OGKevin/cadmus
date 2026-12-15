@@ -21,10 +21,11 @@ use crate::AlarmType;
 #[cfg(target_os = "linux")]
 use crate::chrono::{DateTime, Utc};
 use crate::chrono::{Duration as ChronoDuration, Local, Timelike};
-use crate::device::DeviceHardware as _;
+use crate::device::battery::Battery;
 use crate::device::inhibitor::{
     Kind, SoftSuspendName, WakeLockPauseOutcome, WakeLockResumeOutcome,
 };
+use crate::device::leds::{LedPattern, LedPriority};
 #[cfg(target_os = "linux")]
 use crate::device::linux::interrupts::InterruptSnapshot;
 use crate::device::power::PowerManager;
@@ -37,6 +38,7 @@ use crate::device::{
     AppContext, DeviceRuntime, DeviceTask, DeviceTaskId, EventOutcome, ExitStatus, HistoryItem,
     reschedule_auto_suspend_alarm, schedule_device_task,
 };
+use crate::device::{DeviceHardware as _, DeviceIdentity as _};
 use crate::framebuffer::Framebuffer as _;
 use crate::framebuffer::UpdateMode;
 use crate::frontlight::Frontlight as _;
@@ -51,6 +53,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const DEEP_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Poll interval while a suspend is parked.
+///
+/// A parked cycle only watches for a Full inhibition lease acquired by a
+/// worker thread, which reaches the orchestrator by no other suspend event;
+/// one second reacts promptly without the active wait's 100 ms polling cost.
+const PARKED_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Bounded retries after a sleep entry was blocked by a lease that was gone by
+/// the time the caller handled the outcome.
+///
+/// A transient release between the commit's check and the handler must retry
+/// the entry rather than leave the cycle stuck, but a lease flapping around
+/// that check must not spin the main loop forever.
+const KERNEL_SLEEP_RELEASED_RETRY_CAP: u32 = 3;
+
+/// Name of the parked status-LED command; re-parking replaces it instead of stacking guards.
+const PARKED_LED_NAME: &str = "suspend-parked";
 
 /// Upper bound for `/sys/power/wakeup_count` reads in refusal diagnostics.
 ///
@@ -170,6 +190,74 @@ async fn leave_deep_idle(context: &mut AppContext) {
     restore_wake_lock(context).await;
 }
 
+/// Leaves deep idle for a retry while the cycle lease stays held.
+///
+/// Restoring the user's autosleep mode without any holder would let the system
+/// sleep before the retry has armed deep idle again.
+async fn leave_deep_idle_keeping_lease(context: &mut AppContext) {
+    let cycle_lease = context
+        .suspend
+        .as_mut()
+        .and_then(|cycle| cycle.cycle_lease.take());
+    leave_deep_idle(context).await;
+    if let Some(cycle) = context.suspend.as_mut() {
+        cycle.cycle_lease = cycle_lease;
+    }
+}
+
+/// Holds a suspend at the kernel-sleep boundary while a KernelSleep lease is active.
+///
+/// Everything before that boundary stays as prepared: the sleep screen, frontlight
+/// and Wi-Fi are untouched. `None` means no lease is held and the caller continues
+/// into its normal sleep path; `Some` means sleep entry is handled, including a
+/// power-off exit from the pre-sleep alarms.
+async fn park_if_kernel_sleep_held(
+    hub: &Hub,
+    context: &mut AppContext,
+    runtime: &mut DeviceRuntime<'_>,
+) -> Option<EventOutcome> {
+    if !context.inhibitor.kernel_sleep_active() {
+        return None;
+    }
+    if context.suspend.is_none() {
+        tracing::warn!("refusing suspend entry while a Kernel sleep inhibition lease is active");
+        return Some(EventOutcome::Handled);
+    }
+
+    tracing::info!("parking suspend while a Kernel sleep inhibition lease is active");
+    leave_deep_idle(context).await;
+    cancel_suspend_rtcs(context).await;
+    runtime
+        .tasks
+        .retain(|task| task.id != DeviceTaskId::PollDeepIdleWait);
+    if let Some(outcome) = schedule_alarms_before_sleep(context, runtime).await {
+        return Some(outcome);
+    }
+
+    let kind = if context.inhibitor.mode().is_armed() {
+        SuspendKind::DeepIdle
+    } else {
+        SuspendKind::Classic
+    };
+    let led = context
+        .status_led
+        .install(PARKED_LED_NAME, LedPriority::Parked, LedPattern::SolidOn);
+    if let Some(cycle) = context.suspend.as_mut() {
+        cycle.kind = kind;
+        cycle.consecutive_deep_idle_timeouts = 0;
+        cycle.parked_led = Some(led);
+        cycle.phase = SuspendPhase::Parked;
+    }
+    schedule_device_task(
+        DeviceTaskId::PollDeepIdleWait,
+        Event::PollDeepIdleWait,
+        PARKED_POLL_INTERVAL,
+        hub,
+        runtime.tasks,
+    );
+    Some(EventOutcome::Handled)
+}
+
 /// Cancels one batch of logical alarms in a single offloaded RTC transaction.
 async fn cancel_alarms<const N: usize>(context: &AppContext, alarms: [AlarmType; N]) {
     let Some(alarm_manager) = context.alarm_manager.as_ref().cloned() else {
@@ -280,16 +368,7 @@ pub(crate) async fn handle_event(
             handle_rtc_alarm_fired(*alarm_type, hub, bus, rq, context, runtime).await
         }
         Event::InhibitCleared(kind) => {
-            handle_inhibit_cleared(
-                *kind,
-                context,
-                runtime.view.as_mut(),
-                hub,
-                bus,
-                rq,
-                runtime.tasks,
-            )
-            .await
+            handle_inhibit_cleared(*kind, context, hub, bus, rq, runtime).await
         }
         Event::ClearDeferredSuspend => handle_clear_deferred_suspend(context),
         _ => EventOutcome::Unhandled,
@@ -333,28 +412,57 @@ fn handle_clear_deferred_suspend(context: &mut AppContext) -> EventOutcome {
 /// start call: a start ignored because a cycle is already in flight drops it,
 /// and that cycle's end ([`finish_cycle`]) re-arms the
 /// timer; a start deferred by a held Full or Sleep inhibition lease queues it again.
+///
+/// [`Kind::KernelSleep`] resumes a parked cycle only when no other lease is
+/// still held; its release outside a parked cycle is a no-op.
 async fn handle_inhibit_cleared(
     kind: Kind,
     context: &mut AppContext,
-    view: &mut dyn View,
     hub: &Hub,
     bus: &mut crate::view::Bus,
     rq: &mut RenderQueue,
-    tasks: &mut Vec<DeviceTask>,
+    runtime: &mut DeviceRuntime<'_>,
 ) -> EventOutcome {
+    if kind == Kind::KernelSleep {
+        if !context
+            .suspend
+            .as_ref()
+            .is_some_and(SuspendCycle::is_parked)
+            || context.inhibitor.kernel_sleep_active()
+        {
+            return EventOutcome::Handled;
+        }
+        if let Some(cycle) = context.suspend.as_mut() {
+            cycle.parked_led = None;
+        }
+        runtime
+            .tasks
+            .retain(|task| task.id != DeviceTaskId::PollDeepIdleWait);
+        return reenter_sleep(hub, bus, rq, context, runtime).await;
+    }
     let reason = match kind {
         Kind::Full => "full_inhibit_cleared",
         Kind::Sleep => "sleep_inhibit_cleared",
         Kind::SoftSuspend => "soft_suspend_inhibit_cleared",
+        Kind::KernelSleep => "kernel_sleep_inhibit_cleared",
     };
     let origin = match (kind, context.deferred_suspend) {
         (Kind::Full, _) => context.deferred_suspend.take(),
         (Kind::Sleep, Some(DeferredSuspend::Auto)) => context.deferred_suspend.take(),
-        (Kind::Sleep | Kind::SoftSuspend, _) => None,
+        (Kind::Sleep | Kind::SoftSuspend | Kind::KernelSleep, _) => None,
     };
     if let Some(origin) = origin {
         tracing::debug!(reason, ?origin, "flushing deferred suspend");
-        start_cycle_with_origin(origin, context, view, hub, bus, rq, tasks).await;
+        start_cycle_with_origin(
+            origin,
+            context,
+            runtime.view.as_mut(),
+            hub,
+            bus,
+            rq,
+            runtime.tasks,
+        )
+        .await;
     }
     EventOutcome::Handled
 }
@@ -400,6 +508,7 @@ fn phase_label(phase: &SuspendPhase) -> &'static str {
         SuspendPhase::Preparing => "preparing",
         SuspendPhase::ArmingSleep => "arming_sleep",
         SuspendPhase::InSleep { .. } => "in_sleep",
+        SuspendPhase::Parked => "parked",
         SuspendPhase::PostWakeDebounce => "post_wake_debounce",
     }
 }
@@ -535,11 +644,11 @@ async fn handle_calendar_update_continue_cycle(
     reenter_sleep(hub, bus, rq, context, runtime).await
 }
 
-/// Re-enter sleep after WakeDebounce or CalendarUpdate, preserving cycle kind.
+/// Re-enter sleep after WakeDebounce, CalendarUpdate, or KernelSleep release.
 ///
-/// Both Classic and DeepIdle set [`SuspendPhase::ArmingSleep`] and call
-/// [`enter_sleep`] without a second [`prepare_for_sleep`] (frontlight/WiFi
-/// teardown already ran). DeepIdle re-acquires the cycle lease when needed.
+/// The cycle keeps its kind; parking re-picks it before a release re-enters
+/// here. A parked cycle drops its LED first; if a KernelSleep lease is still
+/// held, [`enter_sleep`] parks it again.
 async fn reenter_sleep(
     hub: &Hub,
     bus: &mut crate::view::Bus,
@@ -556,6 +665,7 @@ async fn reenter_sleep(
     });
     cancel_suspend_rtcs(context).await;
     if let Some(cycle) = context.suspend.as_mut() {
+        cycle.parked_led = None;
         cycle.phase = SuspendPhase::ArmingSleep;
     }
     if kind == SuspendKind::DeepIdle && !arm_deep_idle_lease(context).await {
@@ -633,10 +743,11 @@ async fn prepare_for_sleep(
 ///
 /// This is **not** how callers start suspend — use [`start_cycle`] first.
 /// Handles [`Event::Suspend`] and [`AlarmType::Suspend`]:
+/// - Full or a KernelSleep lease → abort or park before kernel sleep
 /// - DeepIdle → start non-blocking wait ([`SuspendPhase::InSleep`])
 /// - Classic → commit task runs `prepare_suspend`, then `power.suspend` /
 ///   `resume` under the Full gate, then post-wake debounce
-/// - Already `InSleep` / `PostWakeDebounce` → ignore
+/// - Already `InSleep`, `PostWakeDebounce` or `Parked` → ignore
 /// - No cycle + soft armed → refuse classic (do not invent a cycle)
 async fn enter_sleep(
     hub: &Hub,
@@ -670,12 +781,24 @@ async fn enter_sleep(
         return EventOutcome::Handled;
     }
 
+    if context
+        .suspend
+        .as_ref()
+        .is_some_and(SuspendCycle::is_parked)
+    {
+        tracing::debug!(phase = "parked", "ignoring Suspend while parked");
+        return EventOutcome::Handled;
+    }
+
+    if let Some(outcome) = park_if_kernel_sleep_held(hub, context, runtime).await {
+        return outcome;
+    }
+
     if let Some(SuspendKind::DeepIdle) = context.suspend.as_ref().map(|c| c.kind) {
         if let Some(outcome) = schedule_alarms_before_sleep(context, runtime).await {
             return outcome;
         }
-        start_deep_idle_wait(hub, rq, context, runtime.view.as_mut(), runtime.tasks).await;
-        return EventOutcome::Handled;
+        return start_deep_idle_wait(hub, rq, context, runtime).await;
     }
 
     if context.suspend.is_none() && context.inhibitor.mode().is_armed() {
@@ -695,29 +818,57 @@ async fn enter_sleep(
         return outcome;
     }
 
-    match perform_suspend_resume(hub, context, runtime).await {
-        ClassicSuspendOutcome::NotSlept => {
-            if let Some(cycle) = context.suspend.as_mut() {
-                cycle.phase = SuspendPhase::PostWakeDebounce;
-            }
-            schedule_wake_debounce_alarm(context).await;
-            EventOutcome::Handled
-        }
-        ClassicSuspendOutcome::BlockedByFull => {
-            finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
-            EventOutcome::Handled
-        }
-        ClassicSuspendOutcome::Slept => {
-            if abort_cycle_for_full_inhibit(context, runtime.tasks, runtime.view.as_mut(), hub, rq)
-                .await
-            {
+    let mut released_retries: u32 = 0;
+    loop {
+        match perform_suspend_resume(hub, context, runtime).await {
+            ClassicSuspendOutcome::NotSlept => {
+                if let Some(cycle) = context.suspend.as_mut() {
+                    cycle.phase = SuspendPhase::PostWakeDebounce;
+                }
+                schedule_wake_debounce_alarm(context).await;
                 return EventOutcome::Handled;
             }
-            schedule_wake_debounce_alarm(context).await;
-            if let Some(cycle) = context.suspend.as_mut() {
-                cycle.phase = SuspendPhase::PostWakeDebounce;
+            ClassicSuspendOutcome::BlockedByFull => {
+                finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+                return EventOutcome::Handled;
             }
-            handle_post_wake(hub, bus, rq, context, runtime).await
+            blocked @ (ClassicSuspendOutcome::BlockedByKernelSleep
+            | ClassicSuspendOutcome::BlockedByExternalPower) => {
+                if matches!(blocked, ClassicSuspendOutcome::BlockedByExternalPower) {
+                    super::external_power::hold_external_power_lease(context).await;
+                }
+                if let Some(outcome) = park_if_kernel_sleep_held(hub, context, runtime).await {
+                    return outcome;
+                }
+                released_retries += 1;
+                if released_retries >= KERNEL_SLEEP_RELEASED_RETRY_CAP {
+                    tracing::error!(
+                        retries = released_retries,
+                        "Classic sleep blocked by a released Kernel sleep lease too often"
+                    );
+                    finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+                    return EventOutcome::Handled;
+                }
+            }
+            ClassicSuspendOutcome::Slept => {
+                if abort_cycle_for_full_inhibit(
+                    context,
+                    runtime.tasks,
+                    runtime.view.as_mut(),
+                    hub,
+                    rq,
+                )
+                .await
+                {
+                    return EventOutcome::Handled;
+                }
+                super::external_power::sync_external_power_lease(context).await;
+                schedule_wake_debounce_alarm(context).await;
+                if let Some(cycle) = context.suspend.as_mut() {
+                    cycle.phase = SuspendPhase::PostWakeDebounce;
+                }
+                return handle_post_wake(hub, bus, rq, context, runtime).await;
+            }
         }
     }
 }
@@ -1061,90 +1212,139 @@ async fn log_wake_source(context: &mut AppContext, state: &DeepIdleWaitState) {
 }
 
 /// Arms mem autosleep, kernel deep idle, and periodic [`Event::PollDeepIdleWait`] polling.
+///
+/// A KernelSleep lease taken during arming parks the cycle rather than ending it;
+/// if that lease is already gone when the blocked outcome is handled, the wait is
+/// retried within a bounded count. Parking's power-off outcome is returned so
+/// `enter_sleep` can propagate it.
 async fn start_deep_idle_wait(
     hub: &Hub,
     rq: &mut RenderQueue,
     context: &mut AppContext,
-    view: &mut dyn View,
-    tasks: &mut Vec<DeviceTask>,
-) {
-    let entered = Local::now();
-    tracing::info!(
-        "{}",
-        entered.format("Entered deep idle on %B %-d, %Y at %H:%M:%S.")
-    );
-    let pre_sleep_alarms = capture_pre_sleep_alarms(context).await;
+    runtime: &mut DeviceRuntime<'_>,
+) -> EventOutcome {
+    let mut released_retries: u32 = 0;
+    loop {
+        let entered = Local::now();
+        tracing::info!(
+            "{}",
+            entered.format("Entered deep idle on %B %-d, %Y at %H:%M:%S.")
+        );
+        let pre_sleep_alarms = capture_pre_sleep_alarms(context).await;
 
-    let restore_mode = context.inhibitor.mode();
-    if let Some(cycle) = context.suspend.as_mut()
-        && cycle.deep_idle_restore.is_none()
-    {
-        cycle.deep_idle_restore = Some(restore_mode);
-    }
-    if let Err(error) = context.inhibitor.set_mode(AutosleepMode::Mem).await {
-        tracing::error!(error = %error, "Failed to arm mem autosleep");
-    }
+        let restore_mode = context.inhibitor.mode();
+        if let Some(cycle) = context.suspend.as_mut()
+            && cycle.deep_idle_restore.is_none()
+        {
+            cycle.deep_idle_restore = Some(restore_mode);
+        }
+        if let Err(error) = context.inhibitor.set_mode(AutosleepMode::Mem).await {
+            tracing::error!(error = %error, "Failed to arm mem autosleep");
+        }
 
-    let armed = match context.device.power_manager() {
-        Ok(power) => match power.arm_deep_idle().await {
-            Ok(()) => true,
+        let armed = match context.device.power_manager() {
+            Ok(power) => match power.arm_deep_idle().await {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::error!(error = %error, "Failed to arm deep idle");
+                    false
+                }
+            },
             Err(error) => {
-                tracing::error!(error = %error, "Failed to arm deep idle");
+                tracing::error!(error = %error, "power_manager() failed arming deep idle");
                 false
             }
-        },
-        Err(error) => {
-            tracing::error!(error = %error, "power_manager() failed arming deep idle");
-            false
+        };
+        if !armed {
+            finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+            return EventOutcome::Handled;
         }
-    };
-    if !armed {
-        finish_cycle(context, tasks, view, hub, rq).await;
-        return;
-    }
 
-    if let Err(error) = crate::runtime::spawn_blocking(nix::unistd::sync).await {
-        tracing::error!(error = %error, "Failed to flush filesystem buffers for deep idle");
-        finish_cycle(context, tasks, view, hub, rq).await;
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    let interrupt_baseline = read_interrupt_snapshot(context).await;
-    let wait = DeepIdleWaitState::capture(
-        pre_sleep_alarms,
-        context.covered,
+        if let Err(error) = crate::runtime::spawn_blocking(nix::unistd::sync).await {
+            tracing::error!(error = %error, "Failed to flush filesystem buffers for deep idle");
+            finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+            return EventOutcome::Handled;
+        }
         #[cfg(target_os = "linux")]
-        interrupt_baseline,
-    );
-    let epoch = match context.inhibitor.pause_soft_suspend_wake_lock().await {
-        WakeLockPauseOutcome::BlockedByFull => {
-            finish_blocked_cycle(context, tasks, view, hub, rq).await;
-            return;
+        let interrupt_baseline = read_interrupt_snapshot(context).await;
+        let wait = DeepIdleWaitState::capture(
+            pre_sleep_alarms,
+            context.covered,
+            #[cfg(target_os = "linux")]
+            interrupt_baseline,
+        );
+        let epoch = match context.inhibitor.pause_soft_suspend_wake_lock().await {
+            WakeLockPauseOutcome::BlockedByFull => {
+                finish_blocked_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+                return EventOutcome::Handled;
+            }
+            WakeLockPauseOutcome::BlockedByKernelSleep => {
+                if let Some(outcome) = park_if_kernel_sleep_held(hub, context, runtime).await {
+                    return outcome;
+                }
+                released_retries += 1;
+                if released_retries >= KERNEL_SLEEP_RELEASED_RETRY_CAP {
+                    tracing::error!(
+                        retries = released_retries,
+                        "deep idle blocked by a released Kernel sleep lease too often"
+                    );
+                    finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+                    return EventOutcome::Handled;
+                }
+                leave_deep_idle_keeping_lease(context).await;
+                continue;
+            }
+            WakeLockPauseOutcome::UnlockFailed => {
+                tracing::error!("deep idle aborted: wake-lock unlock failed");
+                finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+                return EventOutcome::Handled;
+            }
+            WakeLockPauseOutcome::Paused(epoch) => epoch,
+        };
+        if let Some(cycle) = context.suspend.as_mut() {
+            cycle.wake_lock_epoch = Some(epoch);
+            cycle.cycle_lease = None;
+            cycle.phase = SuspendPhase::InSleep { wait };
         }
-        WakeLockPauseOutcome::UnlockFailed => {
-            tracing::error!("deep idle aborted: wake-lock unlock failed");
-            finish_cycle(context, tasks, view, hub, rq).await;
-            return;
-        }
-        WakeLockPauseOutcome::Paused(epoch) => epoch,
-    };
-    if let Some(cycle) = context.suspend.as_mut() {
-        cycle.wake_lock_epoch = Some(epoch);
-        cycle.cycle_lease = None;
-        cycle.phase = SuspendPhase::InSleep { wait };
+        log_soft_suspend_holders(context, "deep idle enter wait");
+        runtime
+            .tasks
+            .retain(|task| task.id != DeviceTaskId::PrepareSuspend);
+        schedule_device_task(
+            DeviceTaskId::PollDeepIdleWait,
+            Event::PollDeepIdleWait,
+            DEEP_IDLE_POLL_INTERVAL,
+            hub,
+            runtime.tasks,
+        );
+        return EventOutcome::Handled;
     }
-    log_soft_suspend_holders(context, "deep idle enter wait");
-    tasks.retain(|task| task.id != DeviceTaskId::PrepareSuspend);
-    schedule_device_task(
-        DeviceTaskId::PollDeepIdleWait,
-        Event::PollDeepIdleWait,
-        DEEP_IDLE_POLL_INTERVAL,
-        hub,
-        tasks,
-    );
 }
 
-/// Polls boottime/monotonic wake detect; retries deep idle or finishes on timeout.
+/// Re-arms the deep-idle wait of a cycle that has already left deep idle.
+async fn retry_deep_idle(
+    hub: &Hub,
+    rq: &mut RenderQueue,
+    context: &mut AppContext,
+    runtime: &mut DeviceRuntime<'_>,
+) -> EventOutcome {
+    if let Some(cycle) = context.suspend.as_mut() {
+        cycle.phase = SuspendPhase::ArmingSleep;
+    }
+    if !arm_deep_idle_lease(context).await {
+        tracing::error!("deep idle retry failed: could not acquire cycle lease");
+        finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+        return EventOutcome::Handled;
+    }
+    start_deep_idle_wait(hub, rq, context, runtime).await
+}
+
+/// Polls boottime/monotonic wake detect, parks for a KernelSleep lease, then
+/// retries deep idle or finishes on timeout.
+///
+/// A KernelSleep lease taken and released between two polls ended the wait's
+/// suppression window but does not cancel the suspend: the same cycle re-arms
+/// unless the device woke in the meantime.
 async fn poll_deep_idle_wait(
     hub: &Hub,
     bus: &mut crate::view::Bus,
@@ -1155,6 +1355,33 @@ async fn poll_deep_idle_wait(
     runtime
         .tasks
         .retain(|task| task.id != DeviceTaskId::PollDeepIdleWait);
+
+    if context
+        .suspend
+        .as_ref()
+        .is_some_and(SuspendCycle::is_parked)
+    {
+        if abort_cycle_for_full_inhibit(context, runtime.tasks, runtime.view.as_mut(), hub, rq)
+            .await
+        {
+            return EventOutcome::Handled;
+        }
+        if context
+            .suspend
+            .as_ref()
+            .is_some_and(SuspendCycle::is_parked)
+        {
+            super::external_power::release_stale_external_power_lease(context).await;
+            schedule_device_task(
+                DeviceTaskId::PollDeepIdleWait,
+                Event::PollDeepIdleWait,
+                PARKED_POLL_INTERVAL,
+                hub,
+                runtime.tasks,
+            );
+        }
+        return EventOutcome::Handled;
+    }
 
     let Some(state) = context
         .suspend
@@ -1168,12 +1395,27 @@ async fn poll_deep_idle_wait(
         return EventOutcome::Handled;
     }
 
+    let pre_resolved = if context.inhibitor.kernel_sleep_active() {
+        Some(wake::resolve_wait(context, &state))
+    } else {
+        None
+    };
+    let wake_logged = pre_resolved == Some(PollResult::Woke);
+    if wake_logged {
+        log_wake_source(context, &state).await;
+    }
+    if let Some(outcome) = park_if_kernel_sleep_held(hub, context, runtime).await {
+        return outcome;
+    }
+
     let epoch_current = context
         .suspend
         .as_ref()
         .and_then(|cycle| cycle.wake_lock_epoch)
         .is_some_and(|epoch| context.inhibitor.wake_lock_epoch_is_current(epoch));
-    if !epoch_current {
+    let interrupted_by_kernel_sleep =
+        !epoch_current && context.inhibitor.interrupted_by_kernel_sleep();
+    if !epoch_current && !interrupted_by_kernel_sleep {
         tracing::warn!(
             "deep-idle suppression epoch changed before poll; treating as Full interruption"
         );
@@ -1181,7 +1423,19 @@ async fn poll_deep_idle_wait(
         return EventOutcome::Handled;
     }
 
-    match wake::resolve_wait(context, &state) {
+    let result = pre_resolved.unwrap_or_else(|| wake::resolve_wait(context, &state));
+    if interrupted_by_kernel_sleep && result != PollResult::Woke {
+        tracing::info!("Kernel sleep lease came and went between polls; re-arming deep idle");
+        if !arm_deep_idle_lease(context).await {
+            tracing::error!("deep idle re-arm failed: could not acquire cycle lease");
+            finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+            return EventOutcome::Handled;
+        }
+        leave_deep_idle_keeping_lease(context).await;
+        return retry_deep_idle(hub, rq, context, runtime).await;
+    }
+
+    match result {
         PollResult::StillWaiting => {
             schedule_device_task(
                 DeviceTaskId::PollDeepIdleWait,
@@ -1202,8 +1456,11 @@ async fn poll_deep_idle_wait(
                 "{}",
                 after.format("Left deep idle on %B %-d, %Y at %H:%M:%S.")
             );
-            log_wake_source(context, &state).await;
+            if !wake_logged {
+                log_wake_source(context, &state).await;
+            }
             leave_deep_idle(context).await;
+            super::external_power::sync_external_power_lease(context).await;
             schedule_wake_debounce_alarm(context).await;
             handle_post_wake(hub, bus, rq, context, runtime).await
         }
@@ -1244,16 +1501,7 @@ async fn poll_deep_idle_wait(
             if fallback {
                 return fallback_to_classic(hub, bus, rq, context, runtime).await;
             }
-            if let Some(cycle) = context.suspend.as_mut() {
-                cycle.phase = SuspendPhase::ArmingSleep;
-            }
-            if !arm_deep_idle_lease(context).await {
-                tracing::error!("deep idle retry failed: could not acquire cycle lease");
-                finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
-                return EventOutcome::Handled;
-            }
-            start_deep_idle_wait(hub, rq, context, runtime.view.as_mut(), runtime.tasks).await;
-            EventOutcome::Handled
+            retry_deep_idle(hub, rq, context, runtime).await
         }
     }
 }
@@ -1417,6 +1665,10 @@ fn log_soft_suspend_holders(context: &AppContext, at: &str) {
 enum ClassicSuspendOutcome {
     Slept,
     BlockedByFull,
+    BlockedByKernelSleep,
+    /// External power was connected while the main loop waited for the commit,
+    /// so its cable event is still queued and no lease is held yet.
+    BlockedByExternalPower,
     /// No kernel sleep happened; retry without running wake classification.
     NotSlept,
 }
@@ -1433,6 +1685,9 @@ pub(in crate::device::suspend) struct ClassicCommit {
     /// Waiters currently parked in [`Self::wait_finished`]; test observation seam.
     #[cfg(test)]
     parked_waiters: std::sync::atomic::AtomicUsize,
+    /// Runs once between the wake-lock pause and the final KernelSleep check.
+    #[cfg(test)]
+    after_pause_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// Counts a waiter while it is parked in [`ClassicCommit::wait_finished`].
@@ -1466,7 +1721,21 @@ impl ClassicCommit {
             done: tokio::sync::Notify::new(),
             #[cfg(test)]
             parked_waiters: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            after_pause_hook: std::sync::Mutex::new(None),
         })
+    }
+
+    #[cfg(test)]
+    fn run_after_pause_hook(&self) {
+        let hook = self
+            .after_pause_hook
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     async fn finish(&self, result: ClassicSuspendOutcome) {
@@ -1515,20 +1784,25 @@ async fn disarm_classic_hardware<P: PowerManager>(power: &P) {
     }
 }
 
-/// Ends a Classic commit whose `mem` write must not cross a Full request.
+/// Ends a Classic commit whose `mem` write must not cross a Full or KernelSleep lease.
 ///
-/// The paused wake lock is restored before the caller drops its gate: the
-/// waiting request resumes its own lock only after it registers, and that waits
-/// for this commit's gate.
-async fn back_off_for_full_inhibit<P: PowerManager>(
+/// The paused wake lock is restored before the caller drops its gate: a waiting
+/// Full request resumes its own lock only after it registers, and that waits
+/// for this commit's gate. A KernelSleep holder keeps the nested lease, so the
+/// shared `cadmus` lock comes back for it too.
+async fn back_off_for_classic_inhibit<P: PowerManager>(
     power: &P,
     inhibitor: &crate::device::inhibitor::Inhibitor,
+    blocked_by: Kind,
 ) {
     if matches!(
         inhibitor.resume_soft_suspend_wake_lock().await,
         WakeLockResumeOutcome::RestoreFailed | WakeLockResumeOutcome::WorkerFailed
     ) {
-        tracing::error!("Classic wake-lock restoration failed while backing off for Full");
+        tracing::error!(
+            ?blocked_by,
+            "Classic wake-lock restoration failed on back-off"
+        );
     }
     disarm_classic_hardware(power).await;
 }
@@ -1540,11 +1814,16 @@ async fn back_off_for_full_inhibit<P: PowerManager>(
 /// commit the same way. Once the kernel write starts, dropping the
 /// `DeviceTask` or its waiter cannot select against the write, wake-lock
 /// restoration, or peripheral cleanup.
-async fn run_classic_commit<P: PowerManager + 'static>(
+///
+/// `battery` is set on devices that must not sleep on External power. The main
+/// loop waits for this commit, so a cable connected meanwhile cannot take the
+/// External power lease; the live state is read right before the write instead.
+async fn run_classic_commit<P: PowerManager + 'static, B: Battery + 'static>(
     cancel: tokio_util::sync::CancellationToken,
     commit: std::sync::Arc<ClassicCommit>,
     power: std::sync::Arc<P>,
     inhibitor: std::sync::Arc<crate::device::inhibitor::Inhibitor>,
+    battery: Option<B>,
     plugged: bool,
     shared: bool,
 ) {
@@ -1580,10 +1859,39 @@ async fn run_classic_commit<P: PowerManager + 'static>(
                 disarm_classic_hardware(power.as_ref()).await;
                 ClassicSuspendOutcome::NotSlept
             }
+            WakeLockPauseOutcome::BlockedByKernelSleep => {
+                drop(gate);
+                disarm_classic_hardware(power.as_ref()).await;
+                ClassicSuspendOutcome::BlockedByKernelSleep
+            }
             WakeLockPauseOutcome::Paused(_) => {
                 if inhibitor.full_active() {
-                    back_off_for_full_inhibit(power.as_ref(), inhibitor.as_ref()).await;
+                    back_off_for_classic_inhibit(power.as_ref(), inhibitor.as_ref(), Kind::Full)
+                        .await;
                     return ClassicSuspendOutcome::BlockedByFull;
+                }
+                #[cfg(test)]
+                commit.run_after_pause_hook();
+                if inhibitor.kernel_sleep_active() {
+                    back_off_for_classic_inhibit(
+                        power.as_ref(),
+                        inhibitor.as_ref(),
+                        Kind::KernelSleep,
+                    )
+                    .await;
+                    return ClassicSuspendOutcome::BlockedByKernelSleep;
+                }
+                if let Some(battery) = battery.as_ref()
+                    && super::external_power::external_power_or_battery(battery).await
+                {
+                    tracing::info!("External power connected before Classic suspend, not sleeping");
+                    back_off_for_classic_inhibit(
+                        power.as_ref(),
+                        inhibitor.as_ref(),
+                        Kind::KernelSleep,
+                    )
+                    .await;
+                    return ClassicSuspendOutcome::BlockedByExternalPower;
                 }
                 let suspend_result = power.suspend().await;
                 let suspend_failed = suspend_result.is_err();
@@ -1656,17 +1964,34 @@ async fn perform_suspend_resume(
         }
     };
     let commit = ClassicCommit::new();
+    #[cfg(test)]
+    {
+        *commit
+            .after_pause_hook
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = context.after_classic_pause_hook.take();
+    }
     if let Some(cycle) = context.suspend.as_mut() {
         cycle.classic_commit = Some(Arc::clone(&commit));
     }
     let task_commit = Arc::clone(&commit);
     let inhibitor = Arc::clone(&context.inhibitor);
+    let battery = (!context.device.sleeps_safely_on_external_power())
+        .then(|| context.device.battery().clone());
     let plugged = context.plugged;
     let shared = context.shared;
     runtime.tasks.push(DeviceTask {
         id: DeviceTaskId::ClassicSuspend,
         job: crate::runtime::Job::spawn(move |cancel| {
-            run_classic_commit(cancel, task_commit, power, inhibitor, plugged, shared)
+            run_classic_commit(
+                cancel,
+                task_commit,
+                power,
+                inhibitor,
+                battery,
+                plugged,
+                shared,
+            )
         }),
     });
     let result = commit.take_result().await;
@@ -1762,11 +2087,11 @@ pub(crate) async fn start_cycle_from_auto(
     start_cycle_with_origin(DeferredSuspend::Auto, context, view, hub, bus, rq, tasks).await;
 }
 
-/// Start an explicit suspend cycle: fix kind, show intermission, schedule prepare.
+/// Start an explicit suspend cycle: choose kind, show intermission, schedule prepare.
 ///
 /// Does **not** put the SoC to sleep. Sleep happens later via
-/// [`prepare_for_sleep`] → [`enter_sleep`]. Kind is fixed from soft-suspend
-/// armedness (`DeepIdle` vs `Classic`).
+/// [`prepare_for_sleep`] → [`enter_sleep`]. Kind starts from soft-suspend
+/// armedness (`DeepIdle` vs `Classic`) and is re-picked only when a cycle parks.
 ///
 /// A call while a suspend cycle is already in flight is ignored: it creates no
 /// second cycle and leaves the running cycle's tasks and RTC alarms untouched.

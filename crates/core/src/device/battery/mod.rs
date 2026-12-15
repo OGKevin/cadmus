@@ -59,6 +59,17 @@ impl Status {
     pub fn is_wired(self) -> bool {
         matches!(self, Status::Charging | Status::Charged)
     }
+
+    /// Infers from the charge status whether External power is connected.
+    ///
+    /// Returns [`None`] for [`Status::Unknown`].
+    pub fn external_power(self) -> Option<bool> {
+        match self {
+            Status::Charging | Status::Charged => Some(true),
+            Status::Discharging => Some(false),
+            Status::Unknown => None,
+        }
+    }
 }
 
 /// Shared-readable battery backend.
@@ -74,6 +85,16 @@ pub trait Battery: Send + Sync {
 
     /// Returns charge status for each cell, in the same order as [`Self::capacity`].
     async fn status(&self) -> Result<Vec<Status>, Error>;
+
+    /// Returns whether External power is connected, or [`None`] when unknown.
+    ///
+    /// The default infers it from the onboard cell's [`Self::status`]. Backends
+    /// that can read the charger itself should do so: a device can have
+    /// External power without charging.
+    async fn external_power(&self) -> Result<Option<bool>, Error> {
+        let statuses = self.status().await?;
+        Ok(statuses.first().and_then(|status| status.external_power()))
+    }
 }
 
 #[async_trait]
@@ -84,6 +105,9 @@ impl<T: Battery + ?Sized> Battery for Box<T> {
     async fn status(&self) -> Result<Vec<Status>, Error> {
         (**self).status().await
     }
+    async fn external_power(&self) -> Result<Option<bool>, Error> {
+        (**self).external_power().await
+    }
 }
 
 #[async_trait]
@@ -93,5 +117,8 @@ impl<T: Battery + ?Sized> Battery for Arc<T> {
     }
     async fn status(&self) -> Result<Vec<Status>, Error> {
         (**self).status().await
+    }
+    async fn external_power(&self) -> Result<Option<bool>, Error> {
+        (**self).external_power().await
     }
 }

@@ -17,9 +17,10 @@
 //!   accounting stays live. Resume re-locks only when holders remain.
 //!
 //! All hardware writes go through one [`UnlockInner::reconcile`] loop. The loop
-//! computes demand from live Full holders, suppression, leases, and the grace
-//! deadline, then serializes one sysfs writer at a time. A completed write is
-//! the only evidence that `held` changed: a failed write returns a typed error
+//! computes demand from live Full and KernelSleep holders, suppression,
+//! leases, and the grace deadline, then serializes one sysfs writer at a time.
+//! A completed write is the only evidence that `held` changed: a failed write
+//! returns a typed error
 //! instead of pretending the intended state was applied.
 //!
 //! # Architecture
@@ -83,6 +84,10 @@ struct UnlockState {
     held: bool,
     /// The live suppression window and the epoch that identifies it.
     suppression: Suppression,
+    /// Which inhibition kind ended the pause window, kept after the holder
+    /// drops so a pause that raced the interruption reports the right blocker.
+    interrupted_by_full: bool,
+    interrupted_by_kernel_sleep: bool,
     /// While true, another thread owns the sysfs write and only it may clear it.
     writing: bool,
     paths: SoftSuspendPaths,
@@ -97,6 +102,7 @@ struct UnlockInner {
     pins: AtomicUsize,
     tracker: OnceLock<WeakLeaseTracker>,
     full_tracker: OnceLock<WeakLeaseTracker>,
+    kernel_sleep_tracker: OnceLock<WeakLeaseTracker>,
     #[cfg(all(test, target_os = "linux"))]
     write_hook: Mutex<Option<WakeWriteHook>>,
 }
@@ -110,6 +116,8 @@ impl UnlockInner {
                 due_at: None,
                 held: false,
                 suppression: Suppression::default(),
+                interrupted_by_full: false,
+                interrupted_by_kernel_sleep: false,
                 writing: false,
                 paths,
                 shutdown: false,
@@ -119,6 +127,7 @@ impl UnlockInner {
             pins: AtomicUsize::new(0),
             tracker: OnceLock::new(),
             full_tracker: OnceLock::new(),
+            kernel_sleep_tracker: OnceLock::new(),
             #[cfg(all(test, target_os = "linux"))]
             write_hook: Mutex::new(None),
         });
@@ -210,6 +219,12 @@ impl UnlockInner {
             .is_some_and(|tracker| !tracker.is_empty())
     }
 
+    fn has_kernel_sleep_holders(&self) -> bool {
+        self.kernel_sleep_tracker
+            .get()
+            .is_some_and(|tracker| !tracker.is_empty())
+    }
+
     fn bind_tracker(&self, tracker: &LeaseTracker) {
         let _ = self.tracker.set(tracker.downgrade());
     }
@@ -218,10 +233,16 @@ impl UnlockInner {
         let _ = self.full_tracker.set(tracker);
     }
 
+    fn set_kernel_sleep_tracker(&self, tracker: WeakLeaseTracker) {
+        let _ = self.kernel_sleep_tracker.set(tracker);
+    }
+
     /// Computes kernel demand and clears suppression before waiting on I/O.
     ///
-    /// Full acquisition invalidates the pause epoch here, while its intent is
-    /// live, rather than relying on a holder count sampled after the write.
+    /// Full and KernelSleep acquisition invalidate the pause epoch here, while
+    /// the intent is live, rather than relying on a holder count sampled after
+    /// the write. Either holder re-takes the `cadmus` lock and ends suppression,
+    /// because neither may let autosleep sleep the device.
     ///
     /// A “past epoch” is a generation recorded for an older sleep leg, not a
     /// timestamp. It is no longer current once suppression ends or its value
@@ -236,6 +257,13 @@ impl UnlockInner {
             return false;
         }
         if self.has_full_holders() {
+            state.interrupted_by_full = true;
+            state.suppression.end();
+            state.due_at = None;
+            return true;
+        }
+        if self.has_kernel_sleep_holders() {
+            state.interrupted_by_kernel_sleep = true;
             state.suppression.end();
             state.due_at = None;
             return true;
@@ -425,6 +453,11 @@ impl UnlockInner {
             if self.has_full_holders() {
                 return WakeLockPauseOutcome::BlockedByFull;
             }
+            if self.has_kernel_sleep_holders() {
+                return WakeLockPauseOutcome::BlockedByKernelSleep;
+            }
+            state.interrupted_by_full = false;
+            state.interrupted_by_kernel_sleep = false;
             state.suppression.begin()
         };
         {
@@ -437,7 +470,13 @@ impl UnlockInner {
             Ok(_) => {
                 let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if !state.suppression.is_current(epoch) {
-                    return WakeLockPauseOutcome::BlockedByFull;
+                    if state.interrupted_by_full {
+                        return WakeLockPauseOutcome::BlockedByFull;
+                    }
+                    if state.interrupted_by_kernel_sleep {
+                        return WakeLockPauseOutcome::BlockedByKernelSleep;
+                    }
+                    return WakeLockPauseOutcome::UnlockFailed;
                 }
                 if state.held || state.writing {
                     return WakeLockPauseOutcome::UnlockFailed;
@@ -461,6 +500,11 @@ impl UnlockInner {
     fn wake_lock_epoch_is_current(&self, epoch: SuppressionEpoch) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.suppression.is_current(epoch)
+    }
+
+    fn interrupted_by_kernel_sleep(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.interrupted_by_kernel_sleep && !state.interrupted_by_full
     }
 
     fn resume_now(&self, grace: Duration) -> WakeLockResumeOutcome {
@@ -628,11 +672,19 @@ impl WakeLock {
         self.armer.unlock.set_full_tracker(tracker);
     }
 
+    /// Tracks KernelSleep holders so their nested lease keeps the wake lock
+    /// even while a suspend leg tries to suppress it.
+    pub(crate) fn set_kernel_sleep_tracker(&self, tracker: WeakLeaseTracker) {
+        self.armer.unlock.set_kernel_sleep_tracker(tracker);
+    }
+
     /// Releases `cadmus` and suppresses wake-lock writes until [`Self::resume`].
     ///
-    /// A transient Full interruption returns `BlockedByFull` even when the
-    /// holder has already gone away: Full registration invalidates the pause
-    /// epoch before its release can clear it.
+    /// A transient Full or KernelSleep interruption returns the kind's blocking
+    /// outcome even when the holder has already gone away: registration
+    /// invalidates the pause epoch before its release can clear it. If the
+    /// window ended without either kind, the pause is not confirmed and reports
+    /// [`WakeLockPauseOutcome::UnlockFailed`].
     pub(crate) async fn pause(&self) -> WakeLockPauseOutcome {
         self.armer.unlock.pause().await
     }
@@ -648,6 +700,10 @@ impl WakeLock {
 
     pub(crate) fn wake_lock_epoch_is_current(&self, epoch: SuppressionEpoch) -> bool {
         self.armer.unlock.wake_lock_epoch_is_current(epoch)
+    }
+
+    pub(crate) fn interrupted_by_kernel_sleep(&self) -> bool {
+        self.armer.unlock.interrupted_by_kernel_sleep()
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), InhibitorError> {

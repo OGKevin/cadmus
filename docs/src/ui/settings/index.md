@@ -33,3 +33,6 @@ Use the **Power** tab for sleep-related options:
 - **Auto Suspend** — minutes of inactivity before a full suspend.
 - **Auto Power Off** — days of inactivity before power off.
 - **Enable Sleep Cover** — suspend when the cover closes.
+
+Some Kobo models do not sleep while connected to a charger or computer. See
+[On a charger or computer](../../soft-suspend.md#on-a-charger-or-computer).

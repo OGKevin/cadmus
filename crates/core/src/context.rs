@@ -86,6 +86,10 @@ pub struct Context<D: Device> {
     /// Active explicit suspend cycle; `None` means interactive.
     #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     pub(crate) suspend: Option<crate::device::suspend::SuspendCycle>,
+    /// KernelSleep lease held while the device has External power and cannot
+    /// sleep safely on it; owned by the Kobo lifecycle.
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
+    pub(crate) external_power_lease: Option<InhibitorGuard>,
     /// Queued when [`crate::device::suspend::start_cycle`] was refused while
     /// [`crate::device::inhibitor::Kind::Full`] was active, or when Auto Suspend
     /// was refused while [`crate::device::inhibitor::Kind::Full`] or
@@ -104,6 +108,12 @@ pub struct Context<D: Device> {
     pub mdns: MdnsSession,
     /// Top-level inhibitor: SoftSuspend settings, Full and Sleep holders, wake locks, LED.
     pub inhibitor: Arc<Inhibitor>,
+    /// Shared status-LED arbiter used by suspend and inhibition indications.
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
+    pub(crate) status_led: Arc<StatusLed>,
+    /// Test-only hook run after a Classic wake-lock pause, before the sleep check.
+    #[cfg(all(test, feature = "kobo"))]
+    pub(crate) after_classic_pause_hook: Option<Box<dyn FnOnce() + Send>>,
     /// Test-only inject queue for deep-idle wait outcomes.
     #[cfg(all(test, feature = "kobo"))]
     pub(crate) deep_idle_poll_inject:
@@ -170,6 +180,9 @@ impl<D: Device> Context<D> {
                 WifiSession::unavailable(wifi_mode)
             }
         };
+        #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
+        let inhibitor = <D as DeviceHardware>::inhibitor(&device, Arc::clone(&status_led));
+        #[cfg(not(any(feature = "kobo", all(docsrs, target_os = "linux"))))]
         let inhibitor = <D as DeviceHardware>::inhibitor(&device, status_led);
         let startup_lease = inhibitor
             .acquire(Kind::SoftSuspend, SoftSuspendName::Startup)
@@ -212,11 +225,17 @@ impl<D: Device> Context<D> {
             #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             suspend: None,
             #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
+            external_power_lease: None,
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             deferred_suspend: None,
             wifi_session,
             api: ApiSession::new(),
             mdns: MdnsSession::new(),
             inhibitor,
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
+            status_led,
+            #[cfg(all(test, feature = "kobo"))]
+            after_classic_pause_hook: None,
             #[cfg(all(test, feature = "kobo"))]
             deep_idle_poll_inject: std::collections::VecDeque::new(),
             #[cfg(all(test, feature = "kobo", target_os = "linux"))]

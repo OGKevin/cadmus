@@ -517,9 +517,46 @@ mod tests {
     }
 
     #[test]
-    fn startup_priority_outranks_full_inhibit() {
+    fn priority_order_places_parked_between_soft_and_full() {
         assert!(LedPriority::Startup > LedPriority::FullInhibit);
+        assert!(LedPriority::FullInhibit > LedPriority::Parked);
+        assert!(LedPriority::Parked > LedPriority::SoftIndicate);
+        assert!(LedPriority::Startup > LedPriority::Parked);
         assert!(LedPriority::FullInhibit > LedPriority::SoftIndicate);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn parked_solid_on_yields_to_full_pulse_and_returns_on_release() {
+        let leds = Arc::new(CountingLeds {
+            on_calls: AtomicU32::new(0),
+            off_calls: Arc::new(AtomicU32::new(0)),
+            on_first_on: None,
+        });
+        let status_led = StatusLed::new(leds.clone());
+        let _parked = status_led.install("parked", LedPriority::Parked, LedPattern::SolidOn);
+        wait_for(|| leds.on_calls.load(Ordering::SeqCst) >= 1).await;
+
+        let off_before_full = leds.off_calls.load(Ordering::SeqCst);
+        let full = status_led.install(
+            "full-inhibit",
+            LedPriority::FullInhibit,
+            LedPattern::Blink {
+                on: Duration::from_millis(20),
+                off: Duration::from_millis(20),
+            },
+        );
+        wait_for(|| leds.off_calls.load(Ordering::SeqCst) > off_before_full).await;
+
+        let on_before_release = leds.on_calls.load(Ordering::SeqCst);
+        drop(full);
+        wait_for(|| leds.on_calls.load(Ordering::SeqCst) > on_before_release).await;
+        let off_after_release = leds.off_calls.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            leds.off_calls.load(Ordering::SeqCst),
+            off_after_release,
+            "parked solid-on must not blink after the Full pulse is released"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

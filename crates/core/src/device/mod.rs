@@ -277,6 +277,14 @@ pub trait DeviceIdentity: Send {
     /// coordinate transforms and button maps.
     // TODO(OGKevin): this should be a newtype
     fn mark(&self) -> u8;
+
+    /// Returns whether the device can enter kernel sleep on External power.
+    ///
+    /// MTK Kobos (Libra Colour, Clara BW, Clara Colour) can break the display
+    /// pipeline after a Classic suspend on External power, so Cadmus must not
+    /// let them sleep while plugged. See
+    /// `docs/src/investigations/kobo/mtk-suspend-on-external-power.md`.
+    fn sleeps_safely_on_external_power(&self) -> bool;
 }
 
 /// Device capabilities: frontlight kind, sensors, buttons, and color.

@@ -30,6 +30,10 @@ macro_rules! forward_device_identity {
             fn mark(&self) -> u8 {
                 $crate::device::DeviceIdentity::mark(&self.$field)
             }
+
+            fn sleeps_safely_on_external_power(&self) -> bool {
+                $crate::device::DeviceIdentity::sleeps_safely_on_external_power(&self.$field)
+            }
         }
     };
 }

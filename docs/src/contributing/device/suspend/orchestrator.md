@@ -2,93 +2,43 @@
 
 # Suspend orchestrator
 
-**Explicit suspend**: intermission UI, prepare teardown, then kernel sleep.
-Shared code in
-<a href="/api/cadmus_core/device/suspend/index.html">`device::suspend`</a>
-(`crates/core/src/device/suspend/`). Separate from opportunistic
-[Soft suspend](soft-suspend.md) and
-[Kobo platform hooks](kobo/suspend.md); the emulator does not drive it.
+Runs every explicit suspend. The phase machine and function roles are in the
+<a href="/api/cadmus_core/device/suspend/index.html">`device::suspend`</a> API
+docs; this page covers the kernel behaviour behind them.
 
-Callers that mean "go to sleep" (power button, Auto Suspend RTC, sleep cover)
-call
-<a href="/api/cadmus_core/device/suspend/orchestrator/fn.start_cycle.html">`start_cycle`</a>,
-**not**
-<a href="/api/cadmus_core/device/suspend/orchestrator/fn.enter_sleep.html">`enter_sleep`</a>:
-`Event::Suspend` and `AlarmType::Suspend` mean **enter sleep now** after
-prepare. Only [Full](inhibitor.md) gates `start_cycle`; [Sleep](inhibitor.md)
-defers only the Auto Suspend path.
+To put the device to sleep, call
+<a href="/api/cadmus_core/device/suspend/orchestrator/fn.start_cycle.html">`start_cycle`</a>.
+`Event::Suspend` does not start a suspend: it means "enter kernel sleep now" and
+belongs to a cycle that is already prepared.
 
-## Kind and phase
+## Kernel behaviour
 
-The kind is fixed once at `start_cycle` from Soft suspend armedness: `DeepIdle`
-when armed, otherwise `Classic`. If the DeepIdle cycle lease cannot be acquired,
-`start_cycle` switches the cycle to `Classic` before scheduling prepare. Do not
-re-pick the kind mid-cycle; WakeDebounce and CalendarUpdate re-entry keep the
-cycle's kind.
+- **Autosleep reports no errors.** When the kernel refuses to autosleep, the only
+  symptom is that nothing happens until the wait times out. After three timeouts
+  the cycle falls back to Classic, whose write does return an error.
+- **`state=mem` is rejected while autosleep is armed**, so that fallback has to
+  disarm autosleep first.
+- **Autosleep waits for active wakeup sources; `state=mem` does not.** The kernel
+  checks them for a direct write only after a `wakeup_count` handshake, which
+  Cadmus does not do. A connected USB cable is such a source.
+- **A `state=mem` write cannot be cancelled.** It blocks until the device wakes,
+  so anything that must prevent sleep has to be checked before it.
+- **Wakes are detected by comparing `CLOCK_BOOTTIME` with `CLOCK_MONOTONIC`.**
+  Only the first advances during sleep, and neither jumps on an NTP step.
 
-`finish_cycle` is the only teardown path, and it restores the wake lock only
-when the exiting leg still owns suppression, so one leg never restores twice.
+## Reading wake logs
 
-## Sleep backends
-
-`PowerManager` is async end to end, but its sysfs and `sync()` work runs on the
-runtime's capped blocking pool, not on the reactor workers.
-
-**Classic** runs one owned commit. Cancellation is cooperative only before the
-gate token is acquired; after that, dropping the task or its waiter cannot
-cancel the write, wake-lock restoration, or peripheral cleanup, and cycle
-finish/shutdown drain the commit. A preparation failure, unlock failure, or
-`mem` failure is **not** a wake: only a successful `mem` runs post-wake alarm
-classification. A Classic suspend with no cycle is refused while Soft suspend is
-armed, and Auto Suspend is rescheduled instead.
-
-**DeepIdle** sleeps through autosleep rather than the blocking `state=mem`
-write. The pre-sleep alarm state is captured before autosleep is armed; the
-boottime and monotonic anchors are captured after arming and `sync()`
-immediately before the pause because they drive wake detection. Post-wake
-claims follow the hardware slot: a disabled RTC alarm means the kernel consumed
-it, so the due logical alarms are claimed; a still-armed slot means the
-interrupt arrived without delivery (an alarm beyond the chip's range), so the
-slot is re-armed instead. The suppression epoch ensures a pause ticket from an
-earlier leg is never current, so a Full inhibition lease that arrives and leaves
-between pause and the next poll still aborts the cycle.
-
-Last-moment Full checks happen at the DeepIdle pause and the Classic commit
-boundary: a Full acquired mid-cycle aborts before sleep, or after Classic
-cleanup once the `mem` write is committed — see
-[Deferred Explicit suspend](inhibitor.md#deferred-explicit-suspend).
-
-## Deep-idle wake detect
-
-Wake detection compares `CLOCK_BOOTTIME` against `CLOCK_MONOTONIC`, so an NTP
-step does not look like a wake.
-
-After three consecutive timed-out waits the cycle falls back to `Classic` and
-disarms autosleep for the rest of the cycle, because the kernel rejects
-`state=mem` while autosleep is armed, which would turn every attempt into the
-same guard error; `finish_cycle` restores the stashed mode. The first timeout of
-a failing cycle logs the lease holders and kernel wake state once, because
-autosleep refusals carry no errno.
-
-## Wake-source telemetry
-
-On Linux each detected deep-idle wake logs one `Primary deep-idle wake` record,
-then one `Wake classified` line naming a User or Unattended wake and its cause.
-An RTC that fires with no alarm due logs `RTC fired early`; see
+Each deep-idle wake logs `Primary deep-idle wake` and then `Wake classified`. An
+RTC that fires with no alarm due logs `RTC fired early`; see
 [Time and RTC](../time.md#alarm-limits) for why.
 
-What the fields cannot say matters more than what they contain:
-
-- `wake_irq` is read inside the wake path because the kernel clears it on the
-  next suspend. A missing value means "not reported", not "no hardware wake".
-- `wake_irq_name` names the owning `/proc/interrupts` row. A parent controller
-  such as the PMIC does not identify its child, so compare per-IRQ counters
-  before naming a source.
-- `unmanaged_alarm_candidate` only reports that the hardware slot and the
-  earliest future logical alarm disagree. The kernel records no writer for the
-  slot, so this is a candidate, never proof of who wrote it.
-- IRQ deltas are evidence of activity between samples, not proof of wake
-  causation; they can also include activity before sleep or after wake. A
-  `partial` status explains which rows could not be compared.
+- A missing `wake_irq` means "not reported", not "no hardware wake". The kernel
+  clears it on the next suspend.
+- `wake_irq_name` can name a parent controller such as the PMIC, which does not
+  say which child woke the device. Compare the per-IRQ counters first.
+- `unmanaged_alarm_candidate` means the hardware alarm and the Cadmus schedule
+  disagree. The kernel does not record who wrote the alarm.
+- IRQ deltas show activity between two samples. That can include activity before
+  sleep or after the wake, so they do not prove what caused it.
 
 <!-- i18n:skip-end -->
