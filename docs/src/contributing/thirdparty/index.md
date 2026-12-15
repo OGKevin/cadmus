@@ -38,10 +38,15 @@ that checkout.
 | gumbo     | [gumbo-parser/gumbo-parser](https://github.com/gumbo-parser/gumbo-parser) | Meson cross file only     | [Gumbo](gumbo.md)         |
 | djvulibre | [barak/djvulibre](https://github.com/barak/djvulibre)                     | Yes (`kobo/`)             | [DjVuLibre](djvulibre.md) |
 | mupdf     | [ArtifexSoftware/mupdf](https://github.com/ArtifexSoftware/mupdf)         | Yes (`generic/`, `kobo/`) | [MuPDF](mupdf.md)         |
+| FBInk     | [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk)                           | No                        | [FFI](ffi-bindings.md)    |
 
 Other submodules (for example `thirdparty/sqlite`, fonts, mdbook helpers) are
 not in `LIBRARY_NAMES` but follow the same submodule workflow. Custom SQLite
 build notes: [SQLite](sqlite.md).
+
+Generated FFI declarations for FreeType, HarfBuzz, DjVuLibre, MuPDF, the Linux
+UAPI headers and the FBInk Kobo drivers are built from these headers. See
+[FFI bindings](ffi-bindings.md).
 
 ## Submodule upgrades
 
