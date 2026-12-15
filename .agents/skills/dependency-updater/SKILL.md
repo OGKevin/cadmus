@@ -154,6 +154,43 @@ new version so the intent is explicit, e.g.:
 toml = "1.1.2"
 ```
 
+### Cargo `--precise` conflicts with a shared transitive dependency pin
+
+**Affects:** Cargo workspaces where multiple crates depend on one transitive
+crate and a lockfile-only update (the default cargo `rangeStrategy=auto` is
+`update-lockfile`) bumps a crate to a version requiring a newer transitive
+dependency than another locked crate pins.
+
+**Symptom:** Renovate runs
+`cargo update --manifest-path <crate>/Cargo.toml --package pkg@old --precise new`
+and Cargo fails with:
+
+```text
+error: failed to select a version for `constant_time_eq`.
+    ... required by package `zip v9.3.0`
+versions that meet the requirements `^0.6.1` (locked to 0.6.1) are: 0.6.1
+all possible versions conflict with previously selected packages
+  previously selected package `constant_time_eq v0.6.2`
+    ... which satisfies dependency `constant_time_eq = "^0.6.2"` of package `blake3 v1.8.9`
+```
+
+Renovate only retries `error: package ID specification` errors, so this aborts
+the artifact update. See: <https://github.com/renovatebot/renovate/pull/38706>,
+<https://github.com/renovatebot/renovate/issues/29620>
+
+**Fix:** Pass the shared transitive crate as an extra package spec after the
+precise target; Cargo applies `--precise` to the first spec and allows the
+second to move to a compatible version:
+
+```bash
+cargo update -p blake3@1.8.7 --precise 1.8.9 -p constant_time_eq@0.6.1
+```
+
+Also bump the manifest requirement to the new version and run
+`cargo update --workspace` so Renovate uses the manifest-bump path
+(`rangeStrategy=bump`, which skips `--precise`) in future updates. This repo
+sets `rangeStrategy: "bump"` for Cargo crate dependencies in `renovate.jsonc`.
+
 ## Important guidelines
 
 1. **Never downgrade security updates** — find forward-compatible solutions
