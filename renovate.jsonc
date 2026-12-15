@@ -3,6 +3,7 @@
 //   Use matchDepNames for path-based rules (e.g. google-fonts schedule); matchPackageNames alone won't match the path.
 // - custom.regex pins match on matchDepNames (depNameTemplate); use matchPackageNames when packageNameTemplate is set.
 // - Schedules use UTC cron syntax.
+// - npmrc is merged into repo .npmrc (npmrcMerge) so npm 12 allows registry tarball URLs during artifact updates; see npm/cli#9800.
 {
   "extends": [
     "config:recommended",
@@ -20,6 +21,8 @@
   },
   "labels": ["automated", "dependencies"],
   "postUpdateOptions": ["npmInstallTwice"],
+  "npmrc": "allow-remote=all",
+  "npmrcMerge": true,
   "reviewers": ["OGKevin"],
   "git-submodules": {
     "enabled": true
@@ -38,6 +41,12 @@
       "matchJsonata": ["isBreaking != true"],
       "groupName": "Rust non-major dependencies",
       "groupSlug": "rust-non-major"
+    },
+    {
+      "description": "Bump Cargo.toml lower bounds so Renovate resolves lockfile updates with cargo update --workspace instead of per-crate --precise, which fails when a new crate needs a shared transitive dependency still pinned in Cargo.lock",
+      "matchManagers": ["cargo"],
+      "matchDatasources": ["crate"],
+      "rangeStrategy": "bump"
     },
     {
       "description": "sntpc-net-std version pins to a matching sntpc release",
