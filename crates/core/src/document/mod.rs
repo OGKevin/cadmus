@@ -652,6 +652,60 @@ const HWINFO_KEYS: [&str; 19] = [
     "Wifi",
 ];
 
+#[cfg(target_os = "linux")]
+const PF_KTHREAD: u64 = 0x0020_0000;
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProcStat {
+    state: char,
+    flags: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl ProcStat {
+    fn parse(line: &str) -> Option<Self> {
+        let (_, fields) = line.rsplit_once(')')?;
+        let mut fields = fields.split_whitespace();
+        let state = fields.next()?.chars().next()?;
+        let flags = fields.nth(5)?.parse().ok()?;
+        Some(Self { state, flags })
+    }
+
+    fn is_kernel_thread_in_d_state(&self) -> bool {
+        self.state == 'D' && self.flags & PF_KTHREAD != 0
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn count_kernel_threads_in_d_state() -> usize {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|entry| fs::read_to_string(entry.path().join("stat")).ok())
+        .filter_map(|line| ProcStat::parse(&line))
+        .filter(ProcStat::is_kernel_thread_in_d_state)
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+fn load_averages_excluding(load: (f64, f64, f64), excluded: usize) -> (f64, f64, f64) {
+    let excluded = excluded as f64;
+    (
+        (load.0 - excluded).max(0.0),
+        (load.1 - excluded).max(0.0),
+        (load.2 - excluded).max(0.0),
+    )
+}
+
 pub fn sys_info_as_html(
     model: crate::device::Model,
     mark: u8,
@@ -720,25 +774,44 @@ pub fn sys_info_as_html(
     }
 
     #[cfg(target_os = "linux")]
-    if let Ok(info) = sysinfo::sysinfo() {
-        buf.push_str("\t\t\t<tr>\n");
-        buf.push_str("\t\t\t\t<td>Memory (Free / Total)</td>\n");
-        buf.push_str(&format!(
-            "\t\t\t\t<td>{} / {}</td>\n",
-            info.ram_unused().human_size(),
-            info.ram_total().human_size()
-        ));
-        buf.push_str("\t\t\t</tr>\n");
-        let load = info.load_average();
-        buf.push_str("\t\t\t<tr>\n");
-        buf.push_str("\t\t\t\t<td>Load Average</td>\n");
-        buf.push_str(&format!(
-            "\t\t\t\t<td>{:.1}% {:.1}% {:.1}%</td>\n",
-            load.0 * 100.0,
-            load.1 * 100.0,
-            load.2 * 100.0
-        ));
-        buf.push_str("\t\t\t</tr>\n");
+    {
+        if let Some((available, total)) = crate::memory::available_and_total_memory() {
+            buf.push_str("\t\t\t<tr>\n");
+            buf.push_str("\t\t\t\t<td>Memory (Available / Total)</td>\n");
+            buf.push_str(&format!(
+                "\t\t\t\t<td>{} / {}</td>\n",
+                available.human_size(),
+                total.human_size()
+            ));
+            buf.push_str("\t\t\t</tr>\n");
+        }
+
+        if let Ok(info) = sysinfo::sysinfo() {
+            let load = info.load_average();
+            let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+            buf.push_str("\t\t\t<tr>\n");
+            buf.push_str("\t\t\t\t<td>Load Average</td>\n");
+            buf.push_str(&format!(
+                "\t\t\t\t<td>{:.2} {:.2} {:.2} ({} CPUs)</td>\n",
+                load.0, load.1, load.2, cpus
+            ));
+            buf.push_str("\t\t\t</tr>\n");
+
+            let excluded = count_kernel_threads_in_d_state();
+            if excluded > 0 {
+                let adjusted = load_averages_excluding(load, excluded);
+                buf.push_str("\t\t\t<tr>\n");
+                buf.push_str(&format!(
+                    "\t\t\t\t<td>Load Average (excl. {} kernel threads)</td>\n",
+                    excluded
+                ));
+                buf.push_str(&format!(
+                    "\t\t\t\t<td>{:.2} {:.2} {:.2}</td>\n",
+                    adjusted.0, adjusted.1, adjusted.2
+                ));
+                buf.push_str("\t\t\t</tr>\n");
+            }
+        }
     }
 
     buf.push_str("\t\t\t<tr class=\"sep\"></tr>\n");
@@ -846,5 +919,51 @@ mod tests {
         let html = sys_info_as_html(crate::device::Model::TestDevice, 7, None);
         assert!(!html.contains("IP Address"));
         assert!(!html.contains("Wi-Fi Network"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_stat_parses_comm_with_spaces_and_parens() {
+        let line = "1234 (kworker (0:1) h) D 2 0 0 0 -1 2129984 0 0";
+        assert_eq!(
+            ProcStat::parse(line),
+            Some(ProcStat {
+                state: 'D',
+                flags: 2129984,
+            })
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_stat_matches_only_kernel_threads_in_d_state() {
+        let kthread_d = "2 (kthreadd) D 0 0 0 0 -1 2129984 0 0";
+        let userspace_d = "100 (app) D 1 2 3 4 5 4194560 0 0";
+        let kthread_s = "3 (kworker) S 2 0 0 0 -1 2129984 0 0";
+        assert!(
+            ProcStat::parse(kthread_d)
+                .unwrap()
+                .is_kernel_thread_in_d_state()
+        );
+        assert!(
+            !ProcStat::parse(userspace_d)
+                .unwrap()
+                .is_kernel_thread_in_d_state()
+        );
+        assert!(
+            !ProcStat::parse(kthread_s)
+                .unwrap()
+                .is_kernel_thread_in_d_state()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn load_averages_excluding_floors_at_zero() {
+        assert_eq!(load_averages_excluding((5.0, 4.5, 1.0), 2), (3.0, 2.5, 0.0));
+        assert_eq!(
+            load_averages_excluding((0.25, 0.5, 0.75), 1),
+            (0.0, 0.0, 0.0)
+        );
     }
 }

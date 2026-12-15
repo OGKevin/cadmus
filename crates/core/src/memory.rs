@@ -39,15 +39,20 @@ pub enum BufferPath {
     Stream,
 }
 
+/// Returns available and total RAM in bytes.
+pub(crate) fn available_and_total_memory() -> Option<(u64, u64)> {
+    let system = system()?;
+    let mut system = system.lock().unwrap_or_else(|e| e.into_inner());
+    system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+    Some((system.available_memory(), system.total_memory()))
+}
+
 /// Returns whether `needed_bytes` fits in available RAM after the safety margin.
 #[must_use]
 pub fn choose_buffer_path(needed_bytes: u64) -> BufferPath {
-    let Some(system) = system() else {
+    let Some((available, _)) = available_and_total_memory() else {
         return BufferPath::Stream;
     };
-    let mut system = system.lock().unwrap_or_else(|e| e.into_inner());
-    system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-    let available = system.available_memory();
     let budget = (available as f64 * (1.0 - AVAILABLE_MARGIN)) as u64;
     let path = if needed_bytes <= budget {
         BufferPath::InMemory
