@@ -3062,6 +3062,12 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
             .is_none(),
         "the rejected sign-in must be deleted"
     );
+    let sign_in = state.sign_in().await;
+    assert_eq!(
+        sign_in.state.to_i32(),
+        public_proto::SignInState::SignedOut as i32,
+        "a rejected sign-in must report signed out"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3189,6 +3195,80 @@ async fn approval_is_visible_through_get_sign_in() {
             .await
             .unwrap()
             .is_some()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_during_the_token_read_is_not_reported_signed_out() {
+    use crate::device::wifi::WifiSession;
+    use crate::github::device_flow::DeviceFlowReport;
+    use crate::runtime::Job;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    let _shared = SHARED_SIGN_IN.lock().await;
+    let harness = DeviceRuntimeHarness::new().await;
+    let install_dir = harness.context.device.install_dir();
+    crate::github::device_flow::delete_token(&install_dir)
+        .await
+        .unwrap();
+    let sinks: Arc<Mutex<Vec<super::ota::FlowSink>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&sinks);
+    let flow = Arc::new(
+        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+            captured.lock().unwrap().push(sink);
+            Job::spawn(|cancel| async move { cancel.cancelled().await })
+        },
+    );
+    let state = super::ota::OtaRpc::test(
+        install_dir.clone(),
+        harness.context.device.tmp_dir(),
+        harness.context.wifi_session.clone(),
+        None,
+        Some(flow),
+    );
+    let started = state.start_sign_in().await;
+    assert_eq!(
+        started.state.to_i32(),
+        public_proto::SignInState::Pending as i32
+    );
+    let sink = sinks.lock().unwrap()[0].clone();
+
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let resume = Arc::new(tokio::sync::Semaphore::new(0));
+    let reached_hook = Arc::clone(&reached);
+    let resume_hook = Arc::clone(&resume);
+    state.set_auth_load_hook(Some(move || {
+        let reached = Arc::clone(&reached_hook);
+        let resume = Arc::clone(&resume_hook);
+        async move {
+            reached.notify_one();
+            let _permit = resume.acquire().await.expect("resume permit");
+        }
+    }));
+
+    let token = secrecy::SecretString::from("approved-token".to_owned());
+    let save_token = token.clone();
+    let sign_in = state.sign_in();
+    let driver = async {
+        reached.notified().await;
+        crate::github::device_flow::save_token(&save_token, &install_dir)
+            .await
+            .expect("save approved token");
+        sink(DeviceFlowReport::Approved {
+            token: token.clone(),
+        });
+        resume.add_permits(1);
+    };
+    let (result, ()) = tokio::join!(sign_in, driver);
+    assert_ne!(
+        result.state.to_i32(),
+        public_proto::SignInState::SignedOut as i32,
+        "an approval during the token read must not be reported signed out"
+    );
+    assert_eq!(
+        state.sign_in().await.state.to_i32(),
+        public_proto::SignInState::SignedIn as i32
     );
 }
 

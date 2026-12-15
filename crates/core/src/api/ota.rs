@@ -65,6 +65,10 @@ pub(crate) type FlowSink = Arc<dyn Fn(DeviceFlowReport) + Send + Sync>;
 pub(crate) type FlowSpawner =
     Arc<dyn Fn(PathBuf, Arc<WifiSession>, FlowSink) -> Job<()> + Send + Sync>;
 
+#[cfg(test)]
+type AuthLoadHook =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 /// Current state of the one sign-in a Companion session may run.
 #[derive(Clone)]
 enum SignInStatus {
@@ -157,6 +161,8 @@ pub(crate) struct OtaRpc {
     hand_off_pending: AtomicBool,
     #[cfg(test)]
     api_base: Option<http::Uri>,
+    #[cfg(test)]
+    auth_load_hook: Mutex<Option<AuthLoadHook>>,
 }
 
 /// Drain one Ota command on the main loop.
@@ -226,6 +232,8 @@ impl OtaRpc {
             hand_off_pending: AtomicBool::new(false),
             #[cfg(test)]
             api_base: None,
+            #[cfg(test)]
+            auth_load_hook: Mutex::new(None),
         }
     }
 
@@ -234,6 +242,18 @@ impl OtaRpc {
     pub(crate) fn with_api_base(mut self, base: Option<http::Uri>) -> Self {
         self.api_base = base;
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_auth_load_hook<F, Fut>(&self, hook: Option<F>)
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        *lock(&self.auth_load_hook) = hook.map(|hook| {
+            let hook: AuthLoadHook = Arc::new(move || Box::pin(hook()));
+            hook
+        });
     }
 
     #[cfg(test)]
@@ -276,6 +296,13 @@ impl OtaRpc {
         let mut auth = ResolvedAuth::load(&self.install_dir)
             .await
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
+        #[cfg(test)]
+        {
+            let hook = lock(&self.auth_load_hook).clone();
+            if let Some(hook) = hook {
+                hook().await;
+            }
+        }
         let mut credentials = lock(&self.credentials);
         let saved = auth.saved_token();
         let unchanged = match (&credentials.saved, saved) {
@@ -552,8 +579,14 @@ impl OtaRpc {
         Ok(status)
     }
 
+    /// Reports the sign-in slot and saved credential.
+    ///
+    /// Read the slot before auth: approval saves the token before publishing
+    /// `Approved`, so pairing a stale auth read with a later `Approved`
+    /// snapshot must not report signed out.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) async fn sign_in(&self) -> SignIn {
+        let status = lock(&self.sign_in).clone();
         let saved = self
             .load_auth()
             .await
@@ -562,7 +595,6 @@ impl OtaRpc {
         if saved.is_some() {
             return signed_in_proto();
         }
-        let status = lock(&self.sign_in).clone();
         match status {
             SignInStatus::Idle | SignInStatus::Approved => signed_out_proto(),
             SignInStatus::Pending {
