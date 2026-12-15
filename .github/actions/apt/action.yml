@@ -7,6 +7,9 @@ description: >
 runs:
   using: composite
   steps:
+    - name: Update apt package lists
+      shell: bash
+      run: sudo apt-get update
     - name: Install apt packages
       uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
       with:
@@ -16,7 +19,20 @@ runs:
           zlib1g-dev libbz2-dev libpng-dev libjpeg-dev libopenjp2-7-dev
           libjbig2dec0-dev libgumbo-dev libfreetype6-dev libharfbuzz-dev
           libdjvulibre-dev libsdl3-dev
-        version: 1.2
+        version: 1.3
+    - name: Verify apt packages
+      shell: bash
+      run: |
+        set -euo pipefail
+        missing=()
+        for lib in djvulibre freetype harfbuzz bz2 jpeg png16 gumbo openjp2 jbig2dec; do
+          path=$(gcc -print-file-name="lib${lib}.so")
+          [ "$path" != "lib${lib}.so" ] || missing+=("-l${lib}")
+        done
+        if [ "${#missing[@]}" -ne 0 ]; then
+          echo "::error::Missing apt packages/libraries: ${missing[*]}. The cache-apt-pkgs_* apt cache entry is likely poisoned; delete it and rerun."
+          exit 1
+        fi
     - name: Set LIBCLANG_PATH
       shell: bash
       run: |
