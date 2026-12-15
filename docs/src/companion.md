@@ -14,3 +14,28 @@ Open Companion again to get a new code.
 When the Kobo goes to sleep, the Companion view stays open. After it wakes,
 Companion comes back with the same code. If it cannot reconnect, the view
 closes.
+
+## Logs
+
+Open the **Logs** page from the Companion page to read the Cadmus logs on your
+e-reader from the browser.
+
+![The Logs page listing the Current run and older runs](./screenshots/companion-logs-list.png)
+
+The page lists the logs with the Current run first, then older runs newest
+first, and then the Launcher logs. The run that is going now is marked as the
+Current run. Open a log to read it.
+
+![A log open in the viewer, with level colours and target pills](./screenshots/companion-logs-viewer.png)
+
+Tap **Show entry** under a line to see its full JSON record.
+
+![An expanded log entry showing its JSON fields](./screenshots/companion-logs-entry.png)
+
+### How to download logs
+
+Tick one or more logs in the list and tap **Download**. Cadmus packs them into
+one `.zip` file, which your device saves. The file is not encrypted, so share it
+only with people you trust.
+
+![Downloading selected logs, with progress and a Cancel button](./screenshots/companion-logs-download.png)
