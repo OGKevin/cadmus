@@ -322,11 +322,18 @@ mod tests {
         let patches_dir = workspace_root().join("build-scripts/harfbuzz");
         assert_eq!(
             patch_names(&patches_dir, PatchProfile::Kobo),
-            ["000-kobo.patch", "010-graph-result-move.patch"]
+            [
+                "000-kobo.patch",
+                "010-graph-result-move.patch",
+                "020-strict-aliasing-old-gcc.patch"
+            ]
         );
         assert_eq!(
             patch_names(&patches_dir, PatchProfile::Native),
-            ["010-graph-result-move.patch"]
+            [
+                "010-graph-result-move.patch",
+                "020-strict-aliasing-old-gcc.patch"
+            ]
         );
     }
 }
