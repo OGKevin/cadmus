@@ -1,0 +1,41 @@
+From 4be8401b2d1a8a1ed6b2c2648cecd0820a769c3b Mon Sep 17 00:00:00 2001
+From: Kevin <17928966+OGKevin@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:01:42 +0100
+Subject: [PATCH] [build] Do not error on -Wstrict-aliasing with GCC < 7
+
+After #6780 made -Wstrict-aliasing an error, GCC 4.9 through 6 report
+false positives on byte-array to OT-struct casts: OT types are built from
+byte-array integer wrappers (BEInt stores unsigned char[], alignment 1),
+and modern GCC does not report these casts.
+
+Guard the existing intentionally-ignored block entry to non-Clang GCC
+older than 7. The later ignored overrides the earlier error on those
+compilers, while modern GCC and Clang keep the error.
+
+Godbolt minimal repro with -std=c++11 -O2 -Wall -Werror=strict-aliasing:
+every available x86-64 GCC from 4.9.0 (g490) through 6.5 (g65) errors on
+the extern byte-array and local static char-array cast-and-read variants;
+7.1 (g71) through 15.3 (g153) pass.
+
+Verified with the full Meson build including tests (ninja -k 0): Kobo
+Linaro GCC 4.9.4 and native GCC 16.2.0 both build all 319 targets with
+zero strict-aliasing errors. A throwaway bad cast in a test file still
+fails with GCC 16.2.0, confirming the error remains active.
+---
+ src/hb.hh | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/hb.hh b/src/hb.hh
+index b7bdd90e3..21792bc0a 100644
+--- a/src/hb.hh
++++ b/src/hb.hh
+@@ -165,6 +165,9 @@
+ #pragma GCC diagnostic ignored "-Wtype-limits"
+ #pragma GCC diagnostic ignored "-Wunused-template"
+ #pragma GCC diagnostic ignored "-Wc++11-compat" // only gcc raises it
++#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 7
++#pragma GCC diagnostic ignored "-Wstrict-aliasing" // False positives on byte-array to struct casts; https://github.com/harfbuzz/harfbuzz/pull/6780
++#endif
+ #endif
+
+ #endif
