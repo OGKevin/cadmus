@@ -7,9 +7,9 @@ description: Find Cadmus devices on the local network and print their addresses.
 
 ## Run it
 
-The `cadmus.kobo.devices` OpenCode tool runs the same browse and returns one
-address per device with its metadata. Prefer it when the address is all you
-need.
+The `cadmus.kobo.devices` OpenCode tool and the `kobo_devices` OMP tool run the
+same browse and return one address per device with its metadata. Prefer it
+when the address is all you need.
 
 From the repository root, inside the devenv shell:
 
@@ -41,7 +41,7 @@ answered, so a lookup alone tells you:
   `standard`.
 
 No login or Cadmus API call is needed for these. They are the same fields the
-`cadmus.kobo.devices` tool returns.
+`cadmus.kobo.devices` and `kobo_devices` tools return.
 
 ## Use the address
 

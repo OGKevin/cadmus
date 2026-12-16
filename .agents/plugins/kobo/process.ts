@@ -2,55 +2,6 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { z } from "../../node_modules/zod/index.js";
-
-const HOST_PATTERN = /^[A-Za-z0-9._:%-]+$/;
-
-export const hostSchema = z.string().regex(HOST_PATTERN, "invalid host");
-
-const sshOptionsShape = {
-  port: z.number().int().min(1).max(65535).optional(),
-  user: z.string().min(1).optional(),
-  identity: z.string().min(1).optional(),
-  identitiesOnly: z.boolean().optional(),
-  knownHosts: z.string().min(1).optional(),
-  acceptNew: z.boolean().optional(),
-  sshConfig: z.string().min(1).optional(),
-};
-
-export const deployInputSchema = z
-  .object({
-    ip: hostSchema.optional(),
-    features: z.string().optional(),
-    restart: z.boolean().optional(),
-    ...sshOptionsShape,
-  })
-  .strict();
-
-export const restartInputSchema = z
-  .object({
-    ip: hostSchema.optional(),
-    ...sshOptionsShape,
-  })
-  .strict();
-
-export const devicesInputSchema = z
-  .object({ timeout: z.number().int().positive().max(60).optional() })
-  .strict();
-
-export type DeployInput = z.infer<typeof deployInputSchema>;
-export type RestartInput = z.infer<typeof restartInputSchema>;
-export type DevicesInput = z.infer<typeof devicesInputSchema>;
-
-type SshInput = {
-  port?: number;
-  user?: string;
-  identity?: string;
-  identitiesOnly?: boolean;
-  knownHosts?: string;
-  acceptNew?: boolean;
-  sshConfig?: string;
-};
 
 const FALLBACK_BIN_DIRS = [
   "/run/current-system/sw/bin",
@@ -62,45 +13,6 @@ const FALLBACK_BIN_DIRS = [
 ];
 
 export type RunResult = { code: number; stdout: string; output: string };
-
-/**
- * SSH flags forwarded to `cadmuscli kobo` for both subcommands.
- *
- * The CLI applies them on top of `~/.ssh/config` and its own defaults, so the
- * plugin never reads an ssh config itself.
- */
-export function sshFlags(input: SshInput): string[] {
-  const flags: string[] = [];
-  if (input.port !== undefined) flags.push("--port", String(input.port));
-  if (input.user !== undefined) flags.push("--user", input.user);
-  if (input.identity !== undefined) flags.push("--identity", input.identity);
-  if (input.identitiesOnly === true) flags.push("--identities-only");
-  if (input.knownHosts !== undefined) {
-    flags.push("--known-hosts", input.knownHosts);
-  }
-  if (input.acceptNew === true) flags.push("--accept-new");
-  if (input.sshConfig !== undefined)
-    flags.push("--ssh-config", input.sshConfig);
-  return flags;
-}
-
-/** Arguments for `cadmuscli kobo deploy`. */
-export function deployArgs(input: DeployInput): string[] {
-  const args = ["kobo", "deploy"];
-  if (input.ip !== undefined) args.push("--ip", input.ip);
-  if (input.features !== undefined) args.push("--features", input.features);
-  if (input.restart === true) args.push("--restart");
-  args.push(...sshFlags(input));
-  return args;
-}
-
-/** Arguments for `cadmuscli kobo restart`. */
-export function restartArgs(input: RestartInput): string[] {
-  const args = ["kobo", "restart"];
-  if (input.ip !== undefined) args.push("--ip", input.ip);
-  args.push(...sshFlags(input));
-  return args;
-}
 
 function pathDirs() {
   const inherited = (process.env.PATH ?? "").split(":").filter(Boolean);

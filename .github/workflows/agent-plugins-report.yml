@@ -1,8 +1,8 @@
-name: OpenCode report
+name: Agent plugins report
 
 on:
   workflow_run:
-    workflows: ["OpenCode"]
+    workflows: ["Agent plugins"]
     types: [completed]
 
 permissions:
@@ -47,8 +47,8 @@ jobs:
           commit: ${{ github.event.workflow_run.head_sha }}
           branch: ${{ github.event.workflow_run.head_branch }}
           run_id: ${{ github.event.workflow_run.id }}
-          artifact_name: prettier-opencode-reviewdog-input
-          diagnostics_path: prettier-opencode-reviewdog-input/diagnostics.diff
+          artifact_name: prettier-agent-plugins-reviewdog-input
+          diagnostics_path: prettier-agent-plugins-reviewdog-input/diagnostics.diff
           name: prettier
           workdir: pr
           format: diff

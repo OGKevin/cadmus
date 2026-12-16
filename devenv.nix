@@ -1122,13 +1122,13 @@ in
       before = [ "devenv:enterShell" ];
     };
 
-    # Install OpenCode plugin tooling when package files or node_modules change.
-    "opencode:install" = {
-      exec = "cd ${config.devenv.root}/.opencode && npm install";
+    # Install shared agent plugin dependencies when package files or node_modules change.
+    "agent-plugins:install" = {
+      exec = "cd ${config.devenv.root}/.agents/plugins && npm install";
       execIfModified = [
-        ".opencode/package.json"
-        ".opencode/package-lock.json"
-        ".opencode/node_modules"
+        ".agents/plugins/package.json"
+        ".agents/plugins/package-lock.json"
+        ".agents/plugins/node_modules"
       ];
       before = [ "devenv:enterShell" ];
     };
@@ -1283,9 +1283,10 @@ in
       cadmuscli dist
     '';
 
-    # Typecheck, test, and format-check the OpenCode plugins
-    cadmus-opencode-check.exec = ''
-      cd ${config.devenv.root}/.opencode
+    # Typecheck, test, and format-check the shared agent plugin core and its
+    # OpenCode/OMP adapters.
+    cadmus-agent-plugins-check.exec = ''
+      cd ${config.devenv.root}/.agents/plugins
       npm run typecheck
       npm test
       npm run format

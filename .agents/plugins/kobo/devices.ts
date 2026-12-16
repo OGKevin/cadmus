@@ -1,6 +1,3 @@
-import type { ToolContext } from "@opencode/plugin/promise/tool";
-import { devicesInputSchema, runInShell, type DevicesInput } from "./common.ts";
-
 /** One Cadmus presence record as printed by `cadmuscli list-devices --json`. */
 export type Device = {
   hostname: string;
@@ -52,50 +49,4 @@ export function formatDevices(devices: Device[]): string {
       return `${address}${suffix}\n  ${device.hostname}`;
     })
     .join("\n");
-}
-
-async function devices(input: DevicesInput, root: string, signal: AbortSignal) {
-  const args = ["cadmuscli", "list-devices", "--json"];
-  if (input.timeout !== undefined)
-    args.push("--timeout", String(input.timeout));
-  const result = await runInShell(root, args, { signal });
-  if (result.code !== 0) {
-    const body = result.output.trim();
-    return `Listing devices failed (exit ${result.code})${body ? `:\n${body}` : "."}`;
-  }
-  return formatDevices(parseDevices(result.stdout));
-}
-
-export function createDevicesTool(root: string) {
-  return {
-    name: "devices",
-    description: [
-      "List Cadmus devices on the local network with their addresses and metadata.",
-      "Browses mDNS for two seconds by default; pass a longer timeout when a device is slow to answer.",
-      "Prints the first address plus platform (kobo/emulator), build kind and version for each device.",
-      "Use it to find the IP address to pass to deploy or restart.",
-    ].join(" "),
-    input: {
-      type: "object",
-      properties: {
-        timeout: {
-          type: "number",
-          description: "Seconds to wait for mDNS replies, defaults to 2",
-        },
-      },
-      additionalProperties: false,
-    },
-    options: {
-      namespace: "cadmus.kobo",
-      permission: "cadmus.kobo.devices",
-    },
-    execute: async (input: unknown, context: ToolContext) => {
-      const text = await devices(
-        devicesInputSchema.parse(input),
-        root,
-        context.signal,
-      );
-      return { content: text };
-    },
-  };
 }
