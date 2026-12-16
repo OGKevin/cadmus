@@ -3,7 +3,14 @@ import createNextIntlPlugin from "next-intl/plugin";
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
-const devProxy = process.env.NODE_ENV === "development";
+/**
+ * Storybook sets `STORYBOOK=true` and loads this config through
+ * vite-plugin-storybook-nextjs under `NODE_ENV=development`, without starting
+ * `scripts/companion-dev-proxy.mjs`; it needs neither the proxy rewrites nor
+ * `COMPANION_PROXY_ORIGIN`.
+ */
+const devProxy =
+  process.env.NODE_ENV === "development" && process.env.STORYBOOK !== "true";
 const proxyOrigin = process.env.COMPANION_PROXY_ORIGIN;
 if (devProxy && !proxyOrigin) {
   throw new Error(
