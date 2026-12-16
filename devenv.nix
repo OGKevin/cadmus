@@ -310,7 +310,7 @@ let
   # from the nix error; the build fails until both match.
   protoc-gen-connect-openapi =
     let
-      rev = "v0.28.0";
+      rev = "v0.30.0";
     in
     pkgs.buildGoModule {
       pname = "protoc-gen-connect-openapi";
