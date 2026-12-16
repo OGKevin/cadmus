@@ -20,7 +20,7 @@ let
 
   # Single source for the Rust toolchain pin; Renovate's custom.regex manager
   # (renovate.jsonc) bumps it together with the CI `toolchain:` pins.
-  rustVersion = "1.100.0";
+  rustVersion = "1.100.1";
 
   openHtml =
     path:
