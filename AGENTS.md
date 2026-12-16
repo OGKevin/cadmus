@@ -9,7 +9,8 @@ user experience.
 ## Scoped Instructions
 
 Nested `AGENTS.md` files add scope-specific rules. Read the file covering each
-directory you modify, including `.github/workflows/` and `.opencode/`. Rust code
+directory you modify, including `.github/workflows/` and `.agents/plugins/`
+(which covers the `.opencode/` and `.omp/` adapters). Rust code
 outside `crates/`, including `xtask/`, follows [`crates/AGENTS.md`](crates/AGENTS.md).
 
 ## Skills

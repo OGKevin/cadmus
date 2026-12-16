@@ -77,35 +77,35 @@ writes). Release builds never read `GH_TOKEN`.
 
 Once inside the devenv shell, these commands are available:
 
-| Command                     | Description                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `cadmuscli setup`           | Build custom SQLite for host and Kobo (run before compile)                      |
-| `cadmuscli download-assets` | Download packaged Plato runtime assets                                          |
-| `cadmuscli download-fonts`  | Download bundled font files into `fonts/`                                       |
-| `cadmuscli test`            | Run the test suite across the feature matrix                                    |
-| `cadmuscli run-emulator`    | Run the emulator                                                                |
-| `cadmuscli build-kobo`      | Cross-compile for Kobo device                                                   |
-| `cadmuscli dist`            | Assemble the Kobo distribution directory                                        |
-| `cadmuscli bundle`          | Package KoboRoot.tgz for installation (`--no-nickel --xz` adds KoboRoot.tar.xz) |
-| `cadmuscli list-devices`    | List Cadmus devices advertised on the LAN                                       |
-| `cadmus-dev-otel`           | Run emulator with tracing and profiling enabled                                 |
-| `cadmus-process-status`     | Print stack URLs, process state, and health probes                              |
-| `devenv up`                 | Start the supervised stack (observability + docs site)                          |
-| `devenv down`               | Stop the stack                                                                  |
-| `devenv processes wait`     | Wait until every process is settled; readiness must be checked per process      |
-| `devenv processes status`   | Show a process phase; use `devenv processes status <name>` to check for `ready` |
-| `devenv processes attach`   | Stream process status and logs until Ctrl-C                                     |
-| `cadmuscli docs`            | Build docs site (mdBook, API docs, website)                                     |
-| `cadmus-docs-serve`         | Next dev server through `devenv up website`                                     |
-| `cadmus-storybook`          | Storybook through `devenv up storybook`                                         |
-| `cadmus-docs-mdbook`        | mdBook preview through `devenv up mdbook`                                       |
-| `cadmus-docs-preview`       | `wrangler dev` for `website/out` (Workers, matches CI)                          |
-| `cadmus-translate`          | Generate the docs translation template (.pot)                                   |
-| `cadmus-test-coverage`      | Run tests with coverage instrumentation                                         |
-| `cadmus-coverage-show`      | Open project-wide HTML coverage report                                          |
-| `cadmus-coverage-diff`      | Open patch coverage HTML vs `origin/$CADMUS_DEFAULT_BRANCH`                     |
-| `cadmus-opencode-check`     | Typecheck and test the OpenCode plugins                                         |
-| `cadmus-sccache`            | Inspect or restart the sccache build cache daemon                               |
+| Command                       | Description                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| `cadmuscli setup`             | Build custom SQLite for host and Kobo (run before compile)                      |
+| `cadmuscli download-assets`   | Download packaged Plato runtime assets                                          |
+| `cadmuscli download-fonts`    | Download bundled font files into `fonts/`                                       |
+| `cadmuscli test`              | Run the test suite across the feature matrix                                    |
+| `cadmuscli run-emulator`      | Run the emulator                                                                |
+| `cadmuscli build-kobo`        | Cross-compile for Kobo device                                                   |
+| `cadmuscli dist`              | Assemble the Kobo distribution directory                                        |
+| `cadmuscli bundle`            | Package KoboRoot.tgz for installation (`--no-nickel --xz` adds KoboRoot.tar.xz) |
+| `cadmuscli list-devices`      | List Cadmus devices advertised on the LAN                                       |
+| `cadmus-dev-otel`             | Run emulator with tracing and profiling enabled                                 |
+| `cadmus-process-status`       | Print stack URLs, process state, and health probes                              |
+| `devenv up`                   | Start the supervised stack (observability + docs site)                          |
+| `devenv down`                 | Stop the stack                                                                  |
+| `devenv processes wait`       | Wait until every process is settled; readiness must be checked per process      |
+| `devenv processes status`     | Show a process phase; use `devenv processes status <name>` to check for `ready` |
+| `devenv processes attach`     | Stream process status and logs until Ctrl-C                                     |
+| `cadmuscli docs`              | Build docs site (mdBook, API docs, website)                                     |
+| `cadmus-docs-serve`           | Next dev server through `devenv up website`                                     |
+| `cadmus-storybook`            | Storybook through `devenv up storybook`                                         |
+| `cadmus-docs-mdbook`          | mdBook preview through `devenv up mdbook`                                       |
+| `cadmus-docs-preview`         | `wrangler dev` for `website/out` (Workers, matches CI)                          |
+| `cadmus-translate`            | Generate the docs translation template (.pot)                                   |
+| `cadmus-test-coverage`        | Run tests with coverage instrumentation                                         |
+| `cadmus-coverage-show`        | Open project-wide HTML coverage report                                          |
+| `cadmus-coverage-diff`        | Open patch coverage HTML vs `origin/$CADMUS_DEFAULT_BRANCH`                     |
+| `cadmus-agent-plugins-check`  | Typecheck and test the shared agent plugins (OpenCode and OMP)                  |
+| `cadmus-sccache`              | Inspect or restart the sccache build cache daemon                               |
 
 `devenv processes wait` returns when every process is settled. Settled includes
 ready, exited, never-started, and `gave_up` processes; use
@@ -134,18 +134,18 @@ Tasks are defined in `devenv.nix` and can be run with `devenv tasks run <task>`.
 
 ### Available Tasks
 
-| Task                | What it runs                                        | Dependencies        |
-| ------------------- | --------------------------------------------------- | ------------------- |
-| `cadmuscli:install` | `cargo build -p xtask --release` and link onto PATH | None                |
-| `website:install`   | `npm install` in `website/`                         | None                |
-| `opencode:install`  | `npm install` in `.opencode/`                       | None                |
-| `docs:build`        | `cadmuscli docs --mdbook-only`                      | `cadmuscli:install` |
-| `build:kobo`        | `cadmuscli build-kobo`                              | `docs:build`        |
+| Task                    | What it runs                                        | Dependencies        |
+| ----------------------- | --------------------------------------------------- | ------------------- |
+| `cadmuscli:install`     | `cargo build -p xtask --release` and link onto PATH | None                |
+| `website:install`       | `npm install` in `website/`                         | None                |
+| `agent-plugins:install` | `npm install` in `.agents/plugins/`                 | None                |
+| `docs:build`            | `cadmuscli docs --mdbook-only`                      | `cadmuscli:install` |
+| `build:kobo`            | `cadmuscli build-kobo`                              | `docs:build`        |
 
 `cadmuscli:install` builds the release binary; it does not call `cadmuscli`.
-`website:install` and `opencode:install` only install npm dependencies.
+`website:install` and `agent-plugins:install` only install npm dependencies.
 `docs:build` and `build:kobo` invoke `cadmuscli`. `cadmuscli:install`,
-`website:install` and `opencode:install` run before `devenv:enterShell`.
+`website:install` and `agent-plugins:install` run before `devenv:enterShell`.
 `cadmuscli:install` also runs before `docs:build`, and reruns when xtask
 sources change or the PATH binary is missing.
 

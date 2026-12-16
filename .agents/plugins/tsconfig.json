@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@opencode/plugin": [
+        "./node_modules/@opencode/plugin/dist/promise/index.d.ts"
+      ],
+      "@opencode/plugin/*": ["./node_modules/@opencode/plugin/dist/*.d.ts"],
+      "@oh-my-pi/pi-coding-agent": [
+        "./node_modules/@oh-my-pi/pi-coding-agent/dist/types/index.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "kobo/**/*.ts",
+    "test/**/*.ts",
+    "../../.opencode/plugins/**/*.ts",
+    "../../.omp/extensions/**/*.ts"
+  ]
+}

@@ -11,71 +11,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import plugin from "../plugins/cadmus.kobo/index.ts";
+import { deployArgs, devicesArgs, restartArgs } from "../kobo/argv.ts";
+import { formatDevices, parseDevices } from "../kobo/devices.ts";
+import { resolveBin, run } from "../kobo/process.ts";
 import {
-  deployArgs,
   deployInputSchema,
   hostSchema,
-  resolveBin,
-  restartArgs,
   restartInputSchema,
-  run,
-} from "../plugins/cadmus.kobo/common.ts";
-import { createDeployTool } from "../plugins/cadmus.kobo/deploy.ts";
+} from "../kobo/schemas.ts";
 import {
-  createDevicesTool,
-  formatDevices,
-  parseDevices,
-} from "../plugins/cadmus.kobo/devices.ts";
-import { createRestartTool } from "../plugins/cadmus.kobo/restart.ts";
+  deployTool,
+  devicesTool,
+  koboTools,
+  restartTool,
+} from "../kobo/tools.ts";
 
-type RegisteredTool = {
-  name: string;
-  description: string;
-  input: {
-    required?: string[];
-    additionalProperties?: boolean;
-    properties?: Record<string, unknown>;
-  };
-  execute: (input: unknown, context: unknown) => Promise<{ content: string }>;
-};
-
-async function setup(): Promise<{
-  tools: RegisteredTool[];
-  namespaces: string[];
-}> {
-  const tools: RegisteredTool[] = [];
-  const namespaces: string[] = [];
-  const context = {
-    location: { directory: process.cwd() },
-    tool: {
-      transform: async (
-        callback: (editor: {
-          namespace: (namespace: { name: string }) => void;
-          add: (tool: RegisteredTool) => void;
-        }) => void,
-      ) => {
-        callback({
-          namespace: (namespace) => namespaces.push(namespace.name),
-          add: (tool) => tools.push(tool),
-        });
-      },
-    },
-  };
-  await plugin.setup(context as unknown as Parameters<typeof plugin.setup>[0]);
-  return { tools, namespaces };
-}
-
-function toolByName(tools: RegisteredTool[], name: string) {
-  const tool = tools.find((candidate) => candidate.name === name);
-  assert.ok(tool, `tool ${name} is not registered`);
-  return tool;
-}
-
-function toolContext(signal = AbortSignal.timeout(5_000)) {
+function toolContext(root: string, signal = AbortSignal.timeout(5_000)) {
   return {
+    root,
     signal,
-    progress: async () => {},
+    progress: async (_status: string) => {},
   };
 }
 
@@ -96,55 +51,105 @@ async function withPathAsync<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function deployTool(root: string): RegisteredTool {
-  return createDeployTool(root) as unknown as RegisteredTool;
+function withDevenvRoot<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  return (async () => {
+    const previous = process.env.DEVENV_ROOT;
+    process.env.DEVENV_ROOT = root;
+    try {
+      return await fn();
+    } finally {
+      if (previous === undefined) delete process.env.DEVENV_ROOT;
+      else process.env.DEVENV_ROOT = previous;
+    }
+  })();
 }
 
-function restartTool(root: string): RegisteredTool {
-  return createRestartTool(root) as unknown as RegisteredTool;
+function withStubLog<T>(log: string, fn: () => Promise<T>): Promise<T> {
+  return (async () => {
+    const previous = process.env.STUB_LOG;
+    process.env.STUB_LOG = log;
+    try {
+      return await fn();
+    } finally {
+      if (previous === undefined) delete process.env.STUB_LOG;
+      else process.env.STUB_LOG = previous;
+    }
+  })();
 }
 
-test("registers the deploy, devices and restart tools", async () => {
-  const { tools, namespaces } = await setup();
-  assert.equal(toolByName(tools, "deploy").name, "deploy");
-  assert.equal(toolByName(tools, "devices").name, "devices");
-  assert.equal(toolByName(tools, "restart").name, "restart");
-  assert.deepEqual(namespaces, ["cadmus.kobo"]);
+function toolByName(name: string) {
+  const tool = koboTools.find((candidate) => candidate.name === name);
+  assert.ok(tool, `tool ${name} is not registered`);
+  return tool;
+}
+
+test("registers the deploy, devices and restart tools", () => {
+  assert.deepEqual(
+    koboTools.map((tool) => tool.name),
+    ["devices", "deploy", "restart"],
+  );
+  assert.equal(toolByName("deploy").name, "deploy");
+  assert.equal(toolByName("devices").name, "devices");
+  assert.equal(toolByName("restart").name, "restart");
 });
 
 test("the device address is optional and extra fields are rejected", async () => {
-  const { tools } = await setup();
   const dir = mkdtempSync(join(tmpdir(), "cadmus-kobo-"));
   writeStub(dir, "cadmuscli", "exit 99");
   assert.doesNotThrow(() => deployInputSchema.parse({}));
   assert.doesNotThrow(() => restartInputSchema.parse({}));
   await withPathAsync(dir, async () => {
     for (const name of ["deploy", "restart"]) {
-      const tool = toolByName(tools, name);
-      assert.deepEqual(tool.input.required, []);
-      assert.equal(tool.input.additionalProperties, false);
+      const tool = toolByName(name);
       await assert.rejects(
-        () => tool.execute({ ip: "192.168.1.128", extra: true }, toolContext()),
+        () =>
+          tool.execute({ ip: "192.168.1.128", extra: true }, toolContext(dir)),
         /unrecognized key/i,
       );
     }
   });
 });
 
-test("tool schemas mirror the zod shapes", () => {
-  const deploy = deployTool(process.cwd());
-  const restart = restartTool(process.cwd());
+test("tool schemas are strict JSON objects with descriptions", () => {
+  for (const tool of koboTools) {
+    const schema = tool.inputSchema;
+    assert.equal(schema.type, "object");
+    assert.equal(schema.additionalProperties, false);
+    assert.equal("$schema" in schema, false);
+    assert.ok(
+      schema.required === undefined || schema.required.length === 0,
+      `${tool.name} has non-empty required fields`,
+    );
+    for (const [key, property] of Object.entries(schema.properties)) {
+      assert.equal(
+        typeof property.description,
+        "string",
+        `${tool.name}.${key} is missing a description`,
+      );
+      assert.ok(
+        (property.description as string).length > 0,
+        `${tool.name}.${key} has an empty description`,
+      );
+    }
+    if ("ip" in schema.properties) {
+      const ip = schema.properties.ip;
+      assert.equal(
+        typeof ip.pattern,
+        "string",
+        `${tool.name}.ip is missing a pattern`,
+      );
+      assert.ok((ip.pattern as string).length > 0);
+    }
+  }
 
   assert.deepEqual(
-    Object.keys(deploy.input.properties ?? {}),
+    Object.keys(toolByName("deploy").inputSchema.properties),
     Object.keys(deployInputSchema.shape),
   );
   assert.deepEqual(
-    Object.keys(restart.input.properties ?? {}),
+    Object.keys(toolByName("restart").inputSchema.properties),
     Object.keys(restartInputSchema.shape),
   );
-  assert.deepEqual(deploy.input.required, []);
-  assert.deepEqual(restart.input.required, []);
 });
 
 test("deploy argv is minimal without optional flags", () => {
@@ -241,6 +246,16 @@ test("restart argv forwards ssh options", () => {
   );
 });
 
+test("devices argv is json with an optional timeout", () => {
+  assert.deepEqual(devicesArgs({}), ["list-devices", "--json"]);
+  assert.deepEqual(devicesArgs({ timeout: 5 }), [
+    "list-devices",
+    "--json",
+    "--timeout",
+    "5",
+  ]);
+});
+
 test("schemas accept the documented fields and reject unknown ones", () => {
   assert.doesNotThrow(() =>
     deployInputSchema.parse({
@@ -286,33 +301,30 @@ test("the deploy tool runs cadmuscli kobo deploy", async () => {
     "cadmuscli",
     'printf "%s\\n" "$@" >> "$STUB_LOG"; echo "Uploaded 7 files"',
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  process.env.STUB_LOG = log;
-  try {
-    const text = await withPathAsync(bin, () =>
-      deployTool(root).execute(
-        { ip: "192.168.1.128", features: "trac ing", restart: true },
-        toolContext(),
-      ),
-    );
-    assert.match(text.content, /Uploaded 7 files/);
-    const argv = execFileSync("cat", [log], { encoding: "utf8" })
-      .trim()
-      .split("\n");
-    assert.deepEqual(argv, [
-      "kobo",
-      "deploy",
-      "--ip",
-      "192.168.1.128",
-      "--features",
-      "trac ing",
-      "--restart",
-    ]);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-    delete process.env.STUB_LOG;
-  }
+  await withDevenvRoot(root, () =>
+    withStubLog(log, () =>
+      withPathAsync(bin, async () => {
+        const result = await deployTool.execute(
+          { ip: "192.168.1.128", features: "trac ing", restart: true },
+          toolContext(root),
+        );
+        assert.equal(result.ok, true);
+        assert.match(result.text, /Uploaded 7 files/);
+        const argv = execFileSync("cat", [log], { encoding: "utf8" })
+          .trim()
+          .split("\n");
+        assert.deepEqual(argv, [
+          "kobo",
+          "deploy",
+          "--ip",
+          "192.168.1.128",
+          "--features",
+          "trac ing",
+          "--restart",
+        ]);
+      }),
+    ),
+  );
 });
 
 test("the deploy tool omits --ip and reports a sane status without one", async () => {
@@ -325,31 +337,29 @@ test("the deploy tool omits --ip and reports a sane status without one", async (
     "cadmuscli",
     'printf "%s\\n" "$@" >> "$STUB_LOG"; echo "Uploaded 1 file"',
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  process.env.STUB_LOG = log;
   const statuses: string[] = [];
   const context = {
+    root,
     signal: AbortSignal.timeout(5_000),
-    progress: async (update: { status: string }) => {
-      statuses.push(update.status);
+    progress: async (status: string) => {
+      statuses.push(status);
     },
   };
-  try {
-    const text = await withPathAsync(bin, () =>
-      deployTool(root).execute({}, context),
-    );
-    assert.match(text.content, /Uploaded 1 file/);
-    const argv = execFileSync("cat", [log], { encoding: "utf8" })
-      .trim()
-      .split("\n");
-    assert.deepEqual(argv, ["kobo", "deploy"]);
-    assert.equal(statuses.length, 1);
-    assert.doesNotMatch(statuses[0] ?? "", /undefined/);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-    delete process.env.STUB_LOG;
-  }
+  await withDevenvRoot(root, () =>
+    withStubLog(log, () =>
+      withPathAsync(bin, async () => {
+        const result = await deployTool.execute({}, context);
+        assert.equal(result.ok, true);
+        assert.match(result.text, /Uploaded 1 file/);
+        const argv = execFileSync("cat", [log], { encoding: "utf8" })
+          .trim()
+          .split("\n");
+        assert.deepEqual(argv, ["kobo", "deploy"]);
+        assert.equal(statuses.length, 1);
+        assert.doesNotMatch(statuses[0] ?? "", /undefined/);
+      }),
+    ),
+  );
 });
 
 test("the deploy tool surfaces failures", async () => {
@@ -357,17 +367,17 @@ test("the deploy tool surfaces failures", async () => {
   const bin = join(root, "bin");
   mkdirSync(bin);
   writeStub(bin, "cadmuscli", 'echo "build exploded" >&2; exit 9');
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  try {
-    const text = await withPathAsync(bin, () =>
-      deployTool(root).execute({ ip: "192.168.1.128" }, toolContext()),
-    );
-    assert.match(text.content, /deploy: failed \(exit 9\)/);
-    assert.match(text.content, /build exploded/);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-  }
+  await withDevenvRoot(root, () =>
+    withPathAsync(bin, async () => {
+      const result = await deployTool.execute(
+        { ip: "192.168.1.128" },
+        toolContext(root),
+      );
+      assert.equal(result.ok, false);
+      assert.match(result.text, /deploy: failed \(exit 9\)/);
+      assert.match(result.text, /build exploded/);
+    }),
+  );
 });
 
 test("the restart tool runs cadmuscli kobo restart", async () => {
@@ -380,31 +390,28 @@ test("the restart tool runs cadmuscli kobo restart", async () => {
     "cadmuscli",
     'printf "%s\\n" "$@" >> "$STUB_LOG"; echo "Restart on 192.168.1.128:"',
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  process.env.STUB_LOG = log;
-  try {
-    const text = await withPathAsync(bin, () =>
-      restartTool(root).execute(
-        { ip: "192.168.1.128", acceptNew: true },
-        toolContext(),
-      ),
-    );
-    assert.match(text.content, /Restart on 192\.168\.1\.128/);
-    const argv = execFileSync("cat", [log], { encoding: "utf8" })
-      .trim()
-      .split("\n");
-    assert.deepEqual(argv, [
-      "kobo",
-      "restart",
-      "--ip",
-      "192.168.1.128",
-      "--accept-new",
-    ]);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-    delete process.env.STUB_LOG;
-  }
+  await withDevenvRoot(root, () =>
+    withStubLog(log, () =>
+      withPathAsync(bin, async () => {
+        const result = await restartTool.execute(
+          { ip: "192.168.1.128", acceptNew: true },
+          toolContext(root),
+        );
+        assert.equal(result.ok, true);
+        assert.match(result.text, /Restart on 192\.168\.1\.128/);
+        const argv = execFileSync("cat", [log], { encoding: "utf8" })
+          .trim()
+          .split("\n");
+        assert.deepEqual(argv, [
+          "kobo",
+          "restart",
+          "--ip",
+          "192.168.1.128",
+          "--accept-new",
+        ]);
+      }),
+    ),
+  );
 });
 
 test("the restart tool surfaces failures", async () => {
@@ -416,25 +423,27 @@ test("the restart tool surfaces failures", async () => {
     "cadmuscli",
     'echo "Cadmus is not running on 192.168.1.128." >&2; exit 1',
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  try {
-    const text = await withPathAsync(bin, () =>
-      restartTool(root).execute({ ip: "192.168.1.128" }, toolContext()),
-    );
-    assert.match(text.content, /restart: failed \(exit 1\)/);
-    assert.match(text.content, /not running/);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-  }
+  await withDevenvRoot(root, () =>
+    withPathAsync(bin, async () => {
+      const result = await restartTool.execute(
+        { ip: "192.168.1.128" },
+        toolContext(root),
+      );
+      assert.equal(result.ok, false);
+      assert.match(result.text, /restart: failed \(exit 1\)/);
+      assert.match(result.text, /not running/);
+    }),
+  );
 });
 
-test("the devices tool takes an optional timeout and no required field", async () => {
-  const { tools } = await setup();
-  const devices = toolByName(tools, "devices");
-  assert.equal(typeof devices.input.properties?.timeout, "object");
-  assert.equal(devices.input.required, undefined);
-  assert.equal(devices.input.additionalProperties, false);
+test("the devices tool takes an optional timeout and no required field", () => {
+  const schema = devicesTool.inputSchema;
+  assert.equal(typeof schema.properties.timeout, "object");
+  assert.ok(
+    schema.required === undefined || schema.required.length === 0,
+    "devices has required fields",
+  );
+  assert.equal(schema.additionalProperties, false);
 });
 
 test("the devices tool lists address and metadata from list-devices --json", async () => {
@@ -446,20 +455,17 @@ test("the devices tool lists address and metadata from list-devices --json", asy
     "cadmuscli",
     `echo '[{"hostname":"cadmus.local","addresses":["192.168.1.128"],"version":"v0.12.0","kind":"test","platform":"kobo"}]'`,
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  try {
-    const text = await withPathAsync(bin, () =>
-      (createDevicesTool(root) as unknown as RegisteredTool).execute(
+  await withDevenvRoot(root, () =>
+    withPathAsync(bin, async () => {
+      const result = await devicesTool.execute(
         { timeout: 5 },
-        toolContext(),
-      ),
-    );
-    assert.match(text.content, /192\.168\.1\.128 \(kobo, test, v0\.12\.0\)/);
-    assert.match(text.content, /cadmus\.local/);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-  }
+        toolContext(root),
+      );
+      assert.equal(result.ok, true);
+      assert.match(result.text, /192\.168\.1\.128 \(kobo, test, v0\.12\.0\)/);
+      assert.match(result.text, /cadmus\.local/);
+    }),
+  );
 });
 
 test("the devices tool ignores stderr noise around the JSON", async () => {
@@ -471,20 +477,29 @@ test("the devices tool ignores stderr noise around the JSON", async () => {
     "cadmuscli",
     `echo 'warning: slow mDNS' >&2\necho '[{"hostname":"cadmus.local","addresses":["10.0.0.5"]}]'\necho 'done' >&2`,
   );
-  const previousRoot = process.env.DEVENV_ROOT;
-  process.env.DEVENV_ROOT = root;
-  try {
-    const text = await withPathAsync(bin, () =>
-      (createDevicesTool(root) as unknown as RegisteredTool).execute(
-        {},
-        toolContext(),
-      ),
-    );
-    assert.match(text.content, /10\.0\.0\.5/);
-    assert.doesNotMatch(text.content, /warning/);
-  } finally {
-    process.env.DEVENV_ROOT = previousRoot;
-  }
+  await withDevenvRoot(root, () =>
+    withPathAsync(bin, async () => {
+      const result = await devicesTool.execute({}, toolContext(root));
+      assert.equal(result.ok, true);
+      assert.match(result.text, /10\.0\.0\.5/);
+      assert.doesNotMatch(result.text, /warning/);
+    }),
+  );
+});
+
+test("the devices tool surfaces failures", async () => {
+  const root = mkdtempSync(join(tmpdir(), "cadmus-devices-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeStub(bin, "cadmuscli", 'echo "mdns broke" >&2; exit 7');
+  await withDevenvRoot(root, () =>
+    withPathAsync(bin, async () => {
+      const result = await devicesTool.execute({}, toolContext(root));
+      assert.equal(result.ok, false);
+      assert.match(result.text, /Listing devices failed \(exit 7\)/);
+      assert.match(result.text, /mdns broke/);
+    }),
+  );
 });
 
 test("parseDevices rejects output that is not a device array", () => {
@@ -524,7 +539,8 @@ test("child processes keep the fallback bin dirs on PATH", async () => {
       `fallback dirs missing from PATH: ${result.output}`,
     );
   } finally {
-    process.env.PATH = previous;
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
   }
 });
 
