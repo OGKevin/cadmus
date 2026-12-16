@@ -164,7 +164,7 @@ version = "0.6.4"
 source = "git+https://github.com/oferchen/rsync?tag=v0.6.4#94226093b02650dde1e6f264dbfdf9f00716a078"
 dependencies = [
  "libc",
- "nix",
+ "nix 0.31.3",
  "unicode-normalization",
  "xattr",
 ]
@@ -724,7 +724,7 @@ dependencies = [
  "lzma-rust2 0.26.1",
  "mdns-sd",
  "memchr",
- "nix",
+ "nix 0.32.0",
  "octocrab",
  "once_cell",
  "opentelemetry 0.33.1",
@@ -1194,7 +1194,7 @@ dependencies = [
  "libc",
  "logging",
  "metadata",
- "nix",
+ "nix 0.31.3",
  "protocol",
  "rsync_io",
  "rustix",
@@ -4397,7 +4397,7 @@ dependencies = [
  "filetime",
  "libc",
  "logging",
- "nix",
+ "nix 0.31.3",
  "protocol",
  "rustix",
  "thiserror 2.0.21",
@@ -4502,6 +4502,18 @@ name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -5558,7 +5570,7 @@ dependencies = [
  "libc",
  "log",
  "memmap2",
- "nix",
+ "nix 0.31.3",
  "object 0.40.0",
  "once_cell",
  "prost",
@@ -6112,7 +6124,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3aec6cb630dbe85d72ffd7bcd95f07e1bd69f9f270ee8adfa1afe443a6331438"
 dependencies = [
  "log",
- "nix",
+ "nix 0.31.3",
  "ssh-encoding",
  "windows-sys 0.61.2",
 ]
@@ -8658,7 +8670,7 @@ dependencies = [
  "libc",
  "lzma-rust2 0.25.0",
  "memchr",
- "nix",
+ "nix 0.31.3",
  "pbkdf2",
  "ppmd-rust",
  "sha1 0.11.0",
