@@ -1,24 +1,11 @@
 diff -ru a/source/fitz/random.c b/source/fitz/random.c
 --- a/source/fitz/random.c
 +++ b/source/fitz/random.c
-@@ -33,6 +33,12 @@
- #include <sys/random.h> // for getentropy()
- #else
- #include <unistd.h> // for getentropy()
-+#ifdef __GLIBC__
-+#include <features.h>
-+#if defined(__GLIBC_PREREQ) && !__GLIBC_PREREQ(2, 25)
-+#define MUPDF_NO_GETENTROPY 1
-+#endif
-+#endif
- #endif
- #endif
- 
-@@ -72,6 +78,32 @@
+@@ -82,8 +82,34 @@
  		fz_pack_uint32_le(s + i, random());
  }
  
-+#if defined(MUPDF_NO_GETENTROPY)
++#if defined(__GLIBC__) && (__GLIBC__ < 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ < 25))
 +#include <fcntl.h>
 +
 +static int read_urandom(unsigned char *buf, size_t len)
@@ -42,18 +29,20 @@ diff -ru a/source/fitz/random.c b/source/fitz/random.c
 +	close(fd);
 +	return 0;
 +}
-+#endif
-+
  #endif
  
++#endif
++
  void fz_memrnd(fz_context *ctx, unsigned char *data, int len)
-@@ -95,6 +127,9 @@
- 		// Android before 9.0 does not have getentropy(), but does have
- 		// arc4random_buf that sources from /dev/urandom.
- 		arc4random_buf(entropy, sizeof entropy);
-+#elif defined(MUPDF_NO_GETENTROPY)
-+		if (read_urandom(entropy, sizeof entropy) < 0)
-+			getentropy_fallback(entropy, sizeof entropy);
- #else
- 		if (getentropy(entropy, sizeof entropy) < 0)
- 			getentropy_fallback(entropy, sizeof entropy);
+ {
+ #ifdef CLUSTER
+@@ -134,7 +160,8 @@
+ 		#elif defined(__GLIBC__) && (__GLIBC__ < 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ < 25))
+ 		{
+ 			// gnu libc before 2.25 has neither getentropy, getrandom, nor arc4random...
+-			getentropy_fallback(entropy, sizeof entropy);
++			if (read_urandom(entropy, sizeof entropy) < 0)
++				getentropy_fallback(entropy, sizeof entropy);
+ 		}
+ 
+ 		#else
