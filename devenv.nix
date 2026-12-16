@@ -20,7 +20,7 @@ let
 
   # Single source for the Rust toolchain pin; Renovate's custom.regex manager
   # (renovate.jsonc) bumps it together with the CI `toolchain:` pins.
-  rustVersion = "1.100.0";
+  rustVersion = "1.100.1";
 
   openHtml =
     path:
@@ -397,7 +397,6 @@ in
     pkgs.reviewdog
     pkgs.cargo-expand
     pkgs.sccache
-    pkgs.gnuplot
     pkgs.protobuf
 
     # C/C++ build tools for compiling thirdparty libraries
@@ -450,6 +449,9 @@ in
   ++ pkgs.lib.optionals isLinux [
     # GCC - on macOS we use clang from Xcode
     pkgs.gcc
+
+    # criterion plots; macOS skips it (the plotters backend is used instead)
+    pkgs.gnuplot
 
     # SDL3 runtime backends (Wayland / X11 / GL)
     pkgs.libGL
@@ -927,6 +929,11 @@ in
         mkdir -p "$pyro_state"/{data,data-compactor}
         mkdir -p "$metastore_dir"/{data,raft}
         mkdir -p "$pyro_state/pyroscope-sync"
+
+        # Pyroscope's dskit tracing init fails on conflicting OTel schema URLs
+        # (1.43.0 vs 1.41.0) when it inherits the shell-wide OTLP endpoint and
+        # falls back to the SDK; it does not need to trace itself.
+        unset OTEL_EXPORTER_OTLP_ENDPOINT
 
         exec ${pkgs.pyroscope}/bin/pyroscope \
           -config.file=${pkgs.writeText "pyroscope.yaml" ''
@@ -1554,7 +1561,12 @@ in
         prettier.enable = true;
         rustfmt.enable = true;
         shellcheck.enable = true;
-        shfmt.enable = true;
+        # treefmt-nix sets no shfmt flags by default (tabs, no -s); match CI's
+        # `shfmt -i 2 -ci` in .github/workflows/shell.yml.
+        shfmt = {
+          enable = true;
+          indent_size = 2;
+        };
         yamllint = {
           enable = true;
           settings.extends = "default";
@@ -1575,11 +1587,10 @@ in
           "doc/**"
         ];
         formatter = {
-          # treefmt-nix already supplies -w, -i (via programs.shfmt.indent_size),
-          # -s (via programs.shfmt.simplify) and the file globs. Formatter
-          # settings are open submodules that merge rather than replace, so
-          # this only adds what the module has no option for: CI's -ci case
-          # indent. Repeating the other flags here just duplicates them.
+          # treefmt-nix supplies -w, -i (via programs.shfmt.indent_size) and
+          # the file globs. Formatter settings are open submodules that merge
+          # rather than replace, so this only adds what the module has no
+          # option for: CI's -ci case indent.
           shfmt = {
             options = [ "-ci" ];
           };

@@ -76,9 +76,6 @@ reviews:
           files). Warn when docs are stale, or when a new user/contributor-facing
           feature lacks matching docs/src coverage (and SUMMARY/POT where
           required), unless the PR justifies skipping.
-  tools:
-    github-checks:
-      timeout_ms: 900000
 chat: {}
 knowledge_base:
   code_guidelines:
