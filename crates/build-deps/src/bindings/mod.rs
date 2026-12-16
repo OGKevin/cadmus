@@ -12,8 +12,10 @@
 //!   MuPDF copy, with the cross toolchain sysroot.
 //! * [`Mode::Native`] reads the patched MuPDF copy and the system libraries
 //!   through `pkg-config`.
-//! * [`Mode::SkipNative`] reads the checked-out submodule sources only, since
-//!   nothing is linked in that mode.
+//! * [`Mode::SkipNative`] reads the checked-out submodule sources and skips
+//!   native artifact preparation. The FreeType, HarfBuzz, DjVuLibre, MuPDF
+//!   and `mupdf_wrapper` link directives are still emitted, so commands that
+//!   link need those libraries available.
 
 mod djvulibre;
 mod freetype;
@@ -45,7 +47,8 @@ pub enum Mode {
     /// Host build. `mupdf_include` is the patched MuPDF include directory
     /// produced by the native artifact preparation.
     Native { mupdf_include: PathBuf },
-    /// Native dependency building is skipped and nothing is linked.
+    /// Native artifact preparation is skipped; the thirdparty link
+    /// directives are still emitted.
     SkipNative,
 }
 

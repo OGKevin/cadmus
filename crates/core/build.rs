@@ -48,9 +48,9 @@ const BUNDLED_ASSET_DIRS: &[&str] = &[
 /// Set this to any changing value to force build metadata to refresh.
 const FORCE_REBUILD_ENV: &str = "FORCE_REBUILD";
 
-/// When set, skip building and linking third-party native dependencies.
-/// Used by `cargo doc` and other no-link workflows where only Rust source
-/// analysis and metadata generation are needed.
+/// When set, skip building third-party native dependencies. Bindings are
+/// still generated and the thirdparty link directives still emitted. Used by
+/// `cargo doc` and other workflows that only need Rust source analysis.
 const SKIP_THIRDPARTY_DEPS_ENV: &str = "CADMUS_SKIP_THIRDPARTY_DEPS";
 
 fn main() {
@@ -60,7 +60,7 @@ fn main() {
 }
 
 /// Returns `true` when `CADMUS_SKIP_THIRDPARTY_DEPS` is set,
-/// indicating that native dependency building and linking should be skipped.
+/// indicating that native dependency building should be skipped.
 fn skip_thirdparty_deps() -> bool {
     env::var_os(SKIP_THIRDPARTY_DEPS_ENV).is_some()
 }
@@ -130,7 +130,7 @@ fn try_main() -> Result<()> {
         } else {
             if host != target {
                 bail!(
-                    "cross-compilation detected: HOST={host} != TARGET={target}. Run with CADMUS_SKIP_THIRDPARTY_DEPS=1 or set up cross-compilation support."
+                    "cross-compilation detected: HOST={host} != TARGET={target}. Set up cross-compilation support for this target."
                 );
             }
 

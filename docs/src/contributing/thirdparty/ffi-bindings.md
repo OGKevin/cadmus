@@ -31,8 +31,9 @@ Each unit reads a different header tree depending on the build mode:
 | Native host                                       | `pkg-config --cflags` for `freetype2`, `harfbuzz` and `ddjvuapi`                                                     | Patched copy for the host triple, same path scheme                | System headers    | `thirdparty/fbink/eink`           |
 | Skip (`CADMUS_SKIP_THIRDPARTY_DEPS`, docs builds) | `thirdparty/freetype2/include`; `thirdparty/harfbuzz/src` and `thirdparty/freetype2/include`; `thirdparty/djvulibre` | Pinned `thirdparty/mupdf/include`                                 | System headers    | `thirdparty/fbink/eink`           |
 
-Skip mode links nothing, so a version difference between the pinned headers and
-a host library does not matter there. The `linux`, `mxcfb`, `hwtcon`, `sunxi`,
+Skip mode does not build the native libraries, but it still emits the link
+directives for FreeType, HarfBuzz, DjVuLibre, MuPDF and `mupdf_wrapper`, so a
+command that links needs compatible libraries on the linker path. The `linux`, `mxcfb`, `hwtcon`, `sunxi`,
 `ion` and `kx122` units are generated only when the target OS is Linux.
 
 ## How it works
@@ -45,7 +46,7 @@ a host library does not matter there. The `linux`, `mxcfb`, `hwtcon`, `sunxi`,
 3. The `*_sys.rs` modules in `crates/core` pull each file in with
    `include!(concat!(env!("OUT_DIR"), "/<unit>.rs"))`, under their own `#[cfg]`
    gates. bindgen emits only declarations and never `#[link]` attributes.
-   Linking depends on the target and build mode (skip mode links nothing), so
+   Linking depends on the target and build mode, so
    `crates/core/build.rs` emits all `cargo:rustc-link-lib` directives in one
    place.
 4. bindgen emits a layout check for every generated type (`layout_tests(true)`),
