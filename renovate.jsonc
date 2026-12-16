@@ -96,7 +96,7 @@
       "addLabels": ["thirdparty"]
     },
     {
-      "description": "Keep mdbook-i18n-helpers submodule, devenv.nix pin, and install-doc-tools/cloud-install gitlink in sync",
+      "description": "Keep mdbook-i18n-helpers submodule and devenv.nix pin in sync",
       "matchManagers": ["git-submodules", "custom.regex"],
       "matchPackageNames": [
         "thirdparty/mdbook-i18n-helpers",
@@ -106,7 +106,7 @@
       "groupSlug": "mdbook-i18n-helpers"
     },
     {
-      "description": "Keep mdbook tool pins in sync across CI action and Dockerfile",
+      "description": "Keep mdbook tool pins in sync across CI action",
       "matchManagers": ["custom.regex"],
       "matchDepNames": [
         "rust-lang/mdBook",
@@ -117,14 +117,14 @@
       "groupSlug": "mdbook"
     },
     {
-      "description": "Keep cargo-nextest pins in sync across CI workflow and Dockerfile",
+      "description": "Keep cargo-nextest pins in sync across CI workflow",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["nextest-rs/nextest"],
       "groupName": "cargo-nextest",
       "groupSlug": "cargo-nextest"
     },
     {
-      "description": "Keep Node.js version pins in sync across workflows and Dockerfile",
+      "description": "Keep Node.js version pins in sync across workflows",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["node"],
       "groupName": "node",
@@ -224,22 +224,8 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github\\/workflows\\/cursor-cloud\\.yml$/"],
-      "matchStrings": [
-        "CONTAINER_STRUCTURE_TEST_VERSION:\\s+v(?<currentValue>[^\\s]+)"
-      ],
-      "autoReplaceStringTemplate": "CONTAINER_STRUCTURE_TEST_VERSION: v{{newValue}}",
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "GoogleContainerTools/container-structure-test",
-      "extractVersionTemplate": "^v?(?<version>.+)$",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
       "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/",
-        "/^\\.cursor\\/Dockerfile$/",
-        "/^\\.cursor\\/cloud-install\\.sh$/"
+        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
       ],
       "matchStrings": [
         "MDBOOK_VERSION=(?<currentValue>[^\"]+)",
@@ -252,9 +238,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/",
-        "/^\\.cursor\\/Dockerfile$/",
-        "/^\\.cursor\\/cloud-install\\.sh$/"
+        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
       ],
       "matchStrings": [
         "MDBOOK_EPUB_REV=(?<currentValue>[a-f0-9]{40})",
@@ -268,9 +252,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/",
-        "/^\\.cursor\\/Dockerfile$/",
-        "/^\\.cursor\\/cloud-install\\.sh$/"
+        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
       ],
       "matchStrings": [
         "MDBOOK_MERMAID_VERSION=(?<currentValue>[^\"]+)",
@@ -335,8 +317,7 @@
         "/^\\.github\\/workflows\\/opencode\\.yml$/",
         "/^\\.github\\/workflows\\/release\\.yml$/",
         "/^\\.github\\/workflows\\/actions-lint\\.yml$/",
-        "/^\\.github\\/workflows\\/website\\.yml$/",
-        "/^\\.cursor\\/Dockerfile$/"
+        "/^\\.github\\/workflows\\/website\\.yml$/"
       ],
       "matchStrings": [
         "NODE_VERSION:\\s+\\\"(?<currentValue>[^\\\"]+)\\\"",
@@ -349,8 +330,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/cargo\\.yml$/",
-        "/^\\.cursor\\/Dockerfile$/"
+        "/^\\.github\\/workflows\\/cargo\\.yml$/"
       ],
       "matchStrings": [
         "NEXTEST_VERSION:\\s+\\\"(?<currentValue>[^\\\"]+)\\\"",

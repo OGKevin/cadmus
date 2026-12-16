@@ -17,8 +17,8 @@ use serde::Serialize;
 
 /// Operating systems included in the CI clippy matrix.
 ///
-/// `libsdl3-dev` is unavailable on Ubuntu 24.04 (`ubuntu-latest`); match the
-/// Cursor Cloud Dockerfile and use Ubuntu 26.04 for native Linux builds.
+/// `libsdl3-dev` is unavailable on Ubuntu 24.04 (`ubuntu-latest`); use
+/// Ubuntu 26.04 for native Linux builds.
 pub const CI_LINUX_OS: &str = "ubuntu-26.04";
 pub const CI_CLIPPY_OS: &[&str] = &[CI_LINUX_OS];
 
