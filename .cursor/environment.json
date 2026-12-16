@@ -1,8 +1,0 @@
-{
-  "build": {
-    "dockerfile": "Dockerfile",
-    "context": ".."
-  },
-  "agentCanUpdateSnapshot": true,
-  "install": "bash .cursor/cloud-install.sh"
-}
