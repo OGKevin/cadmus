@@ -57,7 +57,7 @@ reqwest-middleware = { version = "0.5.2", default-features = false }
 reqwest-retry = { version = "0.9.1", default-features = false }
 reqwest-tracing = { version = "0.7.1", default-features = false }
 rars = { version = "0.12", default-features = false, features = ["encryption"] }
-russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.66.1", default-features = false, features = ["ring", "rsa"] }
 russh-config = "0.58"
 rust-embed = "8.14.0"
 rustls = { version = "0.23.48", default-features = false, features = [
