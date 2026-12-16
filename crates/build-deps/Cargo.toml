@@ -9,7 +9,7 @@ name = "build_deps"
 path = "src/lib.rs"
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.105"
 bindgen = { workspace = true }
 blake3 = { workspace = true }
 cc = { workspace = true }
@@ -18,7 +18,7 @@ regex = { workspace = true }
 rust-embed = { workspace = true }
 serde_json = { workspace = true }
 shlex = { workspace = true }
-tempfile = "3"
+tempfile = "3.27.0"
 uuid = { workspace = true }
 
 [lints]

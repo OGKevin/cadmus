@@ -9,9 +9,9 @@ description = "Proc macros for Cadmus (lease attribute, etc.)"
 proc-macro = true
 
 [dependencies]
-proc-macro2 = "1"
-quote = "1"
-syn = { version = "3", features = ["full"] }
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "3.0.10", features = ["full"] }
 
 [lints]
 workspace = true

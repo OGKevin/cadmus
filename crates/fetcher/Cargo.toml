@@ -10,11 +10,11 @@ path = "src/main.rs"
 
 [dependencies]
 cadmus-core = { path = "../core", features = ["deviceless"] }
-signal-hook = "0.4.1"
+signal-hook = "0.4.6"
 tokio = { workspace = true, features = ["rt"] }
 
 [dependencies.reqwest]
-version = "0.13.1"
+version = "0.13.5"
 features = ["blocking", "json", "query", "rustls"]
 default-features = false
 
