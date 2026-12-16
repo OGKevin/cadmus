@@ -55,7 +55,9 @@ async fn prepare_usb_share(
                 context
                     .device
                     .input()
-                    .send_raw(crate::input::display_rotate_event(item.rotation));
+                    .send_raw(crate::device::linux::input::display_rotate_event(
+                        item.rotation,
+                    ));
             }
         }
         *view = item.view;

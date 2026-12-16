@@ -33,6 +33,24 @@ fn version_for_submodule(root: &Path, name: &str) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// Returns the full commit SHA and `git describe` string of the working tree
+/// checked out at `thirdparty/<name>`.
+///
+/// The describe string includes a `-dirty` suffix when tracked files have
+/// uncommitted changes. Both values are `"unknown"` when the checkout cannot
+/// be read.
+pub(crate) fn working_tree_revision(root: &Path, name: &str) -> (String, String) {
+    let Some(repo) = open_repo(&root.join("thirdparty").join(name)) else {
+        return ("unknown".to_owned(), "unknown".to_owned());
+    };
+    let Ok(commit) = repo.head_commit() else {
+        return ("unknown".to_owned(), "unknown".to_owned());
+    };
+    let commit_id = commit.id().to_string();
+    let describe = describe_commit(&commit, true).unwrap_or_else(|| "unknown".to_owned());
+    (commit_id, describe)
+}
+
 fn describe_working_tree(root: &Path, name: &str) -> Option<String> {
     let repo = open_repo(&root.join("thirdparty").join(name))?;
     let commit = repo.head_commit().ok()?;

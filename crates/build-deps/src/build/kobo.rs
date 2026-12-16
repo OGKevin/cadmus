@@ -120,9 +120,10 @@ pub(crate) fn copy_built_libs(root: &Path, libs_dir: &Path) -> Result<()> {
 /// it's not already cached.
 ///
 /// On a warm cache (every [`SONAMES`] entry present, the wrapper
-/// archive on disk, and per-library fingerprints current) this returns
-/// `Ok(())` after confirming staged `.so` `DT_NEEDED` names match the
-/// SONAMEs we ship. A fingerprint miss or a SONAME mismatch rebuilds.
+/// archive and its fingerprint current, and per-library fingerprints
+/// current) this returns `Ok(())` after confirming staged `.so`
+/// `DT_NEEDED` names match the SONAMEs we ship. A fingerprint miss or
+/// a SONAME mismatch rebuilds.
 ///
 /// # Errors
 ///
@@ -166,7 +167,9 @@ pub fn ensure_kobo_artifacts(root: &Path) -> Result<()> {
 /// Returns `true` when the Kobo artefact cache is complete:
 ///
 /// * every [`SONAMES`] entry is present in `libs/`,
-/// * the `mupdf_wrapper` archive has been built for the Kobo target, and
+/// * the `mupdf_wrapper` archive has been built for the Kobo target and
+///   its fingerprint matches the current wrapper sources and MuPDF
+///   headers, and
 /// * every per-library `.built` marker under
 ///   `target/cadmus-build-deps/<TARGET>/` matches [`markers::kobo_fingerprint`].
 pub(crate) fn kobo_artifacts_present(root: &Path) -> bool {
@@ -181,14 +184,13 @@ pub(crate) fn kobo_artifacts_present_at(git_root: &Path, artifact_root: &Path) -
     if !SONAMES.iter().all(|lib| libs_dir.join(lib).exists()) {
         return false;
     }
-    if !artifact_root
-        .join("target/mupdf_wrapper/Kobo/libmupdf_wrapper.a")
-        .exists()
-    {
+    let kobo_build_root = build_root(artifact_root);
+    let wrapper_lib = artifact_root.join("target/mupdf_wrapper/Kobo/libmupdf_wrapper.a");
+    let wrapper_include = kobo_build_root.join("mupdf/include");
+    if !crate::build::mupdf_wrapper::wrapper_is_current(git_root, &wrapper_include, &wrapper_lib) {
         return false;
     }
 
-    let kobo_build_root = build_root(artifact_root);
     versions::LIBRARY_NAMES.iter().all(|name| {
         let build_dir = kobo_build_root.join(name);
         markers::kobo_is_built(git_root, &build_dir, name)
@@ -374,6 +376,16 @@ mod tests {
             let wrapper_path = artifact_root.join("target/mupdf_wrapper/Kobo/libmupdf_wrapper.a");
             std::fs::create_dir_all(wrapper_path.parent().unwrap()).unwrap();
             std::fs::write(&wrapper_path, b"").unwrap();
+            let wrapper_include = build_root(artifact_root).join("mupdf/include");
+            std::fs::create_dir_all(&wrapper_include).unwrap();
+            let fingerprint =
+                crate::build::mupdf_wrapper::wrapper_fingerprint(git_root, &wrapper_include)
+                    .unwrap();
+            std::fs::write(
+                crate::build::mupdf_wrapper::fingerprint_path(&wrapper_path),
+                fingerprint,
+            )
+            .unwrap();
 
             Self
         }
@@ -407,6 +419,23 @@ mod tests {
         let _fixture = KoboCacheFixture::with_fresh_markers(git_root, artifact_root.path());
 
         assert!(kobo_artifacts_present_at(git_root, artifact_root.path()));
+    }
+
+    #[test]
+    fn kobo_artifacts_present_false_when_wrapper_fingerprint_stale() {
+        let git_root = workspace_root();
+        let artifact_root = artifact_tempdir();
+        let _fixture = KoboCacheFixture::with_fresh_markers(git_root, artifact_root.path());
+        let wrapper_path = artifact_root
+            .path()
+            .join("target/mupdf_wrapper/Kobo/libmupdf_wrapper.a");
+        std::fs::write(
+            crate::build::mupdf_wrapper::fingerprint_path(&wrapper_path),
+            b"stale",
+        )
+        .unwrap();
+
+        assert!(!kobo_artifacts_present_at(git_root, artifact_root.path()));
     }
 
     #[test]

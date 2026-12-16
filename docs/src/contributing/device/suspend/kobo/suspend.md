@@ -53,8 +53,9 @@ the **explicit** path after Auto Suspend fires.
 
 ## User activity
 
-The decoder in <a href="/api/cadmus_core/input/index.html">`input`</a> decides
-what counts as User activity before the lifecycle sees it: a finger down or
+The decoder in
+<a href="/api/cadmus_core/device/linux/input/index.html">`device::linux::input`</a>
+decides what counts as User activity before the lifecycle sees it: a finger down or
 move, a decoded button press, opening the sleep cover, and a gyroscope rotation
 to another orientation while the device is awake. An empty touchscreen frame
 reports nothing (the controller sends one per resume), and neither does

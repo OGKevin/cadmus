@@ -6,7 +6,7 @@ use crate::device::inhibitor::{Inhibitor, InhibitorGuard, Kind, SoftSuspendName}
 use crate::device::leds::StatusLed;
 use crate::device::rtc::AlarmManager;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 use crate::device::suspend::{DeferredSuspend, SuspendCycle};
 use crate::device::wifi::WifiSession;
 use crate::dictionary::{Dictionary, DictionaryDb, load_dictionary_from_db};
@@ -82,7 +82,7 @@ pub struct Context<D: Device> {
     /// inhibitor applies settings.
     startup_lease: Option<InhibitorGuard>,
     /// Active explicit suspend cycle; `None` means interactive.
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     pub(crate) suspend: Option<crate::device::suspend::SuspendCycle>,
     /// Queued when [`crate::device::suspend::start_cycle`] was refused while
     /// [`crate::device::inhibitor::Kind::Full`] was active, or when Auto Suspend
@@ -93,7 +93,7 @@ pub struct Context<D: Device> {
     /// unless [`Event::ClearDeferredSuspend`](crate::view::Event::ClearDeferredSuspend)
     /// or [`crate::device::reschedule_auto_suspend_alarm`] cleared it first.
     /// Auto origin runs on either kind's last release; Explicit waits for Full.
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     pub(crate) deferred_suspend: Option<DeferredSuspend>,
     pub wifi_session: std::sync::Arc<crate::device::wifi::WifiSession>,
     /// In-memory public API listener for this boot. A reboot leaves it off.
@@ -204,9 +204,9 @@ impl<D: Device> Context<D> {
             shared: false,
             online: false,
             startup_lease,
-            #[cfg(any(feature = "kobo", docsrs))]
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             suspend: None,
-            #[cfg(any(feature = "kobo", docsrs))]
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             deferred_suspend: None,
             wifi_session,
             api: ApiSession::new(),
@@ -416,7 +416,7 @@ impl<D: Device> Context<D> {
             wifi_session: &self.wifi_session,
             alarm_manager: self.alarm_manager.as_ref(),
             rtc_shutdown_clean,
-            #[cfg(any(feature = "kobo", docsrs))]
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             suspend: self.suspend.as_ref(),
         }
     }
@@ -439,7 +439,7 @@ pub struct ShutdownContext<'a, D: Device> {
     /// Whether [`crate::device::rtc::shutdown_rtc`] finished its RTC waits.
     /// `false` means the alarm manager may still be locked by a hung ioctl.
     pub rtc_shutdown_clean: bool,
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     pub(crate) suspend: Option<&'a SuspendCycle>,
 }
 
@@ -459,7 +459,7 @@ impl<D: Device> ShutdownContext<'_, D> {
     /// are always read. When [`Self::rtc_shutdown_clean`] is `false`, the
     /// alarm-manager signal is unknown and is not queried; callers must treat
     /// that part as unknown, not as "no suspend".
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     pub async fn is_suspend_active(&mut self, tasks: &[crate::device::DeviceTask]) -> bool {
         if self.is_prepare_suspend_pending(tasks) || self.suspend.is_some() {
             return true;

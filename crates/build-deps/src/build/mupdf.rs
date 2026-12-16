@@ -36,7 +36,7 @@ pub const MAKE_LIBS_ARGS: &[&str] = &[
 ];
 
 /// C flags appended to `XCFLAGS` for every MuPDF build.
-pub const XCFLAGS_SHARED: &str = "-DHAVE_WEBP=1";
+pub const XCFLAGS_SHARED: &str = "-DHAVE_WEBP=1 -DNOTO_SIGNWRITING=1";
 
 /// Build the argument list for `make ... libs`.
 pub fn make_libs_invocation(xcflags: &str, extra: &[&str], xlibs: Option<&str>) -> Vec<String> {

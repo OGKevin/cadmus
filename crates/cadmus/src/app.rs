@@ -9,6 +9,8 @@ use cadmus_core::device::DeviceHardware as _;
 use cadmus_core::device::DeviceRotation as _;
 use cadmus_core::device::inhibitor::{Kind, SoftSuspendName};
 use cadmus_core::device::leds::{LedPattern, LedPriority, StatusLed};
+#[cfg(any(target_os = "linux", docsrs))]
+use cadmus_core::device::linux::input::{button_scheme_event, display_rotate_event};
 use cadmus_core::device::rtc::shutdown_rtc;
 use cadmus_core::device::wifi::WifiManager;
 use cadmus_core::device::{
@@ -23,8 +25,8 @@ use cadmus_core::geom::{DiagDir, Rectangle, Region};
 use cadmus_core::gesture::GestureEvent;
 use cadmus_core::i18n;
 use cadmus_core::input::DeviceEvent;
+#[cfg(any(target_os = "linux", docsrs))]
 use cadmus_core::input::{VAL_PRESS, VAL_RELEASE};
-use cadmus_core::input::{button_scheme_event, display_rotate_event};
 use cadmus_core::library::Library;
 use cadmus_core::metadata::Info;
 use cadmus_core::settings::versioned::SettingsManager;
@@ -323,6 +325,7 @@ async fn apply_rotation(
     wait_for_all(updating, context).await;
     match context.set_rotation(rotation) {
         Ok(dims) => {
+            #[cfg(any(target_os = "linux", docsrs))]
             context
                 .device
                 .input()
@@ -376,6 +379,7 @@ async fn set_rotation(
     wait_for_all(updating, context).await;
     match context.set_rotation(rotation) {
         Ok(dims) => {
+            #[cfg(any(target_os = "linux", docsrs))]
             context
                 .device
                 .input()
@@ -1188,7 +1192,7 @@ pub async fn run() -> Result<(), Error> {
             Event::Select(EntryId::SetButtonScheme(button_scheme)) => {
                 context.settings.button_scheme = button_scheme;
 
-                // Sending a pseudo event into the raw_events channel toggles the inversion in the device_events channel
+                #[cfg(any(target_os = "linux", docsrs))]
                 match button_scheme {
                     ButtonScheme::Natural => {
                         context
@@ -1204,7 +1208,6 @@ pub async fn run() -> Result<(), Error> {
                     }
                 }
 
-                // Re-dispatch event to view hierarchy so UI can update
                 handle_event(view.as_mut(), &evt, &tx, &mut bus, &mut rq, &mut context).await;
             }
             Event::Select(EntryId::ReloadDictionaries) => {

@@ -12,28 +12,28 @@ use std::ptr;
 use std::rc::Rc;
 use tracing::error;
 
-impl Into<DjvuRect> for Rectangle {
-    fn into(self) -> DjvuRect {
-        DjvuRect {
-            x: self.min.y as libc::c_int,
-            y: self.min.x as libc::c_int,
-            w: self.width() as libc::c_uint,
-            h: self.height() as libc::c_uint,
+impl From<Rectangle> for ddjvu_rect_t {
+    fn from(rect: Rectangle) -> ddjvu_rect_t {
+        ddjvu_rect_t {
+            x: rect.min.y as libc::c_int,
+            y: rect.min.x as libc::c_int,
+            w: rect.width() as libc::c_uint,
+            h: rect.height() as libc::c_uint,
         }
     }
 }
 
-struct DjvuContext(*mut ExoContext);
+struct DjvuContext(*mut ddjvu_context_t);
 
 pub struct DjvuOpener(Rc<DjvuContext>);
 
 pub struct DjvuDocument {
     ctx: Rc<DjvuContext>,
-    doc: *mut ExoDocument,
+    doc: *mut ddjvu_document_t,
 }
 
 pub struct DjvuPage<'a> {
-    page: *mut ExoPage,
+    page: *mut ddjvu_page_t,
     doc: &'a DjvuDocument,
 }
 
@@ -41,8 +41,8 @@ impl DjvuContext {
     fn handle_message(&self) {
         unsafe {
             let msg = ddjvu_message_wait(self.0);
-            if (*msg).tag == DDJVU_ERROR {
-                let msg = (*msg).u.error;
+            if (*msg).m_any.tag == DDJVU_ERROR {
+                let msg = (*msg).m_error;
                 let message = CStr::from_ptr(msg.message).to_string_lossy();
                 let filename = msg.filename;
                 let lineno = msg.lineno;
@@ -174,7 +174,7 @@ impl Document for DjvuDocument {
                 }
                 let height = self.page(index).map(|p| p.height()).unwrap() as i32;
                 let c_rect = CString::new("rect").unwrap();
-                let s_rect = miniexp_symbol(c_rect.as_ptr()) as *mut MiniExp;
+                let s_rect = miniexp_symbol(c_rect.as_ptr());
                 let mut link = links;
                 let mut result = Vec::new();
                 let mut offset = 0;
@@ -313,7 +313,7 @@ impl DjvuDocument {
     }
 
     fn walk_text(
-        exp: *mut MiniExp,
+        exp: miniexp_t,
         height: i32,
         kind: &[u8],
         index: usize,
@@ -352,13 +352,17 @@ impl DjvuDocument {
         }
     }
 
-    fn walk_toc(exp: *mut MiniExp, index: &mut usize) -> Vec<TocEntry> {
+    /// Walks the outline tree, skipping items that are not lists.
+    ///
+    /// Titles are taken from the first element and page numbers from the digits of the
+    /// second. The `#page_name` destination form is not resolved: that would require
+    /// `ddjvu_document_get_fileinfo` for every file to match a page name.
+    fn walk_toc(exp: miniexp_t, index: &mut usize) -> Vec<TocEntry> {
         unsafe {
             let mut vec = Vec::new();
             let len = miniexp_length(exp);
             for i in 0..len {
                 let itm = miniexp_nth(i, exp);
-                // Skip `itm` if it isn't a list.
                 if (itm as libc::size_t) & 3 != 0 {
                     continue;
                 }
@@ -366,8 +370,6 @@ impl DjvuDocument {
                 let title = CStr::from_ptr(raw).to_string_lossy().into_owned();
                 let raw = miniexp_to_str(miniexp_nth(1, itm));
                 let bytes = CStr::from_ptr(raw).to_bytes();
-                // TODO: handle the case #page_name: we need to call ddjvu_document_get_fileinfo
-                // for every file and try to find a matching page_name
                 let digits = bytes
                     .iter()
                     .map(|v| *v as u8 as char)
@@ -410,7 +412,7 @@ impl<'a> DjvuPage<'a> {
     pub fn pixmap(&self, scale: f32, samples: usize) -> Option<Pixmap> {
         unsafe {
             let (width, height) = self.dims();
-            let rect = DjvuRect {
+            let rect = ddjvu_rect_t {
                 x: 0,
                 y: 0,
                 w: (scale * width as f32) as libc::c_uint,
@@ -422,7 +424,7 @@ impl<'a> DjvuPage<'a> {
             } else {
                 DDJVU_FORMAT_RGB24
             };
-            let fmt = ddjvu_format_create(style, 0, ptr::null());
+            let fmt = ddjvu_format_create(style, 0, ptr::null_mut());
 
             if fmt.is_null() {
                 return None;
@@ -447,7 +449,7 @@ impl<'a> DjvuPage<'a> {
                 &rect,
                 fmt,
                 row_size,
-                data.as_mut_ptr(),
+                data.as_mut_ptr() as *mut libc::c_char,
             );
 
             let job = ddjvu_page_job(self.page);

@@ -1,37 +1,27 @@
-use std::mem::{self, MaybeUninit};
+use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 
-use nix::{ioctl_read, ioctl_read_buf};
+use nix::ioctl_read_bad;
 
+use super::super::codes::{ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_X, ABS_Y};
+use crate::device::linux::sys;
 use crate::framebuffer::Display;
-use crate::input::codes::{ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_X, ABS_Y, EV_ABS};
-use crate::input::touch::TouchProto;
-
-#[repr(C)]
-#[derive(Debug)]
-struct InputAbsInfo {
-    value: i32,
-    minimum: i32,
-    maximum: i32,
-    fuzz: i32,
-    flat: i32,
-    resolution: i32,
-}
+use crate::input::TouchProto;
 
 /// Probes one axis of the device at `path` via `EVIOCGABS`.
 ///
-/// The ioctl writes into an uninitialized [`InputAbsInfo`] and returns `0`
+/// The ioctl writes into an uninitialized [`libc::input_absinfo`] and returns `0`
 /// on success; on failure (`-1`) the buffer is left untouched, so the value
 /// is only read back after a non-negative return and a failed probe yields
 /// `None` instead of partial data.
 #[cfg_attr(feature = "tracing", tracing::instrument)]
-async fn evdev_abs_info(path: &str, axis: u16) -> Option<InputAbsInfo> {
+async fn evdev_abs_info(path: &str, axis: u16) -> Option<libc::input_absinfo> {
     let file = tokio::fs::File::open(path).await.ok()?;
     let fd = file.as_raw_fd();
-    let request = evdev_abs_ioctl(axis);
+    let request = sys::CADMUS_EVIOCGABS_BASE + libc::c_ulong::from(axis);
     let ret = crate::runtime::spawn_blocking(move || unsafe {
-        let mut absinfo = MaybeUninit::<InputAbsInfo>::uninit();
-        let ret = libc::ioctl(fd, request as libc::c_ulong, absinfo.as_mut_ptr());
+        let mut absinfo = MaybeUninit::<libc::input_absinfo>::uninit();
+        let ret = libc::ioctl(fd, request, absinfo.as_mut_ptr());
         (ret, absinfo)
     })
     .await
@@ -43,12 +33,6 @@ async fn evdev_abs_info(path: &str, axis: u16) -> Option<InputAbsInfo> {
     Some(unsafe { absinfo.assume_init() })
 }
 
-const fn evdev_abs_ioctl(axis: u16) -> u32 {
-    const IOC_READ: u32 = 2;
-    const IOC_TYPE_E: u32 = b'E' as u32;
-    const ABSINFO_SIZE: u32 = mem::size_of::<InputAbsInfo>() as u32;
-    (IOC_READ << 30) | (ABSINFO_SIZE << 16) | (IOC_TYPE_E << 8) | (0x40 + axis as u32)
-}
 /// `min..max` reported by `EVIOCGABS` for one axis of one device.
 type AbsRange = (i32, i32);
 
@@ -78,23 +62,42 @@ pub(super) async fn trace_touch_device_geometry(
         abs_y = ?abs_y,
         "evdev vs display geometry"
     );
-    let range = |info: Option<InputAbsInfo>| info.map(|info| (info.minimum, info.maximum));
+    let range = |info: Option<libc::input_absinfo>| info.map(|info| (info.minimum, info.maximum));
     (range(abs_x), range(abs_y))
 }
-ioctl_read!(eviocgid, b'E', 0x02, InputId);
+ioctl_read_bad!(eviocgid, sys::EVIOCGID, libc::input_id);
 
-#[repr(C)]
-#[derive(Debug, Clone)]
-struct InputId {
-    bustype: u16,
-    vendor: u16,
-    product: u16,
-    version: u16,
+/// Issues a read-style evdev `request` that fills `buf`.
+///
+/// The buffer length is baked into `request` by the generated `CADMUS_*`
+/// constants, so `buf` must be exactly that long. Returns the ioctl's
+/// non-negative result (the byte count for `EVIOCGNAME`).
+///
+/// # Safety
+///
+/// `fd` must be a valid evdev descriptor and `request` must write at most
+/// `buf.len()` bytes.
+unsafe fn read_buf_ioctl(fd: i32, request: libc::c_ulong, buf: &mut [u8]) -> std::io::Result<i32> {
+    let ret = unsafe { libc::ioctl(fd, request as _, buf.as_mut_ptr()) };
+    if ret < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(ret)
+    }
 }
-ioctl_read_buf!(eviocgbit_ev, b'E', 0x20, u8);
-ioctl_read_buf!(eviocgbit_abs, b'E', 0x20 + EV_ABS, u8);
 
-ioctl_read_buf!(eviocgname, b'E', 0x06, u8);
+unsafe fn eviocgbit_ev(fd: i32, buf: &mut [u8; 4]) -> std::io::Result<i32> {
+    unsafe { read_buf_ioctl(fd, sys::CADMUS_EVIOCGBIT_EV, buf) }
+}
+
+unsafe fn eviocgbit_abs(fd: i32, buf: &mut [u8; 8]) -> std::io::Result<i32> {
+    unsafe { read_buf_ioctl(fd, sys::CADMUS_EVIOCGBIT_ABS, buf) }
+}
+
+unsafe fn eviocgname(fd: i32, buf: &mut [u8; 256]) -> std::io::Result<i32> {
+    unsafe { read_buf_ioctl(fd, sys::CADMUS_EVIOCGNAME_256, buf) }
+}
+
 /// Kernel-reported features of an evdev device, probed via `EVIOCGID`,
 /// `EVIOCGNAME`, and `EVIOCGEV`. Used to classify each device into a
 /// [`DeviceProfile`] and to deduplicate devices exposed under multiple event
@@ -160,7 +163,7 @@ pub(super) async fn probe_device(path: &str) -> Option<DeviceFeatures> {
     let file = tokio::fs::File::open(path).await.ok()?;
     crate::runtime::spawn_blocking(move || {
         let fd = file.as_raw_fd();
-        let mut id = InputId {
+        let mut id = libc::input_id {
             bustype: 0,
             vendor: 0,
             product: 0,

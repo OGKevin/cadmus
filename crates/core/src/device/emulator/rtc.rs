@@ -5,9 +5,7 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::device::rtc::{Rtc, RtcWkalrm};
-
-const RTC_AF: u32 = 0x20;
+use crate::device::rtc::{RTC_AF, Rtc, RtcAlarm};
 
 #[derive(Debug)]
 struct EmulatorRtcState {
@@ -57,13 +55,12 @@ impl Default for EmulatorRtc {
 }
 
 impl Rtc for EmulatorRtc {
-    async fn alarm(&self) -> Result<RtcWkalrm, Error> {
+    async fn alarm(&self) -> Result<RtcAlarm, Error> {
         let state = self
             .state
             .lock()
             .map_err(|e| anyhow::anyhow!("lock poisoned: {}", e))?;
-        let wake_time = state.alarm_wake_time.unwrap_or_else(Utc::now);
-        Ok(RtcWkalrm::from_parts(state.alarm_enabled, wake_time))
+        Ok(RtcAlarm::new(state.alarm_enabled))
     }
 
     async fn set_alarm(&self, wake_time: DateTime<Utc>) -> Result<i32, Error> {

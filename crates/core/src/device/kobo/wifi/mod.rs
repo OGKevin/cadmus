@@ -90,6 +90,9 @@ const WIFI_POST_DOWN_SCRIPT: &str = "scripts/wifi-post-down.sh";
 const WIFI_PRE_UP_SCRIPT: &str = "scripts/wifi-pre-up.sh";
 const WIFI_PRE_DOWN_SCRIPT: &str = "scripts/wifi-pre-down.sh";
 
+/// `NTX_IO_WIFI_CTRL` ioctl command number, from `arch/arm/mach-imx/imx_ntx_io.c:89`
+/// in `kobolabs/Kobo-Reader` `hw/imx6sll-clara/kernel.tar.bz2`. See
+/// `docs/src/contributing/thirdparty/ffi-bindings.md`.
 const NTX_IO_WIFI_CTRL: u8 = 208;
 ioctl_write_int_bad!(set_ntx_io_wifi_ctrl, NTX_IO_WIFI_CTRL as libc::c_int);
 

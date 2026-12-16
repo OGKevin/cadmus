@@ -1,16 +1,16 @@
+use super::super::profile::DeviceProfile;
 use super::probe::DeviceFeatures;
-use crate::input::profile::DeviceProfile;
 
-/// Linux input bus type (`BUS_I2C` from `<linux/input.h>`). Built-in Kobo
-/// hardware reports this or [`BUS_HOST`]; [`classify_device`] falls back on
-/// both.
-const BUS_I2C: u16 = 0x18;
+/// Linux input bus type (`BUS_I2C` from `<linux/input.h>`, re-exported from the
+/// generated bindings). Built-in Kobo hardware reports this or [`BUS_HOST`];
+/// [`classify_device`] falls back on both.
+use crate::device::linux::sys::BUS_I2C;
 
-/// Linux input bus type (`BUS_HOST` from `<linux/input.h>`), reported by
-/// built-in Kobo hardware such as `gpio-keys`. [`classify_device`] falls
-/// back on it, alongside [`BUS_I2C`]; the Kobo Remote is identified by name
-/// rather than bustype.
-pub(super) const BUS_HOST: u16 = 0x19;
+/// Linux input bus type (`BUS_HOST` from `<linux/input.h>`, re-exported from
+/// the generated bindings), reported by built-in Kobo hardware such as
+/// `gpio-keys`. [`classify_device`] falls back on it, alongside [`BUS_I2C`];
+/// the Kobo Remote is identified by name rather than bustype.
+pub(super) use crate::device::linux::sys::BUS_HOST;
 
 /// The kernel name prefix reported by the Kobo Remote Bluetooth keyboard via
 /// `EVIOCGNAME`. The full name varies by host Bluetooth stack — `"Kobo Remote"`
@@ -83,9 +83,11 @@ pub(super) fn classify_device(features: &DeviceFeatures) -> DeviceProfile {
 mod tests {
     use super::*;
 
-    /// Bluetooth bus type, used only in tests to verify the Kobo Remote is
-    /// classified by name: the production code never consults bustype for it.
-    const BUS_BLUETOOTH: u16 = 0x05;
+    /// Bluetooth bus type (`BUS_BLUETOOTH` from `<linux/input.h>`, re-exported
+    /// from the generated bindings), used only in tests to verify the Kobo
+    /// Remote is classified by name: the production code never consults
+    /// bustype for it.
+    use crate::device::linux::sys::BUS_BLUETOOTH;
 
     /// Builds a [`DeviceFeatures`] fixture. In the probe, `emits_abs`
     /// without position axes is possible (stray vendor axis), but every

@@ -4,7 +4,7 @@ use anyhow::Error;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use nix::fcntl::{FcntlArg, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use nix::{ioctl_none, ioctl_read, ioctl_write_ptr};
+use nix::{ioctl_none_bad, ioctl_read_bad, ioctl_write_ptr_bad};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::mem;
@@ -14,13 +14,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::device::rtc::{HardwareWakeAlarm, Rtc, RtcTime, RtcWkalrm};
+use crate::device::linux::sys::{self, rtc_time, rtc_wkalrm};
+use crate::device::rtc::{HardwareWakeAlarm, Rtc, RtcAlarm};
 
-ioctl_read!(rtc_read_alarm, b'p', 0x10, RtcWkalrm);
-ioctl_write_ptr!(rtc_write_alarm, b'p', 0x0f, RtcWkalrm);
-ioctl_none!(rtc_disable_alarm, b'p', 0x02);
-ioctl_read!(rtc_read_time, b'p', 0x09, RtcTime);
-ioctl_write_ptr!(rtc_set_time, b'p', 0x0a, RtcTime);
+ioctl_read_bad!(rtc_read_alarm, sys::RTC_WKALM_RD, rtc_wkalrm);
+ioctl_write_ptr_bad!(rtc_write_alarm, sys::RTC_WKALM_SET, rtc_wkalrm);
+ioctl_none_bad!(rtc_disable_alarm, sys::RTC_AIE_OFF);
+ioctl_read_bad!(rtc_read_time, sys::RTC_RD_TIME, rtc_time);
+ioctl_write_ptr_bad!(rtc_set_time, sys::RTC_SET_TIME, rtc_time);
 
 /// Sysfs view of the single hardware wake-alarm slot.
 const WAKEALARM_PATH: &str = "/sys/class/rtc/rtc0/wakealarm";
@@ -195,7 +196,7 @@ impl LinuxRtc {
         self.released.load(Ordering::SeqCst)
     }
     fn read_time_now(&self) -> Result<DateTime<Utc>, Error> {
-        let mut rt = unsafe { mem::zeroed::<RtcTime>() };
+        let mut rt = unsafe { mem::zeroed::<rtc_time>() };
         let file = self.ioctl_file()?;
         let file = Self::require_file(&file)?;
         unsafe {
@@ -207,15 +208,15 @@ impl LinuxRtc {
 
 impl Rtc for LinuxRtc {
     /// Issues `RTC_WKALM_RD` on the open device file.
-    async fn alarm(&self) -> Result<RtcWkalrm, Error> {
+    async fn alarm(&self) -> Result<RtcAlarm, Error> {
         let this = self.clone();
         crate::runtime::spawn_blocking(move || {
-            let mut rwa = RtcWkalrm::default();
+            let mut rwa = rtc_wkalrm::default();
             let file = this.ioctl_file()?;
             let file = Self::require_file(&file)?;
             unsafe {
                 rtc_read_alarm(file.as_raw_fd(), &mut rwa)
-                    .map(|_| rwa)
+                    .map(|_| RtcAlarm::new(rwa.enabled()))
                     .map_err(|e| e.into())
             }
         })
@@ -253,7 +254,7 @@ impl Rtc for LinuxRtc {
     async fn set_alarm(&self, wake_time: DateTime<Utc>) -> Result<i32, Error> {
         let this = self.clone();
         crate::runtime::spawn_blocking(move || {
-            let rwa = RtcWkalrm::for_wake_time(wake_time);
+            let rwa = rtc_wkalrm::for_wake_time(wake_time);
             let file = this.ioctl_file()?;
             let file = Self::require_file(&file)?;
             unsafe { rtc_write_alarm(file.as_raw_fd(), &rwa).map_err(|e| e.into()) }
@@ -285,11 +286,11 @@ impl Rtc for LinuxRtc {
             let old_time: DateTime<Utc> = {
                 let file = this.ioctl_file()?;
                 let file = Self::require_file(&file)?;
-                let mut rt = unsafe { mem::zeroed::<RtcTime>() };
+                let mut rt = unsafe { mem::zeroed::<rtc_time>() };
                 unsafe {
                     rtc_read_time(file.as_raw_fd(), &mut rt)?;
                     let old_time = rt.try_into()?;
-                    rtc_set_time(file.as_raw_fd(), &RtcTime::from(time))?;
+                    rtc_set_time(file.as_raw_fd(), &rtc_time::from(time))?;
                     old_time
                 }
             };

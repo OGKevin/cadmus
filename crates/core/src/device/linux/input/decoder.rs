@@ -5,54 +5,25 @@ use rustc_hash::FxHashMap;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::framebuffer::Display;
+use crate::input::{
+    ButtonCode, ButtonStatus, DeviceEvent, DeviceInputInfo, FingerStatus, GyroRotationTransform,
+    KeyEvent, Modifier, Modifiers, TouchProto, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
+};
 use crate::settings::ButtonScheme;
 
 use super::codes::{
     ABS_MT_TRACKING_ID, BTN_TOUCH, EV_ABS, EV_KEY, EV_MSC, EV_SYN, GYROSCOPE_ROTATIONS, MSC_RAW,
     MSC_RAW_GSENSOR_LANDSCAPE_LEFT, MSC_RAW_GSENSOR_PORTRAIT_DOWN, SYN_DROPPED, SYN_REPORT,
-    VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
 };
-use super::event::{
-    ButtonCode, ButtonStatus, DeviceEvent, EventSource, FingerStatus, InputEvent, SourceId,
-    TaggedInputEvent, seconds,
-};
-use super::keyboard::{KeyEvent, Modifier, Modifiers};
+use super::event::{EventSource, SourceId, TaggedInputEvent, input_event, seconds};
 use super::profile::{DeviceProfile, KeyAction};
 use super::touch::{
     MULTI_TOUCH_CODES_A, MULTI_TOUCH_CODES_B, SINGLE_TOUCH_CODES, TouchCodes, TouchPipeline,
-    TouchProto, TouchState, compute_mirror_axes, is_unmapped_abs_code, touch_pipeline,
+    TouchState, compute_mirror_axes, is_unmapped_abs_code, touch_pipeline,
 };
 
-/// Captures the subset of device properties needed for input event processing.
-#[derive(Clone, Copy)]
-pub struct DeviceInputInfo {
-    pub proto: TouchProto,
-    pub mark: u8,
-    pub mirroring_scheme: (i8, i8),
-    pub swapping_scheme: i8,
-    pub startup_rotation: i8,
-    pub gyro_rotation_transform: GyroRotationTransform,
-}
-
-#[derive(Clone, Copy)]
-pub struct GyroRotationTransform(fn(i8) -> i8);
-
-impl GyroRotationTransform {
-    pub fn new(f: fn(i8) -> i8) -> Self {
-        Self(f)
-    }
-
-    pub fn transform(&self, n: i8) -> i8 {
-        (self.0)(n)
-    }
-}
-
-impl Default for GyroRotationTransform {
-    fn default() -> Self {
-        Self(|n| n)
-    }
-}
-
+/// Spawns the decoder task that turns tagged evdev events into
+/// [`DeviceEvent`]s and returns the decoded event receiver.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(rx, info, screen), fields(proto = ?info.proto, mark = info.mark)))]
 pub fn device_events(
     mut rx: UnboundedReceiver<TaggedInputEvent>,
@@ -278,7 +249,7 @@ impl Keyboards {
     fn apply(
         &mut self,
         source: SourceId,
-        evt: &InputEvent,
+        evt: &input_event,
         last_activity: &mut libc::time_t,
         ty: &UnboundedSender<DeviceEvent>,
     ) {
@@ -313,7 +284,6 @@ impl Keyboards {
 /// events: they are `EV_KEY` controls and must not touch per-device state.
 fn device_source(source: EventSource) -> Option<SourceId> {
     match source {
-        #[cfg(any(target_os = "linux", test))]
         EventSource::Device(source) => Some(source),
         EventSource::Synthetic => None,
     }
@@ -383,13 +353,13 @@ async fn parse_device_events(
 
         let device = device_source(tagged.source);
 
-        if evt.kind == EV_ABS {
+        if evt.type_ == EV_ABS {
             counters.abs += 1;
             if is_unmapped_abs_code(evt.code, &mapping.tc) {
                 counters.unmapped_abs += 1;
             }
             handle_touch_axis(&mut decoders, &mapping, device, &evt, mark);
-        } else if evt.kind == EV_SYN {
+        } else if evt.type_ == EV_SYN {
             handle_syn_report(
                 &mut decoders,
                 &mapping,
@@ -399,7 +369,7 @@ async fn parse_device_events(
                 &mut last_activity,
                 ty,
             );
-        } else if evt.kind == EV_KEY {
+        } else if evt.type_ == EV_KEY {
             counters.key += 1;
             handle_key(
                 &evt,
@@ -411,7 +381,7 @@ async fn parse_device_events(
                 &mut last_activity,
                 ty,
             );
-        } else if evt.kind == EV_MSC && evt.code == MSC_RAW {
+        } else if evt.type_ == EV_MSC && evt.code == MSC_RAW {
             handle_gyro(&evt, &mapping, gyro_rotation_transform, &mut last_activity, ty);
         }
             }
@@ -438,7 +408,7 @@ fn handle_touch_axis(
     decoders: &mut TouchDecoders,
     mapping: &TouchMapping,
     device: Option<SourceId>,
-    evt: &InputEvent,
+    evt: &input_event,
     mark: u8,
 ) {
     let proto = decoders.proto;
@@ -507,7 +477,7 @@ fn handle_syn_report(
     decoders: &mut TouchDecoders,
     mapping: &TouchMapping,
     device: Option<SourceId>,
-    evt: &InputEvent,
+    evt: &input_event,
     counters: &mut DecoderCounters,
     last_activity: &mut libc::time_t,
     ty: &UnboundedSender<DeviceEvent>,
@@ -629,7 +599,7 @@ fn handle_syn_report(
 /// device, not a button.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(keyboards, mapping, last_activity, ty), level = tracing::Level::TRACE))]
 fn handle_key(
-    evt: &InputEvent,
+    evt: &input_event,
     profile: DeviceProfile,
     device: Option<SourceId>,
     keyboards: &mut Keyboards,
@@ -679,7 +649,7 @@ fn handle_key(
 )]
 fn handle_control_action(
     action: KeyAction,
-    evt: &InputEvent,
+    evt: &input_event,
     mapping: &mut TouchMapping,
     button_scheme: &mut ButtonScheme,
     last_activity: &mut libc::time_t,
@@ -721,7 +691,6 @@ fn handle_control_action(
         | KeyAction::PageTurnScheme(_)
         | KeyAction::Erase
         | KeyAction::Highlight => {}
-        #[cfg(any(target_os = "linux", test))]
         KeyAction::PageTurnRaw(_) => {}
     }
 }
@@ -732,7 +701,7 @@ fn handle_control_action(
 )]
 fn handle_mapped_key(
     action: KeyAction,
-    evt: &InputEvent,
+    evt: &input_event,
     mapping: &TouchMapping,
     button_scheme: ButtonScheme,
     last_activity: &mut libc::time_t,
@@ -753,7 +722,7 @@ fn handle_mapped_key(
 fn handle_tracked_key(
     keyboards: &mut Keyboards,
     source: SourceId,
-    evt: &InputEvent,
+    evt: &input_event,
     last_activity: &mut libc::time_t,
     ty: &UnboundedSender<DeviceEvent>,
 ) {
@@ -766,7 +735,7 @@ fn send_button(
     time: f64,
     code: ButtonCode,
     status: ButtonStatus,
-    evt: &InputEvent,
+    evt: &input_event,
     last_activity: &mut libc::time_t,
 ) {
     tracing::debug!(
@@ -788,7 +757,7 @@ fn send_button(
     tracing::instrument(skip(mapping, transform, last_activity, ty))
 )]
 fn handle_gyro(
-    evt: &InputEvent,
+    evt: &input_event,
     mapping: &TouchMapping,
     transform: GyroRotationTransform,
     last_activity: &mut libc::time_t,
@@ -810,15 +779,15 @@ fn handle_gyro(
 mod tests {
     use super::*;
 
-    use crate::input::profile::DeviceProfile;
+    use super::super::codes::{
+        ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE, KEY_LEFTSHIFT, KEY_POWER, KEY_SPACE,
+        MSC_RAW_GSENSOR_LANDSCAPE_RIGHT,
+    };
+    use super::super::event::input_event;
+    use super::super::profile::DeviceProfile;
 
     use crate::geom::Point;
-
-    use crate::input::codes::{
-        ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE, KEY_LEFTSHIFT, KEY_POWER,
-        KEY_ROTATE_DISPLAY, KEY_SPACE, MSC_RAW_GSENSOR_LANDSCAPE_RIGHT,
-    };
-    use crate::input::event::InputEvent;
+    use crate::input::KEY_ROTATE_DISPLAY;
 
     /// Regression test for [GitHub issue #1089](https://github.com/OGKevin/cadmus/issues/1089):
     /// a quarter-turn rotation must swap the cached input dimensions so
@@ -845,12 +814,12 @@ mod tests {
             parse_device_events(&mut rx, &ty, screen, ButtonScheme::Natural, info).await;
         });
 
-        let event = |kind, code, value| InputEvent {
+        let event = |kind, code, value| input_event {
             time: libc::timeval {
                 tv_sec: 1,
                 tv_usec: 0,
             },
-            kind,
+            type_: kind,
             code,
             value,
         };
@@ -929,12 +898,12 @@ mod tests {
             .await;
         });
 
-        let event = |kind, code, value| InputEvent {
+        let event = |kind, code, value| input_event {
             time: libc::timeval {
                 tv_sec: 1,
                 tv_usec: 0,
             },
-            kind,
+            type_: kind,
             code,
             value,
         };
@@ -1026,12 +995,12 @@ mod tests {
             .await;
         });
 
-        let event = |kind, code, value| InputEvent {
+        let event = |kind, code, value| input_event {
             time: libc::timeval {
                 tv_sec: 1,
                 tv_usec: 0,
             },
-            kind,
+            type_: kind,
             code,
             value,
         };
@@ -1125,12 +1094,12 @@ mod tests {
             .await;
         });
 
-        let event = |kind, code, value| InputEvent {
+        let event = |kind, code, value| input_event {
             time: libc::timeval {
                 tv_sec: 1,
                 tv_usec: 0,
             },
-            kind,
+            type_: kind,
             code,
             value,
         };
@@ -1214,9 +1183,9 @@ mod tests {
         });
 
         let tagged_at = |tv_sec, kind, code, value| TaggedInputEvent {
-            event: InputEvent {
+            event: input_event {
                 time: libc::timeval { tv_sec, tv_usec: 0 },
-                kind,
+                type_: kind,
                 code,
                 value,
             },
@@ -1289,12 +1258,12 @@ mod tests {
 
         raw_tx
             .send(TaggedInputEvent {
-                event: InputEvent {
+                event: input_event {
                     time: libc::timeval {
                         tv_sec: 1,
                         tv_usec: 0,
                     },
-                    kind: EV_MSC,
+                    type_: EV_MSC,
                     code: MSC_RAW,
                     value: MSC_RAW_GSENSOR_LANDSCAPE_RIGHT,
                 },

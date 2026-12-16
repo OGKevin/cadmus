@@ -43,6 +43,7 @@
   - [Gumbo](contributing/thirdparty/gumbo.md)
   - [DjVuLibre](contributing/thirdparty/djvulibre.md)
   - [SQLite](contributing/thirdparty/sqlite.md)
+  - [FFI bindings](contributing/thirdparty/ffi-bindings.md)
 - [SSH](contributing/ssh.md)
 - [Benchmarks](contributing/benchmarks.md)
 - [Code Style and Linting](contributing/code-style.md)

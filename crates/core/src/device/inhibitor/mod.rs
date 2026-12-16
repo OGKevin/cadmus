@@ -66,7 +66,7 @@ use soft_suspend::{NoOpSoftSuspendKind, SoftSuspendKind};
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(any(target_os = "linux", docsrs))]
+#[cfg(target_os = "linux")]
 use crate::device::linux::soft_suspend::kind::LinuxSoftSuspendKind;
 #[cfg(all(test, target_os = "linux"))]
 use crate::device::linux::soft_suspend::paths::SoftSuspendPaths;
@@ -137,7 +137,7 @@ impl Inhibitor {
     /// `status_led` is the arbiter created from this device's [`DeviceLeds`](crate::device::leds::DeviceLeds).
     /// It is handed to autosleep and Full-inhibit. The inhibitor does not keep
     /// its own copy.
-    #[cfg(any(target_os = "linux", docsrs))]
+    #[cfg(target_os = "linux")]
     pub fn from_system(status_led: Arc<StatusLed>, battery: Arc<dyn Battery>) -> Arc<Self> {
         match LinuxSoftSuspendKind::try_from_system(Arc::clone(&status_led)) {
             Some(kind) => Self::new(kind, status_led, battery),

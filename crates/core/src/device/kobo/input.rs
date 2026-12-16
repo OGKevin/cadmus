@@ -1,6 +1,7 @@
 use crate::device::inhibitor::Inhibitor;
+use crate::device::linux::input::{EV_KEY, TaggedInputEvent, device_events, raw_events};
 use crate::framebuffer::Display;
-use crate::input::{TaggedInputEvent, device_events, raw_events, usb_events};
+use crate::input::usb_events;
 use crate::settings::ButtonScheme;
 use crate::view::Event;
 use std::sync::Arc;
@@ -174,20 +175,18 @@ impl crate::device::InputSource for InputSource {
 
     /// Injects a synthetic evdev event into the raw input channel.
     ///
-    /// Used when rotating the display (via [`crate::input::display_rotate_event`])
+    /// Used when rotating the display (via [`crate::device::linux::input::display_rotate_event`])
     /// or when restoring rotation after USB mass-storage export.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self), level = tracing::Level::TRACE, fields(
-            kind = event.event.kind,
+            kind = event.event.type_,
             code = event.event.code,
             value = event.event.value,
         ))
     )]
     fn send_raw(&self, event: TaggedInputEvent) {
-        if event.event.kind == crate::input::EV_KEY
-            && event.event.code == crate::input::KEY_ROTATE_DISPLAY
-        {
+        if event.event.type_ == EV_KEY && event.event.code == crate::input::KEY_ROTATE_DISPLAY {
             tracing::debug!(
                 rotation = event.event.value,
                 channel_ready = self.raw_sender.is_some(),

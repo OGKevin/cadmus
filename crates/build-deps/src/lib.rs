@@ -33,6 +33,7 @@
 //! the working copy is ready before any other function is called.
 
 pub mod api_codegen;
+pub mod bindings;
 pub mod build;
 pub mod build_metadata;
 pub mod cargo_features;
@@ -74,4 +75,19 @@ pub fn ensure_submodules(root: &Path) -> Result<()> {
     )
     .context("failed to initialize git submodules")?;
     Ok(())
+}
+
+/// Initialise the git submodules at `paths` under `root` without
+/// descending into their nested submodules.
+///
+/// `paths` are repository-relative submodule paths such as
+/// `thirdparty/freetype2`. Runs a single
+/// `git submodule update --init --depth 1 -- <paths...>` and fails
+/// with a context naming the paths when git exits non-zero.
+pub fn ensure_submodule_paths(root: &Path, paths: &[String]) -> Result<()> {
+    let mut args: Vec<&str> = vec!["submodule", "update", "--init", "--depth", "1", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let paths_display = paths.join(" ");
+    crate::cmd::run("git", &args, root, &[])
+        .with_context(|| format!("failed to initialize git submodules: {paths_display}"))
 }

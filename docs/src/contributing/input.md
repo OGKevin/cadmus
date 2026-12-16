@@ -3,12 +3,14 @@
 # Input Pipeline
 
 The input pipeline turns Linux evdev events into the semantic events views
-handle. It lives in
-<a href="/api/cadmus_core/input/index.html">`cadmus_core::input`</a>.
+handle. Platform-neutral event types live in
+<a href="/api/cadmus_core/input/index.html">`cadmus_core::input`</a>; the Linux
+evdev reader, classifier, and decoder live in
+<a href="/api/cadmus_core/device/linux/input/index.html">`cadmus_core::device::linux::input`</a>.
 
 ```mermaid
 flowchart LR
-    A["/dev/input/event*"] --> B["discovery<br/>scan, probe, classify"]
+    A["/dev/input/event*"] --> B["device::linux::input::discovery<br/>scan, probe, classify"]
     B --> C["reader task per device<br/>tags each event"]
     C --> D["decoder<br/>device_events"]
     D --> E["gesture pipeline"]
@@ -17,21 +19,33 @@ flowchart LR
 
 ## Module layout
 
-| Module                                                                        | Holds                                                                                               |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| <a href="/api/cadmus_core/input/codes/index.html">`codes`</a>                 | Evdev event types, codes and values; the Kobo gsensor values; the synthetic codes Cadmus injects.   |
-| <a href="/api/cadmus_core/input/event/index.html">`event`</a>                 | `InputEvent`, `SourceId`, `EventSource`, `TaggedInputEvent`, and the `DeviceEvent` a view receives. |
-| <a href="/api/cadmus_core/input/profile/index.html">`profile`</a>             | `DeviceProfile` / `KeyAction` and the per-profile scancode tables.                                  |
-| <a href="/api/cadmus_core/input/keyboard/index.html">`keyboard`</a>           | `Modifier`, `Modifiers`, `KeyEvent` — Wayland-shaped key and modifier state.                        |
-| <a href="/api/cadmus_core/input/touch/index.html">`touch`</a>                 | Touch protocols, the per-source `TouchPipeline`, and the axis/rotation mapping helpers.             |
-| <a href="/api/cadmus_core/input/reader/index.html">`reader`</a>               | `raw_events` and the per-device `AsyncFd` read loop, plus its silence watch.                        |
-| <a href="/api/cadmus_core/input/usb/index.html">`usb`</a>                     | The `/tmp/nickel-hardware-status` FIFO reader that reports USB power events.                        |
-| <a href="/api/cadmus_core/input/discovery/index.html">`discovery`</a>         | Scan, probe, classify, the inotify watch, and the loop that owns readers.                           |
-| <a href="/api/cadmus_core/input/decoder/index.html">`decoder`</a>             | `device_events`, the state machine that turns tagged evdev events into `DeviceEvent`s.              |
+### Platform-neutral (`cadmus_core::input`)
 
-<a href="/api/cadmus_core/input/struct.TaggedInputEvent.html">`TaggedInputEvent`</a>
+| Module                                                                  | Holds                                                                                                         |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| <a href="/api/cadmus_core/input/codes/index.html">`codes`</a>           | Cadmus-owned event values (`VAL_*`) and the synthetic `KEY_ROTATE_DISPLAY` code shared across targets.        |
+| <a href="/api/cadmus_core/input/event/index.html">`event`</a>           | `DeviceEvent`, `ButtonCode`, `ButtonStatus`, `FingerStatus`, and `PowerSource` — the payload a view receives. |
+| <a href="/api/cadmus_core/input/keyboard/index.html">`keyboard`</a>     | `Modifier`, `Modifiers`, `KeyState`, `KeyEvent` — Wayland-shaped key and modifier state.                      |
+| <a href="/api/cadmus_core/input/touch/index.html">`touch`</a>           | `TouchProto` — touch protocol selection.                                                                      |
+| <a href="/api/cadmus_core/input/usb/index.html">`usb`</a>               | The `/tmp/nickel-hardware-status` FIFO reader that reports USB power events.                                  |
+
+### Linux evdev (`cadmus_core::device::linux::input`)
+
+| Module                                                                                  | Holds                                                                                               |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| <a href="/api/cadmus_core/device/linux/input/codes/index.html">`codes`</a>              | Evdev event types, kernel-header codes, the Kobo gsensor values, and `KEY_BUTTON_SCHEME`.           |
+| <a href="/api/cadmus_core/device/linux/input/event/index.html">`event`</a>              | `TaggedInputEvent`, `SourceId`, `EventSource`, and the kernel `input_event`.                        |
+| <a href="/api/cadmus_core/device/linux/input/profile/index.html">`profile`</a>          | `DeviceProfile` / `KeyAction` and the per-profile scancode tables.                                  |
+| <a href="/api/cadmus_core/device/linux/input/keyboard/index.html">`keyboard`</a>        | `Modifier::from_evdev_code`.                                                                        |
+| <a href="/api/cadmus_core/device/linux/input/touch/index.html">`touch`</a>              | `TouchCodes`, the per-source `TouchPipeline`, and the axis/rotation mapping helpers.                |
+| <a href="/api/cadmus_core/device/linux/input/reader/index.html">`reader`</a>            | `raw_events` and the per-device `AsyncFd` read loop, plus its silence watch.                        |
+| <a href="/api/cadmus_core/device/linux/input/discovery/index.html">`discovery`</a>      | Scan, probe, classify, the inotify watch, and the loop that owns readers.                           |
+| <a href="/api/cadmus_core/device/linux/input/decoder/index.html">`decoder`</a>          | `device_events`, the state machine that turns tagged evdev events into `DeviceEvent`s.              |
+| <a href="/api/cadmus_core/device/linux/input/synthetic/index.html">`synthetic`</a>      | `display_rotate_event` and `button_scheme_event`, the injected control events.                      |
+
+<a href="/api/cadmus_core/device/linux/input/struct.TaggedInputEvent.html">`TaggedInputEvent`</a>
 carries the device profile and the
-<a href="/api/cadmus_core/input/event/enum.EventSource.html">`EventSource`</a>
+<a href="/api/cadmus_core/device/linux/input/event/enum.EventSource.html">`EventSource`</a>
 alongside the raw event, because several devices share one channel and
 per-device state (touch reports, held modifiers) must not leak between them.
 Injected events use `EventSource::Synthetic` so they can never be mistaken for a

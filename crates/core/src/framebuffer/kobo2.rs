@@ -6,12 +6,12 @@ use super::sunxi_sys::*;
 use super::transform::*;
 use super::{Framebuffer, UpdateMode};
 use crate::color::Color;
+use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
 use crate::geom::Rectangle;
 use anyhow::{Context, Error};
 use std::fs::File;
 use std::io;
 use std::mem;
-use std::mem::ManuallyDrop;
 use std::ops::Drop;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -20,9 +20,9 @@ use std::slice;
 use std::sync::Arc;
 use tracing::error;
 
-impl From<Rectangle> for AreaInfo {
+impl From<Rectangle> for area_info {
     fn from(rect: Rectangle) -> Self {
-        AreaInfo {
+        area_info {
             x_top: rect.min.x as libc::c_uint,
             y_top: rect.min.y as libc::c_uint,
             x_bottom: (rect.max.x - 1) as libc::c_uint,
@@ -34,13 +34,13 @@ impl From<Rectangle> for AreaInfo {
 pub struct KoboFramebuffer2 {
     ion: File,
     display: Arc<File>,
-    fd_data: IonFdData,
-    layer: DispLayerConfig2,
+    fd_data: ion_fd_data,
+    layer: disp_layer_config2,
     frame: *mut libc::c_void,
     frame_size: usize,
     alloc_size: libc::size_t,
-    var_info: VarScreenInfo,
-    fix_info: FixScreenInfo,
+    var_info: fb_var_screeninfo,
+    fix_info: fb_fix_screeninfo,
     transform: ColorTransform,
     token: u32,
     monochrome: bool,
@@ -84,7 +84,7 @@ impl KoboFramebuffer2 {
 
         let alloc_size = align(fix_info.smem_len, MEM_ALIGN) as libc::size_t;
 
-        let mut data = IonAllocationData {
+        let mut data = ion_allocation_data {
             len: alloc_size,
             align: MEM_ALIGN as libc::size_t,
             heap_id_mask: ION_HEAP_MASK_CARVEOUT,
@@ -98,7 +98,7 @@ impl KoboFramebuffer2 {
             return Err(Error::from(e).context("can't allocate memory"));
         }
 
-        let mut data = IonFdData {
+        let mut data = ion_fd_data {
             handle: data.handle,
             fd: -1,
         };
@@ -106,7 +106,7 @@ impl KoboFramebuffer2 {
         let result = unsafe { ion_map(ion.as_raw_fd(), &mut data) };
 
         if let Err(e) = result {
-            let mut data = IonHandleData {
+            let mut data = ion_handle_data {
                 handle: data.handle,
             };
             let _ = unsafe { ion_free(ion.as_raw_fd(), &mut data) };
@@ -126,7 +126,7 @@ impl KoboFramebuffer2 {
 
         if frame == libc::MAP_FAILED {
             unsafe { libc::close(data.fd) };
-            let mut data = IonHandleData {
+            let mut data = ion_handle_data {
                 handle: data.handle,
             };
             let _ = unsafe { ion_free(ion.as_raw_fd(), &mut data) };
@@ -138,7 +138,7 @@ impl KoboFramebuffer2 {
         if let Err(e) = display {
             let _ = unsafe { libc::munmap(frame, alloc_size) };
             unsafe { libc::close(data.fd) };
-            let mut data = IonHandleData {
+            let mut data = ion_handle_data {
                 handle: data.handle,
             };
             let _ = unsafe { ion_free(ion.as_raw_fd(), &mut data) };
@@ -147,13 +147,13 @@ impl KoboFramebuffer2 {
 
         let frame_size = (var_info.yres * fix_info.line_length) as usize;
 
-        let layer = DispLayerConfig2 {
-            info: DispLayerInfo2 {
+        let layer = disp_layer_config2 {
+            info: disp_layer_info2 {
                 mode: LAYER_MODE_BUFFER,
                 zorder: 0,
                 alpha_mode: 1,
                 alpha_value: 0xFF,
-                screen_win: DispRect {
+                screen_win: disp_rect {
                     x: 0,
                     y: 0,
                     width: var_info.xres,
@@ -161,20 +161,20 @@ impl KoboFramebuffer2 {
                 },
                 b_trd_out: false,
                 out_trd_mode: 0,
-                color_fb: ColorFb {
-                    fb: ManuallyDrop::new(DispFbInfo2 {
+                __bindgen_anon_1: disp_layer_info2__bindgen_ty_1 {
+                    fb: disp_fb_info2 {
                         fd: 0,
                         y8_fd: data.fd,
                         size: [
-                            DispRectsz {
+                            disp_rectsz {
                                 width: var_info.xres_virtual,
                                 height: var_info.yres_virtual,
                             },
-                            DispRectsz {
+                            disp_rectsz {
                                 width: 0,
                                 height: 0,
                             },
-                            DispRectsz {
+                            disp_rectsz {
                                 width: 0,
                                 height: 0,
                             },
@@ -184,7 +184,7 @@ impl KoboFramebuffer2 {
                         color_space: DISP_GBR_F,
                         trd_right_fd: 0,
                         pre_multiply: true,
-                        crop: DispRect64 {
+                        crop: disp_rect64 {
                             x: 0,
                             y: 0,
                             width: (var_info.xres as libc::c_longlong) << 32,
@@ -198,15 +198,15 @@ impl KoboFramebuffer2 {
                         metadata_fd: 0,
                         metadata_size: 0,
                         metadata_flag: 0,
-                    }),
+                    },
                 },
                 id: 0,
-                atw: DispAtwInfo {
+                atw: disp_atw_info {
                     used: false,
                     mode: 0,
                     b_row: 0,
                     b_col: 0,
-                    colf_fd: 0,
+                    cof_fd: 0,
                 },
             },
             enable: true,
@@ -341,15 +341,16 @@ impl Framebuffer for KoboFramebuffer2 {
             }
         }
 
-        let area: AreaInfo = (*rect).into();
+        let mut area: area_info = (*rect).into();
+        let mut rotate = 90 * self.rotation() as u32;
 
-        let mut update_data = SunxiDispEinkUpdate2 {
-            area: &area,
+        let mut update_data = sunxi_disp_eink_update2 {
+            area: &mut area,
             layer_num: 1,
             update_mode: (waveform_mode | flags) as libc::c_ulong,
-            lyr_cfg2: &self.layer,
-            frame_id: &mut self.token as *mut libc::c_uint,
-            rotate: &(90 * self.rotation() as u32),
+            lyr_cfg2: &mut self.layer,
+            frame_id: &mut self.token,
+            rotate: &mut rotate,
             cfa_use: 0,
         };
 
@@ -365,7 +366,7 @@ impl Framebuffer for KoboFramebuffer2 {
     async fn wait(&self, token: u32) -> Result<i32, Error> {
         let file = Arc::clone(&self.display);
         crate::runtime::spawn_blocking(move || {
-            let marker_data = SunxiDispEinkWaitFrameSyncComplete { frame_id: token };
+            let marker_data = sunxi_disp_eink_wait_frame_sync_complete { frame_id: token };
             let result = unsafe { wait_for_update(file.as_raw_fd(), &marker_data) };
             result.context("can't wait for framebuffer update")
         })
@@ -414,9 +415,9 @@ impl Framebuffer for KoboFramebuffer2 {
                 &mut self.layer.info.screen_win.height,
             );
             unsafe {
-                let rect = &mut (*self.layer.info.color_fb.fb).size[0];
+                let rect = &mut self.layer.info.__bindgen_anon_1.fb.size[0];
                 mem::swap(&mut rect.width, &mut rect.height);
-                let rect = &mut (*self.layer.info.color_fb.fb).crop;
+                let rect = &mut self.layer.info.__bindgen_anon_1.fb.crop;
                 mem::swap(&mut rect.width, &mut rect.height);
             }
             self.fix_info.line_length = self.var_info.xres_virtual;
@@ -480,11 +481,10 @@ impl Drop for KoboFramebuffer2 {
         unsafe {
             libc::munmap(self.frame, self.alloc_size);
             libc::close(self.fd_data.fd);
-            let mut data = IonHandleData {
+            let mut data = ion_handle_data {
                 handle: self.fd_data.handle,
             };
             let _ = ion_free(self.ion.as_raw_fd(), &mut data);
-            ManuallyDrop::drop(&mut self.layer.info.color_fb.fb);
         }
     }
 }

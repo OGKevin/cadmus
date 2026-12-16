@@ -7,10 +7,6 @@ const ZONEINFO_DIR: &str = "/etc/zoneinfo";
 const LOCALTIME: &str = "/etc/localtime";
 const TIMEZONE_FILE: &str = "/etc/timezone";
 
-unsafe extern "C" {
-    fn tzset();
-}
-
 /// Sets the system timezone on Linux.
 ///
 /// This function performs three operations to ensure the timezone change is persistent and
@@ -38,7 +34,7 @@ pub fn set_system_timezone(tz: Tz) -> Result<(), Error> {
     unsafe {
         let tz_cstr = CString::new(tz_name.as_str())?;
         libc::setenv(c"TZ".as_ptr(), tz_cstr.as_ptr(), 1);
-        tzset();
+        crate::device::linux::sys::tzset();
     }
 
     tracing::info!(tz = %tz_name, "system timezone updated");

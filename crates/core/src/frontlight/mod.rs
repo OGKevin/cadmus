@@ -1,17 +1,17 @@
 /// Automatic frontlight calculations based on sunrise and sunset.
 pub mod auto;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod natural;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod premixed;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod standard;
 
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub use self::natural::NaturalFrontlight;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub use self::premixed::PremixedFrontlight;
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 pub use self::standard::StandardFrontlight;
 use crate::geom::lerp;
 use libc::c_int;

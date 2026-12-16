@@ -1,7 +1,7 @@
 //! Device model definitions.
 
 // #[cfg(all(feature = "kobo", not(test)))]
-#[cfg(any(feature = "kobo", docsrs))]
+#[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 use crate::device::kobo;
 
 use crate::device::AppDevice;
@@ -10,7 +10,7 @@ use std::fmt;
 /// Kobo device model identifiers.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum Model {
-    #[cfg(any(feature = "kobo", docsrs))]
+    #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
     Kobo(kobo::Model),
     #[cfg(any(feature = "emulator", docsrs))]
     Emulator,
@@ -20,7 +20,7 @@ pub enum Model {
 impl fmt::Display for Model {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
-            #[cfg(any(feature = "kobo", docsrs))]
+            #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
             Model::Kobo(m) => {
                 write!(f, "{}", m)
             }

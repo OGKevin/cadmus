@@ -194,6 +194,12 @@ pub(crate) fn kobo_fingerprint(root: &Path, name: &str) -> Result<String> {
         }
     }
 
+    if name == "mupdf" {
+        lines.push(format!(
+            "mupdf.xcflags={}",
+            crate::build::mupdf::XCFLAGS_SHARED
+        ));
+    }
     Ok(lines.join("\n"))
 }
 

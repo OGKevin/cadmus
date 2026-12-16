@@ -11,13 +11,13 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::framebuffer::Display;
-use crate::input::event::{SourceId, TaggedInputEvent};
-use crate::input::reader::read_input_events;
-use crate::input::touch::TouchProto;
+use crate::input::TouchProto;
 
 use self::classify::classify_device;
 use self::probe::{DeviceFeatures, TouchAxes, probe_device, trace_touch_device_geometry};
 use self::watch::DeviceWatch;
+use super::event::{SourceId, TaggedInputEvent};
+use super::reader::read_input_events;
 
 /// How often `/dev/input` is polled for hotplugged devices when the inotify
 /// watch is unavailable.

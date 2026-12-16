@@ -596,11 +596,14 @@ name = "build-deps"
 version = "0.10.1"
 dependencies = [
  "anyhow",
+ "bindgen",
  "blake3",
  "cc",
  "gix",
+ "regex",
  "rust-embed",
  "serde_json",
+ "shlex 1.3.0",
  "tempfile",
  "uuid",
 ]
