@@ -90,8 +90,8 @@ await_holding_refcell_ref = "deny"
 # Cargo.lock artifact updates. Pin by git rev in normal builds; the `html5ever` Renovate group
 # keeps this rev in sync with thirdparty/html5ever.
 [patch.crates-io]
-markup5ever = { git = "https://github.com/OGKevin/html5ever", rev = "feb171c28b48012d5c42e24d7acfb7e2d8f79189" }
-xml5ever = { git = "https://github.com/OGKevin/html5ever", rev = "feb171c28b48012d5c42e24d7acfb7e2d8f79189" }
+markup5ever = { git = "https://github.com/OGKevin/html5ever", rev = "4c1a0e6501395a69cbc21a741b809232b6d53a9e" }
+xml5ever = { git = "https://github.com/OGKevin/html5ever", rev = "4c1a0e6501395a69cbc21a741b809232b6d53a9e" }
 
 # For html5ever development, comment out both git entries above and uncomment both path entries
 # below, then run Cadmus tests against the submodule changes.
