@@ -215,6 +215,7 @@ export type DirectoryListing = {
 const settingsUrl = (method: string) =>
   `/cadmus.api.shared.v1.Settings/${method}`;
 const watchUrl = "/cadmus.api.public.v1.Status/Watch";
+const statusUrl = "/cadmus.api.public.v1.Status/GetStatus";
 const checkPinUrl = "/cadmus.api.public.v1.Status/CheckPin";
 const listDirectoryUrl = "/cadmus.api.shared.v1.FileOps/ListDirectory";
 const getFileUrl = "/cadmus.api.shared.v1.FileOps/GetFile";
@@ -1117,17 +1118,30 @@ const goodbyeReasons: Record<string, GoodbyeReason | undefined> = {
   GOODBYE_REASON_OTA_HAND_OFF: "otaHandOff",
 };
 
+export function parseDeviceStatus(value: unknown): CompanionStatus {
+  const status = expectRecord(value, "status");
+  if (!isRecord(status.version)) {
+    throw new Error("Companion device status version is not an object");
+  }
+  const hostname = status.hostname;
+  if (typeof hostname !== "string" || hostname === "") {
+    throw new Error(
+      "Companion device status hostname is missing or not a non-empty string",
+    );
+  }
+  return {
+    version: versionText(status),
+    hostname,
+    locale: localeText(status),
+  };
+}
+
 function parseCompanionEvent(message: unknown): CompanionEvent {
   const event = expectRecord(message, "watch event");
   if ("status" in event) {
-    const status = expectRecord(event.status, "status");
     return {
       kind: "status",
-      status: {
-        version: versionText(status),
-        hostname: statusText(status, "hostname"),
-        locale: localeText(status),
-      },
+      status: parseDeviceStatus(event.status),
     };
   }
   if ("keepAlive" in event) return { kind: "keepAlive" };
@@ -1157,6 +1171,47 @@ export async function watchCompanion(
     },
     signal,
   );
+}
+
+const DEVICE_CHECK_TIMEOUT_MS = 3000;
+
+/**
+ * Reports whether the serving origin answers `GetStatus` as a Cadmus device.
+ * Fails closed: any network, timeout, abort, HTTP, content-type, or parse
+ * failure yields false. Relays `signal` through its own controller instead of
+ * `AbortSignal.any`, which the supported Safari 16.4 and Firefox 111 lack.
+ */
+export async function isServedByDevice(signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return false;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, DEVICE_CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(statusUrl, {
+      method: "POST",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+      },
+      body: "{}",
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const type = response.headers.get("content-type") ?? "";
+    if (type.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return false;
+    }
+    parseDeviceStatus(await response.json());
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 /**

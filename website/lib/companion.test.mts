@@ -12,6 +12,7 @@ import {
   downloadLogs,
   getFile,
   getSettings,
+  isServedByDevice,
   isUnauthorized,
   installOta,
   listLogs,
@@ -52,14 +53,14 @@ function jsonResponse(value: unknown): Response {
 }
 
 async function withStubbedFetch(
-  respond: () => Response,
+  respond: (init: RequestInit) => Response | Promise<Response>,
   run: (calls: FetchCall[]) => Promise<void>,
 ): Promise<void> {
   const calls: FetchCall[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     calls.push({ url: input, init: init ?? {} });
-    return respond();
+    return respond(init ?? {});
   }) as typeof fetch;
   try {
     await run(calls);
@@ -1260,6 +1261,160 @@ test("watch sends no PIN and parses status, keep-alive, and goodbye events", asy
     { kind: "keepAlive" },
     { kind: "goodbye", reason: "sleep" },
   ]);
+});
+
+test("watch rejects a status event without version or hostname", async () => {
+  const cases = [
+    { status: { hostname: "kobo", locale: "LOCALE_EN_US" } },
+    {
+      status: {
+        version: { major: 0, minor: 12, patch: 0 },
+        hostname: "",
+        locale: "LOCALE_EN_US",
+      },
+    },
+  ];
+  for (const body of cases) {
+    await withStubbedFetch(
+      () =>
+        streamResponse([
+          connectFrame(0, JSON.stringify(body)),
+          connectFrame(2, "{}"),
+        ]),
+      async () => {
+        await assert.rejects(watchCompanion(() => {}));
+      },
+    );
+  }
+});
+
+test("isServedByDevice accepts a device status without an authorization header", async () => {
+  await withStubbedFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          version: { major: 0, minor: 12, patch: 0 },
+          hostname: "kobo",
+          locale: "LOCALE_EN_US",
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "Application/JSON; charset=utf-8" },
+        },
+      ),
+    async (calls) => {
+      assert.equal(await isServedByDevice(new AbortController().signal), true);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, "/cadmus.api.public.v1.Status/GetStatus");
+      assert.equal(calls[0].init.method, "POST");
+      assert.equal(calls[0].init.body, "{}");
+      assert.equal(
+        new Headers(calls[0].init.headers).has("authorization"),
+        false,
+      );
+    },
+  );
+});
+
+test("isServedByDevice detects a device without AbortSignal.any", async () => {
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    assert.equal("any" in AbortSignal, false);
+    await withStubbedFetch(
+      () =>
+        jsonResponse({
+          version: { major: 0, minor: 12, patch: 0 },
+          hostname: "kobo",
+        }),
+      async (calls) => {
+        assert.equal(
+          await isServedByDevice(new AbortController().signal),
+          true,
+        );
+        assert.equal(calls.length, 1);
+      },
+    );
+  } finally {
+    if (any) Object.defineProperty(AbortSignal, "any", any);
+  }
+});
+
+test("isServedByDevice fails closed on non-device responses", async () => {
+  const responses = [
+    () => new Response("", { status: 405 }),
+    () =>
+      new Response("<html></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    () => jsonResponse({}),
+    () =>
+      jsonResponse({
+        version: { major: 0, minor: 12, patch: 0 },
+        hostname: "",
+      }),
+  ];
+  for (const respond of responses) {
+    await withStubbedFetch(respond, async () => {
+      assert.equal(await isServedByDevice(new AbortController().signal), false);
+    });
+  }
+});
+
+test("isServedByDevice returns false on network error and caller abort", async () => {
+  await withStubbedFetch(
+    () => {
+      throw new TypeError("network error");
+    },
+    async () => {
+      assert.equal(await isServedByDevice(new AbortController().signal), false);
+    },
+  );
+  const aborted = new AbortController();
+  aborted.abort();
+  await withStubbedFetch(
+    () => jsonResponse({ version: {}, hostname: "kobo" }),
+    async (calls) => {
+      assert.equal(await isServedByDevice(aborted.signal), false);
+      assert.equal(calls.length, 0);
+    },
+  );
+  const controller = new AbortController();
+  await withStubbedFetch(
+    (init) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+        controller.abort();
+      }),
+    async (calls) => {
+      assert.equal(await isServedByDevice(controller.signal), false);
+      assert.equal(calls[0].init.signal?.aborted, true);
+    },
+  );
+});
+
+test("isServedByDevice returns false when the device does not answer in time", async () => {
+  await withStubbedFetch(
+    (init) =>
+      new Promise<Response>((_, reject) => {
+        const signal = init.signal;
+        const abort = () => reject(new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      }),
+    async (calls) => {
+      const started = Date.now();
+      assert.equal(await isServedByDevice(new AbortController().signal), false);
+      assert.ok(Date.now() - started >= 2500);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].init.signal?.aborted, true);
+    },
+  );
 });
 
 test("watch maps every goodbye reason and keeps unknown ones unspecified", async () => {

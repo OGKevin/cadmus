@@ -13,6 +13,7 @@ import {
 import { useTranslations } from "next-intl";
 import { DocsMenu } from "@/components/docs-menu/index";
 import { LanguageSwitcher } from "@/components/language-switcher/index";
+import { isServedByDevice } from "@/lib/companion";
 import {
   PREFILL_KEY,
   shouldReplaceSessionToken,
@@ -58,30 +59,8 @@ function prefillCompanionToken(fields: AuthField[]): AuthField[] {
   });
 }
 
-/**
- * Answers whether this page is served by a device that runs the API, so the
- * playground only sends requests where something can answer them. The hosted
- * documentation site serves the same pages as static assets and has no RPC
- * routes; its GetStatus answers with the page, not a status.
- */
-const STATUS_PROBE = "/cadmus.api.public.v1.Status/GetStatus";
-
-function probeDevice(controller: AbortController) {
-  return fetch(STATUS_PROBE, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-    },
-    body: "{}",
-    signal: controller.signal,
-  })
-    .then((response) => response.ok)
-    .catch(() => false);
-}
-
-/** Documents every operation; the site served by a device adds the playground. */
-const DocumentedPage = createOpenAPIPage({});
+/** Documents every operation without the playground; the site served by a device adds it. */
+const DocumentedPage = createOpenAPIPage({ playground: { enabled: false } });
 
 const PlaygroundPage = createOpenAPIPage({
   playground: {
@@ -251,7 +230,27 @@ function withSameOriginServer(spec: OpenAPISpec): OpenAPISpec {
   return { ...spec, servers: [{ url: "/" }] };
 }
 
-export function ApiExplorer() {
+export type ApiExplorerApi = {
+  loadSpec(signal: AbortSignal): Promise<OpenAPISpec>;
+  isServedByDevice(signal: AbortSignal): Promise<boolean>;
+};
+
+export const liveExplorerApi: ApiExplorerApi = {
+  async loadSpec(signal) {
+    const response = await fetch(SPEC_URL, { signal });
+    if (!response.ok) {
+      throw new Error(`GET ${SPEC_URL} returned ${response.status}`);
+    }
+    return (await response.json()) as OpenAPISpec;
+  },
+  isServedByDevice,
+};
+
+export function ApiExplorer({
+  api = liveExplorerApi,
+}: {
+  api?: ApiExplorerApi;
+}) {
   const t = useTranslations("apiExplorer");
   const [spec, setSpec] = useState<OpenAPISpec | null>(null);
   const [failed, setFailed] = useState(false);
@@ -264,13 +263,8 @@ export function ApiExplorer() {
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch(SPEC_URL, { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`GET ${SPEC_URL} returned ${response.status}`);
-        }
-        return response.json() as Promise<OpenAPISpec>;
-      })
+    api
+      .loadSpec(controller.signal)
       .then((document) => setSpec(withSameOriginServer(document)))
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -278,12 +272,12 @@ export function ApiExplorer() {
         }
       });
 
-    probeDevice(controller).then((served) => {
-      if (!controller.signal.aborted) setPlayground(served);
+    api.isServedByDevice(controller.signal).then((served) => {
+      if (served && !controller.signal.aborted) setPlayground(true);
     });
 
     return () => controller.abort();
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
