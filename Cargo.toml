@@ -30,7 +30,7 @@ gix = { version = "0.90", default-features = false, features = [
   "sha1",
   "status",
 ] }
-gix-hash = { version = "0.28", default-features = false, features = ["sha1"] }
+gix-hash = { version = "0.29.0", default-features = false, features = ["sha1"] }
 h2 = "0.4.21"
 http = "1.6.0"
 http-body = "1.1.0"

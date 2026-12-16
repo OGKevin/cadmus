@@ -703,7 +703,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "getrandom 0.4.4",
- "gix-hash",
+ "gix-hash 0.29.0",
  "globset",
  "h2",
  "http",
@@ -1985,6 +1985,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "faster-hex"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52094542d09210d54b87d1a7a13996182c8170cd84e7baa56b332b7ca0d7a7de"
+dependencies = [
+ "defmt 0.3.101",
+ "serde",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2447,7 +2457,7 @@ dependencies = [
  "gix-filter",
  "gix-fs",
  "gix-glob",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-ignore",
  "gix-index",
@@ -2550,7 +2560,7 @@ dependencies = [
  "bstr",
  "gix-chunk",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "memmap2",
  "nonempty",
 ]
@@ -2613,7 +2623,7 @@ dependencies = [
  "gix-error",
  "gix-filter",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-imara-diff",
  "gix-index",
  "gix-object",
@@ -2662,9 +2672,9 @@ dependencies = [
 
 [[package]]
 name = "gix-error"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d87ff4b3f3daf01234d38d176b0ec00e92de514cc0e3fb8a8898c5cb7ccd22bb"
+checksum = "50ad6c42fa50280f382026ff838a8afa7ab2ad83e92349cab4392972baae69cd"
 dependencies = [
  "bstr",
 ]
@@ -2680,7 +2690,7 @@ dependencies = [
  "gix-attributes",
  "gix-command",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-object",
  "gix-packetline",
  "gix-path",
@@ -2725,8 +2735,21 @@ version = "0.28.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4802ffb87e051795822bfdaa8ab9075b23e316684f7054e6ce4a246b2b76f4e"
 dependencies = [
- "faster-hex",
+ "faster-hex 0.10.1",
  "gix-error",
+ "gix-utils",
+ "sha1dc",
+]
+
+[[package]]
+name = "gix-hash"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b6253d384423a2240f1098c2fefe11d44191c1668e94546f6f727f4afc6b8b3"
+dependencies = [
+ "faster-hex 2.1.0",
+ "gix-error",
+ "gix-macros",
  "gix-utils",
  "sha1dc",
 ]
@@ -2737,7 +2760,7 @@ version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "916cb6b2ec42ffaca624e7867bb382a4673015cb4ffcd7330b48085d02e4c615"
 dependencies = [
- "gix-hash",
+ "gix-hash 0.28.1",
  "hashbrown 0.17.1",
  "parking_lot",
 ]
@@ -2778,7 +2801,7 @@ dependencies = [
  "gix-bitmap",
  "gix-error",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-lock",
  "gix-object",
  "gix-parallel",
@@ -2808,13 +2831,13 @@ dependencies = [
 
 [[package]]
 name = "gix-macros"
-version = "0.2.0"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f11f5429ca73cc3758c9f53af56a9fba100a8701c5b4bc30e29b8b0b15288991"
+checksum = "79ca2ec664aea06d549444f9cd35546dd1732b2ea188b48159cea4fbf2a05848"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2824,7 +2847,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8473688f2262f4364f521b39ce2a5dbe94494f327fc19c945318d7aff580952e"
 dependencies = [
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-object",
 ]
 
@@ -2839,7 +2862,7 @@ dependencies = [
  "gix-command",
  "gix-date",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-path",
  "gix-tempfile",
@@ -2859,7 +2882,7 @@ dependencies = [
  "crc32fast",
  "gix-error",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-object",
  "gix-pack",
@@ -2884,7 +2907,7 @@ dependencies = [
  "crc32fast",
  "gix-chunk",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-object",
  "gix-parallel",
@@ -2903,7 +2926,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ebb59ef7aff9d435946a5e5c3d9cfb673be7665839fd72961c08c733a934fb7"
 dependencies = [
  "bstr",
- "faster-hex",
+ "faster-hex 0.10.1",
  "gix-error",
  "gix-trace",
 ]
@@ -2956,7 +2979,7 @@ dependencies = [
  "bstr",
  "gix-date",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-macros",
  "gix-ref",
  "gix-shallow",
@@ -2985,7 +3008,7 @@ dependencies = [
  "gix-actor",
  "gix-error",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-lock",
  "gix-object",
  "gix-parallel",
@@ -3004,7 +3027,7 @@ checksum = "2569309da6fdc230973cf5b846508154c0e813fda60f2b2da768cc5655ed312c"
 dependencies = [
  "bstr",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-validate",
  "smallvec",
 ]
@@ -3020,7 +3043,7 @@ dependencies = [
  "gix-commitgraph",
  "gix-date",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-object",
  "gix-revwalk",
@@ -3037,7 +3060,7 @@ dependencies = [
  "gix-commitgraph",
  "gix-date",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-object",
  "smallvec",
@@ -3063,7 +3086,7 @@ checksum = "1d805949578724b5164c90ec6d19567832ccaa5ba8a3fe26f7befc52007e2407"
 dependencies = [
  "bstr",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-lock",
  "nonempty",
 ]
@@ -3081,7 +3104,7 @@ dependencies = [
  "gix-error",
  "gix-filter",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-index",
  "gix-object",
  "gix-parallel",
@@ -3157,7 +3180,7 @@ dependencies = [
  "gix-commitgraph",
  "gix-date",
  "gix-error",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-hashtable",
  "gix-object",
  "gix-revwalk",
@@ -3179,9 +3202,9 @@ dependencies = [
 
 [[package]]
 name = "gix-utils"
-version = "0.5.1"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8e770b8c34311044d1addc7b18957db0ac27183707e1140dc90e6f674a6354e"
+checksum = "b5e6d46894c7a4fd9c5e26d233a0fa836002ba0af9a11aef58923d317c486e10"
 dependencies = [
  "bstr",
  "bytes",
@@ -3213,7 +3236,7 @@ dependencies = [
  "gix-error",
  "gix-fs",
  "gix-glob",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-ignore",
  "gix-index",
  "gix-object",
@@ -3231,7 +3254,7 @@ dependencies = [
  "gix-error",
  "gix-filter",
  "gix-fs",
- "gix-hash",
+ "gix-hash 0.28.1",
  "gix-object",
  "gix-parallel",
  "gix-path",
@@ -7277,7 +7300,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
