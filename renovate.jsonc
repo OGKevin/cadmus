@@ -131,8 +131,8 @@
       "groupSlug": "node"
     },
     {
-      "description": "Keep Rust toolchain pins in sync across devenv.nix and CI workflows",
-      "matchManagers": ["custom.regex"],
+      "description": "Keep Rust toolchain pins in sync across devenv.nix and CI workflows; github-actions also extracts dtolnay/rust-toolchain `toolchain:` as depName rust (uses-with), so match it here after the GitHub Actions non-major rule",
+      "matchManagers": ["custom.regex", "github-actions"],
       "matchDepNames": ["rust"],
       "groupName": "rust toolchain",
       "groupSlug": "rust-toolchain"
