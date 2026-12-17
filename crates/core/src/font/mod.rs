@@ -588,13 +588,26 @@ fn lookup_font(font: FallbackFont) -> (*const libc::c_uchar, libc::c_int) {
 }
 
 /// Returns the built-in bytes of `font`, or the HAN entry when MuPDF has none.
-fn font_data(font: FallbackFont) -> &'static [libc::c_uchar] {
-    let (mut data, mut len) = lookup_font(font);
-    if data.is_null() || len <= 0 {
-        (data, len) = lookup_font(FallbackFont::Script(HB_SCRIPT_HAN));
-    }
-    assert!(!data.is_null() && len > 0, "MuPDF has no HAN fallback font");
-    unsafe { std::slice::from_raw_parts(data, len as usize) }
+///
+/// Returns `None` when MuPDF has neither font.
+fn font_data(font: FallbackFont) -> Option<&'static [libc::c_uchar]> {
+    resolve_font_data(font, lookup_font)
+}
+
+/// Resolves `font` through `lookup`, falling back to the HAN entry.
+///
+/// `lookup` must return null or a pointer to `len` bytes of static data.
+fn resolve_font_data(
+    font: FallbackFont,
+    lookup: impl Fn(FallbackFont) -> (*const libc::c_uchar, libc::c_int),
+) -> Option<&'static [libc::c_uchar]> {
+    [font, FallbackFont::Script(HB_SCRIPT_HAN)]
+        .into_iter()
+        .find_map(|font| {
+            let (data, len) = lookup(font);
+            (!data.is_null() && len > 0)
+                .then(|| unsafe { std::slice::from_raw_parts(data, len as usize) })
+        })
 }
 
 /// Returns the fallback font for a character the shaper could not assign a script.
@@ -1576,7 +1589,11 @@ impl Font {
                         }),
                     script => FallbackFont::Script(script),
                 };
-                let font_data = font_data(fallback);
+                let Some(font_data) = font_data(fallback) else {
+                    hb_buffer_destroy(buf);
+                    tracing::warn!(?fallback, "no fallback font data, skipping fallback face");
+                    continue;
+                };
                 let mut face = ptr::null_mut();
                 let face_error = FT_New_Memory_Face(
                     (self.lib).0,
@@ -1881,7 +1898,13 @@ impl Font {
             for (index, glyph) in render_plan.glyphs.iter().enumerate() {
                 let face = if let Some(script) = render_plan.scripts.get(&index) {
                     *fallback_faces.entry(script).or_insert_with(|| {
-                        let font_data = font_data(*script);
+                        let Some(font_data) = font_data(*script) else {
+                            tracing::warn!(
+                                fallback = ?script,
+                                "no fallback font data, skipping fallback face"
+                            );
+                            return ptr::null_mut();
+                        };
                         let mut face = ptr::null_mut();
                         FT_New_Memory_Face(
                             (self.lib).0,
@@ -1900,6 +1923,11 @@ impl Font {
                 } else {
                     self.face
                 };
+
+                if face.is_null() {
+                    pos += glyph.advance;
+                    continue;
+                }
 
                 FT_Load_Glyph(face, glyph.codepoint, FT_LOAD_RENDER | FT_LOAD_NO_HINTING);
 
@@ -1921,7 +1949,9 @@ impl Font {
             }
 
             for (_, face) in fallback_faces {
-                FT_Done_Face(face);
+                if !face.is_null() {
+                    FT_Done_Face(face);
+                }
             }
         }
     }
@@ -2586,16 +2616,15 @@ mod tests {
         }
         for &script in MAPPED_SCRIPTS {
             let font = FallbackFont::Script(script);
-            let data = font_data(font);
+            let data = font_data(font).unwrap_or_default();
             assert_sfnt(&format!("{font:?}"), data);
         }
         let sunuwar = u32::from_be_bytes(*b"Sunu") as hb_script_t;
         if MAPPED_SCRIPTS.contains(&sunuwar) {
-            let sunuwar_data = font_data(FallbackFont::Script(sunuwar));
-            let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN));
+            let sunuwar_data = font_data(FallbackFont::Script(sunuwar)).map(<[_]>::as_ptr);
+            let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN)).map(<[_]>::as_ptr);
             assert_ne!(
-                sunuwar_data.as_ptr(),
-                default.as_ptr(),
+                sunuwar_data, default,
                 "Sunuwar resolved to the default fallback"
             );
         }
@@ -2620,11 +2649,25 @@ mod tests {
             data.is_null(),
             "{font:?}: unmapped script resolved directly"
         );
-        let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN));
+        let default = font_data(FallbackFont::Script(HB_SCRIPT_HAN)).map(<[_]>::as_ptr);
+        assert!(default.is_some(), "MuPDF has no HAN fallback font");
         assert_eq!(
-            font_data(font).as_ptr(),
-            default.as_ptr(),
+            font_data(font).map(<[_]>::as_ptr),
+            default,
             "unmapped script did not fall back to the HAN entry"
+        );
+    }
+
+    /// When MuPDF has neither the requested font nor the HAN entry,
+    /// [`resolve_font_data`] reports no font instead of panicking.
+    #[test]
+    fn missing_han_fallback_returns_none() {
+        let empty = |_| (ptr::null(), 0);
+        assert_eq!(resolve_font_data(FallbackFont::Math, empty), None);
+        let zero_len = |_| (c"".as_ptr().cast(), 0);
+        assert_eq!(
+            resolve_font_data(FallbackFont::Script(HB_SCRIPT_HAN), zero_len),
+            None
         );
     }
 }

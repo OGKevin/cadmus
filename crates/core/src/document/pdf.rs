@@ -329,7 +329,9 @@ impl Document for PdfDocument {
     }
 
     fn metadata(&self, key: &str) -> Option<String> {
-        let key = CString::new(key).unwrap();
+        let key = CString::new(key)
+            .map_err(|e| tracing::warn!(error = %e, "metadata key contains an interior NUL"))
+            .ok()?;
         self.metadata_cstr(&key)
     }
 
@@ -653,5 +655,19 @@ impl<'a> Drop for PdfPage<'a> {
         unsafe {
             fz_drop_page(self.ctx.0, self.page);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_key_with_interior_nul_returns_none() {
+        let opener = PdfOpener::new().expect("MuPDF context");
+        let doc = opener
+            .open_memory("text/html", b"<p>text</p>")
+            .expect("HTML document");
+        assert_eq!(doc.metadata("info:\0Title"), None);
     }
 }
