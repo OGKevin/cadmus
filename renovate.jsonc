@@ -1,6 +1,6 @@
 // Renovate config (JSONC). Tips for editing this file:
 // - git-submodules sets depName to the submodule path and packageName to the clone URL.
-//   Use matchDepNames for path-based rules (e.g. google-fonts schedule); matchPackageNames alone won't match the path.
+//   Use matchDepNames for path-based rules (e.g. bundled fonts, thirdparty C libraries); matchPackageNames alone won't match the path.
 // - custom.regex pins match on matchDepNames (depNameTemplate); use matchPackageNames when packageNameTemplate is set.
 // - Schedules use UTC cron syntax.
 // - npmrc is merged into repo .npmrc (npmrcMerge) so npm 12 allows registry tarball URLs during artifact updates; see npm/cli#9800.
@@ -8,9 +8,20 @@
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests",
-    ":maintainLockFilesWeekly"
+    ":maintainLockFilesWeekly",
+    "schedule:earlyMondays",
+    ":semanticCommitTypeAll(chore)"
   ],
+  "prHourlyLimit": 0,
   "minimumReleaseAge": "7 days",
+  // Pass minimumReleaseAge to npm (--before) and cargo (CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE)
+  // so lock file maintenance only resolves releases older than 7 days instead of staying
+  // pending on renovate/stability-days. Cargo honours the age from Rust 1.100.0, so the
+  // rust constraint must stay >= 1.100.0; the rust toolchain group bumps it.
+  "minimumReleaseAgePackageManagerSync": true,
+  "constraints": {
+    "rust": "1.100.1"
+  },
   "osvVulnerabilityAlerts": true,
   "dependencyDashboard": {
     "osvVulnerabilitySummary": "unresolved"
@@ -43,6 +54,14 @@
       "groupSlug": "rust-non-major"
     },
     {
+      "description": "Group Rust 0.x breaking minor/patch updates that the Rust non-major rule excludes",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchJsonata": ["isBreaking = true"],
+      "groupName": "Rust breaking 0.x dependencies",
+      "groupSlug": "rust-breaking"
+    },
+    {
       "description": "Bump Cargo.toml lower bounds so Renovate resolves lockfile updates with cargo update --workspace instead of per-crate --precise, which fails when a new crate needs a shared transitive dependency still pinned in Cargo.lock",
       "matchManagers": ["cargo"],
       "matchDatasources": ["crate"],
@@ -63,24 +82,11 @@
       "groupSlug": "opentelemetry"
     },
     {
+      "description": "Group non-major GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "GitHub Actions non-major dependencies",
-      "groupSlug": "github-actions-non-major"
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["reviewdog/reviewdog"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "GitHub Actions non-major dependencies",
-      "groupSlug": "github-actions-non-major"
-    },
-    {
-      "matchManagers": ["npm"],
-      "matchPackageNames": ["@mermaid-js/mermaid-cli", "prettier"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "JavaScript tooling non-major dependencies",
-      "groupSlug": "js-tooling-non-major"
+      "groupName": "CI tooling non-major dependencies",
+      "groupSlug": "ci-tooling-non-major"
     },
     {
       "description": "stylelint and stylelint-config-standard must stay in sync via peer dependencies",
@@ -90,15 +96,47 @@
       "groupSlug": "stylelint"
     },
     {
+      "description": "Group non-major npm tooling updates in root and agent/CI lint manifests",
+      "matchManagers": ["npm"],
+      "matchFileNames": [
+        "package.json",
+        ".agents/plugins/**",
+        ".github/lint/**"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "JavaScript tooling non-major dependencies",
+      "groupSlug": "js-tooling-non-major"
+    },
+    {
       "description": "Git submodules use git-refs, which has no releaseTimestamp; exempt from minimumReleaseAge",
       "matchManagers": ["git-submodules"],
       "minimumReleaseAge": null,
       "addLabels": ["thirdparty"]
     },
     {
+      "description": "Group thirdparty C library submodules",
+      "matchManagers": ["git-submodules"],
+      "matchDepNames": [
+        "thirdparty/zlib",
+        "thirdparty/bzip2",
+        "thirdparty/libpng",
+        "thirdparty/libjpeg",
+        "thirdparty/openjpeg",
+        "thirdparty/jbig2dec",
+        "thirdparty/libwebp",
+        "thirdparty/freetype2",
+        "thirdparty/harfbuzz",
+        "thirdparty/gumbo",
+        "thirdparty/djvulibre",
+        "thirdparty/sqlite"
+      ],
+      "groupName": "thirdparty C libraries",
+      "groupSlug": "thirdparty-c-libs"
+    },
+    {
       "description": "Keep mdbook-i18n-helpers submodule and devenv.nix pin in sync",
       "matchManagers": ["git-submodules", "custom.regex"],
-      "matchPackageNames": [
+      "matchDepNames": [
         "thirdparty/mdbook-i18n-helpers",
         "ogkevin/mdbook-i18n-helpers"
       ],
@@ -131,7 +169,26 @@
       "groupSlug": "node"
     },
     {
-      "description": "Keep Rust toolchain pins in sync across devenv.nix and CI workflows; github-actions also extracts dtolnay/rust-toolchain `toolchain:` as depName rust (uses-with), so match it here after the GitHub Actions non-major rule",
+      "description": "Group non-major CI tool version pins across workflows, actions and devenv.nix; overrides mdbook, cargo-nextest and node groups",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "matchDepNames": [
+        "node",
+        "nextest-rs/nextest",
+        "mvdan/sh",
+        "rhysd/actionlint",
+        "reviewdog/reviewdog",
+        "rust-lang/mdBook",
+        "Michael-F-Bryan/mdbook-epub",
+        "badboy/mdbook-mermaid",
+        "getzola/zola",
+        "sudorandom/protoc-gen-connect-openapi"
+      ],
+      "groupName": "CI tooling non-major dependencies",
+      "groupSlug": "ci-tooling-non-major"
+    },
+    {
+      "description": "Keep Rust toolchain pins in sync across devenv.nix and CI workflows; github-actions also extracts dtolnay/rust-toolchain `toolchain:` as depName rust (uses-with), so match it here after the CI tooling non-major rules",
       "matchManagers": ["custom.regex", "github-actions"],
       "matchDepNames": ["rust"],
       "groupName": "rust toolchain",
@@ -152,27 +209,33 @@
       "matchDepNames": ["OGKevin/html5ever", "thirdparty/html5ever"],
       "groupName": "html5ever",
       "groupSlug": "html5ever",
-      "minimumReleaseAge": null
+      "minimumReleaseAge": null,
+      "schedule": ["at any time"]
     },
     {
       "description": "Group bundled font release pins and font git submodules",
-      "matchManagers": ["custom.regex", "git-submodules"],
-      "matchPackageNames": [
+      "matchDepNames": [
         "nicoverbruggen/ebook-fonts",
         "alerque/libertinus",
-        "adobe-fonts/source-code-pro"
+        "adobe-fonts/source-code-pro",
+        "thirdparty/noto-fonts",
+        "thirdparty/google-fonts"
       ],
-      "matchDepNames": ["thirdparty/noto-fonts", "thirdparty/google-fonts"],
       "groupName": "bundled fonts",
       "groupSlug": "bundled-fonts"
     },
     {
-      "description": "Limit google-fonts main-branch digest churn to weekly",
-      "matchManagers": ["git-submodules"],
-      "matchDepNames": ["thirdparty/google-fonts"],
-      "matchUpdateTypes": ["digest"],
-      "schedule": ["* 0-3 * * 1"],
-      "updateNotScheduled": true
+      "description": "Group non-major website npm dependencies",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["website/**"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "website non-major dependencies",
+      "groupSlug": "website-non-major"
+    },
+    {
+      "description": "Require dependency dashboard approval before opening major update PRs",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
     }
   ],
   "customManagers": [
@@ -447,6 +510,15 @@
         "/^\\.github\\/actions\\/cargo-cache-warmup\\/action\\.yml$/"
       ],
       "matchStrings": ["toolchain: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "rust-version",
+      "depNameTemplate": "rust"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^renovate\\.jsonc$/"],
+      "matchStrings": [
+        "\"constraints\": \\{\\s*\"rust\": \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "rust-version",
       "depNameTemplate": "rust"
     }
