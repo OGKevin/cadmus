@@ -66,7 +66,7 @@ rustls = { version = "0.23.48", default-features = false, features = [
   "std",
   "tls12",
 ] }
-sdl3 = { version = "0.22.0", features = ["use-pkg-config"] }
+sdl3 = { version = "0.23.0", features = ["use-pkg-config"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 shlex = "1.3.0"
