@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO github_token (id, token) VALUES (1, ?) ON CONFLICT(id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9bfc8303651471fd8736ac51cb6c63e6319cad6d8cf6ca3d47b7067c84300d92"
+}

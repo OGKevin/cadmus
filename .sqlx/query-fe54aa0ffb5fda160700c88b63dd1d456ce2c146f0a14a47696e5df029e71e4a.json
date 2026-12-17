@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO github_token (id, token) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET token = excluded.token",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "fe54aa0ffb5fda160700c88b63dd1d456ce2c146f0a14a47696e5df029e71e4a"
+}

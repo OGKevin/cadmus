@@ -352,6 +352,7 @@ async fn complete_start(
     let logs = log_sources(context);
     let ota = super::ota::OtaRpc::new(
         context.device.install_dir(),
+        crate::github::token_store::TokenStore::new(&context.database, &context.encryption),
         context.device.tmp_dir(),
         std::sync::Arc::clone(&context.wifi_session),
         tx.clone(),
