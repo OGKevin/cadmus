@@ -25,7 +25,7 @@ connectrpc = { version = "0.9.1", default-features = false }
 connectrpc-build = "0.9"
 gethostname = "1.1.0"
 getrandom = "0.4.4"
-gix = { version = "0.90", default-features = false, features = [
+gix = { version = "0.91.0", default-features = false, features = [
   "revision",
   "sha1",
   "status",
