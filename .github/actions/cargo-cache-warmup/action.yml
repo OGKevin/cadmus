@@ -17,7 +17,7 @@ runs:
   steps:
     - uses: ./.github/actions/clone-needed-cargo-submodules
 
-    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       id: rust-toolchain
       with:
         toolchain: "1.100.1"
@@ -64,7 +64,7 @@ runs:
         mode: save
 
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
       with:
         tool: nextest@${{ inputs.nextest-version }}
 
