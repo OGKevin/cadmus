@@ -1590,8 +1590,11 @@ impl Font {
                     script => FallbackFont::Script(script),
                 };
                 let Some(font_data) = font_data(fallback) else {
-                    hb_buffer_destroy(buf);
                     tracing::warn!(?fallback, "no fallback font data, skipping fallback face");
+                    render_plan.width += render_plan.glyphs[start..end]
+                        .iter()
+                        .map(|g| g.advance.x)
+                        .sum::<i32>();
                     continue;
                 };
                 let mut face = ptr::null_mut();
@@ -1603,9 +1606,11 @@ impl Font {
                     &mut face,
                 );
                 if face_error != 0 || face.is_null() {
-                    hb_buffer_destroy(buf);
                     tracing::warn!(face_error = face_error, "there has been a face_error");
-
+                    render_plan.width += render_plan.glyphs[start..end]
+                        .iter()
+                        .map(|g| g.advance.x)
+                        .sum::<i32>();
                     continue;
                 }
                 FT_Set_Pixel_Sizes(face, (*(*self.face).size).metrics.x_ppem as libc::c_uint, 0);
