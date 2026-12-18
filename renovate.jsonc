@@ -233,6 +233,13 @@
       "groupSlug": "website-non-major"
     },
     {
+      "description": "Storybook visual baselines are generated in the Playwright image matching the playwright npm version; bump both together",
+      "matchManagers": ["npm", "github-actions"],
+      "matchPackageNames": ["playwright", "mcr.microsoft.com/playwright"],
+      "groupName": "playwright",
+      "groupSlug": "playwright"
+    },
+    {
       "description": "Require dependency dashboard approval before opening major update PRs",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true

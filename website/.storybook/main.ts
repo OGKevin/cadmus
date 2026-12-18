@@ -9,7 +9,11 @@ const __dirname = path.dirname(__filename);
 
 const config: StorybookConfig = {
   stories: ["../components/**/*.stories.@(ts|tsx)"],
-  addons: ["@storybook/addon-themes", "storybook-next-intl"],
+  addons: [
+    "@storybook/addon-themes",
+    "storybook-next-intl",
+    "@storybook/addon-vitest",
+  ],
   framework: {
     name: "@storybook/nextjs-vite",
     options: {

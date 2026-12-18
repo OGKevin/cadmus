@@ -1,38 +1,163 @@
-import type { Meta, StoryObj } from "@storybook/nextjs-vite";
+import type { Decorator, Meta, StoryObj } from "@storybook/nextjs-vite";
+import { type ReactNode, useLayoutEffect } from "react";
 import { settingsFixture } from "@/components/companion-categories/fixture";
-import { screen, userEvent, within } from "storybook/test";
+import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
 import type {
   OtaBuildStatus,
   OtaOverview,
   OtaPullRequest,
 } from "@/lib/companion";
 import type { CompanionOtaApi } from "@/components/companion-ota/index";
+import { settle } from "@/lib/story-test";
 import { CompanionPage } from "./companion";
 
+function CleanHash({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => {
+    const clean = `${window.location.pathname}${window.location.search}`;
+    if (window.location.hash) window.history.replaceState(null, "", clean);
+    return () => {
+      if (window.location.hash) {
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}`,
+        );
+      }
+    };
+  }, []);
+  return <>{children}</>;
+}
+
+const withCleanHash: Decorator = (Story) => (
+  <CleanHash>
+    <Story />
+  </CleanHash>
+);
+
 const meta: Meta<typeof CompanionPage> = {
-  title: "Pages/Companion",
+  title: "Companion/Page",
   component: CompanionPage,
   parameters: { layout: "fullscreen", pageChrome: true, siteHeader: false },
+  decorators: [withCleanHash],
 };
 
 export default meta;
 type Story = StoryObj<typeof CompanionPage>;
 
-export const Instructions: Story = {};
+const instructionsText =
+  "Turn Companion on, then open the address shown on your e-reader.";
+
+export const Instructions: Story = {
+  tags: ["visual"],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const instruction = canvas.getByText(instructionsText);
+    expect(instruction).toBeVisible();
+    expect(canvas.getByRole("button", { name: "Home" })).toBeVisible();
+    expect(canvas.queryByText("Device name")).toBeNull();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
+    await userEvent.click(canvas.getByRole("menuitem", { name: "Settings" }));
+    await waitFor(() => expect(window.location.hash).toBe("#settings"));
+    expect(instruction).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
+    await userEvent.click(canvas.getByRole("menuitem", { name: "Logs" }));
+    await waitFor(() => expect(window.location.hash).toBe("#logs"));
+    expect(instruction).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Home" }));
+    await waitFor(() => expect(window.location.hash).toBe(""));
+    expect(instruction).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
+    await userEvent.click(canvas.getByRole("menuitem", { name: "Logs" }));
+    await waitFor(() => expect(window.location.hash).toBe("#logs"));
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe(""));
+    expect(instruction).toBeVisible();
+    await settle();
+  },
+};
+
+const hostname = "cadmus-01a15843796a7710ada3dcc67bba96aa";
 
 export const Home: Story = {
+  tags: ["visual"],
   args: {
     token: "123456",
     status: {
       version: "v0.12.0",
-      hostname: "cadmus-01a15843796a7710ada3dcc67bba96aa",
+      hostname,
       locale: "en",
     },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const home = canvas.getByRole("button", { name: "Cadmus v0.12.0" });
+    expect(home).toBeVisible();
+    expect(canvas.getByText("Device name")).toBeVisible();
+    expect(canvas.getByText(hostname)).toBeVisible();
+    expect(canvas.getByText("Device language")).toBeVisible();
+    expect(canvas.getByText("en")).toBeVisible();
+    expect(canvas.getByText("Version")).toBeVisible();
+    expect(canvas.getByText("v0.12.0")).toBeVisible();
+    expect(canvas.getByRole("link", { name: "User Guide" })).toHaveAttribute(
+      "href",
+      "/en/guide/",
+    );
+    expect(canvas.getByRole("link", { name: "API Explorer" })).toHaveAttribute(
+      "href",
+      "/en/api-explorer/",
+    );
+    expect(canvas.getByRole("link", { name: "Rust API" })).toHaveAttribute(
+      "href",
+      "/en/api/cadmus_core/",
+    );
+    expect(canvas.getByRole("button", { name: "Settings" })).toBeVisible();
+    expect(canvas.getByRole("button", { name: "Logs" })).toBeVisible();
+    expect(canvas.getByRole("button", { name: "OTA update" })).toBeVisible();
+
+    await userEvent.click(home);
+    await waitFor(() => expect(window.location.hash).toBe(""));
+    expect(canvas.getByText(hostname)).toBeVisible();
+    await settle();
   },
 };
 
 export const Editor: Story = {
+  tags: ["visual"],
   args: { settings: settingsFixture, view: "settings" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    expect(canvas.getByRole("tab", { name: "General" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(canvas.getByRole("combobox", { name: "Language" })).toBeDisabled();
+    expect(
+      canvas.getByRole("textbox", { name: "NTP Server (hostname or IP)" }),
+    ).toBeDisabled();
+    expect(
+      canvas.getByRole("switch", { name: "Automatic Time Sync" }),
+    ).toBeDisabled();
+    expect(canvas.queryByText("Could not load settings.")).toBeNull();
+    expect(canvas.queryByText("Could not save this setting.")).toBeNull();
+
+    await userEvent.click(canvas.getByRole("tab", { name: "Power" }));
+    await waitFor(() =>
+      expect(canvas.getByRole("tab", { name: "Power" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    expect(
+      await canvas.findByRole("textbox", {
+        name: "Auto Suspend (minutes, 0 = never)",
+      }),
+    ).toBeDisabled();
+    await settle();
+  },
 };
 
 const now = Date.now();
@@ -81,18 +206,56 @@ const otaSignedIn = {
   message: "",
 };
 
+let otaStarted = false;
+let otaApproved = false;
+
+const startSignIn = fn(async () => {
+  otaStarted = true;
+  return {
+    state: "pending" as const,
+    userCode: "WDJB-MJHT",
+    verificationUri: "https://github.com/login/device",
+    expiresAt: new Date(Date.now() + 14 * 60_000).toISOString(),
+    message: "",
+  };
+});
+
+const getSignIn = fn(async () => {
+  if (!otaStarted) {
+    return {
+      state: "signedOut" as const,
+      userCode: "",
+      verificationUri: "",
+      expiresAt: "",
+      message: "",
+    };
+  }
+  otaApproved = true;
+  return otaSignedIn;
+});
+
+const install = fn(async () => ({
+  result: "ok" as const,
+  requiredBytes: 0,
+  availableBytes: 0,
+}));
+
 function otaStoryApi(): CompanionOtaApi {
-  let started = false;
-  let approved = false;
+  otaStarted = false;
+  otaApproved = false;
   return {
     getOverview: async () => ({
       ...otaOverview,
-      signedIn: approved,
-      mainBranch: approved
+      signedIn: otaApproved,
+      mainBranch: otaApproved
         ? {
             headSha: "c0ffee1",
             commit: "Merge #427: faster cover thumbnails",
-            status: otaStatus({ state: "ready", runId: 9, finished: ago(30) }),
+            status: otaStatus({
+              state: "ready",
+              runId: 9,
+              finished: ago(30),
+            }),
             latestReady: null,
           }
         : null,
@@ -114,34 +277,9 @@ function otaStoryApi(): CompanionOtaApi {
         status: otaStatus({ state: "unspecified", reason: "unspecified" }),
       };
     },
-    startSignIn: async () => {
-      started = true;
-      return {
-        state: "pending",
-        userCode: "WDJB-MJHT",
-        verificationUri: "https://github.com/login/device",
-        expiresAt: new Date(Date.now() + 14 * 60_000).toISOString(),
-        message: "",
-      };
-    },
-    getSignIn: async () => {
-      if (!started) {
-        return {
-          state: "signedOut",
-          userCode: "",
-          verificationUri: "",
-          expiresAt: "",
-          message: "",
-        };
-      }
-      approved = true;
-      return otaSignedIn;
-    },
-    install: async () => ({
-      result: "ok",
-      requiredBytes: 0,
-      availableBytes: 0,
-    }),
+    startSignIn,
+    getSignIn,
+    install,
   };
 }
 
@@ -164,25 +302,51 @@ export const Ota: Story = {
     view: "ota",
     status: {
       version: "v0.12.0-31-gbead123",
-      hostname: "cadmus-01a15843796a7710ada3dcc67bba96aa",
+      hostname,
       locale: "en",
     },
   },
   render: (args) => <CompanionPage {...args} otaApi={otaStoryApi()} />,
   play: async ({ canvasElement }) => {
+    startSignIn.mockClear();
+    getSignIn.mockClear();
+    install.mockClear();
     const canvas = within(canvasElement);
     await userEvent.click(
       await canvas.findByRole("button", { name: "Sign in to GitHub" }),
     );
+    expect(await canvas.findByText("WDJB-MJHT")).toBeVisible();
+    await expect(startSignIn).toHaveBeenCalledOnce();
+    await expect(startSignIn).toHaveBeenCalledWith("123456");
     await canvas.findByRole(
       "heading",
       { name: "Pull requests" },
       { timeout: 8_000 },
     );
+    expect(
+      await canvas.findByRole("heading", { name: "Main branch" }),
+    ).toBeVisible();
+    expect(getSignIn.mock.calls.length).toBeGreaterThanOrEqual(1);
     await openOtaPullRequest(canvasElement);
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Install PR #431 Build?" }),
+    ).toBeVisible();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Install and hand off" }),
+      within(dialog).getByRole("button", { name: "Install and hand off" }),
     );
-    await screen.findByText("Continue on your device");
+    expect(await screen.findByText("Continue on your device")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Your device is installing the PR #431 Build. Companion has stopped; follow the progress, or cancel, on the device. It reboots when the update is done.",
+      ),
+    ).toBeVisible();
+    await expect(install).toHaveBeenCalledOnce();
+    await expect(install).toHaveBeenCalledWith("123456", {
+      kind: "pullRequest",
+      number: 431,
+      runId: 12,
+      headSha: "a1b2c3d",
+    });
   },
 };

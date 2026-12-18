@@ -13,3 +13,4 @@ public/storybook
 public/*/
 !public/_redirects
 *.tsbuildinfo
+.vitest/

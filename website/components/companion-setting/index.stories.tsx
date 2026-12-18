@@ -2,14 +2,26 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { ChoiceSelect, type ChoiceOption } from "@/components/choice-select";
 import { mockListDirectory } from "@/components/companion-categories/fixture";
+import { mockGetFile } from "@/components/file-browser/fixtures";
 import {
   type BuiltinImage,
+  type Coordinates as CoordinatesValue,
   type Extension,
   type IntermissionImage,
   type Library,
   type LibraryFinishedAction,
   type RefreshRateOverride,
 } from "@/lib/companion";
+import { inDialog, replaceText, settle } from "@/lib/story-test";
+import {
+  expect,
+  fireEvent,
+  fn,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from "storybook/test";
 import { ExtensionChecks } from "./checks";
 import { CoordinatesField } from "./coordinates";
 import { FillColorControl } from "./fill-color";
@@ -22,7 +34,7 @@ import { RefreshRateOverrides } from "./refresh-rate";
 import { ToggleRow } from "./toggle";
 
 const meta: Meta = {
-  title: "Components/CompanionSetting",
+  title: "Companion/Settings/Controls",
   parameters: { layout: "padded" },
 };
 
@@ -63,11 +75,37 @@ function StatefulToggle({
 }
 
 export const ToggleOn: Story = {
+  tags: ["visual"],
   render: () => <StatefulToggle initial disabled={false} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const toggle = canvas.getByRole("switch", { name: "Sleep cover" });
+    await expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await expect(toggle).toBeChecked();
+    toggle.focus();
+    await userEvent.keyboard(" ");
+    await expect(toggle).not.toBeChecked();
+    await settle();
+  },
 };
 
 export const ToggleDisabled: Story = {
+  tags: ["visual"],
   render: () => <StatefulToggle initial={false} disabled />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const toggle = canvas.getByRole("switch", { name: "Sleep cover" });
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await expect(toggle).not.toBeChecked();
+    await userEvent.keyboard(" ");
+    await expect(toggle).not.toBeChecked();
+    await settle();
+  },
 };
 
 function StatefulNumber({
@@ -92,55 +130,175 @@ function StatefulNumber({
 }
 
 export const IntegerField: Story = {
+  tags: ["visual"],
   render: () => <StatefulNumber mode="integer" initial={3} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole("textbox", {
+      name: "Auto power off (hours)",
+    });
+    await expect(input).toHaveValue("3");
+    await userEvent.clear(input);
+    await userEvent.type(input, "abc");
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "5");
+    await expect(input).toHaveValue("5");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await expect(input).toHaveValue("5");
+    await userEvent.clear(input);
+    await userEvent.tab();
+    await expect(input).toHaveValue("5");
+    await settle();
+  },
 };
 
 export const NumberFieldStory: Story = {
   name: "Number field",
+  tags: ["visual"],
   render: () => <StatefulNumber mode="number" initial={2.5} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole("textbox", {
+      name: "Auto power off (hours)",
+    });
+    await expect(input).toHaveValue("2.5");
+    await replaceText(input, "3.x75");
+    await expect(input).toHaveValue("3.75");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await expect(input).toHaveValue("3.75");
+    await replaceText(input, "1..2");
+    await expect(input).toHaveValue("1.2");
+    await userEvent.clear(input);
+    await userEvent.tab();
+    await expect(input).toHaveValue("3.75");
+    await settle();
+  },
 };
 
 export const RateField: Story = {
+  tags: ["visual"],
   render: () => <StatefulNumber mode="rate" initial={50} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole("textbox", {
+      name: "Auto power off (hours)",
+    });
+    await expect(input).toHaveValue("50");
+    await replaceText(input, "60");
+    await expect(input).toHaveValue("60");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await expect(input).toHaveValue("60");
+    await replaceText(input, "300");
+    await expect(input).toHaveValue("30");
+    await userEvent.clear(input);
+    await userEvent.tab();
+    await expect(input).toHaveValue("60");
+    await settle();
+  },
 };
 
-export const Coordinates: Story = {
-  render: () => (
+function StatefulCoordinates({
+  initial,
+}: {
+  initial: CoordinatesValue | undefined;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
     <SettingRow label="Frontlight coordinates">
       <CoordinatesField
         label="Frontlight coordinates"
-        value={{ latitude: 52.3676, longitude: 4.9041 }}
+        value={value}
         disabled={false}
-        onUpdate={() => undefined}
+        onUpdate={(next) => setValue(next ?? undefined)}
       />
     </SettingRow>
+  );
+}
+
+export const Coordinates: Story = {
+  tags: ["visual"],
+  render: () => (
+    <StatefulCoordinates initial={{ latitude: 52.3676, longitude: 4.9041 }} />
   ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole("textbox", {
+      name: "Frontlight coordinates",
+    });
+    await expect(input).toHaveValue("52.3676, 4.9041");
+    await expect(
+      canvas.getByRole("button", { name: "Pick on map" }),
+    ).toBeEnabled();
+    await replaceText(input, "10.00, 20.00");
+    await expect(input).toHaveValue("10.00, 20.00");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await waitFor(() => expect(input).toHaveValue("10.0000, 20.0000"));
+    await replaceText(input, "10,");
+    await expect(input).toHaveValue("10,");
+    await userEvent.tab();
+    await expect(input).toHaveValue("10.0000, 20.0000");
+    await settle();
+  },
 };
 
 export const CoordinatesUnset: Story = {
-  render: () => (
-    <SettingRow label="Frontlight coordinates">
-      <CoordinatesField
-        label="Frontlight coordinates"
-        value={undefined}
-        disabled={false}
-        onUpdate={() => undefined}
-      />
-    </SettingRow>
-  ),
+  tags: ["visual"],
+  render: () => <StatefulCoordinates initial={undefined} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole("textbox", {
+      name: "Frontlight coordinates",
+    });
+    await expect(input).toHaveValue("");
+    await expect(
+      canvas.getByRole("button", { name: "Pick on map" }),
+    ).toBeEnabled();
+    await replaceText(input, "48.8566, 2.3522");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await waitFor(() => expect(input).toHaveValue("48.8566, 2.3522"));
+    await settle();
+  },
 };
 
-export const FillColor: Story = {
-  render: () => (
+const onFillUpdate = fn();
+
+function StatefulFillColor() {
+  const [value, setValue] = useState("#ffffff");
+  return (
     <SettingRow label="Fill color">
       <FillColorControl
         label="Fill color"
-        value="#ffffff"
+        value={value}
         disabled={false}
-        onUpdate={() => undefined}
+        onUpdate={(next) => {
+          onFillUpdate(next);
+          setValue(next);
+        }}
       />
     </SettingRow>
-  ),
+  );
+}
+
+export const FillColor: Story = {
+  tags: ["visual"],
+  render: () => <StatefulFillColor />,
+  play: async ({ canvasElement }) => {
+    onFillUpdate.mockClear();
+    const canvas = within(canvasElement);
+    const input = canvas.getByLabelText("Fill color");
+    await expect(input).toHaveValue("#ffffff");
+    fireEvent.change(input, { target: { value: "#000000" } });
+    await waitFor(() => expect(onFillUpdate).toHaveBeenCalledWith("#000000"), {
+      timeout: 2000,
+    });
+    await waitFor(() => expect(input).toHaveValue("#000000"));
+    await settle();
+  },
 };
 
 function StatefulChecks({ initial }: { initial: Extension[] }) {
@@ -157,39 +315,201 @@ function StatefulChecks({ initial }: { initial: Extension[] }) {
 
 export const ExtensionChecksStory: Story = {
   name: "Extension checks",
+  tags: ["visual"],
   render: () => (
     <StatefulChecks initial={["EXTENSION_EPUB", "EXTENSION_PDF"]} />
   ),
-};
-
-export const IntermissionImageStory: Story = {
-  render: () => {
-    const image: IntermissionImage = {
-      kind: "path",
-      path: "/mnt/onboard/.adds/cadmus/share.png",
-    };
-    return (
-      <IntermissionImageControl
-        label="Share intermission"
-        image={image}
-        options={builtinOptions}
-        disabled={false}
-        onListDirectory={mockListDirectory}
-        onUpdate={() => undefined}
-      />
-    );
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const labels = [
+      "CBR",
+      "CBZ",
+      "DJVU",
+      "EPUB",
+      "FB2",
+      "HTML",
+      "JPEG",
+      "JPG",
+      "MOBI",
+      "OXPS",
+      "PDF",
+      "PNG",
+      "SVG",
+      "TXT",
+      "WEBP",
+      "XPS",
+    ];
+    await expect(canvas.getAllByRole("switch")).toHaveLength(labels.length);
+    for (const label of labels) {
+      await expect(
+        canvas.getByRole("switch", { name: label }),
+      ).toBeInTheDocument();
+    }
+    const epub = canvas.getByRole("switch", { name: "EPUB" });
+    const pdf = canvas.getByRole("switch", { name: "PDF" });
+    const cbr = canvas.getByRole("switch", { name: "CBR" });
+    await expect(epub).toBeChecked();
+    await expect(pdf).toBeChecked();
+    await expect(cbr).not.toBeChecked();
+    await userEvent.click(epub);
+    await expect(epub).not.toBeChecked();
+    await expect(pdf).toBeChecked();
+    await userEvent.click(epub);
+    await expect(epub).toBeChecked();
+    await settle();
   },
 };
 
-const library: Library = {
-  name: "Books",
-  path: "/mnt/onboard/books",
-  finished: "LIBRARY_FINISHED_ACTION_INHERIT",
+const onIntermissionUpdate = fn();
+
+async function expectImageLoaded(element: HTMLElement) {
+  const image = element as HTMLImageElement;
+  await waitFor(() =>
+    expect(image.complete && image.naturalWidth > 0).toBe(true),
+  );
+}
+
+function StatefulIntermission() {
+  const [image, setImage] = useState<IntermissionImage>({
+    kind: "path",
+    path: "/mnt/onboard/.adds/cadmus/share.png",
+  });
+  return (
+    <IntermissionImageControl
+      label="Share intermission"
+      image={image}
+      options={builtinOptions}
+      disabled={false}
+      onGetFile={mockGetFile}
+      onListDirectory={mockListDirectory}
+      onUpdate={(next) => {
+        onIntermissionUpdate(next);
+        setImage(next);
+      }}
+    />
+  );
+}
+
+export const IntermissionImageStory: Story = {
+  tags: ["visual"],
+  render: () => <StatefulIntermission />,
+  play: async ({ canvasElement }) => {
+    onIntermissionUpdate.mockClear();
+    const canvas = within(canvasElement);
+    const preview = await canvas.findByRole("img", { name: "Preview" });
+    await expectImageLoaded(preview);
+    await expect(canvas.queryByText("Could not load this image.")).toBeNull();
+    const trigger = canvas.getByRole("combobox", {
+      name: "Share intermission",
+    });
+    await expect(trigger).toHaveTextContent(
+      "/mnt/onboard/.adds/cadmus/share.png",
+    );
+
+    await userEvent.click(canvas.getByRole("button", { name: "Choose image" }));
+    const dialog = await inDialog();
+    await expect(await dialog.findByText("No images here.")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "/mnt/onboard" }));
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "share.png" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await expect(onIntermissionUpdate).toHaveBeenCalledTimes(1);
+    await expect(onIntermissionUpdate).toHaveBeenCalledWith({
+      kind: "path",
+      path: "/mnt/onboard/share.png",
+    });
+    const updatedPreview = await canvas.findByRole("img", { name: "Preview" });
+    await expectImageLoaded(updatedPreview);
+
+    await userEvent.click(trigger);
+    const listbox = await screen.findByRole("listbox");
+    await userEvent.click(
+      within(listbox).getByRole("option", { name: "Logo" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await expect(onIntermissionUpdate).toHaveBeenCalledTimes(2);
+    await expect(onIntermissionUpdate).toHaveBeenLastCalledWith({
+      kind: "builtin",
+      builtin: "BUILTIN_IMAGE_LOGO",
+    });
+    await expect(canvas.queryByRole("img", { name: "Preview" })).toBeNull();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Choose image" }));
+    const secondDialog = await inDialog();
+    await userEvent.click(
+      await secondDialog.findByRole("button", { name: "share.png" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const restoredPreview = await canvas.findByRole("img", {
+      name: "Preview",
+    });
+    await expectImageLoaded(restoredPreview);
+    await expect(onIntermissionUpdate).toHaveBeenCalledTimes(3);
+    await settle();
+  },
 };
 
-export const LibraryPanelStory: Story = {
-  name: "Library panel",
-  render: () => (
+function StatefulBuiltinIntermission() {
+  const [image, setImage] = useState<IntermissionImage>({
+    kind: "builtin",
+    builtin: "BUILTIN_IMAGE_LOGO",
+  });
+  return (
+    <IntermissionImageControl
+      label="Share intermission"
+      image={image}
+      options={builtinOptions}
+      disabled={false}
+      onGetFile={mockGetFile}
+      onListDirectory={mockListDirectory}
+      onUpdate={setImage}
+    />
+  );
+}
+
+export const IntermissionBuiltin: Story = {
+  name: "Intermission builtin image",
+  tags: ["visual"],
+  render: () => <StatefulBuiltinIntermission />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const trigger = canvas.getByRole("combobox", {
+      name: "Share intermission",
+    });
+    await expect(trigger).toHaveTextContent("Logo");
+    await expect(canvas.queryByRole("img", { name: "Preview" })).toBeNull();
+
+    await userEvent.click(trigger);
+    const listbox = await screen.findByRole("listbox");
+    await userEvent.click(
+      within(listbox).getByRole("option", { name: "Cover" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await expect(trigger).toHaveTextContent("Cover");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Choose image" }));
+    const dialog = await inDialog();
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "share.png" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const preview = await canvas.findByRole("img", { name: "Preview" });
+    await expectImageLoaded(preview);
+    await settle();
+  },
+};
+
+const onLibraryUpdate = fn();
+const onLibraryRemove = fn();
+
+function StatefulLibrary() {
+  const [library, setLibrary] = useState<Library>({
+    name: "Books",
+    path: "/mnt/onboard/books",
+    finished: "LIBRARY_FINISHED_ACTION_INHERIT",
+  });
+  return (
     <LibraryPanel
       library={library}
       finishedOptions={finishedOptions}
@@ -197,10 +517,86 @@ export const LibraryPanelStory: Story = {
       removalAllowed
       removalHint="Selected and only libraries cannot be removed"
       onListDirectory={mockListDirectory}
-      onUpdate={() => undefined}
-      onRemove={() => undefined}
+      onUpdate={(update) => {
+        onLibraryUpdate(update);
+        setLibrary((current) => ({ ...current, ...update }));
+      }}
+      onRemove={onLibraryRemove}
     />
-  ),
+  );
+}
+
+export const LibraryPanelStory: Story = {
+  name: "Library panel",
+  tags: ["visual"],
+  render: () => <StatefulLibrary />,
+  play: async ({ canvasElement }) => {
+    onLibraryUpdate.mockClear();
+    onLibraryRemove.mockClear();
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("/mnt/onboard/books")).toBeVisible();
+    const nameInput = canvas.getByRole("textbox", { name: "Name of Books" });
+    await expect(nameInput).toHaveValue("Books");
+    const finishedTrigger = canvas.getByRole("combobox", {
+      name: "Finished action for Books",
+    });
+    await expect(finishedTrigger).toHaveTextContent("Inherit");
+
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Browse for Books" }),
+    );
+    const dialog = await inDialog();
+    await expect(await dialog.findByText("No folders here.")).toBeVisible();
+    const selectFolder = dialog.getByRole("button", {
+      name: "Select this folder",
+    });
+    await waitFor(() => expect(selectFolder).toBeEnabled());
+    await userEvent.click(selectFolder);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await expect(onLibraryUpdate).toHaveBeenCalledWith({
+      path: "/mnt/onboard/books",
+    });
+
+    await userEvent.click(finishedTrigger);
+    const listbox = await screen.findByRole("listbox");
+    await userEvent.click(
+      within(listbox).getByRole("option", { name: "Notify" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await expect(finishedTrigger).toHaveTextContent("Notify");
+    await expect(onLibraryUpdate).toHaveBeenCalledWith({
+      finished: "LIBRARY_FINISHED_ACTION_NOTIFY",
+    });
+
+    await replaceText(nameInput, "Fiction");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await expect(onLibraryUpdate).toHaveBeenCalledWith({ name: "Fiction" });
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("textbox", { name: "Name of Fiction" }),
+      ).toHaveValue("Fiction"),
+    );
+    await expect(onLibraryUpdate).toHaveBeenCalledTimes(3);
+
+    const remove = canvas.getByRole("button", { name: "Remove Fiction" });
+    await expect(remove).toBeEnabled();
+    remove.focus();
+    await waitFor(() =>
+      expect(
+        screen.getByText("Selected and only libraries cannot be removed"),
+      ).toBeVisible(),
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Selected and only libraries cannot be removed"),
+      ).toBeNull(),
+    );
+    await userEvent.click(remove);
+    await expect(onLibraryRemove).toHaveBeenCalledOnce();
+    await settle();
+  },
 };
 
 function StatefulOverrides({ initial }: { initial: RefreshRateOverride[] }) {
@@ -227,11 +623,87 @@ function StatefulOverrides({ initial }: { initial: RefreshRateOverride[] }) {
 
 export const RefreshRateOverridesStory: Story = {
   name: "Refresh rate overrides",
+  tags: ["visual"],
   render: () => (
     <StatefulOverrides
       initial={[{ extension: "EXTENSION_PDF", regular: 40, inverted: 20 }]}
     />
   ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const regular = canvas.getByRole("textbox", {
+      name: "PDF regular refresh rate (0 = never)",
+    });
+    await expect(regular).toHaveValue("40");
+    await expect(
+      canvas.getByRole("textbox", {
+        name: "PDF inverted refresh rate (0 = never)",
+      }),
+    ).toHaveValue("20");
+
+    await replaceText(regular, "30");
+    await userEvent.tab();
+    await waitFor(() => expect(canvas.getByText("Saved")).toBeInTheDocument());
+    await expect(regular).toHaveValue("30");
+
+    const add = canvas.getByRole("combobox", { name: "Add file type" });
+    await userEvent.click(add);
+    let listbox = await screen.findByRole("listbox");
+    await expect(
+      within(listbox).queryByRole("option", { name: "PDF" }),
+    ).toBeNull();
+    await expect(
+      within(listbox).getByRole("option", { name: "EPUB" }),
+    ).toBeVisible();
+    await userEvent.click(
+      within(listbox).getByRole("option", { name: "EPUB" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await expect(
+      canvas.getByRole("textbox", {
+        name: "EPUB regular refresh rate (0 = never)",
+      }),
+    ).toHaveValue("50");
+    await expect(
+      canvas.getByRole("textbox", {
+        name: "EPUB inverted refresh rate (0 = never)",
+      }),
+    ).toHaveValue("10");
+
+    await userEvent.click(
+      canvas.getByRole("button", {
+        name: "Remove the PDF refresh rate override",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        canvas.queryByRole("textbox", {
+          name: "PDF regular refresh rate (0 = never)",
+        }),
+      ).toBeNull(),
+    );
+    await userEvent.click(
+      canvas.getByRole("button", {
+        name: "Remove the EPUB refresh rate override",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        canvas.queryByRole("textbox", {
+          name: "EPUB regular refresh rate (0 = never)",
+        }),
+      ).toBeNull(),
+    );
+
+    await userEvent.click(add);
+    listbox = await screen.findByRole("listbox");
+    await expect(
+      within(listbox).getByRole("option", { name: "PDF" }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await settle();
+  },
 };
 
 function StatefulChoice() {
@@ -257,5 +729,50 @@ function StatefulChoice() {
 
 export const FinishedChoice: Story = {
   name: "Finished action choice",
+  tags: ["visual"],
   render: () => <StatefulChoice />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const trigger = canvas.getByRole("combobox", {
+      name: "When a book finishes",
+    });
+    await expect(trigger).toHaveTextContent("Notify");
+
+    await userEvent.click(trigger);
+    const listbox = await screen.findByRole("listbox");
+    await userEvent.click(
+      within(listbox).getByRole("option", { name: "Close" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await expect(trigger).toHaveTextContent("Close");
+
+    const help = canvas.getByRole("button", { name: "More information" });
+    help.focus();
+    await waitFor(() =>
+      expect(
+        screen.getByText("What happens when you turn past the last page."),
+      ).toBeVisible(),
+    );
+    await expect(
+      screen.getByText("Notify: show a message and stay on the last page."),
+    ).toBeVisible();
+    await expect(
+      screen.getByText("Close: return to the library."),
+    ).toBeVisible();
+    await expect(
+      screen.getByText("Go to Next: open the next book in this library."),
+    ).toBeVisible();
+    await expect(
+      screen.queryByText(
+        "Default: use the global end-of-book action from the reader settings.",
+      ),
+    ).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByText("What happens when you turn past the last page."),
+      ).toBeNull(),
+    );
+    await settle();
+  },
 };

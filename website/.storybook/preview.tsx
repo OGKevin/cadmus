@@ -59,6 +59,34 @@ const preview: Preview = {
       appDirectory: true,
     },
     backgrounds: { disable: true },
+    options: {
+      storySort: {
+        order: [
+          "Generic",
+          "Site",
+          ["Header", "Footer", "*"],
+          "Home",
+          ["Page", "*"],
+          "Companion",
+          [
+            "Page",
+            "TopBar",
+            "Connection",
+            "Home",
+            ["Page", "*"],
+            "Settings",
+            ["Page", "*"],
+            "Logs",
+            ["Page", "*"],
+            "OTA",
+            ["Page", "*"],
+            "*",
+          ],
+          "ApiExplorer",
+          "Prototypes",
+        ],
+      },
+    },
   },
 };
 

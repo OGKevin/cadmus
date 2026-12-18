@@ -1,0 +1,66 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
+import { playwright } from "@vitest/browser-playwright";
+import { chromium } from "playwright";
+import { defineConfig } from "vitest/config";
+
+const dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Playwright's downloaded Chromium cannot run on NixOS, so accept an explicit
+ * system browser, or fall back to one on PATH when Playwright's own browser is
+ * not installed. Inside the pinned Playwright container the bundled browser is
+ * used and this returns undefined.
+ */
+function chromiumExecutablePath(): string | undefined {
+  const configured =
+    process.env.CHROMIUM_PATH ??
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  if (configured) return configured;
+  if (existsSync(chromium.executablePath())) return undefined;
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    for (const name of ["chromium", "chromium-browser", "google-chrome"]) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+const executablePath = chromiumExecutablePath();
+
+export default defineConfig({
+  define: {
+    __STORYBOOK_VISUAL__: JSON.stringify(process.env.STORYBOOK_VISUAL === "1"),
+  },
+  test: {
+    projects: [
+      {
+        extends: true,
+        plugins: [
+          storybookTest({ configDir: path.join(dirname, ".storybook") }),
+        ],
+        test: {
+          name: "storybook",
+          setupFiles: ["./.storybook/vitest.setup.ts"],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright({
+              launchOptions: executablePath ? { executablePath } : {},
+            }),
+            instances: [{ browser: "chromium" }],
+            expect: {
+              toMatchScreenshot: {
+                resolveScreenshotPath: ({ arg, ext, root }) =>
+                  path.resolve(root, "__screenshots__", `${arg}${ext}`),
+              },
+            },
+          },
+        },
+      },
+    ],
+  },
+});
