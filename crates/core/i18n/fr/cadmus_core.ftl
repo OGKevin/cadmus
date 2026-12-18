@@ -35,7 +35,6 @@ device-auth-connecting = Connexion à GitHub…
 device-auth-go-to-uri = Ouvrir : { $uri }
 device-auth-enter-code = Saisir le code : { $code }
 device-auth-cancelled-on-github = Autorisation annulée
-# Top Menu Strings
 top-menu-exit = Sortir
 top-menu-reboot-device = Redémarrer l'appareil
 top-menu-restart-app = Redémarrer { -app-name }
@@ -45,6 +44,9 @@ top-menu-power-off = Éteindre
 top-menu-switch-to = Changer pour la version { $build }
 top-menu-sync-time = Synchroniser l'horloge
 top-menu-wifi = Wifi
+
+# Companion View
+
 
 # OTA
 
@@ -154,6 +156,9 @@ settings-dictionaries-re-download = Re-Télécharger
 settings-dictionaries-update = Mettre à jour
 settings-dictionaries-update-available = Mise à jour disponible
 english = Anglais
+
+# Library metadata
+
 # Calendar intermission
 calendar-date-line = { $day } { $month } { $year } - { $weekday }
 calendar-poweroff = Extinction automatique dans { $duration }
