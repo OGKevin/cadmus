@@ -12,6 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use crate::device::AppDevice;
+use crate::encryption::Encryption;
 use crate::settings::Settings;
 use crate::version::get_current_version;
 
@@ -217,17 +218,21 @@ impl Database {
     /// 6. Post-migration backup (every startup when retention is greater than zero).
     ///
     /// Must be called once after [`Database::new`] before the database is used.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, device, settings)))]
+    #[cfg_attr(
+        feature = "tracing",
+        tracing::instrument(skip(self, device, settings, encryption))
+    )]
     pub async fn init(
         &mut self,
         device: &AppDevice,
         backup_retention: usize,
         settings: &mut Settings,
+        encryption: &Encryption,
     ) -> Result<(), Error> {
         let app_version = get_current_version();
 
         self.restore_if_needed(&app_version).await?;
-        self.migrate(device, settings).await?;
+        self.migrate(device, settings, encryption).await?;
         version::stamp_db_version(
             self.file.pool(),
             &app_version,
@@ -245,7 +250,9 @@ impl Database {
     pub async fn init_for_test(&mut self, backup_retention: usize) -> Result<(), Error> {
         let device = crate::device::test_device::TestDevice::new();
         let mut settings = Settings::default();
-        self.init(&device, backup_retention, &mut settings).await
+        let encryption = Encryption::development();
+        self.init(&device, backup_retention, &mut settings, &encryption)
+            .await
     }
 
     /// Checks integrity and the version gate, restoring a backup when either fails.
@@ -377,8 +384,16 @@ impl Database {
     }
 
     /// Runs schema migrations (sqlx) followed by runtime migrations.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, device, settings)))]
-    async fn migrate(&mut self, device: &AppDevice, settings: &mut Settings) -> Result<(), Error> {
+    #[cfg_attr(
+        feature = "tracing",
+        tracing::instrument(skip(self, device, settings, encryption))
+    )]
+    async fn migrate(
+        &mut self,
+        device: &AppDevice,
+        settings: &mut Settings,
+        encryption: &Encryption,
+    ) -> Result<(), Error> {
         tracing::info!("running schema migrations");
         {
             let migrator = sqlx::migrate!("./migrations");
@@ -392,7 +407,9 @@ impl Database {
         }
 
         tracing::info!("running runtime migrations");
-        self.migration_runner().run_all(device, settings).await?;
+        self.migration_runner()
+            .run_all(device, settings, encryption)
+            .await?;
         self.reclaim_free_pages().await?;
 
         Ok(())

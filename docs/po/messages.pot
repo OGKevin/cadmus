@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Cadmus Documentation\n"
-"POT-Creation-Date: 2026-12-15T20:08:11+01:00\n"
+"POT-Creation-Date: 2026-12-18T09:40:37+01:00\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -283,43 +283,47 @@ msgstr ""
 msgid "Runtime Migrations"
 msgstr ""
 
-#: src/SUMMARY.md:78
+#: src/SUMMARY.md:77
+msgid "Sensitive data"
+msgstr ""
+
+#: src/SUMMARY.md:79
 msgid "Architecture Decisions"
 msgstr ""
 
-#: src/SUMMARY.md:80
+#: src/SUMMARY.md:81
 msgid "Index"
 msgstr ""
 
-#: src/SUMMARY.md:81
+#: src/SUMMARY.md:82
 msgid "0001: Async device I/O with serial event handling"
 msgstr ""
 
-#: src/SUMMARY.md:82
+#: src/SUMMARY.md:83
 msgid "0002: PIN-free Connection watch on the Companion listener"
 msgstr ""
 
-#: src/SUMMARY.md:86
+#: src/SUMMARY.md:87
 msgid "Investigations"
 msgstr ""
 
-#: src/SUMMARY.md:88
+#: src/SUMMARY.md:89
 msgid "Intro"
 msgstr ""
 
-#: src/SUMMARY.md:89
+#: src/SUMMARY.md:90
 msgid "DHCP IP Address Changes on WiFi Toggle"
 msgstr ""
 
-#: src/SUMMARY.md:90
+#: src/SUMMARY.md:91
 msgid "Reading IP and ESSID via dhcpcd-dbus"
 msgstr ""
 
-#: src/SUMMARY.md:91
+#: src/SUMMARY.md:92
 msgid "Soft suspend via autosleep and wake_lock"
 msgstr ""
 
-#: src/SUMMARY.md:92
+#: src/SUMMARY.md:93
 msgid "kx122 interrupt latch after deep sleep"
 msgstr ""
 

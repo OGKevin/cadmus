@@ -766,6 +766,10 @@ impl DevicePaths for TestDevice {
         self.install_dir()
     }
 
+    fn key_source(&self) -> crate::encryption::KeySource {
+        crate::encryption::KeySource::Development
+    }
+
     fn peer_installs(&self) -> Vec<crate::device::PeerInstall> {
         let root = self.install_root();
         let current = self.install_dir();

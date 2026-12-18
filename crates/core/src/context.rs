@@ -10,6 +10,7 @@ use crate::device::soft_suspend::SoftSuspendBackend as _;
 use crate::device::suspend::{DeferredSuspend, SuspendCycle};
 use crate::device::wifi::WifiSession;
 use crate::dictionary::{Dictionary, DictionaryDb, load_dictionary_from_db};
+use crate::encryption::Encryption;
 use crate::font::Fonts;
 use crate::framebuffer::{Display, Framebuffer};
 use crate::frontlight::Frontlight as _;
@@ -62,6 +63,7 @@ pub struct Context<D: Device> {
     pub settings: Settings,
     pub library: Library,
     pub database: Database,
+    pub encryption: Encryption,
     /// Rebuildable word index. Dictionary reloads read this file.
     dictionary_db: DictionaryDb,
     pub fonts: Fonts,
@@ -112,11 +114,13 @@ pub struct Context<D: Device> {
 }
 
 impl<D: Device> Context<D> {
+    #[allow(clippy::too_many_arguments)]
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub async fn new(
         mut device: D,
         library: Library,
         database: Database,
+        encryption: Encryption,
         dictionary_db: DictionaryDb,
         settings: Settings,
         fonts: Fonts,
@@ -190,6 +194,7 @@ impl<D: Device> Context<D> {
             display: Display { dims, rotation },
             library,
             database,
+            encryption,
             dictionary_db,
             settings,
             fonts,
@@ -559,8 +564,9 @@ pub mod test_helpers {
             .await
             .expect("failed to create in-memory database");
         let mut settings = Settings::default();
+        let encryption = Encryption::development();
         database
-            .init(&device, 0, &mut settings)
+            .init(&device, 0, &mut settings, &encryption)
             .await
             .expect("failed to run migrations");
         let status_led = StatusLed::new(device.device_leds());
@@ -573,6 +579,7 @@ pub mod test_helpers {
                 .await
                 .unwrap(),
             database,
+            encryption,
             dictionary_db,
             settings,
             Fonts::load_from(

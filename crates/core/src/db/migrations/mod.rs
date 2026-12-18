@@ -2,6 +2,7 @@ use crate::db::types::UnixTimestamp;
 use crate::device::AppDevice;
 use crate::device::DeviceIdentity as _;
 use crate::device::DevicePaths as _;
+use crate::encryption::Encryption;
 use crate::settings::Settings;
 use anyhow::Error;
 use once_cell::sync::Lazy;
@@ -38,6 +39,7 @@ pub struct MigrationContext<'a> {
     pub pool: &'a SqlitePool,
     pub device: MigrationDevice,
     pub settings: &'a mut Settings,
+    pub encryption: Encryption,
 }
 
 type MigrationFn = for<'a> fn(
@@ -194,8 +196,16 @@ impl MigrationRunner {
     }
 
     /// Execute all pending registered migrations against the database.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, device, settings)))]
-    pub async fn run_all(&self, device: &AppDevice, settings: &mut Settings) -> Result<(), Error> {
+    #[cfg_attr(
+        feature = "tracing",
+        tracing::instrument(skip(self, device, settings, encryption))
+    )]
+    pub async fn run_all(
+        &self,
+        device: &AppDevice,
+        settings: &mut Settings,
+        encryption: &Encryption,
+    ) -> Result<(), Error> {
         let registry = REGISTRY
             .lock()
             .expect("migration registry lock should not be poisoned")
@@ -231,6 +241,7 @@ impl MigrationRunner {
                 pool: &self.pool,
                 device: MigrationDevice::new(device),
                 settings,
+                encryption: encryption.clone(),
             };
             let result = migration_fn(&mut ctx).await;
             let status = match &result {
