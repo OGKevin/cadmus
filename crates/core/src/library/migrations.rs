@@ -1070,6 +1070,7 @@ mod tests {
             pool: db.pool(),
             device: MigrationDevice::new(&crate::device::test_device::TestDevice::new()),
             settings: &mut settings,
+            encryption: crate::encryption::Encryption::development(),
         };
         rehash_fingerprints(&mut ctx)
             .await

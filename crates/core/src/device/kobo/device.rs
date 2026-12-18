@@ -3,6 +3,7 @@ use super::model::{DeviceTreeCompatible, Model, parse_device_tree_compatible_byt
 use crate::device::linux::LinuxRtc;
 use crate::device::metadata::DeviceMetadata;
 use crate::device::{DeviceIdentity, DevicePaths};
+use crate::encryption::KeySource;
 use std::env;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -230,6 +231,12 @@ impl Device {
     }
 }
 
+/// Path of the device key on Kobo.
+///
+/// Lives on the root-only rootfs, outside `/mnt/onboard` and `/mnt/sd`, so it
+/// is neither user-accessible nor removed by an OTA update.
+const DEVICE_KEY_PATH: &str = "/etc/cadmus/device.key";
+
 /// Kobo install and data directory layout.
 ///
 /// Install root: `/mnt/onboard/.adds/cadmus` (or `cadmus-tst` for test builds).
@@ -265,6 +272,10 @@ impl DevicePaths for Device {
 
     fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
+    }
+
+    fn key_source(&self) -> KeySource {
+        KeySource::File(PathBuf::from(DEVICE_KEY_PATH))
     }
 
     fn peer_installs(&self) -> Vec<crate::device::PeerInstall> {
@@ -380,6 +391,17 @@ mod tests {
         async fn data_dir_is_install_dir_under_test() {
             let d = Model::Sage.device().await.unwrap();
             assert_eq!(d.data_dir(), d.install_dir());
+        }
+
+        #[tokio::test]
+        async fn key_source_is_rootfs_device_key() {
+            let d = Model::Sage.device().await.unwrap();
+            match d.key_source() {
+                KeySource::File(path) => {
+                    assert_eq!(path, PathBuf::from("/etc/cadmus/device.key"));
+                }
+                other => panic!("expected device key file source, got {other:?}"),
+            }
         }
 
         #[test]

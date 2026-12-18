@@ -74,6 +74,7 @@
 - [SQLite & SQLx](contributing/sqlite-sqlx.md)
   - [Library Database](contributing/library-database.md)
   - [Runtime Migrations](contributing/runtime-migrations.md)
+  - [Sensitive data](contributing/sensitive-data.md)
 
 # Architecture Decisions
 

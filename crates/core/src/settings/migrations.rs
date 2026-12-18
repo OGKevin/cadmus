@@ -191,6 +191,7 @@ mod tests {
             pool: db.pool(),
             device: MigrationDevice::new(&device),
             settings: &mut settings,
+            encryption: crate::encryption::Encryption::development(),
         };
 
         migrate_sketch_pen_speed_mm(&mut ctx)

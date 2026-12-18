@@ -579,6 +579,9 @@ impl DevicePaths for EmulatorDevice {
     fn data_dir(&self) -> PathBuf {
         self.install_dir().join(self.data_subdir())
     }
+    fn key_source(&self) -> crate::encryption::KeySource {
+        crate::encryption::KeySource::Development
+    }
 }
 
 crate::impl_device_hardware!(

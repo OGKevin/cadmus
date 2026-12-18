@@ -522,6 +522,12 @@ pub trait DevicePaths: Send {
         self.data_dir().join(relative)
     }
 
+    /// Returns where the device encryption key is loaded from.
+    ///
+    /// Kobo reads a root-only key file; emulator and test devices use the fixed
+    /// development key.
+    fn key_source(&self) -> crate::encryption::KeySource;
+
     /// Resolves the SQLite database path, preferring the data directory.
     ///
     /// Lookup order: existing file in data dir, then legacy install-dir copy

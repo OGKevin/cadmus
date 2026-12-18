@@ -73,6 +73,9 @@ the environment token is missing or rejected, it falls back to the token saved
 under the emulator install directory (the same `.github_token` file device flow
 writes). Release builds never read `GH_TOKEN`.
 
+Encryption in the emulator is not secure: it uses a fixed development key built
+into Cadmus, so anything the emulator encrypts can be decrypted anywhere.
+
 ## Available Commands
 
 Once inside the devenv shell, these commands are available:

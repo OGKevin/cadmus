@@ -25,6 +25,7 @@ cfg_select! {
 }
 pub use dictionary::DictionaryDb;
 pub mod document;
+pub mod encryption;
 pub mod font;
 pub mod framebuffer;
 pub(crate) mod frontlight;

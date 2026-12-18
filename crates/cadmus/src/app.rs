@@ -18,6 +18,7 @@ use cadmus_core::device::{
     EventOutcome, ExitStatus, HistoryItem, InputSource,
 };
 use cadmus_core::document::sys_info_as_html;
+use cadmus_core::encryption::Encryption;
 use cadmus_core::font::Fonts;
 use cadmus_core::framebuffer::Framebuffer as _;
 use cadmus_core::framebuffer::UpdateMode;
@@ -478,12 +479,13 @@ async fn open_document(
     }
 }
 
-#[cfg_attr(feature = "tracing", tracing::instrument(skip(device, settings, fonts, database, status_led, dictionary_db), level = tracing::Level::TRACE))]
+#[cfg_attr(feature = "tracing", tracing::instrument(skip(device, settings, fonts, database, encryption, status_led, dictionary_db), level = tracing::Level::TRACE))]
 async fn build_context(
     device: AppDevice,
     settings: Settings,
     fonts: Fonts,
     database: Database,
+    encryption: Encryption,
     status_led: std::sync::Arc<StatusLed>,
     dictionary_db: DictionaryDb,
 ) -> Result<AppContext, Error> {
@@ -504,6 +506,7 @@ async fn build_context(
         device,
         library,
         database,
+        encryption,
         dictionary_db,
         settings,
         fonts,
@@ -581,6 +584,8 @@ pub async fn run() -> Result<(), Error> {
         StartupScreen::show(&mut device, &mut fonts).ok();
     };
 
+    let encryption = Encryption::from_source(&device.key_source()).await;
+
     let mut database = Database::new(device.resolve_db_path())
         .await
         .map_err(|e| {
@@ -590,7 +595,12 @@ pub async fn run() -> Result<(), Error> {
         .context("can't open database")?;
 
     if let Err(e) = database
-        .init(&device, settings.db_backup_retention, &mut settings)
+        .init(
+            &device,
+            settings.db_backup_retention,
+            &mut settings,
+            &encryption,
+        )
         .await
     {
         error!(error = %e, "migrations failed");
@@ -616,6 +626,7 @@ pub async fn run() -> Result<(), Error> {
         settings,
         fonts,
         database,
+        encryption,
         std::sync::Arc::clone(&status_led),
         dictionary_db,
     )
