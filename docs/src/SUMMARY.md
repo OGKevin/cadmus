@@ -5,6 +5,7 @@
 - [Installation](installation/index.md)
   - [Test builds](installation/test-builds.md)
   - [OTA updates](installation/ota.md)
+  - [Data encryption](installation/data-encryption.md)
   - [Manually install PR builds](installation/manual-pr-install.md)
   - [Migrating from Plato](installation/migration.md)
     - [Using with KFMon](installation/kfmon.md)

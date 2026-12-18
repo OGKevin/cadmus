@@ -21,6 +21,7 @@ use crate::geom::Rectangle;
 use crate::gesture::GestureEvent;
 use crate::github::GithubClient;
 use crate::github::device_flow;
+use crate::github::token_store::TokenStore;
 use crate::ota::{
     CancelFlag, CancelFunc, DeployOutcome, DownloadedArtifact, OtaClient, OtaError, OtaProgress,
     clean_bundled_files, cleanup_ota_cancel,
@@ -253,9 +254,9 @@ pub struct OtaView {
 impl OtaView {
     /// Creates a new OTA view.
     ///
-    /// Attempts to load a previously saved GitHub token from disk. If none is
-    /// found the view will prompt for device flow authentication when a
-    /// token-gated download is requested.
+    /// Attempts to load a previously saved GitHub token from the database. If
+    /// none is found the view will prompt for device flow authentication when
+    /// a token-gated download is requested.
     ///
     /// Initially displays the source selection dialog asking where to
     /// download updates from.
@@ -269,7 +270,8 @@ impl OtaView {
         let view_id = ViewId::Ota(OtaViewId::Main);
         let (width, height) = context.device.dims();
 
-        let auth = match device_flow::ResolvedAuth::load(&context.device.install_dir()).await {
+        let token_store = TokenStore::new(&context.database, &context.encryption);
+        let auth = match device_flow::ResolvedAuth::load(&token_store).await {
             Ok(auth) => auth,
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to load saved GitHub token");
@@ -1386,7 +1388,10 @@ impl OtaView {
     ) -> bool {
         tracing::info!("Device auth complete, saving token");
 
-        if let Err(e) = device_flow::save_token(token, &context.device.install_dir()).await {
+        if let Err(e) = TokenStore::new(&context.database, &context.encryption)
+            .save(token)
+            .await
+        {
             tracing::error!(error = %e, "Failed to save GitHub token");
         }
 
@@ -1432,7 +1437,10 @@ impl OtaView {
             }
             Some(device_flow::AuthOrigin::Saved) => {
                 tracing::warn!("Saved GitHub token is invalid — clearing and re-authenticating");
-                if let Err(e) = device_flow::delete_token(&context.device.install_dir()).await {
+                if let Err(e) = TokenStore::new(&context.database, &context.encryption)
+                    .delete()
+                    .await
+                {
                     tracing::error!(error = %e, "Failed to delete stale token");
                 }
             }

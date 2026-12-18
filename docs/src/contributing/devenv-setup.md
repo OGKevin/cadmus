@@ -69,9 +69,9 @@ cadmuscli run-emulator
 ```
 
 Cadmus reads `GH_TOKEN` first, trims whitespace, and ignores an empty value. If
-the environment token is missing or rejected, it falls back to the token saved
-under the emulator install directory (the same `.github_token` file device flow
-writes). Release builds never read `GH_TOKEN`.
+the environment token is missing or rejected, it falls back to the token device
+flow saved in the emulator's Cadmus database. Release builds never read
+`GH_TOKEN`.
 
 Encryption in the emulator is not secure: it uses a fixed development key built
 into Cadmus, so anything the emulator encrypts can be decrypted anywhere.

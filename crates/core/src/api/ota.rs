@@ -1,8 +1,8 @@
 //! Companion-only Ota service: listing Update sources and the GitHub sign-in.
 //!
 //! Registered by [`super::register`] on the Companion listener only. The
-//! handlers call GitHub directly and resolve the sign-in from the install
-//! directory, so the state is created per listener start.
+//! handlers call GitHub directly and resolve the sign-in from the database,
+//! so the state is created per listener start.
 
 use crate::device::inhibitor::Inhibitor;
 use crate::device::wifi::WifiSession;
@@ -11,7 +11,8 @@ use crate::github::GithubClient;
 use crate::github::builds::{
     Build, BuildStatus as GithubBuildStatus, MainBranchStatus, NoBuildReason,
 };
-use crate::github::device_flow::{self, AuthOrigin, DeviceFlowJob, DeviceFlowReport, ResolvedAuth};
+use crate::github::device_flow::{AuthOrigin, DeviceFlowJob, DeviceFlowReport, ResolvedAuth};
+use crate::github::token_store::TokenStore;
 use crate::github::types::{PullRequest as GithubPullRequest, PullRequestState};
 use crate::ota::{InstallTarget, OtaClient, OtaError};
 use crate::runtime::Job;
@@ -63,7 +64,7 @@ pub(crate) type FlowSink = Arc<dyn Fn(DeviceFlowReport) + Send + Sync>;
 
 /// Starts one device-flow job for a Companion sign-in.
 pub(crate) type FlowSpawner =
-    Arc<dyn Fn(PathBuf, Arc<WifiSession>, FlowSink) -> Job<()> + Send + Sync>;
+    Arc<dyn Fn(TokenStore, Arc<WifiSession>, FlowSink) -> Job<()> + Send + Sync>;
 
 #[cfg(test)]
 type AuthLoadHook =
@@ -98,8 +99,8 @@ impl SignInStatus {
 /// Session-scoped GitHub credential choice.
 ///
 /// A token saved or deleted from elsewhere does not bump the generation on its
-/// own; [`OtaRpc::load_auth`] notices the change when it next reads the file,
-/// so a request that loaded an older token cannot clear a newer one.
+/// own; [`OtaRpc::load_auth`] notices the change when it next reads the
+/// database, so a request that loaded an older token cannot clear a newer one.
 struct SessionCredentials {
     /// Bumped whenever the saved credential changes or is rejected.
     generation: u64,
@@ -138,6 +139,8 @@ struct LoadedAuth {
 /// session: dropping the listener drops them, which cancels a pending sign-in.
 pub(crate) struct OtaRpc {
     install_dir: PathBuf,
+    /// Database holding the saved GitHub sign-in.
+    token_store: TokenStore,
     tmp_dir: PathBuf,
     wifi_session: Arc<WifiSession>,
     flow: FlowSpawner,
@@ -194,6 +197,7 @@ pub(super) async fn handle(
 impl OtaRpc {
     pub(crate) fn new(
         install_dir: PathBuf,
+        token_store: TokenStore,
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
         tx: mpsc::UnboundedSender<super::Command>,
@@ -204,11 +208,22 @@ impl OtaRpc {
         let flow = test_flow_override().unwrap_or_else(default_flow);
         #[cfg(not(test))]
         let flow = default_flow();
-        Self::from_parts(install_dir, tmp_dir, wifi_session, flow, tx, hub, inhibitor)
+        Self::from_parts(
+            install_dir,
+            token_store,
+            tmp_dir,
+            wifi_session,
+            flow,
+            tx,
+            hub,
+            inhibitor,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn from_parts(
         install_dir: PathBuf,
+        token_store: TokenStore,
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
         flow: FlowSpawner,
@@ -218,6 +233,7 @@ impl OtaRpc {
     ) -> Self {
         Self {
             install_dir,
+            token_store,
             tmp_dir,
             wifi_session,
             flow,
@@ -259,6 +275,7 @@ impl OtaRpc {
     #[cfg(test)]
     pub(crate) fn test(
         install_dir: PathBuf,
+        token_store: TokenStore,
         tmp_dir: PathBuf,
         wifi_session: Arc<WifiSession>,
         api_base: Option<http::Uri>,
@@ -268,6 +285,7 @@ impl OtaRpc {
         let (hub, _hub_rx) = crate::view::hub_channel();
         Self::from_parts(
             install_dir,
+            token_store,
             tmp_dir,
             wifi_session,
             flow.unwrap_or_else(default_flow),
@@ -293,7 +311,7 @@ impl OtaRpc {
     /// Loads the session's credential choice and records a saved-token change.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     async fn load_auth(&self) -> Result<LoadedAuth, ConnectError> {
-        let mut auth = ResolvedAuth::load(&self.install_dir)
+        let mut auth = ResolvedAuth::load(&self.token_store)
             .await
             .map_err(|_| ConnectError::unavailable("GitHub sign-in unavailable"))?;
         #[cfg(test)]
@@ -383,7 +401,7 @@ impl OtaRpc {
             }
         }
 
-        match device_flow::load_token(&self.install_dir).await {
+        match self.token_store.load().await {
             Ok(Some(current)) if current.expose_secret() != auth.token.expose_secret() => {
                 tracing::debug!("ignoring a 401 for a replaced saved token");
                 return;
@@ -394,7 +412,7 @@ impl OtaRpc {
             }
         }
 
-        if let Err(error) = device_flow::delete_token(&self.install_dir).await {
+        if let Err(error) = self.token_store.delete().await {
             tracing::warn!(error = %error, "Failed to delete the GitHub sign-in");
         }
 
@@ -654,7 +672,7 @@ impl OtaRpc {
             attempt,
         );
         let job = (self.flow)(
-            self.install_dir.clone(),
+            self.token_store.clone(),
             Arc::clone(&self.wifi_session),
             sink,
         );
@@ -859,10 +877,10 @@ fn flow_sink(
 
 fn default_flow() -> FlowSpawner {
     Arc::new(
-        |install_dir, wifi_session, sink| match GithubClient::new(None) {
+        |token_store, wifi_session, sink| match GithubClient::new(None) {
             Ok(client) => DeviceFlowJob::spawn(
                 client,
-                install_dir,
+                token_store,
                 wifi_session,
                 CancellationToken::new(),
                 move |report| sink(report),

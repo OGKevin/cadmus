@@ -1,14 +1,11 @@
+use super::token_store::TokenStore;
 use super::{DeviceCodeResponse, GithubClient, TokenPollResult};
 use crate::device::wifi::WifiSession;
 use crate::runtime::Job;
-use secrecy::{ExposeSecret, SecretString};
-use std::path::{Path, PathBuf};
+use secrecy::SecretString;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio_util::sync::CancellationToken;
-
-/// Filename of the token written under [`crate::device::DevicePaths::install_dir()`].
-const TOKEN_FILENAME: &str = ".github_token";
 
 /// Debug-build environment variable read by [`token_from_env`].
 ///
@@ -55,15 +52,14 @@ pub fn token_from_env() -> Option<SecretString> {
 pub(crate) enum AuthOrigin {
     /// [`DEV_TOKEN_ENV`], captured by [`token_from_env`].
     Environment,
-    /// Token from [`load_token`] / [`save_token`].
+    /// Token from [`TokenStore::load`] / [`TokenStore::save`].
     Saved,
 }
 
 /// Combined OTA GitHub credentials: a saved token plus an optional debug
 /// [`DEV_TOKEN_ENV`] override.
 pub(crate) struct ResolvedAuth {
-    /// Token persisted by [`save_token`] as [`TOKEN_FILENAME`] under
-    /// [`crate::device::DevicePaths::install_dir()`].
+    /// Token persisted by [`TokenStore::save`] in the `github_token` table.
     saved: Option<SecretString>,
     /// Snapshot of [`DEV_TOKEN_ENV`] taken by [`token_from_env`] when this
     /// session was loaded via [`Self::load`].
@@ -81,17 +77,17 @@ pub(crate) struct ResolvedAuth {
 }
 
 impl ResolvedAuth {
-    /// Loads the token saved under [`crate::device::DevicePaths::install_dir()`]
-    /// and, in debug builds, a [`DEV_TOKEN_ENV`] override via [`token_from_env`].
-    pub(crate) async fn load(install_dir: &std::path::Path) -> Result<Self, String> {
-        Self::load_with(install_dir, token_from_env()).await
+    /// Loads the token saved in the database and, in debug builds, a
+    /// [`DEV_TOKEN_ENV`] override via [`token_from_env`].
+    pub(crate) async fn load(store: &TokenStore) -> Result<Self, String> {
+        Self::load_with(store, token_from_env()).await
     }
 
     pub(crate) async fn load_with(
-        install_dir: &std::path::Path,
+        store: &TokenStore,
         from_env: Option<SecretString>,
     ) -> Result<Self, String> {
-        let saved = match load_token(install_dir).await {
+        let saved = match store.load().await {
             Ok(token) => token,
             Err(e) if from_env.is_some() => {
                 tracing::warn!(error = %e, "Failed to load saved GitHub token");
@@ -140,7 +136,7 @@ impl ResolvedAuth {
         self.saved = Some(token);
     }
 
-    /// The token currently saved on disk, if any.
+    /// The token currently saved in the database, if any.
     pub(crate) fn saved_token(&self) -> Option<&SecretString> {
         self.saved.as_ref()
     }
@@ -154,8 +150,8 @@ impl ResolvedAuth {
     ///
     /// [`AuthOrigin::Environment`] tokens are ignored for the rest of this
     /// session so a saved credential can still be used. [`AuthOrigin::Saved`]
-    /// tokens are cleared from memory; the caller must delete the on-disk file
-    /// with [`delete_token`] only when this returns [`AuthOrigin::Saved`].
+    /// tokens are cleared from memory; the caller must delete the stored token
+    /// with [`TokenStore::delete`] only when this returns [`AuthOrigin::Saved`].
     pub(crate) fn reject_effective(&mut self) -> Option<AuthOrigin> {
         let origin = self.origin()?;
         match origin {
@@ -163,100 +159,6 @@ impl ResolvedAuth {
             AuthOrigin::Saved => self.saved = None,
         }
         Some(origin)
-    }
-}
-
-/// Persists a GitHub OAuth token to disk for reuse across app restarts.
-///
-/// Writes [`TOKEN_FILENAME`] under [`crate::device::DevicePaths::install_dir()`]
-/// with `0600` permissions.
-///
-/// # Errors
-///
-/// Returns an error string if directory creation or file write fails.
-pub async fn save_token(token: &SecretString, install_dir: &std::path::Path) -> Result<(), String> {
-    let path = install_dir.join(TOKEN_FILENAME);
-    tracing::debug!(path = %path.display(), "Saving GitHub token");
-
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Failed to create token dir: {}", e))?;
-    }
-
-    let mut file = tokio::fs::File::create(&path)
-        .await
-        .map_err(|e| format!("Failed to create token file: {}", e))?;
-    use tokio::io::AsyncWriteExt as _;
-    file.write_all(token.expose_secret().as_bytes())
-        .await
-        .map_err(|e| format!("Failed to write token: {}", e))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .await
-            .map_err(|e| format!("Failed to set token file permissions: {}", e))?;
-    }
-
-    tracing::info!("GitHub token saved");
-    Ok(())
-}
-
-/// Loads a previously saved GitHub OAuth token from disk.
-///
-/// Reads [`TOKEN_FILENAME`] under [`crate::device::DevicePaths::install_dir()`].
-/// Returns `None` if no token file exists (first-time setup).
-///
-/// # Errors
-///
-/// Returns an error string if the file exists but cannot be read.
-pub async fn load_token(install_dir: &std::path::Path) -> Result<Option<SecretString>, String> {
-    let path = install_dir.join(TOKEN_FILENAME);
-    tracing::debug!(path = %path.display(), "Loading GitHub token");
-
-    let contents = match tokio::fs::read_to_string(&path).await {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            tracing::debug!("No saved token found");
-            return Ok(None);
-        }
-        Err(error) => return Err(format!("Failed to read token file: {error}")),
-    };
-
-    let token = contents.trim().to_owned();
-    if token.is_empty() {
-        tracing::warn!("Token file exists but is empty");
-        return Ok(None);
-    }
-
-    tracing::info!("GitHub token loaded from disk");
-    Ok(Some(SecretString::from(token)))
-}
-
-/// Deletes the saved GitHub OAuth token from disk.
-///
-/// Removes [`TOKEN_FILENAME`] under [`crate::device::DevicePaths::install_dir()`].
-/// Called when a saved token is found to be invalid or revoked, so the next
-/// authentication attempt starts fresh via device flow.
-///
-/// Returns `Ok(())` if the file was deleted or did not exist.
-///
-/// # Errors
-///
-/// Returns an error string if the file exists but cannot be removed.
-pub async fn delete_token(install_dir: &std::path::Path) -> Result<(), String> {
-    let path = install_dir.join(TOKEN_FILENAME);
-    tracing::debug!(path = %path.display(), "Deleting GitHub token");
-
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => {
-            tracing::info!("GitHub token deleted");
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Failed to delete token file: {error}")),
     }
 }
 
@@ -287,7 +189,7 @@ pub(crate) enum DeviceFlowReport {
 ///
 /// Reports through the caller's sink rather than [`crate::view::Event`]s so a
 /// non-view owner (the Companion API session) can observe the same flow without
-/// a view tree. The job saves the sign-in file itself on approval.
+/// a view tree. The job saves the token in the database itself on approval.
 pub(crate) struct DeviceFlowJob;
 
 impl DeviceFlowJob {
@@ -298,7 +200,7 @@ impl DeviceFlowJob {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(crate) fn spawn(
         client: GithubClient,
-        install_dir: PathBuf,
+        store: TokenStore,
         wifi_session: Arc<WifiSession>,
         cancel: CancellationToken,
         mut report: impl FnMut(DeviceFlowReport) + Send + 'static,
@@ -312,7 +214,7 @@ impl DeviceFlowJob {
                     return;
                 }
             };
-            run_flow(&client, &install_dir, &job_cancel, &mut report).await;
+            run_flow(&client, &store, &job_cancel, &mut report).await;
         })
     }
 }
@@ -345,7 +247,7 @@ impl DeviceFlowApi for GithubClient {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 async fn run_flow(
     api: &impl DeviceFlowApi,
-    install_dir: &Path,
+    store: &TokenStore,
     cancel: &CancellationToken,
     report: &mut impl FnMut(DeviceFlowReport),
 ) {
@@ -400,7 +302,7 @@ async fn run_flow(
             }
             Ok(TokenPollResult::Complete(token)) => {
                 tracing::info!("Device flow authorization complete");
-                match save_token(&token, install_dir).await {
+                match store.save(&token).await {
                     Ok(()) => report(DeviceFlowReport::Approved { token }),
                     Err(error) => {
                         tracing::error!(error = %error, "Failed to save GitHub token");
@@ -450,7 +352,15 @@ async fn sleep_until_cancelled(cancel: &CancellationToken, duration: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
+    use crate::encryption::Encryption;
     use secrecy::ExposeSecret;
+
+    async fn test_db() -> Database {
+        let mut db = Database::new(":memory:").await.unwrap();
+        db.init_for_test(0).await.unwrap();
+        db
+    }
 
     #[test]
     #[cfg(debug_assertions)]
@@ -481,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_auth_prefers_env_over_saved_file() {
+    fn resolve_auth_prefers_env_over_saved_token() {
         let auth = ResolvedAuth::from_parts(
             Some(SecretString::from("file-token".to_owned())),
             Some(SecretString::from("env-token".to_owned())),
@@ -495,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_auth_falls_back_to_saved_file() {
+    fn resolve_auth_falls_back_to_saved_token() {
         let auth =
             ResolvedAuth::from_parts(Some(SecretString::from("file-token".to_owned())), None);
 
@@ -533,8 +443,10 @@ mod tests {
 
     #[tokio::test]
     async fn reject_saved_token_clears_memory_only() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        save_token(&SecretString::from("file-token".to_owned()), tmp.path())
+        let db = test_db().await;
+        let store = TokenStore::new(&db, &Encryption::development());
+        store
+            .save(&SecretString::from("file-token".to_owned()))
             .await
             .unwrap();
 
@@ -544,24 +456,29 @@ mod tests {
         assert_eq!(auth.reject_effective(), Some(AuthOrigin::Saved));
         assert!(auth.effective().is_none());
         assert!(
-            load_token(tmp.path())
+            store
+                .load()
                 .await
                 .expect("load")
                 .is_some_and(|token| token.expose_secret() == "file-token")
         );
     }
 
-    fn unreadable_token_dir() -> tempfile::TempDir {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir(tmp.path().join(TOKEN_FILENAME)).expect("token path is a directory");
-        tmp
+    async fn pool_without_token_table() -> Database {
+        let db = test_db().await;
+        sqlx::query("DROP TABLE github_token")
+            .execute(db.pool())
+            .await
+            .expect("drop github_token");
+        db
     }
 
     #[tokio::test]
     async fn load_with_env_token_ignores_saved_token_read_error() {
-        let tmp = unreadable_token_dir();
+        let db = pool_without_token_table().await;
+        let store = TokenStore::new(&db, &Encryption::development());
         let auth =
-            ResolvedAuth::load_with(tmp.path(), Some(SecretString::from("env-token".to_owned())))
+            ResolvedAuth::load_with(&store, Some(SecretString::from("env-token".to_owned())))
                 .await
                 .expect("load");
 
@@ -574,8 +491,9 @@ mod tests {
 
     #[tokio::test]
     async fn load_without_env_token_preserves_saved_token_read_error() {
-        let tmp = unreadable_token_dir();
-        assert!(ResolvedAuth::load_with(tmp.path(), None).await.is_err());
+        let db = pool_without_token_table().await;
+        let store = TokenStore::new(&db, &Encryption::development());
+        assert!(ResolvedAuth::load_with(&store, None).await.is_err());
     }
 
     struct ApprovalApi {
@@ -604,17 +522,15 @@ mod tests {
 
     #[tokio::test]
     async fn approval_saves_the_token_and_reports_approved() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let db = test_db().await;
+        let store = TokenStore::new(&db, &Encryption::development());
         let api = ApprovalApi {
             token: SecretString::from("gho_approved".to_owned()),
         };
         let cancel = CancellationToken::new();
         let mut reports = Vec::new();
 
-        run_flow(&api, tmp.path(), &cancel, &mut |report| {
-            reports.push(report)
-        })
-        .await;
+        run_flow(&api, &store, &cancel, &mut |report| reports.push(report)).await;
 
         assert!(matches!(
             reports.first(),
@@ -630,20 +546,11 @@ mod tests {
                 if token.expose_secret() == "gho_approved"
         ));
         assert!(
-            load_token(tmp.path())
+            store
+                .load()
                 .await
                 .expect("load")
                 .is_some_and(|token| token.expose_secret() == "gho_approved")
         );
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(tmp.path().join(TOKEN_FILENAME))
-                .expect("metadata")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
     }
 }

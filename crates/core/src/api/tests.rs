@@ -2847,6 +2847,10 @@ fn ota_json<T: serde::de::DeserializeOwned>(response: &str) -> T {
 fn ota_state(harness: &DeviceRuntimeHarness, base: Option<http::Uri>) -> super::ota::OtaRpc {
     super::ota::OtaRpc::test(
         harness.context.device.install_dir(),
+        crate::github::token_store::TokenStore::new(
+            &harness.context.database,
+            &harness.context.encryption,
+        ),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
         base,
@@ -2914,9 +2918,11 @@ async fn a_signed_out_overview_returns_only_the_stable_release() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
-        .await
-        .unwrap();
+    let token_store = crate::github::token_store::TokenStore::new(
+        &harness.context.database,
+        &harness.context.encryption,
+    );
+    token_store.delete().await.unwrap();
     let server = MockGithub::start(|target| {
         if target.ends_with("/releases/latest") {
             MockResponse::json(r#"{"tag_name":"v99.0.0","assets":[]}"#)
@@ -2949,13 +2955,14 @@ async fn a_completed_pull_request_build_is_served_from_the_companion_cache() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::save_token(
-        &secrecy::SecretString::from("test-token".to_owned()),
-        &install_dir,
-    )
-    .await
-    .unwrap();
+    let token_store = crate::github::token_store::TokenStore::new(
+        &harness.context.database,
+        &harness.context.encryption,
+    );
+    token_store
+        .save(&secrecy::SecretString::from("test-token".to_owned()))
+        .await
+        .unwrap();
     let pulls = r#"[{"number":7,"title":"Fix","user":{"login":"octo"},"draft":false,"head":{"sha":"abc1234","repo":{"full_name":"ogkevin/cadmus"}},"base":{"repo":{"full_name":"ogkevin/cadmus"}},"updated_at":"2026-01-01T00:00:00Z","body":"Body","html_url":"https://github.com/ogkevin/cadmus/pull/7","state":"open"}]"#.to_owned();
     let job_name = crate::github::builds::kobo_job_name().to_owned();
     let artifact = cfg_select! {
@@ -3039,13 +3046,14 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::save_token(
-        &secrecy::SecretString::from("revoked-token".to_owned()),
-        &install_dir,
-    )
-    .await
-    .unwrap();
+    let token_store = crate::github::token_store::TokenStore::new(
+        &harness.context.database,
+        &harness.context.encryption,
+    );
+    token_store
+        .save(&secrecy::SecretString::from("revoked-token".to_owned()))
+        .await
+        .unwrap();
     let server = MockGithub::start(|_| MockResponse {
         status: 401,
         body: r#"{"message":"Bad credentials"}"#.to_owned(),
@@ -3056,10 +3064,7 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
     let error = state.pull_requests(1).await.expect_err("revoked token");
     assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert!(
-        crate::github::device_flow::load_token(&install_dir)
-            .await
-            .unwrap()
-            .is_none(),
+        token_store.load().await.unwrap().is_none(),
         "the rejected sign-in must be deleted"
     );
     let sign_in = state.sign_in().await;
@@ -3074,20 +3079,19 @@ async fn a_rejected_sign_in_is_deleted_and_answered_as_failed_precondition() {
 async fn a_second_start_sign_in_returns_the_running_sign_in() {
     use crate::device::wifi::WifiSession;
     use crate::github::device_flow::DeviceFlowReport;
+    use crate::github::token_store::TokenStore;
     use crate::runtime::Job;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
-        .await
-        .unwrap();
+    let token_store = TokenStore::new(&harness.context.database, &harness.context.encryption);
+    token_store.delete().await.unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     let flow = Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+        move |_token_store: TokenStore, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             let flag = Arc::clone(&flag);
             Job::spawn(move |cancel| async move {
                 sink(DeviceFlowReport::Started {
@@ -3102,6 +3106,7 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
     );
     let state = super::ota::OtaRpc::test(
         harness.context.device.install_dir(),
+        token_store.clone(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
         None,
@@ -3144,30 +3149,27 @@ async fn a_second_start_sign_in_returns_the_running_sign_in() {
 async fn approval_is_visible_through_get_sign_in() {
     use crate::device::wifi::WifiSession;
     use crate::github::device_flow::DeviceFlowReport;
+    use crate::github::token_store::TokenStore;
     use crate::runtime::Job;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::delete_token(&install_dir)
-        .await
-        .unwrap();
+    let token_store = TokenStore::new(&harness.context.database, &harness.context.encryption);
+    token_store.delete().await.unwrap();
     let flow_token = secrecy::SecretString::from("approved-token".to_owned());
     let flow = Arc::new(
-        move |dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+        move |token_store: TokenStore, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             let token = flow_token.clone();
             Job::spawn(move |_| async move {
-                crate::github::device_flow::save_token(&token, &dir)
-                    .await
-                    .expect("save approved token");
+                token_store.save(&token).await.expect("save approved token");
                 sink(DeviceFlowReport::Approved { token });
             })
         },
     );
     let state = super::ota::OtaRpc::test(
-        install_dir.clone(),
+        harness.context.device.install_dir(),
+        token_store.clone(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
         None,
@@ -3190,38 +3192,32 @@ async fn approval_is_visible_through_get_sign_in() {
         sign_in.state.to_i32(),
         public_proto::SignInState::SignedIn as i32
     );
-    assert!(
-        crate::github::device_flow::load_token(&install_dir)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(token_store.load().await.unwrap().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_approval_during_the_token_read_is_not_reported_signed_out() {
     use crate::device::wifi::WifiSession;
     use crate::github::device_flow::DeviceFlowReport;
+    use crate::github::token_store::TokenStore;
     use crate::runtime::Job;
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::delete_token(&install_dir)
-        .await
-        .unwrap();
+    let token_store = TokenStore::new(&harness.context.database, &harness.context.encryption);
+    token_store.delete().await.unwrap();
     let sinks: Arc<Mutex<Vec<super::ota::FlowSink>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&sinks);
     let flow = Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+        move |_token_store: TokenStore, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             captured.lock().unwrap().push(sink);
             Job::spawn(|cancel| async move { cancel.cancelled().await })
         },
     );
     let state = super::ota::OtaRpc::test(
-        install_dir.clone(),
+        harness.context.device.install_dir(),
+        token_store.clone(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
         None,
@@ -3252,7 +3248,8 @@ async fn an_approval_during_the_token_read_is_not_reported_signed_out() {
     let sign_in = state.sign_in();
     let driver = async {
         reached.notified().await;
-        crate::github::device_flow::save_token(&save_token, &install_dir)
+        token_store
+            .save(&save_token)
             .await
             .expect("save approved token");
         sink(DeviceFlowReport::Approved {
@@ -3276,28 +3273,26 @@ async fn an_approval_during_the_token_read_is_not_reported_signed_out() {
 async fn a_delayed_401_keeps_a_newer_saved_token() {
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    let install_dir = harness.context.device.install_dir();
-    crate::github::device_flow::delete_token(&install_dir)
+    let token_store = crate::github::token_store::TokenStore::new(
+        &harness.context.database,
+        &harness.context.encryption,
+    );
+    token_store.delete().await.unwrap();
+    token_store
+        .save(&secrecy::SecretString::from("old-token".to_owned()))
         .await
         .unwrap();
-    crate::github::device_flow::save_token(
-        &secrecy::SecretString::from("old-token".to_owned()),
-        &install_dir,
-    )
-    .await
-    .unwrap();
     let state = ota_state(&harness, None);
     let used = state.require_token().await.expect("loaded token");
 
-    crate::github::device_flow::save_token(
-        &secrecy::SecretString::from("new-token".to_owned()),
-        &install_dir,
-    )
-    .await
-    .unwrap();
+    token_store
+        .save(&secrecy::SecretString::from("new-token".to_owned()))
+        .await
+        .unwrap();
     state.reject_sign_in(&used).await;
 
-    let saved = crate::github::device_flow::load_token(&install_dir)
+    let saved = token_store
+        .load()
         .await
         .unwrap()
         .expect("the newer token must survive the delayed 401");
@@ -3308,25 +3303,25 @@ async fn a_delayed_401_keeps_a_newer_saved_token() {
 async fn a_stale_sign_in_report_cannot_replace_the_newer_attempt() {
     use crate::device::wifi::WifiSession;
     use crate::github::device_flow::DeviceFlowReport;
+    use crate::github::token_store::TokenStore;
     use crate::runtime::Job;
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let harness = DeviceRuntimeHarness::new().await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
-        .await
-        .unwrap();
+    let token_store = TokenStore::new(&harness.context.database, &harness.context.encryption);
+    token_store.delete().await.unwrap();
     let sinks: Arc<Mutex<Vec<super::ota::FlowSink>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&sinks);
     let flow = Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+        move |_token_store: TokenStore, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             captured.lock().unwrap().push(sink);
             Job::spawn(|cancel| async move { cancel.cancelled().await })
         },
     );
     let state = super::ota::OtaRpc::test(
         harness.context.device.install_dir(),
+        token_store.clone(),
         harness.context.device.tmp_dir(),
         harness.context.wifi_session.clone(),
         None,
@@ -3370,21 +3365,20 @@ async fn a_stale_sign_in_report_cannot_replace_the_newer_attempt() {
 async fn stopping_companion_abandons_a_pending_sign_in() {
     use crate::device::wifi::WifiSession;
     use crate::github::device_flow::DeviceFlowReport;
+    use crate::github::token_store::TokenStore;
     use crate::runtime::Job;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let _shared = SHARED_SIGN_IN.lock().await;
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
-    crate::github::device_flow::delete_token(&harness.context.device.install_dir())
-        .await
-        .unwrap();
+    let token_store = TokenStore::new(&harness.context.database, &harness.context.encryption);
+    token_store.delete().await.unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     super::ota::set_flow_override(Some(Arc::new(
-        move |_dir: PathBuf, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
+        move |_token_store: TokenStore, _wifi: Arc<WifiSession>, sink: super::ota::FlowSink| {
             let flag = Arc::clone(&flag);
             Job::spawn(move |cancel| async move {
                 sink(DeviceFlowReport::Started {

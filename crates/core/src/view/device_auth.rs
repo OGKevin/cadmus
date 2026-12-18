@@ -15,13 +15,13 @@ use super::{Align, Bus, Event, Hub, ID_FEEDER, Id, RenderQueue, View, ViewId};
 use crate::color::WHITE;
 use crate::device::AppContext;
 use crate::device::DeviceIdentity as _;
-use crate::device::DevicePaths as _;
 use crate::fl;
 use crate::font::{NORMAL_STYLE, font_from_style};
 use crate::geom::Rectangle;
 use crate::gesture::GestureEvent;
 use crate::github::GithubClient;
 use crate::github::device_flow::{DeviceFlowJob, DeviceFlowReport};
+use crate::github::token_store::TokenStore;
 use crate::http::CancelFlag;
 use crate::unit::scale_by_dpi;
 use crate::view::github::GithubEvent;
@@ -148,7 +148,7 @@ impl DeviceAuthView {
             fl!("cancel"),
         )));
 
-        let install_dir = context.device.install_dir();
+        let token_store = TokenStore::new(&context.database, &context.encryption);
         let report_hub = hub.clone();
         let report = move |report: DeviceFlowReport| {
             report_hub.send(report_event(report).into()).ok();
@@ -157,7 +157,7 @@ impl DeviceAuthView {
         let poll = match GithubClient::new(None) {
             Ok(client) => Some(DeviceFlowJob::spawn(
                 client,
-                install_dir,
+                token_store,
                 context.wifi_session.clone(),
                 cancelled.cancellation_token(),
                 report,
