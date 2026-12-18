@@ -69,6 +69,7 @@
   - [Profiling](contributing/telemetry/profiling.md)
 - [Website](contributing/website/index.md)
   - [User guide](contributing/website/user-guide.md)
+  - [Storybook tests](contributing/website/storybook-tests.md)
 - [Translations](contributing/translations/index.md)
   - [For developers](contributing/translations/developers.md)
 - [SQLite & SQLx](contributing/sqlite-sqlx.md)

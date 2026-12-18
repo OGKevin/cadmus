@@ -134,7 +134,8 @@ cadmus-storybook                  # devenv process, port 6006 base ($STORYBOOK_U
 cd website && npm run storybook   # without devenv: http://localhost:6006
 ```
 
-Run `cd website && npm run lint` before opening a PR.
+Run `cd website && npm run lint` before opening a PR. See
+[Storybook tests](storybook-tests.md) for the Storybook smoke, interaction, and visual test suite.
 
 ### Translatable UI text
 
