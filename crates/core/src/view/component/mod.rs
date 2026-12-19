@@ -228,6 +228,13 @@ pub trait Component {
 
 /// Mode for every repaint of an interactive component. Its ghosting is cleared by
 /// the flash the adapter schedules once input goes quiet.
+///
+/// The value comes from the `eink_update` benchmark
+/// (`crates/core/benches/eink_update.rs`) on a Kobo Libra Colour. On small and
+/// slider-sized regions, A2 with the pen flag finished in about 115 ms against
+/// 208 ms for DU, 290 ms for GL16 and 360 ms for GC16, and the submitting call
+/// took about 0.2 ms, so the main loop does not wait on the panel. Plain A2 is
+/// equally fast; the pen flag is kept for its pure black-and-white output.
 const INTERACTIVE_MODE: UpdateMode = UpdateMode::FastMono;
 
 /// A repaint a component asked for during one dispatch.
