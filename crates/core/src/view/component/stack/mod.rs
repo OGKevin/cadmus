@@ -168,7 +168,9 @@ mod tests {
 
     #[tokio::test]
     async fn row_places_children_from_left_to_right_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<()> = Stack::row()
                 .child(Spacer::fixed(10.0, 5.0))
                 .child(Spacer::fixed(20.0, 5.0))
@@ -188,7 +190,9 @@ mod tests {
 
     #[tokio::test]
     async fn column_places_children_from_top_to_bottom_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<()> = Stack::column()
                 .child(Spacer::fixed(5.0, 10.0))
                 .child(Spacer::fixed(5.0, 20.0))
@@ -224,7 +228,9 @@ mod tests {
 
     #[tokio::test]
     async fn padding_insets_children_from_every_edge_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<()> = Stack::column().padding(12.0).child(Spacer::grow(1.0));
 
             lay_out(&mut stack, screen_width, screen_height).await;
@@ -240,7 +246,9 @@ mod tests {
 
     #[tokio::test]
     async fn children_stay_inside_the_stack_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<()> = Stack::column()
                 .gap(4.0)
                 .padding(10.0)

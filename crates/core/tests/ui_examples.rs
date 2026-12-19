@@ -304,8 +304,9 @@ async fn test_context() -> AppContext {
     let device = test_device();
     let mut database = Database::new(":memory:").await.expect("in-memory database");
     let mut settings = Settings::default();
+    let encryption = cadmus_core::encryption::Encryption::development();
     database
-        .init(&device, 0, &mut settings)
+        .init(&device, 0, &mut settings, &encryption)
         .await
         .expect("database migrations");
     let status_led = StatusLed::new(device.device_leds());
@@ -320,6 +321,7 @@ async fn test_context() -> AppContext {
         device,
         library,
         database,
+        encryption,
         dictionary_db,
         settings,
         fonts,

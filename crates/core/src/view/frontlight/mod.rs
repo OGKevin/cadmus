@@ -966,90 +966,106 @@ mod tests {
         );
     }
 
+    /// Every supported screen in both orientations. Natural light is only
+    /// combined with screens of devices that have it, so the 600x800 size,
+    /// used only by devices without natural light, skips that case.
     #[tokio::test]
     async fn window_fits_every_screen_size() {
         let mut context = create_test_context().await;
-        for (width, height_px) in KOBO_SCREENS {
-            for natural_light in [false, true] {
-                for count in [0usize, 1, 3] {
-                    let view = laid_out(
-                        &mut context,
-                        presets(count),
-                        natural_light,
-                        width,
-                        height_px,
-                    );
-                    let tree = root(&view);
-                    let panel = rect_at(tree, &[PANEL_INDEX]);
-                    let em = view.metrics.em;
-                    let small = view.metrics.small;
+        for (portrait_width, portrait_height) in KOBO_SCREENS {
+            let natural_light_cases: &[bool] = if (portrait_width, portrait_height) == (600, 800) {
+                &[false]
+            } else {
+                &[false, true]
+            };
+            for (width, height_px) in [
+                (portrait_width, portrait_height),
+                (portrait_height, portrait_width),
+            ] {
+                for &natural_light in natural_light_cases {
+                    for count in [0usize, 1, 3] {
+                        let view = laid_out(
+                            &mut context,
+                            presets(count),
+                            natural_light,
+                            width,
+                            height_px,
+                        );
+                        let tree = root(&view);
+                        let panel = rect_at(tree, &[PANEL_INDEX]);
+                        let em = view.metrics.em;
+                        let small = view.metrics.small;
+                        let display =
+                            Rectangle::new(Point::new(0, 0), Point::new(width, height_px));
 
-                    assert_eq!(*view.rect(), panel);
-                    assert_eq!(panel.min.x, em);
-                    assert_eq!(panel.max.x, width - em);
-                    let expected_y = (height_px - height(&panel)) / 3;
-                    assert!((panel.min.y - expected_y).abs() <= 1);
+                        assert!(contains(&display, &panel));
+                        assert_eq!(*view.rect(), panel);
+                        assert_eq!(panel.min.x, em);
+                        assert_eq!(panel.max.x, width - em);
+                        let expected_y = (height_px - height(&panel)) / 3;
+                        assert!((panel.min.y - expected_y).abs() <= 1);
 
-                    let expected_rows = 3 + i32::from(natural_light) + i32::from(count > 0);
-                    assert_eq!(height(&panel), expected_rows * small + 2 * em);
+                        let expected_rows = 3 + i32::from(natural_light) + i32::from(count > 0);
+                        assert_eq!(height(&panel), expected_rows * small + 2 * em);
 
-                    let body = child_rects_at(tree, &BODY);
-                    assert_eq!(body.len(), 3 + usize::from(count > 0));
-                    let title = body[0];
-                    let sliders_block = body[1];
-                    let buttons = body[2];
-                    let sliders = child_rects_at(tree, &sliders_column(natural_light));
-                    assert_eq!(sliders.len(), 1 + usize::from(natural_light));
+                        let body = child_rects_at(tree, &BODY);
+                        assert_eq!(body.len(), 3 + usize::from(count > 0));
+                        let title = body[0];
+                        let sliders_block = body[1];
+                        let buttons = body[2];
+                        let sliders = child_rects_at(tree, &sliders_column(natural_light));
+                        assert_eq!(sliders.len(), 1 + usize::from(natural_light));
 
-                    let mut rows = vec![title];
-                    rows.extend(&sliders);
-                    rows.push(buttons);
-                    if count > 0 {
-                        rows.push(body[PRESETS]);
-                    }
-                    for row in &rows {
-                        assert!(contains(&panel, row));
-                    }
-                    for pair in rows.windows(2) {
-                        assert!(pair[0].max.y <= pair[1].min.y);
-                    }
-
-                    assert_eq!(title.min.x, panel.min.x);
-                    assert_eq!(title.max.x, panel.max.x);
-                    assert_eq!(buttons.min.x, panel.min.x + em);
-                    assert_eq!(buttons.max.x, panel.max.x - em);
-                    assert!(contains(&panel, &sliders_block));
-
-                    for owner in [&BODY[..], &TITLE, &SLIDERS_BLOCK, &BUTTONS] {
-                        for child in child_rects_at(tree, owner) {
-                            assert!(contains(&panel, &child));
+                        let mut rows = vec![title];
+                        rows.extend(&sliders);
+                        rows.push(buttons);
+                        if count > 0 {
+                            rows.push(body[PRESETS]);
                         }
-                    }
-                    for child in child_rects_at(tree, &path(&TITLE, &[])) {
-                        assert!(contains(&title, &child));
-                    }
-                    for child in child_rects_at(tree, &BUTTONS) {
-                        assert!(contains(&buttons, &child));
-                    }
-                    assert!(contains(&sliders[0], &knob(&view)));
-
-                    let share_left = sliders
-                        .iter()
-                        .all(|slider| slider.min.x == sliders[0].min.x);
-                    assert!(share_left);
-
-                    if natural_light {
-                        let labels_path = path(&SLIDERS_BLOCK, &[0]);
-                        let rows = child_rects_at(tree, &labels_path);
-                        assert_eq!(rows.len(), 2);
-                        let mut label_rights = Vec::new();
-                        for (index, row) in rows.iter().enumerate() {
-                            let label = rect_at(tree, &path(&labels_path, &[index, 0]));
-                            assert!(contains(row, &label));
-                            label_rights.push(label.max.x);
+                        for row in &rows {
+                            assert!(contains(&panel, row));
                         }
-                        assert_eq!(label_rights[0], label_rights[1]);
-                        assert_eq!(sliders[0].min.x - label_rights[0], em);
+                        for pair in rows.windows(2) {
+                            assert!(pair[0].max.y <= pair[1].min.y);
+                        }
+
+                        assert_eq!(title.min.x, panel.min.x);
+                        assert_eq!(title.max.x, panel.max.x);
+                        assert_eq!(buttons.min.x, panel.min.x + em);
+                        assert_eq!(buttons.max.x, panel.max.x - em);
+                        assert!(contains(&panel, &sliders_block));
+
+                        for owner in [&BODY[..], &TITLE, &SLIDERS_BLOCK, &BUTTONS] {
+                            for child in child_rects_at(tree, owner) {
+                                assert!(contains(&panel, &child));
+                            }
+                        }
+                        for child in child_rects_at(tree, &path(&TITLE, &[])) {
+                            assert!(contains(&title, &child));
+                        }
+                        for child in child_rects_at(tree, &BUTTONS) {
+                            assert!(contains(&buttons, &child));
+                        }
+                        assert!(contains(&sliders[0], &knob(&view)));
+
+                        let share_left = sliders
+                            .iter()
+                            .all(|slider| slider.min.x == sliders[0].min.x);
+                        assert!(share_left);
+
+                        if natural_light {
+                            let labels_path = path(&SLIDERS_BLOCK, &[0]);
+                            let rows = child_rects_at(tree, &labels_path);
+                            assert_eq!(rows.len(), 2);
+                            let mut label_rights = Vec::new();
+                            for (index, row) in rows.iter().enumerate() {
+                                let label = rect_at(tree, &path(&labels_path, &[index, 0]));
+                                assert!(contains(row, &label));
+                                label_rights.push(label.max.x);
+                            }
+                            assert_eq!(label_rights[0], label_rights[1]);
+                            assert_eq!(sliders[0].min.x - label_rights[0], em);
+                        }
                     }
                 }
             }

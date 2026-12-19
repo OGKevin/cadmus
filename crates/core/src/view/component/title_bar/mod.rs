@@ -136,7 +136,9 @@ mod tests {
 
     #[tokio::test]
     async fn title_is_centred_in_the_bar_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<u8> = Stack::column().child(TitleBar::new("Frontlight", 1u8, DPI));
 
             lay_out(&mut stack, screen_width, screen_height).await;
@@ -153,7 +155,9 @@ mod tests {
     async fn close_button_sits_inside_the_bar_at_every_size() {
         let small = scale_by_dpi(SMALL_BAR_HEIGHT, DPI) as i32;
         let thickness = scale_by_dpi(THICKNESS_LARGE, DPI) as i32;
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut stack: Stack<u8> = Stack::column().child(TitleBar::new("Frontlight", 1u8, DPI));
 
             lay_out(&mut stack, screen_width, screen_height).await;

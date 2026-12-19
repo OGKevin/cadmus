@@ -94,7 +94,9 @@ mod tests {
     #[tokio::test]
     async fn grow_spacers_share_the_free_height_in_proportion() {
         let mut context = create_test_context().await;
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let fixed = screen_height / 10;
             let mut stack: Stack<()> = Stack::column()
                 .child(Spacer::grow(1.0))
@@ -123,7 +125,9 @@ mod tests {
     #[tokio::test]
     async fn fixed_spacer_keeps_its_size_when_the_row_overflows() {
         let mut context = create_test_context().await;
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let size = screen_width * 3 / 4;
             let mut stack: Stack<()> = Stack::row()
                 .child(Spacer::fixed(size as f32, 20.0))
