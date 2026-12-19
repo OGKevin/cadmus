@@ -183,7 +183,9 @@ mod tests {
 
     #[tokio::test]
     async fn child_is_inset_by_the_border_at_every_size() {
-        for (screen_width, screen_height) in KOBO_SCREENS {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
             let mut frame: Frame<()> = Frame::new(160).border_thickness(4).child(Spacer::grow(1.0));
 
             lay_out(&mut frame, screen_width, screen_height).await;

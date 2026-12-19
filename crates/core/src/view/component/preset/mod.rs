@@ -298,7 +298,7 @@ mod tests {
     #[tokio::test]
     async fn every_preset_is_inside_the_list_at_every_resolution() {
         let mut context = create_test_context().await;
-        for (width, height) in KOBO_SCREENS {
+        for (width, height) in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
             for count in [1, 5, 20] {
                 let mut list = PresetsList::new(&presets(count), 300);
                 let area = bounds(width, height);
@@ -402,7 +402,7 @@ mod tests {
     async fn every_preset_is_reachable_by_turning_pages() {
         let mut context = create_test_context().await;
         let expected: Vec<String> = presets(20).iter().map(LightPreset::name).collect();
-        for (width, height) in KOBO_SCREENS {
+        for (width, height) in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
             let area = bounds(width, height);
             let start = center(&area);
             let mut list = PresetsList::new(&presets(20), 300);

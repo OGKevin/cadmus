@@ -512,7 +512,7 @@ mod tests {
     #[tokio::test]
     async fn controls_are_shown_only_when_there_is_more_than_one_page() {
         let mut context = create_test_context().await;
-        for (width, _) in KOBO_SCREENS {
+        for width in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [w, h]) {
             let mut single = chips(1);
             relayout(&mut single, width, &mut context);
             assert_eq!(single.page_count(), 1, "one chip at width {width}");
