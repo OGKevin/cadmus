@@ -103,6 +103,9 @@ impl LoadingView {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for LoadingView {}
+
 #[async_trait::async_trait(?Send)]
 impl View for LoadingView {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, _bus, _rq, _context), fields(event = ?_evt), ret(level=tracing::Level::TRACE)))]

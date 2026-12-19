@@ -101,6 +101,9 @@ impl InputBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for InputBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for InputBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

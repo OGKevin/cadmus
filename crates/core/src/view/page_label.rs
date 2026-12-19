@@ -81,6 +81,9 @@ impl PageLabel {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for PageLabel {}
+
 #[async_trait::async_trait(?Send)]
 impl View for PageLabel {
     #[cfg_attr(feature = "tracing", tracing::instrument(

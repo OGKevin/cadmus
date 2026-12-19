@@ -205,6 +205,9 @@ impl SettingValue {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SettingValue {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SettingValue {
     /// Handles events in three passes.

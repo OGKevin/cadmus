@@ -2057,6 +2057,9 @@ impl Home {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Home {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Home {
     fn stop_jobs(&self) {

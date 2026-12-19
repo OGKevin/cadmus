@@ -1042,6 +1042,9 @@ fn find_closest_ancestor_by_provider<P: NavigationProvider>(
     None
 }
 
+#[expect(deprecated)]
+impl<P: NavigationProvider + 'static> crate::view::LegacyView for StackNavigationBar<P> {}
+
 #[async_trait::async_trait(?Send)]
 impl<P: NavigationProvider + 'static> View for StackNavigationBar<P> {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, _rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

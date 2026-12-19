@@ -148,6 +148,9 @@ impl FileEntry {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for FileEntry {}
+
 #[async_trait::async_trait(?Send)]
 impl View for FileEntry {
     /// Handles events for the file entry.

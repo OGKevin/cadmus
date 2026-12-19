@@ -49,6 +49,7 @@
 - [Benchmarks](contributing/benchmarks.md)
 - [Code Style and Linting](contributing/code-style.md)
 - [Event System](contributing/event-system.md)
+- [UI](contributing/ui.md)
 - [Input Pipeline](contributing/input.md)
 - [WiFi Leases](contributing/wifi.md)
 - [mDNS](contributing/mdns.md)

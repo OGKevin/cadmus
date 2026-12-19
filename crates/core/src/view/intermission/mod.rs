@@ -92,6 +92,9 @@ impl I18nDisplay for IntermissionDisplay {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Intermission {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Intermission {
     #[cfg_attr(feature = "tracing", tracing::instrument(

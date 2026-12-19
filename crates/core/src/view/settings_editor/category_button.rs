@@ -46,6 +46,9 @@ impl CategoryButton {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for CategoryButton {}
+
 #[async_trait::async_trait(?Send)]
 impl View for CategoryButton {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, _rq, _context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
