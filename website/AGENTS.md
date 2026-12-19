@@ -8,6 +8,18 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Kumo
+
+- Load the `kumo-design` skill before designing or reviewing UI. It is not committed: devenv
+  installs it from the upstream `cloudflare/kumo` repo into `.agents/skills/kumo-design/` at the
+  tag matching `kumoVersion` in `devenv.nix` (task `kumo-skill:install`), so it only exists after
+  entering the devenv shell.
+- Component API and tokens come from the installed package, so they always match the version in
+  `package-lock.json`: read `node_modules/@cloudflare/kumo/ai/USAGE.md` first. Look props up in
+  `node_modules/@cloudflare/kumo/ai/component-registry.md` (or `.json`) per component with grep;
+  both files are far too large to read whole.
+- `USAGE.md` and the registry can lag the skill. Where they disagree, the skill wins.
+
 ## Storybook stories
 
 Stories live next to the component as `website/components/<name>/index.stories.tsx`. Storybook

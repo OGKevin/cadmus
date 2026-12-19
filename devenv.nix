@@ -22,6 +22,11 @@ let
   # (renovate.jsonc) bumps it together with the CI `toolchain:` pins.
   rustVersion = "1.100.1";
 
+  # Kumo release whose upstream `kumo-design` agent skill is installed on shell
+  # enter. Must match the `@cloudflare/kumo` version in website/package.json;
+  # Renovate bumps both together (renovate.jsonc, group `kumo`).
+  kumoVersion = "2.20.0";
+
   openHtml =
     path:
     if isLinux then
@@ -1137,6 +1142,31 @@ in
         ".agents/plugins/package-lock.json"
         ".agents/plugins/node_modules"
       ];
+      before = [ "devenv:enterShell" ];
+    };
+
+    # Install the upstream `kumo-design` skill (not shipped in the npm package)
+    # from the Kumo release tag matching the website's Kumo version. Output is
+    # gitignored. A fetch failure warns instead of blocking shell entry.
+    "kumo-skill:install" = {
+      exec = ''
+        dir="${config.devenv.root}/.agents/skills/kumo-design"
+        mkdir -p "$dir"
+        tmp="$(mktemp)"
+        if ${pkgs.curl}/bin/curl -fsSL --retry 2 -o "$tmp" \
+          "https://raw.githubusercontent.com/cloudflare/kumo/%40cloudflare/kumo%40${kumoVersion}/skills/kumo-design/SKILL.md"; then
+          mv "$tmp" "$dir/SKILL.md"
+          chmod 644 "$dir/SKILL.md"
+          echo "${kumoVersion}" > "$dir/.version"
+        else
+          rm -f "$tmp"
+          echo "warning: could not install the kumo-design skill (${kumoVersion})" >&2
+        fi
+      '';
+      status = ''
+        test -f "${config.devenv.root}/.agents/skills/kumo-design/SKILL.md" &&
+          test "$(cat "${config.devenv.root}/.agents/skills/kumo-design/.version" 2>/dev/null)" = "${kumoVersion}"
+      '';
       before = [ "devenv:enterShell" ];
     };
 
