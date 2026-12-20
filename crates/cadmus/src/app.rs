@@ -500,7 +500,13 @@ async fn build_context(
     }
 
     let library_settings = &settings.libraries[settings.selected_library];
-    let library = Library::new(&library_settings.path, &database, &library_settings.name).await?;
+    let library = Library::open(
+        library_settings,
+        &database,
+        &settings,
+        &device.install_dir(),
+    )
+    .await?;
 
     Ok(AppContext::new(
         device,

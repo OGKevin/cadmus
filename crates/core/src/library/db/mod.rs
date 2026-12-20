@@ -1388,9 +1388,6 @@ impl Db {
         info: &Info,
     ) -> Result<Option<i64>, Error> {
         let rows = self.fetch_series_sort_rows(library_id, fp_str).await?;
-        if SeriesSortRow::ranks_need_refresh(&rows) {
-            return Ok(None);
-        }
         let pos = rows.partition_point(|row| {
             cmp_series((&row.series, &row.number), (&info.series, &info.number)).is_lt()
         });
@@ -4751,38 +4748,77 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incremental_insert_repairs_stale_series_ranks_in_a_readded_library() {
+    async fn opening_readded_library_migrates_untouched_files_and_keeps_excluded_progress() {
+        use crate::helpers::Fingerprint;
+        use crate::settings::{LibrarySettings, Settings};
+
         let (db, libdb) = create_test_db().await;
         let dir = tempfile::tempdir().unwrap();
         let id = register_test_library(&libdb, dir.path().to_str().unwrap(), "Series").await;
-        for (idx, number) in [(1, "10.0"), (2, "2.0")] {
-            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
-            let mut info = make_info(&format!("{idx}.epub"), "Book", "Author");
+        let mut books = Vec::new();
+        for (name, kind, number) in [
+            ("ten.epub", FileExtension::Epub, "10.0"),
+            ("two.pdf", FileExtension::Pdf, "2.0"),
+        ] {
+            let path = dir.path().join(name);
+            tokio::fs::write(&path, number).await.unwrap();
+            let fp = path.fingerprint().await.unwrap();
+            let stamp = path.stamp().unwrap();
+            let mut info = make_info(name, "Book", "Author");
             info.series = "Series".into();
             info.number = number.into();
+            info.file.kind = Some(kind);
+            info.file.size = number.len() as u64;
+            info.file.mtime = stamp.mtime;
+            info.file.absolute_path = path.clone();
             libdb.insert_book(id, fp, &info).await.unwrap();
+            books.push((fp, path, stamp));
         }
         libdb.compute_sort_keys(id).await.unwrap();
-        for idx in [1, 2] {
-            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
-            set_test_series_rank(&libdb, id, fp, idx * SORT_RANK_STRIDE).await;
+        for (idx, (fp, _, _)) in books.iter().enumerate() {
+            set_test_series_rank(&libdb, id, *fp, (idx as i64 + 1) * SORT_RANK_STRIDE).await;
         }
-        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
-
-        let library = crate::library::Library::new(dir.path(), &db, "Series")
+        let excluded_fp = books[1].0;
+        libdb
+            .save_reading_state(excluded_fp, &unfinished_state_opened_at(timestamp(1)))
             .await
             .unwrap();
-        assert_eq!(library.library_id, id);
-        let fp = Fp::from_str("0000000000000003").unwrap();
-        let mut info = make_info("3.epub", "Book", "Author");
-        info.series = "Series".into();
-        info.number = "4.5".into();
-        library.db.insert_book(id, fp, &info).await.unwrap();
-        library.db.insert_sort_rank(id, fp, &info).await.unwrap();
+        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
 
-        let rows = libdb.fetch_series_sort_rows(id, "").await.unwrap();
-        let numbers: Vec<_> = rows.iter().map(|row| row.number.as_str()).collect();
-        assert_eq!(numbers, ["2.0", "4.5", "10.0"]);
+        let migration_id = crate::library::migrations::refresh_series_ranks::MIGRATION_ID;
+        let scoped_id = format!("{migration_id}:{id}");
+        let runner = db.migration_runner();
+        let completed = runner.completed_ids().await.unwrap();
+        assert!(completed.iter().any(|key| key == migration_id));
+        assert!(!completed.contains(&scoped_id));
+
+        let mut settings = Settings::default();
+        settings.import.allowed_kinds.remove(&FileExtension::Pdf);
+        settings.import.metadata_kinds.clear();
+        settings.libraries = vec![LibrarySettings {
+            path: dir.path().to_path_buf(),
+            ..Default::default()
+        }];
+        let library =
+            crate::library::Library::open(&settings.libraries[0], &db, &settings, Path::new(""))
+                .await
+                .unwrap();
+        assert_eq!(library.library_id, id);
+        assert!(runner.completed_ids().await.unwrap().contains(&scoped_id));
+
+        let (ranked, total) = libdb
+            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(total, 2);
+        let numbers: Vec<_> = ranked.iter().map(|book| book.number.as_str()).collect();
+        assert_eq!(numbers, ["2.0", "10.0"]);
+        assert_eq!(ranked[0].fp, Some(excluded_fp));
+        assert_eq!(ranked[0].reader.as_ref().unwrap().current_page, 10);
+        for (fp, path, stamp) in books {
+            assert!(path.stamp().unwrap().is_unchanged_from(&stamp));
+            assert_eq!(path.fingerprint().await.unwrap(), fp);
+        }
     }
 
     #[tokio::test]

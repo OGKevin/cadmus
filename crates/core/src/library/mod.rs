@@ -12,6 +12,7 @@ use crate::helpers::{Fingerprint, Fp};
 use crate::library::db::Db as LibraryDb;
 use crate::metadata::sorter;
 use crate::metadata::{BookQuery, Info, ReaderInfo, SimpleStatus, SortMethod};
+use crate::settings::{LibrarySettings, Settings};
 use anyhow::{Error, bail, format_err};
 use chrono::Local;
 use std::collections::BTreeSet;
@@ -66,16 +67,46 @@ impl Library {
             id
         };
 
-        let sort_method = SortMethod::Opened;
+        Ok(Self::from_registered(home_path, db, library_id))
+    }
 
-        Ok(Library {
-            home: home.as_ref().to_path_buf(),
+    /// Opens a configured library for display, running pending library migrations first.
+    pub async fn open(
+        library: &LibrarySettings,
+        database: &Database,
+        settings: &Settings,
+        install_dir: &Path,
+    ) -> Result<Self, Error> {
+        let db = LibraryDb::new(database);
+        let Some(id) = db
+            .get_library_by_path(&library.path.to_string_lossy())
+            .await?
+        else {
+            return Self::new(&library.path, database, &library.name).await;
+        };
+        if let Err(error) = migrations::refresh_pending_series_ranks(
+            database.pool(),
+            settings,
+            install_dir,
+            Some(id),
+        )
+        .await
+        {
+            tracing::warn!(library_id = id, %error, "library migration remains pending");
+        }
+        Ok(Self::from_registered(library.path.clone(), db, id))
+    }
+
+    fn from_registered(home: PathBuf, db: LibraryDb, library_id: i64) -> Self {
+        let sort_method = SortMethod::Opened;
+        Self {
+            home,
             db,
             library_id,
             sort_method,
             reverse_order: sort_method.reverse_order(),
             show_hidden: false,
-        })
+        }
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, query, prefix)))]
