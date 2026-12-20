@@ -20,6 +20,7 @@ use models::TocEntryRow;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sqlx::AssertSqlSafe;
 use sqlx::sqlite::SqlitePool;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -96,6 +97,20 @@ struct TitleSortRow {
     sort_title: Option<i64>,
 }
 
+impl TitleSortRow {
+    fn sort_key(&self) -> Cow<'_, str> {
+        let title = alphabetic_title(&self.title, &self.language);
+        if title.is_empty() {
+            Path::new(&self.file_path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy())
+                .unwrap_or_default()
+        } else {
+            Cow::Borrowed(title)
+        }
+    }
+}
+
 /// Lightweight row fetched by [`Db::fetch_author_sort_rows`] for binary search.
 #[derive(sqlx::FromRow)]
 struct AuthorSortRow {
@@ -115,6 +130,15 @@ struct FilePathSortRow {
 struct FileNameSortRow {
     file_path: String,
     sort_filename: Option<i64>,
+}
+
+impl FileNameSortRow {
+    fn sort_key(&self) -> Cow<'_, str> {
+        Path::new(&self.file_path)
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default()
+    }
 }
 
 /// Lightweight row fetched by [`Db::fetch_series_sort_rows`] for binary search.
@@ -176,9 +200,11 @@ pub struct Db {
 
 impl Db {
     pub fn new(database: &Database) -> Self {
-        Self {
-            pool: database.pool().clone(),
-        }
+        Self::from_pool(database.pool())
+    }
+
+    pub(super) fn from_pool(pool: &SqlitePool) -> Self {
+        Self { pool: pool.clone() }
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(path = %path, name = %name)))]
@@ -1285,20 +1311,7 @@ impl Db {
             }
         };
         let rows = self.fetch_title_sort_rows(library_id, fp_str).await?;
-        let pos = rows.partition_point(|row| {
-            let row_key = {
-                let t = alphabetic_title(&row.title, &row.language);
-                if t.is_empty() {
-                    Path::new(&row.file_path)
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                } else {
-                    t.to_string()
-                }
-            };
-            matches!(natural_cmp(&row_key, &key), std::cmp::Ordering::Less)
-        });
+        let pos = rows.partition_point(|row| natural_cmp(&row.sort_key(), &key).is_lt());
         Ok(midpoint_rank(
             &rows.iter().map(|r| r.sort_title).collect::<Vec<_>>(),
             pos,
@@ -1352,21 +1365,13 @@ impl Db {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let rows = self.fetch_filename_sort_rows(library_id, fp_str).await?;
-        let pos = rows.partition_point(|row| {
-            let row_name = Path::new(&row.file_path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            matches!(natural_cmp(&row_name, &key), std::cmp::Ordering::Less)
-        });
+        let pos = rows.partition_point(|row| natural_cmp(&row.sort_key(), &key).is_lt());
         Ok(midpoint_rank(
             &rows.iter().map(|r| r.sort_filename).collect::<Vec<_>>(),
             pos,
         ))
     }
 
-    /// Return no midpoint when old ranks still put decimal series numbers in
-    /// lexical order. The caller rebuilds the ranks before paging the new book.
     async fn resolve_series_rank(
         &self,
         library_id: i64,
@@ -1374,11 +1379,6 @@ impl Db {
         info: &Info,
     ) -> Result<Option<i64>, Error> {
         let rows = self.fetch_series_sort_rows(library_id, fp_str).await?;
-        if !rows
-            .is_sorted_by(|a, b| cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le())
-        {
-            return Ok(None);
-        }
         let pos = rows.partition_point(|row| {
             cmp_series((&row.series, &row.number), (&info.series, &info.number)).is_lt()
         });
@@ -1386,6 +1386,27 @@ impl Db {
             &rows.iter().map(|r| r.sort_series).collect::<Vec<_>>(),
             pos,
         ))
+    }
+
+    pub(super) async fn series_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
+        let rows = self.fetch_series_sort_rows(library_id, "").await?;
+        Ok(rows.iter().any(|row| row.sort_series.is_none())
+            || !rows.is_sorted_by(|a, b| {
+                cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le()
+            }))
+    }
+
+    pub(super) async fn natural_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
+        let titles = self.fetch_title_sort_rows(library_id, "").await?;
+        if !titles.is_sorted_by(|a, b| natural_cmp(&a.sort_key(), &b.sort_key()).is_le()) {
+            return Ok(true);
+        }
+        let paths = self.fetch_filepath_sort_rows(library_id, "").await?;
+        if !paths.is_sorted_by(|a, b| natural_cmp(&a.file_path, &b.file_path).is_le()) {
+            return Ok(true);
+        }
+        let names = self.fetch_filename_sort_rows(library_id, "").await?;
+        Ok(!names.is_sorted_by(|a, b| natural_cmp(&a.sort_key(), &b.sort_key()).is_le()))
     }
 
     async fn fetch_title_sort_rows(
@@ -4710,26 +4731,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inserting_into_legacy_series_order_rebuilds_ranks() {
-        let (_db, libdb) = create_test_db().await;
-        let id = register_test_library(&libdb, "/tmp/old-series", "Old series").await;
-        for (idx, number) in ["1.0", "10.0", "2.0", "3.5"].into_iter().enumerate() {
-            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
-            let mut info = make_info(&format!("{idx}.epub"), number, "Author");
-            info.series = "Series".into();
-            info.number = number.into();
-            libdb.insert_book(id, fp, &info).await.unwrap();
-            if number == "3.5" {
-                assert_eq!(
+    async fn startup_migration_imports_only_libraries_with_stale_series_ranks() {
+        use crate::device::test_device::TestDevice;
+        use crate::encryption::Encryption;
+        use crate::helpers::Fingerprint;
+        use crate::settings::{LibrarySettings, Settings};
+
+        let (db, libdb) = create_test_db().await;
+        let mut settings = Settings::default();
+        settings.import.metadata_kinds.clear();
+        let mut ids = Vec::new();
+        let mut dirs = Vec::new();
+        for numbers in [
+            ["1.0", "10.0", "2.0"],
+            ["1.0", "2.0", "10.0"],
+            ["1.0", "2.0", "10.0"],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let id = register_test_library(&libdb, dir.path().to_str().unwrap(), "Series").await;
+            let mut fingerprints = Vec::new();
+            for (idx, number) in numbers.into_iter().enumerate() {
+                let name = format!("{idx}.epub");
+                let path = dir.path().join(&name);
+                let contents = format!("{}:{number}", ids.len());
+                tokio::fs::write(&path, &contents).await.unwrap();
+                let fp = path.fingerprint().await.unwrap();
+                let title = if ids.len() == 2 {
+                    ["9007199254740993", "9007199254740992", "9007199254740994"][idx]
+                } else {
+                    number
+                };
+                let mut info = make_info(&name, title, "Author");
+                info.file.absolute_path = path;
+                info.file.size = contents.len() as u64;
+                info.series = "Series".into();
+                info.number = number.into();
+                libdb.insert_book(id, fp, &info).await.unwrap();
+                if number == "2.0" {
                     libdb
-                        .resolve_series_rank(id, &fp.to_string(), &info)
+                        .save_reading_state(fp, &unfinished_state_opened_at(timestamp(1)))
                         .await
-                        .unwrap(),
-                    None
-                );
-                libdb.insert_sort_rank(id, fp, &info).await.unwrap();
-            } else {
-                let rank = (idx as i64 + 1) * SORT_RANK_STRIDE;
+                        .unwrap();
+                }
+                fingerprints.push(fp);
+            }
+            libdb.compute_sort_keys(id).await.unwrap();
+            for (idx, fp) in fingerprints.iter().enumerate() {
+                let rank = (idx as i64 + 1) * 17;
                 let fp_str = fp.to_string();
                 sqlx::query!(
                     "UPDATE library_books SET sort_series = ? WHERE library_id = ? AND book_fingerprint = ?",
@@ -4738,14 +4786,85 @@ mod tests {
                 .execute(&libdb.pool)
                 .await
                 .unwrap();
+                if ids.len() == 2 {
+                    let title_rank = Some(rank);
+                    sqlx::query!(
+                        "UPDATE library_books SET sort_title = ? WHERE library_id = ? AND book_fingerprint = ?",
+                        title_rank, id, fp_str
+                    )
+                    .execute(&libdb.pool)
+                    .await
+                    .unwrap();
+                }
             }
+            settings.libraries.push(LibrarySettings {
+                path: dir.path().to_path_buf(),
+                ..Default::default()
+            });
+            ids.push(id);
+            dirs.push(dir);
         }
+
+        assert!(libdb.series_ranks_need_refresh(ids[0]).await.unwrap());
+        assert!(!libdb.series_ranks_need_refresh(ids[1]).await.unwrap());
+        assert!(!libdb.series_ranks_need_refresh(ids[2]).await.unwrap());
+        assert!(libdb.natural_ranks_need_refresh(ids[2]).await.unwrap());
+        tokio::fs::write(dirs[2].path().join("new.epub"), "new")
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM _cadmus_migrations WHERE id = ?")
+            .bind(crate::library::migrations::refresh_series_ranks::MIGRATION_ID)
+            .execute(&libdb.pool)
+            .await
+            .unwrap();
+        let runner = db.migration_runner();
+        let device = TestDevice::new();
+        let encryption = Encryption::development();
+        runner
+            .run_all(&device, &mut settings, &encryption)
+            .await
+            .unwrap();
+
         let (books, _) = libdb
-            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+            .page_books(ids[0], Path::new(""), SortMethod::Series, false, 10, 0)
             .await
             .unwrap();
         let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
-        assert_eq!(numbers, ["1.0", "2.0", "3.5", "10.0"]);
+        assert_eq!(numbers, ["1.0", "2.0", "10.0"]);
+        assert_eq!(books[1].reader.as_ref().unwrap().current_page, 10);
+        let clean = libdb.fetch_series_sort_rows(ids[1], "").await.unwrap();
+        assert_eq!(
+            clean
+                .iter()
+                .map(|row| row.sort_series.unwrap())
+                .collect::<Vec<_>>(),
+            [17, 34, 51]
+        );
+        let (titles, total) = libdb
+            .page_books(ids[2], Path::new(""), SortMethod::Title, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(
+            titles
+                .iter()
+                .map(|book| book.title.as_str())
+                .collect::<Vec<_>>(),
+            ["9007199254740992", "9007199254740993", "9007199254740994"]
+        );
+
+        tokio::fs::write(dirs[0].path().join("new.epub"), "new")
+            .await
+            .unwrap();
+        runner
+            .run_all(&device, &mut settings, &encryption)
+            .await
+            .unwrap();
+        let (_, total) = libdb
+            .page_books(ids[0], Path::new(""), SortMethod::Series, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(total, 3);
     }
 
     /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book

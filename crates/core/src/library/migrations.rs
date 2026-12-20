@@ -9,6 +9,7 @@
 //! |---|---|
 //! | [`import_legacy_filesystem_data::MIGRATION_ID`] | `v1_import_legacy_filesystem_data` |
 //! | [`rehash_fingerprints::MIGRATION_ID`] | `v2_rehash_fingerprints` |
+//! | [`refresh_series_ranks::MIGRATION_ID`] | `v3_refresh_series_ranks` |
 
 use crate::db::types::OptionalUuid7;
 use crate::db::types::UnixTimestamp;
@@ -17,13 +18,16 @@ use crate::document::SimpleTocEntry;
 use crate::helpers::{Fingerprint, Fp};
 #[cfg(not(feature = "test"))]
 use crate::library::THUMBNAIL_PREVIEWS_DIRNAME;
+use crate::library::db::Db;
 use crate::library::db::conversion::{
     encode_location, extract_authors, info_to_book_row, reader_info_to_reading_state_row,
     rows_to_toc_entries,
 };
 use crate::library::db::models::TocEntryRow;
+use crate::library::importer::{self, ImportOutcome};
 use crate::library::{METADATA_FILENAME, READING_STATES_DIRNAME};
 use crate::metadata::Info;
+use crate::view::{ViewId, hub_channel};
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 use sqlx::{Sqlite, Transaction};
@@ -31,7 +35,61 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tokio::fs;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
+
+crate::migration!(
+    /// Re-imports configured libraries whose saved series ranks are stale.
+    "v3_refresh_series_ranks",
+    async fn refresh_series_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
+        let db = Db::from_pool(ctx.pool);
+        let (hub, receiver) = hub_channel();
+        drop(receiver);
+        let cancel = CancellationToken::new();
+        let mut failed = false;
+
+        for library in &ctx.settings.libraries {
+            let Some(id) = db
+                .get_library_by_path(&library.path.to_string_lossy())
+                .await?
+            else {
+                continue;
+            };
+            if !db.series_ranks_need_refresh(id).await? {
+                if db.natural_ranks_need_refresh(id).await? {
+                    db.compute_sort_keys(id).await?;
+                }
+                continue;
+            }
+            if !fs::metadata(&library.path)
+                .await
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
+                warn!(path = %library.path.display(), "library unavailable for series rank refresh");
+                failed = true;
+                continue;
+            }
+            let outcome = importer::run(
+                &db,
+                id,
+                &library.path,
+                &ctx.device.install_dir,
+                &ctx.settings.import,
+                true,
+                &hub,
+                ViewId::MessageNotif(0),
+                &cancel,
+            )
+            .await;
+            if outcome != ImportOutcome::Completed {
+                failed = true;
+            }
+        }
+
+        anyhow::ensure!(!failed, "could not refresh every stale series order");
+        Ok(())
+    }
+);
 
 crate::migration!(
     /// Imports book metadata from `.metadata.json` and reading progress from

@@ -823,10 +823,16 @@ fn sort_keys_are_dirty(purged_fps: &[Fp], result: &ScanResult) -> bool {
 }
 
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(db, result)))]
-async fn flush_to_db(db: &LibraryDb, library_id: i64, result: ScanResult, purged_fps: &[Fp]) {
-    let sort_keys_dirty = sort_keys_are_dirty(purged_fps, &result);
+async fn flush_to_db(
+    db: &LibraryDb,
+    library_id: i64,
+    result: ScanResult,
+    purged_fps: &[Fp],
+    force: bool,
+) -> Result<(), anyhow::Error> {
+    let sort_keys_dirty = force || sort_keys_are_dirty(purged_fps, &result);
     if !sort_keys_dirty && result.thumbnails_to_delete.is_empty() {
-        return;
+        return Ok(());
     }
 
     let books_to_insert: Vec<(Fp, &Info)> = result
@@ -845,23 +851,19 @@ async fn flush_to_db(db: &LibraryDb, library_id: i64, result: ScanResult, purged
         .map(|book| (book.fp, &book.info))
         .collect();
 
-    if let Err(e) = db
-        .flush_import_scan(
-            library_id,
-            ImportFlush {
-                thumbnails_to_delete: &result.thumbnails_to_delete,
-                books_to_insert: &books_to_insert,
-                books_to_update: &books_to_update,
-                books_to_link: &books_to_link,
-                path_updates: &result.path_updates,
-                books_to_delete: &result.books_to_delete,
-                sort_keys_dirty,
-            },
-        )
-        .await
-    {
-        error!(error = %e, library_id, "import flush failed");
-    }
+    db.flush_import_scan(
+        library_id,
+        ImportFlush {
+            thumbnails_to_delete: &result.thumbnails_to_delete,
+            books_to_insert: &books_to_insert,
+            books_to_update: &books_to_update,
+            books_to_link: &books_to_link,
+            path_updates: &result.path_updates,
+            books_to_delete: &result.books_to_delete,
+            sort_keys_dirty,
+        },
+    )
+    .await
 }
 
 /// Runs a directory scan and syncs the database for one library.
@@ -1061,8 +1063,13 @@ async fn run_scan(
         .await;
     }
 
-    flush_to_db(db, library_id, result, &purged_fps).await;
-    ImportOutcome::Completed
+    match flush_to_db(db, library_id, result, &purged_fps, force).await {
+        Ok(()) => ImportOutcome::Completed,
+        Err(e) => {
+            error!(error = %e, library_id, "import flush failed");
+            ImportOutcome::Failed
+        }
+    }
 }
 
 #[cfg(test)]
