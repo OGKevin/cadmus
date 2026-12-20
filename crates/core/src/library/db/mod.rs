@@ -149,6 +149,15 @@ struct SeriesSortRow {
     sort_series: Option<i64>,
 }
 
+impl SeriesSortRow {
+    fn ranks_need_refresh(rows: &[Self]) -> bool {
+        rows.iter().any(|row| row.sort_series.is_none())
+            || !rows.is_sorted_by(|a, b| {
+                cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le()
+            })
+    }
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct StoredBookRow {
     fingerprint: Fp,
@@ -1379,6 +1388,9 @@ impl Db {
         info: &Info,
     ) -> Result<Option<i64>, Error> {
         let rows = self.fetch_series_sort_rows(library_id, fp_str).await?;
+        if SeriesSortRow::ranks_need_refresh(&rows) {
+            return Ok(None);
+        }
         let pos = rows.partition_point(|row| {
             cmp_series((&row.series, &row.number), (&info.series, &info.number)).is_lt()
         });
@@ -1390,10 +1402,7 @@ impl Db {
 
     pub(super) async fn series_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
         let rows = self.fetch_series_sort_rows(library_id, "").await?;
-        Ok(rows.iter().any(|row| row.sort_series.is_none())
-            || !rows.is_sorted_by(|a, b| {
-                cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le()
-            }))
+        Ok(SeriesSortRow::ranks_need_refresh(&rows))
     }
 
     pub(super) async fn natural_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
@@ -3038,6 +3047,17 @@ mod tests {
             .register_library(path, name)
             .await
             .expect("failed to register library")
+    }
+
+    async fn set_test_series_rank(libdb: &Db, id: i64, fp: Fp, rank: i64) {
+        let fp_str = fp.to_string();
+        sqlx::query!(
+            "UPDATE library_books SET sort_series = ? WHERE library_id = ? AND book_fingerprint = ?",
+            rank, id, fp_str
+        )
+        .execute(&libdb.pool)
+        .await
+        .unwrap();
     }
 
     fn make_info(path: &str, title: &str, author: &str) -> Info {
@@ -4728,6 +4748,41 @@ mod tests {
             numbers,
             ["", "2.0", "4.5", "10.0", "Extra 2", "Extra 10", "1"]
         );
+    }
+
+    #[tokio::test]
+    async fn incremental_insert_repairs_stale_series_ranks_in_a_readded_library() {
+        let (db, libdb) = create_test_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let id = register_test_library(&libdb, dir.path().to_str().unwrap(), "Series").await;
+        for (idx, number) in [(1, "10.0"), (2, "2.0")] {
+            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
+            let mut info = make_info(&format!("{idx}.epub"), "Book", "Author");
+            info.series = "Series".into();
+            info.number = number.into();
+            libdb.insert_book(id, fp, &info).await.unwrap();
+        }
+        libdb.compute_sort_keys(id).await.unwrap();
+        for idx in [1, 2] {
+            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
+            set_test_series_rank(&libdb, id, fp, idx * SORT_RANK_STRIDE).await;
+        }
+        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
+
+        let library = crate::library::Library::new(dir.path(), &db, "Series")
+            .await
+            .unwrap();
+        assert_eq!(library.library_id, id);
+        let fp = Fp::from_str("0000000000000003").unwrap();
+        let mut info = make_info("3.epub", "Book", "Author");
+        info.series = "Series".into();
+        info.number = "4.5".into();
+        library.db.insert_book(id, fp, &info).await.unwrap();
+        library.db.insert_sort_rank(id, fp, &info).await.unwrap();
+
+        let rows = libdb.fetch_series_sort_rows(id, "").await.unwrap();
+        let numbers: Vec<_> = rows.iter().map(|row| row.number.as_str()).collect();
+        assert_eq!(numbers, ["2.0", "4.5", "10.0"]);
     }
 
     #[tokio::test]
