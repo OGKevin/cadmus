@@ -894,12 +894,59 @@ pub fn sort_year(i1: &Info, i2: &Info) -> Ordering {
 }
 
 pub fn sort_series(i1: &Info, i2: &Info) -> Ordering {
-    i1.series.cmp(&i2.series).then_with(|| {
-        i1.number
-            .parse::<usize>()
-            .ok()
-            .zip(i2.number.parse::<usize>().ok())
-            .map_or_else(|| i1.number.cmp(&i2.number), |(a, b)| a.cmp(&b))
+    cmp_series((&i1.series, &i1.number), (&i2.series, &i2.number))
+}
+
+pub(crate) fn cmp_series(left: (&str, &str), right: (&str, &str)) -> Ordering {
+    left.0
+        .cmp(right.0)
+        .then_with(|| cmp_series_position(left.1, right.1))
+}
+
+fn cmp_series_position(left: &str, right: &str) -> Ordering {
+    if left.is_empty() || right.is_empty() {
+        return left.cmp(right);
+    }
+    let (left_negative, left) = series_sign_and_magnitude(left);
+    let (right_negative, right) = series_sign_and_magnitude(right);
+    match (left_negative, right_negative) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (true, true) => cmp_series_magnitudes(right, left),
+        (false, false) => cmp_series_magnitudes(left, right),
+    }
+}
+
+fn is_decimal_position(value: &str) -> bool {
+    value.starts_with(|c: char| c.is_ascii_digit()) && numeric_token_len(value) == value.len()
+}
+
+fn series_sign_and_magnitude(value: &str) -> (bool, &str) {
+    if let Some(magnitude) = value.strip_prefix(['+', '-'])
+        && is_decimal_position(magnitude)
+    {
+        let nonzero = magnitude.bytes().any(|b| matches!(b, b'1'..=b'9'));
+        (value.starts_with('-') && nonzero, magnitude)
+    } else {
+        (false, value)
+    }
+}
+
+/// Preserve exact volume numbers when distinct decimal positions round to the
+/// same floating-point value in the natural comparison used for mixed labels.
+fn cmp_series_magnitudes(left: &str, right: &str) -> Ordering {
+    natural_cmp(left, right).then_with(|| {
+        if left == right || !is_decimal_position(left) || !is_decimal_position(right) {
+            return Ordering::Equal;
+        }
+        let (li, lf) = left.split_once('.').unwrap_or((left, ""));
+        let (ri, rf) = right.split_once('.').unwrap_or((right, ""));
+        let li = li.trim_start_matches('0');
+        let ri = ri.trim_start_matches('0');
+        li.len()
+            .cmp(&ri.len())
+            .then_with(|| li.cmp(ri))
+            .then_with(|| lf.trim_end_matches('0').cmp(rf.trim_end_matches('0')))
     })
 }
 
@@ -1273,6 +1320,38 @@ mod tests {
     fn display_title_shows_untitled_when_path_and_title_empty() {
         let info = Info::default();
         assert_eq!(info.display_title(), crate::fl!("untitled"));
+    }
+
+    #[test]
+    fn series_positions_order_signed_decimals_and_preserve_precise_integers() {
+        let sorted = [
+            "",
+            "-10.0",
+            "-2",
+            "-0.5",
+            "-0",
+            "+0.5",
+            "2",
+            "2a",
+            "10",
+            "15.0",
+            "9007199254740992",
+            "9007199254740993",
+            "extra 2",
+            "extra 10",
+        ];
+        for (i, a) in sorted.into_iter().enumerate() {
+            for b in &sorted[i + 1..] {
+                assert_eq!(cmp_series_position(a, b), Ordering::Less, "{a} before {b}");
+                assert_eq!(
+                    cmp_series_position(b, a),
+                    Ordering::Greater,
+                    "{b} after {a}"
+                );
+            }
+        }
+        assert_eq!(cmp_series_position("-0.0", "0"), Ordering::Equal);
+        assert_eq!(cmp_series_position("+002.50", "2.500"), Ordering::Equal);
     }
 
     #[test]

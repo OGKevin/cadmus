@@ -10,7 +10,7 @@ use crate::helpers::Fp;
 use crate::library::book_status::BookStatus;
 use crate::metadata::{
     CroppingMargins, FileInfo, Info, ReaderInfo, ScrollMode, SortMethod, TextAlign, ZoomMode,
-    alphabetic_author, alphabetic_title, natural_cmp, sorter,
+    alphabetic_author, alphabetic_title, cmp_series, natural_cmp, sorter,
 };
 use anyhow::Error;
 use conversion::{
@@ -1190,7 +1190,7 @@ impl Db {
         if needs_full_recompute {
             tracing::debug!(
                 library_id,
-                "sort rank gaps exhausted, falling back to full recompute"
+                "no valid insertion rank, falling back to full recompute"
             );
             self.compute_sort_keys(library_id).await?;
         }
@@ -1200,8 +1200,8 @@ impl Db {
 
     /// Attempts to insert sort ranks for a single book by midpoint assignment.
     ///
-    /// Returns `true` if any column has gaps too small to split (i.e. a full
-    /// recompute is needed), `false` if all ranks were assigned successfully.
+    /// Returns `true` if a rank cannot be inserted into an existing ordered
+    /// gap, `false` if all ranks were assigned successfully.
     async fn try_insert_sort_rank(
         &self,
         library_id: i64,
@@ -1365,23 +1365,22 @@ impl Db {
         ))
     }
 
+    /// Return no midpoint when old ranks still put decimal series numbers in
+    /// lexical order. The caller rebuilds the ranks before paging the new book.
     async fn resolve_series_rank(
         &self,
         library_id: i64,
         fp_str: &str,
         info: &Info,
     ) -> Result<Option<i64>, Error> {
-        let series_key = &info.series;
-        let number_key = &info.number;
         let rows = self.fetch_series_sort_rows(library_id, fp_str).await?;
+        if !rows
+            .is_sorted_by(|a, b| cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le())
+        {
+            return Ok(None);
+        }
         let pos = rows.partition_point(|row| {
-            row.series.cmp(series_key).then_with(|| {
-                row.number
-                    .parse::<usize>()
-                    .ok()
-                    .zip(number_key.parse::<usize>().ok())
-                    .map_or_else(|| row.number.cmp(number_key), |(a, b)| a.cmp(&b))
-            }) == std::cmp::Ordering::Less
+            cmp_series((&row.series, &row.number), (&info.series, &info.number)).is_lt()
         });
         Ok(midpoint_rank(
             &rows.iter().map(|r| r.sort_series).collect::<Vec<_>>(),
@@ -4670,6 +4669,83 @@ mod tests {
             vec!["Aardvark", "Mango", "Zebra"],
             "the midpoint rank must place Mango between its neighbours"
         );
+    }
+
+    #[tokio::test]
+    async fn series_ranks_use_natural_numbers_for_bulk_and_incremental_imports() {
+        let (_db, libdb) = create_test_db().await;
+        let id = register_test_library(&libdb, "/tmp/series", "Series").await;
+        for (idx, series, number) in [
+            (1, "B", "1"),
+            (2, "A", "10.0"),
+            (3, "A", ""),
+            (4, "A", "2.0"),
+            (5, "A", "Extra 10"),
+            (6, "A", "Extra 2"),
+        ] {
+            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
+            let mut info = make_info(&format!("{idx}.epub"), "Book", "Author");
+            info.series = series.into();
+            info.number = number.into();
+            libdb.insert_book(id, fp, &info).await.unwrap();
+        }
+        libdb.compute_sort_keys(id).await.unwrap();
+        let fp = Fp::from_str("0000000000000007").unwrap();
+        let mut info = make_info("7.epub", "Half volume", "Author");
+        info.series = "A".into();
+        info.number = "4.5".into();
+        libdb.insert_book(id, fp, &info).await.unwrap();
+        libdb.insert_sort_rank(id, fp, &info).await.unwrap();
+
+        let (books, total) = libdb
+            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(total, 7);
+        let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
+        assert_eq!(
+            numbers,
+            ["", "2.0", "4.5", "10.0", "Extra 2", "Extra 10", "1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn inserting_into_legacy_series_order_rebuilds_ranks() {
+        let (_db, libdb) = create_test_db().await;
+        let id = register_test_library(&libdb, "/tmp/old-series", "Old series").await;
+        for (idx, number) in ["1.0", "10.0", "2.0", "3.5"].into_iter().enumerate() {
+            let fp = Fp::from_str(&format!("{idx:016X}")).unwrap();
+            let mut info = make_info(&format!("{idx}.epub"), number, "Author");
+            info.series = "Series".into();
+            info.number = number.into();
+            libdb.insert_book(id, fp, &info).await.unwrap();
+            if number == "3.5" {
+                assert_eq!(
+                    libdb
+                        .resolve_series_rank(id, &fp.to_string(), &info)
+                        .await
+                        .unwrap(),
+                    None
+                );
+                libdb.insert_sort_rank(id, fp, &info).await.unwrap();
+            } else {
+                let rank = (idx as i64 + 1) * SORT_RANK_STRIDE;
+                let fp_str = fp.to_string();
+                sqlx::query!(
+                    "UPDATE library_books SET sort_series = ? WHERE library_id = ? AND book_fingerprint = ?",
+                    rank, id, fp_str
+                )
+                .execute(&libdb.pool)
+                .await
+                .unwrap();
+            }
+        }
+        let (books, _) = libdb
+            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+            .await
+            .unwrap();
+        let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
+        assert_eq!(numbers, ["1.0", "2.0", "3.5", "10.0"]);
     }
 
     /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book
