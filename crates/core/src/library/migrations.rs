@@ -46,7 +46,8 @@ crate::migration!(
         let (hub, receiver) = hub_channel();
         drop(receiver);
         let cancel = CancellationToken::new();
-        let mut failed = false;
+        let mut library_ids = Vec::new();
+        let mut imports = Vec::new();
 
         for library in &ctx.settings.libraries {
             let Some(id) = db
@@ -55,24 +56,28 @@ crate::migration!(
             else {
                 continue;
             };
-            if !db.series_ranks_need_refresh(id).await? {
-                if db.natural_ranks_need_refresh(id).await? {
-                    db.compute_sort_keys(id).await?;
-                }
-                continue;
+            if db.series_ranks_need_refresh(id).await? {
+                imports.push((id, &library.path));
+            } else {
+                library_ids.push(id);
             }
-            if !fs::metadata(&library.path)
+        }
+
+        let mut failed = false;
+        let mut imported = false;
+        for (id, path) in imports {
+            if !fs::metadata(path)
                 .await
                 .is_ok_and(|metadata| metadata.is_dir())
             {
-                warn!(path = %library.path.display(), "library unavailable for series rank refresh");
+                warn!(path = %path.display(), "library unavailable for series rank refresh");
                 failed = true;
                 continue;
             }
             let outcome = importer::run(
                 &db,
                 id,
-                &library.path,
+                path,
                 &ctx.device.install_dir,
                 &ctx.settings.import,
                 true,
@@ -81,8 +86,20 @@ crate::migration!(
                 &cancel,
             )
             .await;
-            if outcome != ImportOutcome::Completed {
+            if outcome == ImportOutcome::Completed {
+                imported = true;
+                library_ids.push(id);
+            } else {
                 failed = true;
+            }
+        }
+
+        // Imports can change metadata shared with other libraries.
+        for id in library_ids {
+            if (imported && db.series_ranks_need_refresh(id).await?)
+                || db.natural_ranks_need_refresh(id).await?
+            {
+                db.compute_sort_keys(id).await?;
             }
         }
 

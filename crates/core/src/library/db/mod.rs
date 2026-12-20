@@ -4786,6 +4786,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_series_migration_rechecks_ranks_after_a_shared_book_changes() {
+        use crate::device::test_device::TestDevice;
+        use crate::encryption::Encryption;
+        use crate::helpers::Fingerprint;
+        use crate::settings::{LibrarySettings, Settings};
+        use std::io::Write;
+
+        let (db, libdb) = create_test_db().await;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let id_a = register_test_library(&libdb, a.path().to_str().unwrap(), "A").await;
+        let id_b = register_test_library(&libdb, b.path().to_str().unwrap(), "B").await;
+        let archive = {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zip.start_file("ComicInfo.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"<ComicInfo><Series>Series</Series><Number>3.0</Number></ComicInfo>")
+                .unwrap();
+            zip.finish().unwrap().into_inner()
+        };
+
+        let name = "shared.cbz";
+        let mut shared = make_info(name, "Shared", "");
+        shared.series = "Series".into();
+        shared.number = "1.0".into();
+        shared.file.kind = Some(FileExtension::Cbz);
+        shared.file.size = archive.len() as u64;
+        shared.file.absolute_path = a.path().join(name);
+        tokio::fs::write(&shared.file.absolute_path, &archive)
+            .await
+            .unwrap();
+        let fp = shared.file.absolute_path.fingerprint().await.unwrap();
+        libdb.insert_book(id_a, fp, &shared).await.unwrap();
+        shared.file.absolute_path = b.path().join(name);
+        tokio::fs::write(&shared.file.absolute_path, &archive)
+            .await
+            .unwrap();
+        libdb.link_book_to_library(id_b, fp, &shared).await.unwrap();
+
+        for (id, dir, bytes) in [(id_a, &a, b"A"), (id_b, &b, b"B")] {
+            let mut other = make_info("other.epub", "Other", "");
+            other.series = "Series".into();
+            other.number = "2.0".into();
+            other.file.absolute_path = dir.path().join(&other.file.path);
+            other.file.size = bytes.len() as u64;
+            tokio::fs::write(&other.file.absolute_path, bytes)
+                .await
+                .unwrap();
+            let other_fp = other.file.absolute_path.fingerprint().await.unwrap();
+            libdb.insert_book(id, other_fp, &other).await.unwrap();
+            libdb.compute_sort_keys(id).await.unwrap();
+        }
+        set_test_series_rank(&libdb, id_b, fp, 3 * SORT_RANK_STRIDE).await;
+        assert!(!libdb.series_ranks_need_refresh(id_a).await.unwrap());
+        assert!(libdb.series_ranks_need_refresh(id_b).await.unwrap());
+        tokio::fs::write(a.path().join("not-imported.epub"), b"unscanned")
+            .await
+            .unwrap();
+
+        let mut settings = Settings::default();
+        settings.import.metadata_kinds = [FileExtension::Cbz].into_iter().collect();
+        settings.libraries = [a.path(), b.path()]
+            .into_iter()
+            .map(|path| LibrarySettings {
+                path: path.to_path_buf(),
+                ..Default::default()
+            })
+            .collect();
+        sqlx::query("DELETE FROM _cadmus_migrations WHERE id = ?")
+            .bind(crate::library::migrations::refresh_series_ranks::MIGRATION_ID)
+            .execute(&libdb.pool)
+            .await
+            .unwrap();
+        db.migration_runner()
+            .run_all(
+                &TestDevice::new(),
+                &mut settings,
+                &Encryption::development(),
+            )
+            .await
+            .unwrap();
+
+        for id in [id_a, id_b] {
+            let rows = libdb.fetch_series_sort_rows(id, "").await.unwrap();
+            let numbers: Vec<_> = rows.iter().map(|row| row.number.as_str()).collect();
+            assert_eq!(numbers, ["2.0", "3.0"]);
+        }
+    }
+
+    #[tokio::test]
     async fn startup_migration_imports_only_libraries_with_stale_series_ranks() {
         use crate::device::test_device::TestDevice;
         use crate::encryption::Encryption;
