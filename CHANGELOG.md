@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.13.0](https://github.com/OGKevin/cadmus/compare/v0.12.0...v0.13.0) (2026-12-21)
+
+### ⚠ BREAKING CHANGES
+
+- **ui:** The main menu's Rotate, Gyroscope, and Button Scheme submenus are gone; they are merged into one Rotation submenu. Button Scheme moved inside the Rotation submenu as "Buttons". The Gyroscope options are renamed: "Portrait" is now "Auto Portrait", "Landscape" is "Auto Landscape", and "Ignore" is replaced by picking a fixed angle, which now locks rotation for gyroscope devices.
+
+### Features
+
+- **api:** add the backend API layer ([#1174](https://github.com/OGKevin/cadmus/issues/1174)) ([f4f7658](https://github.com/OGKevin/cadmus/commit/f4f7658e31242a34892568e45ef85da9f8965554))
+- **api:** resolve Build statuses per Pull request ([c842a3b](https://github.com/OGKevin/cadmus/commit/c842a3bd55dd55fc6d55071ca0256ed694ded433))
+- **build-deps:** generate FFI bindings with bindgen ([#1278](https://github.com/OGKevin/cadmus/issues/1278)) ([2a8e610](https://github.com/OGKevin/cadmus/commit/2a8e6108a3eccf7660d1ef995c99cf57b29f67c7))
+- **companion:** add OTA page ([#1256](https://github.com/OGKevin/cadmus/issues/1256)) ([c842a3b](https://github.com/OGKevin/cadmus/commit/c842a3bd55dd55fc6d55071ca0256ed694ded433))
+- **companion:** add the Logs page ([#1250](https://github.com/OGKevin/cadmus/issues/1250)) ([909718d](https://github.com/OGKevin/cadmus/commit/909718df6d8186173b6eb89303f689779cebbdac))
+- **core:** add Sleep inhibit for test top menu ([#1125](https://github.com/OGKevin/cadmus/issues/1125)) ([3c18fd2](https://github.com/OGKevin/cadmus/commit/3c18fd25ccb945478842e1b8b9198112bafc7ddd))
+- **core:** show third-party versions on System Info ([#1129](https://github.com/OGKevin/cadmus/issues/1129)) ([7ce9bad](https://github.com/OGKevin/cadmus/commit/7ce9badd180cc38832ea9dd121ef05f741916af5))
+- **core:** Unix signals for quit and restart ([#1119](https://github.com/OGKevin/cadmus/issues/1119)) ([acf39b8](https://github.com/OGKevin/cadmus/commit/acf39b8c7969b1ab525567d3997df222cbf210fa))
+- **dictionary:** store the index in its own database ([3f6a950](https://github.com/OGKevin/cadmus/commit/3f6a9504522631aa8015a19655a7d7930f85215f))
+- **encryption:** add device-bound encryption module ([#1321](https://github.com/OGKevin/cadmus/issues/1321)) ([3e2ddd2](https://github.com/OGKevin/cadmus/commit/3e2ddd232f6036d06b895c7ee11788660ee02e03))
+- **epub:** prefer the nav table of contents ([#1073](https://github.com/OGKevin/cadmus/issues/1073)) ([d052bd0](https://github.com/OGKevin/cadmus/commit/d052bd045a69a45cc0744b3fc260a61646992b17))
+- **fonts:** support variable fonts and OpenType Collections ([#1259](https://github.com/OGKevin/cadmus/issues/1259)) ([4b08467](https://github.com/OGKevin/cadmus/commit/4b08467e36f5bdb08696b5acc5981dd434a802d4))
+- **HTML:** replace manual XmlParser with xml5ever ([#599](https://github.com/OGKevin/cadmus/issues/599)) ([3a66835](https://github.com/OGKevin/cadmus/commit/3a668353be70525e2cfab866db996823bf740611))
+- **importer:** import ComicInfo.xml metadata ([#1134](https://github.com/OGKevin/cadmus/issues/1134)) ([ee39593](https://github.com/OGKevin/cadmus/commit/ee39593769330a7e32f962e4ea2f3364e27a0aa4)), closes [#824](https://github.com/OGKevin/cadmus/issues/824)
+- **input:** Hotplug all input devices ([#1140](https://github.com/OGKevin/cadmus/issues/1140)) ([6c9a6f0](https://github.com/OGKevin/cadmus/commit/6c9a6f0c31d10460d9b5890a1f12d621755b79f9))
+- **kobo:** record deep-idle wake sources ([#1183](https://github.com/OGKevin/cadmus/issues/1183)) ([84a5457](https://github.com/OGKevin/cadmus/commit/84a5457c9b6df38cf3c312feaa6f13ffd0b60a82))
+- **mdns:** advertise Cadmus on the LAN at boot ([#1109](https://github.com/OGKevin/cadmus/issues/1109)) ([5add8da](https://github.com/OGKevin/cadmus/commit/5add8daeffd115807a6de8d0938b5d451648906b))
+- **ota:** install xz-compressed OTA updates ([#1226](https://github.com/OGKevin/cadmus/issues/1226)) ([cf7b069](https://github.com/OGKevin/cadmus/commit/cf7b069a8176e34a01789498e15efaf80f85fbd9))
+- **runtime:** name Tokio threads cadmus-rt ([#1083](https://github.com/OGKevin/cadmus/issues/1083)) ([fbdecb4](https://github.com/OGKevin/cadmus/commit/fbdecb4efd475c205a5731e86a9fa23d70e1691b))
+- **settings:** expose import metadata-kinds in UI ([#1132](https://github.com/OGKevin/cadmus/issues/1132)) ([980192a](https://github.com/OGKevin/cadmus/commit/980192a4ef9029df5f6e3abdf4ea19a1a76938d5))
+- **sketch:** add eraser, undo, and redo ([#1177](https://github.com/OGKevin/cadmus/issues/1177)) ([dbb6187](https://github.com/OGKevin/cadmus/commit/dbb6187cdc7224a9bd4adf7e17f7878a9aec5698))
+- **web:** add the companion site and API explorer ([#1223](https://github.com/OGKevin/cadmus/issues/1223)) ([6ed4ec9](https://github.com/OGKevin/cadmus/commit/6ed4ec98ffd3273f37d301789c4dd52feb74ddb6))
+
+### Bug Fixes
+
+- **companion:** OTA page loading, layout and short commits ([c842a3b](https://github.com/OGKevin/cadmus/commit/c842a3bd55dd55fc6d55071ca0256ed694ded433))
+- **core:** drop panics added by the FFI bindings cutover ([#1320](https://github.com/OGKevin/cadmus/issues/1320)) ([7238eb6](https://github.com/OGKevin/cadmus/commit/7238eb66089bc2ad84237890be9827dbb3633afd))
+- **deps:** update rust crate getrandom to 0.4.4 ([#1298](https://github.com/OGKevin/cadmus/issues/1298)) ([a04b4d4](https://github.com/OGKevin/cadmus/commit/a04b4d4075101e3d5e5b122e3090bba007312713))
+- **deps:** update rust crate nix to 0.32.0 ([#1302](https://github.com/OGKevin/cadmus/issues/1302)) ([7cf5c7b](https://github.com/OGKevin/cadmus/commit/7cf5c7bd2d312ef4e9ce889625986244d971a0d9))
+- **deps:** update rust crate zip to v9 [security] ([#1101](https://github.com/OGKevin/cadmus/issues/1101)) ([339c230](https://github.com/OGKevin/cadmus/commit/339c230669b765be95e6b6b850320761ef37b64c))
+- **deps:** update rust non-major dependencies ([#1284](https://github.com/OGKevin/cadmus/issues/1284)) ([121da18](https://github.com/OGKevin/cadmus/commit/121da18506cf0d43d99f90c2826bd002eb184bdb))
+- **docs:** serve locale API and Storybook from one shared tree ([#1227](https://github.com/OGKevin/cadmus/issues/1227)) ([8f8b2a9](https://github.com/OGKevin/cadmus/commit/8f8b2a9fd4bf6e8565d1c77fb97bcea38d8dbf1c))
+- **html:** keep punctuation attached after hyphenation ([#1145](https://github.com/OGKevin/cadmus/issues/1145)) ([2a586e7](https://github.com/OGKevin/cadmus/commit/2a586e7160be2ae64d2e7ff883052f1e81484e99))
+- **import:** re-extract metadata on forced import ([#1133](https://github.com/OGKevin/cadmus/issues/1133)) ([c1e11a4](https://github.com/OGKevin/cadmus/commit/c1e11a42bc66d24d1c2aa32b124d71501a72171d)), closes [#824](https://github.com/OGKevin/cadmus/issues/824)
+- **input:** remap touch dims after rotation ([#1108](https://github.com/OGKevin/cadmus/issues/1108)) ([9bed877](https://github.com/OGKevin/cadmus/commit/9bed877f63f61311ad423ff4c1306eadcfa88273))
+- **kobo:** recover rotation after a kx122 interrupt latch ([#1266](https://github.com/OGKevin/cadmus/issues/1266)) ([67998a0](https://github.com/OGKevin/cadmus/commit/67998a0595a82911a86b97637461b6adbfb784ad))
+- **logging:** scope logging.level to Cadmus crates ([#1225](https://github.com/OGKevin/cadmus/issues/1225)) ([a33e042](https://github.com/OGKevin/cadmus/commit/a33e0420f3857e0d4df0930bbb704c95b84df6d2))
+- **ota:** check free space with real sizes ([#1228](https://github.com/OGKevin/cadmus/issues/1228)) ([49c36da](https://github.com/OGKevin/cadmus/commit/49c36dae64e83a4de991a08abc526afb81ccdf21))
+- **ota:** close the view when cancel lands during wifi acquire ([#1079](https://github.com/OGKevin/cadmus/issues/1079)) ([847fb24](https://github.com/OGKevin/cadmus/commit/847fb24a41b38e6c030a34b524a89c37b16826c3))
+- **ota:** log why no PR workflow run qualifies ([#1234](https://github.com/OGKevin/cadmus/issues/1234)) ([ea1b51e](https://github.com/OGKevin/cadmus/commit/ea1b51efd57b602f729e6fe136fb7e0016e38f89))
+- **RTC:** handle rtc scheduling limits ([#1254](https://github.com/OGKevin/cadmus/issues/1254)) ([695a9c8](https://github.com/OGKevin/cadmus/commit/695a9c85b4aef0f447635db8edcf3197efe5d3e8))
+- **rtc:** log the no-IRQ trace once per idle period ([#1255](https://github.com/OGKevin/cadmus/issues/1255)) ([8ded635](https://github.com/OGKevin/cadmus/commit/8ded635f80c2058916ddc3c0916ccc34ea95c634))
+- **sd card:** right storage path ([#1151](https://github.com/OGKevin/cadmus/issues/1151)) ([18cb4a7](https://github.com/OGKevin/cadmus/commit/18cb4a723dbfc66c160ef4919d28b21ea328e23e))
+- **storybook:** inject Next 16 parentRenderTree ([#1112](https://github.com/OGKevin/cadmus/issues/1112)) ([5e0bd62](https://github.com/OGKevin/cadmus/commit/5e0bd62d1661d9f1b09e333dcdd306a64f93e7b1))
+- **suspend:** cap deep-idle retries and fall back to classic ([#1203](https://github.com/OGKevin/cadmus/issues/1203)) ([43f184e](https://github.com/OGKevin/cadmus/commit/43f184e4bf047b3dc8c5e9f378562e46fa8a45c9))
+- **suspend:** release kernel wake lock during suspend cycles ([#1219](https://github.com/OGKevin/cadmus/issues/1219)) ([8b025dd](https://github.com/OGKevin/cadmus/commit/8b025dd78472dc1d7b4fae14bf13aa54606e0a85))
+- **suspend:** run a deferred Auto Suspend on Sleep release ([#1248](https://github.com/OGKevin/cadmus/issues/1248)) ([f67aba7](https://github.com/OGKevin/cadmus/commit/f67aba748ba78b05c4fa11b7613a6e4b3d42dd34))
+- **sysinfo:** show available memory and idle-adjusted load ([#1277](https://github.com/OGKevin/cadmus/issues/1277)) ([0d0f2f4](https://github.com/OGKevin/cadmus/commit/0d0f2f4256536cbbe05f7a1470564967d85c25fc))
+- **thirdparty:** pin html5ever submodule to cadmus branch ([#1143](https://github.com/OGKevin/cadmus/issues/1143)) ([d24fe49](https://github.com/OGKevin/cadmus/commit/d24fe49f8593b5e252af3f467db879c2741f973f))
+- **usb-share:** exit directly when the host unplugs ([#1249](https://github.com/OGKevin/cadmus/issues/1249)) ([6b0a616](https://github.com/OGKevin/cadmus/commit/6b0a616cbd7d13a5236e136bfa95afc212783bec)), closes [#1215](https://github.com/OGKevin/cadmus/issues/1215)
+- **web:** show the API explorer playground only on a device ([#1281](https://github.com/OGKevin/cadmus/issues/1281)) ([6180e73](https://github.com/OGKevin/cadmus/commit/6180e737bf39e74b66d5d4c92259d0044411faa8))
+- **wifi:** go online on dhcpcd lease events ([#1237](https://github.com/OGKevin/cadmus/issues/1237)) ([50d4a27](https://github.com/OGKevin/cadmus/commit/50d4a273a3b3247cd297ad898334feba10e6d228))
+
+### Performance Improvements
+
+- **dictionary:** batch index inserts into multi-row statements ([#1205](https://github.com/OGKevin/cadmus/issues/1205)) ([26ec5f1](https://github.com/OGKevin/cadmus/commit/26ec5f1a06df75b413eb433a47c5c577a64c4cc8))
+- **startup:** start up is now faster for users with indexed dictionaries ([3f6a950](https://github.com/OGKevin/cadmus/commit/3f6a9504522631aa8015a19655a7d7930f85215f))
+
+### Code Refactoring
+
+- **ui:** unify orientation settings into one Rotation submenu ([#1185](https://github.com/OGKevin/cadmus/issues/1185)) ([df2692f](https://github.com/OGKevin/cadmus/commit/df2692f57c46e2942d3118a72912452853358a66))
+
 ## [0.12.0](https://github.com/OGKevin/cadmus/compare/v0.11.0...v0.12.0) (2026-10-05)
 
 ### ⚠ BREAKING CHANGES
