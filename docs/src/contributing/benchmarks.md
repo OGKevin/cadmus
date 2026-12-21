@@ -87,7 +87,8 @@ processing and dithering. It is a criterion target with `harness = false` and
 MediaTek `hwtcon` driver. It is not part of `cadmuscli bench` on the host.
 
 On the device, freeze Cadmus with `kill -STOP $(pidof cadmus)`, then run the
-full matrix from the host and resume Cadmus with `kill -CONT` afterwards:
+full matrix from the host and resume Cadmus with `kill -CONT $(pidof cadmus)`
+afterwards:
 
 ```sh
 cadmuscli kobo bench --bench eink_update -- --force

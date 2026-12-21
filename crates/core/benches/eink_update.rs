@@ -407,6 +407,7 @@ struct Session {
     report: Value,
     colour: bool,
     markers: BTreeSet<u32>,
+    outstanding: Option<u32>,
     turn: u64,
 }
 
@@ -439,15 +440,17 @@ impl Session {
             report,
             colour,
             markers: BTreeSet::new(),
+            outstanding: None,
             turn: 0,
         })
     }
 
-    fn probe(&mut self, case: &Case) -> Option<String> {
+    fn probe(&mut self, case: &Case) -> Result<Option<String>> {
         let Self {
             runtime,
             framebuffer,
             markers,
+            outstanding,
             ..
         } = self;
         let (width, height) = framebuffer.dims();
@@ -460,13 +463,15 @@ impl Session {
             case.flags(),
         ) {
             Ok(token) => token,
-            Err(error) => return Some(format!("driver rejected the update: {error:#}")),
+            Err(error) => return Ok(Some(format!("driver rejected the update: {error:#}"))),
         };
         markers.insert(token);
-        match runtime.block_on(framebuffer.wait(token)) {
-            Ok(_) => None,
-            Err(error) => Some(format!("driver failed the update: {error:#}")),
-        }
+        *outstanding = Some(token);
+        runtime
+            .block_on(framebuffer.wait(token))
+            .map_err(|error| anyhow!("driver failed the update: {error:#}"))?;
+        *outstanding = None;
+        Ok(None)
     }
 
     fn measure(
@@ -479,6 +484,7 @@ impl Session {
             runtime,
             framebuffer,
             markers,
+            outstanding,
             turn,
             ..
         } = self;
@@ -503,12 +509,15 @@ impl Session {
             )?;
             let call = start.elapsed();
             markers.insert(token);
+            *outstanding = Some(token);
             let mut timed = call;
             let mut accepted = None;
             let mut finished = None;
             if !matches!(case.wait, Wait::NoWait) {
                 if let Err(error) = runtime.block_on(framebuffer.wait_for_submission(token)) {
-                    let _ = runtime.block_on(framebuffer.wait(token));
+                    if runtime.block_on(framebuffer.wait(token)).is_ok() {
+                        *outstanding = None;
+                    }
                     return Err(error);
                 }
                 let elapsed = start.elapsed();
@@ -518,6 +527,7 @@ impl Session {
                 }
             }
             runtime.block_on(framebuffer.wait(token))?;
+            *outstanding = None;
             if matches!(case.wait, Wait::Complete) {
                 let elapsed = start.elapsed();
                 finished = Some(elapsed);
@@ -561,13 +571,21 @@ impl Session {
         let Self {
             runtime,
             framebuffer,
+            outstanding,
             ..
         } = self;
+        if let Some(token) = outstanding.take() {
+            runtime.block_on(framebuffer.wait(token)).map_err(|error| {
+                anyhow!("waiting for the outstanding update {token} before cleanup: {error:#}")
+            })?;
+        }
         let (width, height) = framebuffer.dims();
         let rect = Size::Full.rect(width, height);
         framebuffer.clear(WHITE);
         let token = framebuffer.send_update_raw(&rect, HWTCON_WAVEFORM_MODE_GC16, 0, 0)?;
+        *outstanding = Some(token);
         runtime.block_on(framebuffer.wait(token))?;
+        *outstanding = None;
         Ok(())
     }
 }
@@ -630,9 +648,32 @@ fn report_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// Whether the arguments ask Criterion to render a report from stored samples.
+fn is_offline_report(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--load-baseline" || arg.starts_with("--load-baseline="))
+}
+
+/// Renders Criterion's report from copied samples without touching the panel.
+fn offline_report() -> Result<()> {
+    let mut criterion = Criterion::default().with_plots().configure_from_args();
+    for case in matrix() {
+        let name = case.name();
+        criterion.bench_function(&name, |bencher| {
+            bencher.iter_custom(|_| Duration::ZERO);
+        });
+    }
+    criterion.final_summary();
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if is_offline_report(&args) {
+        return offline_report();
+    }
     install_signal_handlers()?;
-    let options = Options::parse(std::env::args().skip(1))?;
+    let options = Options::parse(args.into_iter())?;
     let cases = matrix();
     if options.list {
         for case in &cases {
@@ -675,8 +716,17 @@ fn main() -> Result<()> {
         }
         let reason = match case.unsupported(session.colour) {
             Some(reason) => Some(reason.to_owned()),
-            None => session.probe(case),
+            None => match session.probe(case) {
+                Ok(reason) => reason,
+                Err(error) => {
+                    failure = Some(error);
+                    None
+                }
+            },
         };
+        if failure.is_some() {
+            break;
+        }
         if let Some(reason) = reason {
             eprintln!("skipping {name}: {reason}");
             skipped.push(json!({ "case": name, "reason": reason }));
@@ -688,8 +738,11 @@ fn main() -> Result<()> {
         }
         let samples = stages.entry(name.clone()).or_default();
         criterion.bench_function(&name, |bencher| {
-            bencher.iter_custom(
-                |iterations| match session.measure(case, iterations, samples) {
+            bencher.iter_custom(|iterations| {
+                if failure.is_some() {
+                    return Duration::ZERO;
+                }
+                match session.measure(case, iterations, samples) {
                     Ok(elapsed) => elapsed,
                     Err(error) => {
                         if failure.is_none() {
@@ -697,8 +750,8 @@ fn main() -> Result<()> {
                         }
                         Duration::ZERO
                     }
-                },
-            )
+                }
+            })
         });
         if failure.is_none() {
             failure = check_interrupted().err();

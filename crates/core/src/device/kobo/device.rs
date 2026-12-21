@@ -206,11 +206,9 @@ impl Device {
     /// Benchmark-only entry point. It detects the model exactly like
     /// [`Device::from_environment`], including the device-tree and `PRODUCT`
     /// fallbacks, then opens only the framebuffer through the same path,
-    /// mark, colour samples and model setup [`Model::device`] uses.
-    ///
-    /// The benchmark runs while Cadmus may be frozen with `SIGSTOP`, so it
-    /// must not open devices the frozen app already holds: constructing the
-    /// full device would fail opening the RTC with `EBUSY`.
+    /// mark and colour samples [`Model::device`] uses. It leaves the
+    /// framebuffer rotation as is: the paused app owns the display state and
+    /// would keep its cached geometry.
     #[cfg(feature = "bench")]
     pub async fn bench_panel() -> anyhow::Result<BenchPanel> {
         let model = Self::resolve_model().await;
@@ -223,8 +221,7 @@ impl Device {
                 "eink_update needs the MediaTek hwtcon driver (mark 11 or newer); device is mark {mark}"
             );
         }
-        let mut framebuffer = model.kobo_framebuffer1(mark)?;
-        model.configure_framebuffer(&mut framebuffer);
+        let framebuffer = model.kobo_framebuffer1(mark)?;
         Ok(BenchPanel {
             model,
             mark,
