@@ -35,6 +35,9 @@ docs/book/
 devenv.local.nix
 devenv.local.yaml
 
+# Kumo design skill, installed from upstream by devenv (task kumo-skill:install)
+/.agents/skills/kumo-design/
+
 # direnv
 .direnv
 

@@ -233,6 +233,13 @@
       "groupSlug": "website-non-major"
     },
     {
+      "description": "devenv.nix kumoVersion (upstream kumo-design skill tag) must move with the @cloudflare/kumo npm package; overrides the website non-major group",
+      "matchManagers": ["npm", "custom.regex"],
+      "matchDepNames": ["@cloudflare/kumo", "cloudflare/kumo"],
+      "groupName": "kumo",
+      "groupSlug": "kumo"
+    },
+    {
       "description": "Storybook visual baselines are generated in the Playwright image matching the playwright npm version; bump both together",
       "matchManagers": ["npm", "github-actions"],
       "matchPackageNames": ["playwright", "mcr.microsoft.com/playwright"],
@@ -377,6 +384,17 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "sudorandom/protoc-gen-connect-openapi",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Kumo release tag used to install the upstream kumo-design agent skill; pairs with the @cloudflare/kumo npm package",
+      "customType": "regex",
+      "managerFilePatterns": ["/^devenv\\.nix$/"],
+      "matchStrings": ["kumoVersion = \"(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "cloudflare/kumo",
+      "packageNameTemplate": "cloudflare/kumo",
+      "extractVersionTemplate": "^@cloudflare/kumo@(?<version>.+)$",
       "versioningTemplate": "semver"
     },
     {
