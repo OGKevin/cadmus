@@ -2,9 +2,12 @@
 //!
 //! The frame fills its own rectangle with a fill colour and a rounded border.
 //! The border takes room from the frame's edges, so the components it surrounds
-//! are laid out inside the border and never cover it. The corner radius and
-//! border thickness default to the values for the device's dpi, and the
-//! builders override them.
+//! are laid out inside the straight parts of the border. The corners are not
+//! reserved: the curve reaches further in than the border is thick, so content
+//! that paints into a corner covers it. Give such content padding, or a matching
+//! rounded corner as the close button of [`TitleBar`](super::TitleBar) has. The
+//! corner radius and border thickness default to the values for the device's
+//! dpi, and the builders override them.
 //!
 //! A frame is declared before the fields it surrounds, because painting follows
 //! field order.

@@ -11,7 +11,8 @@
 //! through [`AnyComponent::place`], which needs a [`Placement`] that only this
 //! module can construct. Components and views read rectangles
 //! ([`super::Children::rect`], [`LaidOut::get`]) and ask for a relayout instead
-//! of writing: [`super::Ctx::mark_layout_dirty`], `LegacyAdapter::relayout` or
+//! of writing: [`super::Ctx::mark_contents_dirty`],
+//! [`super::Ctx::mark_layout_dirty`], `LegacyAdapter::relayout` or
 //! `LegacyAdapter::resize`, or a [`super::Component::laid_out`] that returns
 //! true.
 //!
@@ -19,8 +20,8 @@
 //! desyncs a child from its parent, which taffy still places by style.
 //!
 //! How it is enforced: the field of [`Placement`] is private, and [`LaidOut`]
-//! has no public way to set a rectangle without one, so a stray write is a
-//! compile error.
+//! has no public way to take a chosen rectangle without one. It is not `Clone`
+//! either, so a rectangle cannot be copied from one component to another.
 //!
 //! The legacy exception: `View::rect_mut` stays on legacy views until the new
 //! top-level View type replaces the legacy trait.
@@ -32,7 +33,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use taffy::{AvailableSpace, Dimension, NodeId, Size, Style, TaffyResult, TaffyTree};
+use taffy::{AvailableSpace, Dimension, NodeId, Position, Size, Style, TaffyResult, TaffyTree};
 
 use super::node::{Kind, Node};
 use super::{AnyComponent, ComponentKey};
@@ -42,6 +43,22 @@ use crate::geom::{Point, Rectangle};
 /// The most passes [`Layout::compute`] runs while [`AnyComponent::laid_out`]
 /// keeps reporting changes. The rectangles of the last pass are kept either way.
 const MAX_LAYOUT_PASSES: usize = 3;
+
+/// How far apart, in pixels, an edge may be between a contents relayout and a
+/// full one. Taffy rounds the component's rectangle, and a contents relayout starts
+/// from the rounded one.
+const CONTENTS_TOLERANCE: i32 = 1;
+
+/// Which part of the tree a solve places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// The whole tree, whose root fills the bounds.
+    Tree,
+    /// The children of one component, whose own rectangle is the bounds. The
+    /// styles that its parent used to place it are ignored, because that
+    /// rectangle already accounts for them.
+    Contents,
+}
 
 /// Proof that the caller is the layout pass.
 ///
@@ -91,7 +108,18 @@ impl Placement {
 /// let panel = Panel { rect: LaidOut::default() };
 /// let width = panel.rect.width();
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// It is neither `Clone` nor `Copy`, so one component's rectangle cannot be
+/// given to another:
+///
+/// ```compile_fail
+/// use cadmus_core::view::component::LaidOut;
+///
+/// let owner = LaidOut::default();
+/// let child = owner;
+/// let sibling = owner;
+/// ```
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct LaidOut {
     rect: Rectangle,
     hidden: bool,
@@ -206,10 +234,55 @@ impl Layout {
         bounds: Rectangle,
         context: &mut AppContext,
     ) -> TaffyResult<()> {
+        self.run_passes(root, bounds, Extent::Tree, context)
+    }
+
+    /// Lays out the children of each component in `dirty` inside the rectangle that
+    /// component already has, and leaves the rest of the tree alone.
+    ///
+    /// The whole tree is laid out instead when one of them is not in the visible
+    /// tree any more. In tests and on the emulator the result is compared with a
+    /// full layout, and a difference panics: some component marked only its
+    /// contents dirty although its own size changed.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(bounds = ?bounds, dirty = dirty.len())))]
+    pub(super) fn compute_contents(
+        &mut self,
+        root: &mut dyn AnyComponent,
+        bounds: Rectangle,
+        dirty: &[ComponentKey],
+        context: &mut AppContext,
+    ) -> TaffyResult<()> {
+        for &key in dirty {
+            let mut result = Ok(());
+            let found = with_component(root, key, &mut |component| {
+                let rect = *component.rect();
+                result = self.run_passes(component, rect, Extent::Contents, context);
+            });
+            result?;
+            if !found {
+                return self.compute(root, bounds, context);
+            }
+        }
+        if cfg!(any(test, feature = "emulator")) {
+            self.solve_rects(root, bounds, Extent::Tree, context, true)?;
+            assert_placed_like(root, &self.rects);
+        }
+        Ok(())
+    }
+
+    /// Solves and runs the `laid_out` hooks until they report no change, at most
+    /// [`MAX_LAYOUT_PASSES`] times.
+    fn run_passes(
+        &mut self,
+        root: &mut dyn AnyComponent,
+        bounds: Rectangle,
+        extent: Extent,
+        context: &mut AppContext,
+    ) -> TaffyResult<()> {
         let strict = cfg!(any(test, feature = "emulator", feature = "deviceless"));
         let start = Instant::now();
         for pass in 1..=MAX_LAYOUT_PASSES {
-            self.solve(root, bounds, context, strict)?;
+            self.solve(root, bounds, extent, context, strict)?;
             if !run_laid_out_hooks(root, context) {
                 break;
             }
@@ -217,17 +290,33 @@ impl Layout {
                 tracing::warn!(passes = pass, "layout still changing after the last pass");
             }
         }
-        tracing::debug!(elapsed = ?start.elapsed(), "relayout");
+        tracing::debug!(elapsed = ?start.elapsed(), ?extent, "relayout");
         Ok(())
     }
 
-    /// Builds the taffy tree from borrowed layout nodes, solves it inside
-    /// `bounds`, drops the borrows and writes every rectangle back into the
-    /// fields. `strict` decides whether layout mistakes panic or are logged.
+    /// Solves the layout of `root` inside `bounds` and writes every rectangle back
+    /// into the fields. `strict` decides whether layout mistakes panic or are
+    /// logged.
     fn solve(
         &mut self,
         root: &mut dyn AnyComponent,
         bounds: Rectangle,
+        extent: Extent,
+        context: &mut AppContext,
+        strict: bool,
+    ) -> TaffyResult<()> {
+        self.solve_rects(&*root, bounds, extent, context, strict)?;
+        place_fields(root, &self.rects);
+        Ok(())
+    }
+
+    /// Builds the taffy tree from borrowed layout nodes, solves it inside `bounds`
+    /// and collects every rectangle in `self.rects`.
+    fn solve_rects(
+        &mut self,
+        root: &dyn AnyComponent,
+        bounds: Rectangle,
+        extent: Extent,
         context: &mut AppContext,
         strict: bool,
     ) -> TaffyResult<()> {
@@ -240,7 +329,7 @@ impl Layout {
             components: &mut components,
             mistakes: &mut mistakes,
         }
-        .build_component_node(&*root)?;
+        .build_component_node(root)?;
 
         let width = bounds.width() as f32;
         let height = bounds.height() as f32;
@@ -249,6 +338,16 @@ impl Layout {
             width: Dimension::length(width),
             height: Dimension::length(height),
         };
+        if extent == Extent::Contents {
+            let unplaced: Style = Style::default();
+            style.margin = unplaced.margin;
+            style.inset = unplaced.inset;
+            style.min_size = unplaced.min_size;
+            style.max_size = unplaced.max_size;
+            if matches!(style.position, Position::Absolute | Position::Fixed) {
+                style.position = Position::Relative;
+            }
+        }
         self.tree.set_style(root_node, style)?;
 
         let available = Size {
@@ -282,7 +381,6 @@ impl Layout {
             &mut self.rects,
         )?;
         report_layout_mistakes(&mistakes, strict);
-        place_fields(root, &self.rects);
         Ok(())
     }
 }
@@ -429,7 +527,12 @@ impl<'a> Builder<'a, '_> {
 }
 
 /// Records the absolute rectangle of each component node, including nodes
-/// nested in stacks and wrappers. Taffy locations are relative to the parent.
+/// nested in stacks and wrappers.
+///
+/// Taffy reports an in-flow node relative to its parent, but an absolutely
+/// positioned one relative to the ancestor that positions it. Such a node is
+/// therefore skipped under its parent and visited through that ancestor's
+/// hoisted children.
 fn collect_rects(
     tree: &TaffyTree<usize>,
     node: NodeId,
@@ -450,6 +553,14 @@ fn collect_rects(
         rects.insert(components[index].key(), Rectangle::new(min, max));
     }
     for child in tree.children(node)? {
+        if !matches!(
+            tree.style(child)?.position,
+            Position::Absolute | Position::Fixed
+        ) {
+            collect_rects(tree, child, min, components, rects)?;
+        }
+    }
+    for &child in tree.hoisted_children(node)? {
         collect_rects(tree, child, min, components, rects)?;
     }
     Ok(())
@@ -567,16 +678,60 @@ fn run_laid_out_hooks(component: &mut dyn AnyComponent, context: &mut AppContext
     changed
 }
 
+/// Runs `f` on the visible component that `key` names and returns whether there
+/// was one.
+fn with_component(
+    component: &mut dyn AnyComponent,
+    key: ComponentKey,
+    f: &mut dyn FnMut(&mut dyn AnyComponent),
+) -> bool {
+    if component.is_hidden() {
+        return false;
+    }
+    if component.key() == key {
+        f(component);
+        return true;
+    }
+    let mut found = false;
+    component.for_each_child(&mut |child| found = found || with_component(child, key, f));
+    found
+}
+
+/// Panics when a component is not where a full layout, whose rectangles are
+/// `expected`, would put it.
+fn assert_placed_like(component: &dyn AnyComponent, expected: &HashMap<ComponentKey, Rectangle>) {
+    let full = expected.get(&component.key());
+    let placed = (!component.is_hidden()).then(|| component.rect());
+    let same = match (placed, full) {
+        (Some(placed), Some(full)) => [
+            placed.min.x - full.min.x,
+            placed.min.y - full.min.y,
+            placed.max.x - full.max.x,
+            placed.max.y - full.max.y,
+        ]
+        .iter()
+        .all(|difference| difference.abs() <= CONTENTS_TOLERANCE),
+        (None, None) => true,
+        _ => false,
+    };
+    assert!(
+        same,
+        "a contents relayout left {} at {placed:?}, a full relayout puts it at {full:?}; \
+         call mark_layout_dirty when the component's own size can change",
+        component.kind(),
+    );
+    component.for_each_child_ref(&mut |child| assert_placed_like(child, expected));
+}
+
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
 
-    use taffy::FlexDirection;
+    use taffy::{FlexDirection, LengthPercentageAuto, Rect};
 
     use super::*;
     use crate::context::test_helpers::create_test_context;
-    use crate::view::component::node;
-    use crate::view::component::{Children, Component};
+    use crate::view::component::{Children, Component, Stack, node};
 
     #[derive(Component)]
     struct Leaf {
@@ -856,7 +1011,7 @@ mod tests {
         let mut missing = bad(Mode::Missing);
 
         Layout::new()
-            .solve(&mut missing, screen(), &mut context, false)
+            .solve(&mut missing, screen(), Extent::Tree, &mut context, false)
             .expect("layout");
 
         assert!(Children::is_hidden(&missing.second));
@@ -947,11 +1102,90 @@ mod tests {
         };
 
         Layout::new()
-            .solve(&mut root, screen(), &mut context, false)
+            .solve(&mut root, screen(), Extent::Tree, &mut context, false)
             .expect("layout");
 
         assert!(!Children::is_hidden(&root.content));
         assert!(Children::rect(&root.content).width() > 0);
+    }
+
+    /// A child pinned to the bottom right of whatever positions it.
+    #[derive(Component)]
+    #[component(output = Infallible)]
+    struct Pinned {
+        #[rect]
+        rect: LaidOut,
+        #[style]
+        style: Style,
+    }
+
+    /// Owns a pinned child inside a 300 pixel stack that is 100 pixels away
+    /// from the screen origin.
+    #[derive(Component)]
+    struct PinnedOwner {
+        #[rect]
+        rect: LaidOut,
+        #[child]
+        child: Pinned,
+        stack: Position,
+    }
+
+    impl Component for PinnedOwner {
+        type Output = Infallible;
+
+        fn layout(&self) -> Node<'_> {
+            let stack = Stack::row([node(&self.child)]).with_style(Style {
+                position: self.stack,
+                size: Size {
+                    width: Dimension::length(300.0),
+                    height: Dimension::length(300.0),
+                },
+                flex_shrink: 0.0,
+                ..Style::default()
+            });
+            Stack::row([stack.into()]).padding(100.0).into()
+        }
+    }
+
+    async fn pinned_rect(stack: Position) -> Rectangle {
+        let mut context = create_test_context().await;
+        let mut owner = PinnedOwner {
+            rect: LaidOut::default(),
+            child: Pinned {
+                rect: LaidOut::default(),
+                style: Style {
+                    position: Position::Absolute,
+                    inset: Rect {
+                        left: LengthPercentageAuto::auto(),
+                        right: LengthPercentageAuto::length(0.0),
+                        top: LengthPercentageAuto::auto(),
+                        bottom: LengthPercentageAuto::length(0.0),
+                    },
+                    size: Size {
+                        width: Dimension::length(50.0),
+                        height: Dimension::length(50.0),
+                    },
+                    ..Style::default()
+                },
+            },
+            stack,
+        };
+        Layout::new()
+            .compute(&mut owner, screen(), &mut context)
+            .expect("layout");
+        *owner.child.rect.get()
+    }
+
+    #[tokio::test]
+    async fn absolute_child_is_placed_from_the_ancestor_that_positions_it() {
+        assert_eq!(
+            pinned_rect(Position::Relative).await,
+            Rectangle::new(Point::new(350, 350), Point::new(400, 400))
+        );
+        assert_eq!(
+            pinned_rect(Position::Static).await,
+            Rectangle::new(Point::new(550, 750), Point::new(600, 800))
+        );
     }
 
     #[tokio::test]
@@ -963,5 +1197,154 @@ mod tests {
         Layout::new()
             .compute(&mut missing, screen(), &mut context)
             .expect("layout");
+    }
+
+    /// A column of a resizable header with a knob in it and a body below.
+    #[derive(Component)]
+    #[component(output = Infallible)]
+    struct Column {
+        #[rect]
+        rect: LaidOut,
+        #[child]
+        header: Header,
+        #[child]
+        body: Leaf,
+        #[style]
+        style: Style,
+    }
+
+    /// Pushed away from the corner by its margin and inset, so that a contents
+    /// relayout that applied them again would move it.
+    #[derive(Component)]
+    #[component(output = Infallible)]
+    struct Header {
+        #[rect]
+        rect: LaidOut,
+        #[child]
+        knob: Pinned,
+        #[style]
+        style: Style,
+    }
+
+    fn header_style(height: f32, position: Position) -> Style {
+        Style {
+            position,
+            size: Size {
+                width: Dimension::percent(0.5),
+                height: Dimension::length(height),
+            },
+            margin: Rect {
+                left: LengthPercentageAuto::length(20.0),
+                right: LengthPercentageAuto::length(0.0),
+                top: LengthPercentageAuto::length(30.0),
+                bottom: LengthPercentageAuto::length(0.0),
+            },
+            inset: Rect {
+                left: LengthPercentageAuto::length(7.0),
+                right: LengthPercentageAuto::auto(),
+                top: LengthPercentageAuto::length(9.0),
+                bottom: LengthPercentageAuto::auto(),
+            },
+            flex_shrink: 0.0,
+            ..Style::default()
+        }
+    }
+
+    fn knob_style(progress: f32) -> Style {
+        Style {
+            position: Position::Absolute,
+            inset: Rect {
+                left: LengthPercentageAuto::percent(progress),
+                right: LengthPercentageAuto::auto(),
+                top: LengthPercentageAuto::length(0.0),
+                bottom: LengthPercentageAuto::auto(),
+            },
+            size: Size {
+                width: Dimension::length(10.0),
+                height: Dimension::length(10.0),
+            },
+            ..Style::default()
+        }
+    }
+
+    async fn laid_out_column(position: Position) -> (Column, Layout, AppContext) {
+        let mut context = create_test_context().await;
+        let mut layout = Layout::new();
+        let mut column = Column {
+            rect: LaidOut::default(),
+            header: Header {
+                rect: LaidOut::default(),
+                knob: Pinned {
+                    rect: LaidOut::default(),
+                    style: knob_style(0.0),
+                },
+                style: header_style(100.0, position),
+            },
+            body: Leaf {
+                rect: LaidOut::default(),
+                height: 50.0,
+            },
+            style: Style {
+                flex_direction: FlexDirection::Column,
+                ..Style::default()
+            },
+        };
+        layout
+            .compute(&mut column, screen(), &mut context)
+            .expect("layout");
+        (column, layout, context)
+    }
+
+    #[tokio::test]
+    async fn contents_relayout_moves_the_children_and_nothing_else() {
+        for position in [Position::Relative, Position::Absolute] {
+            let (mut column, mut layout, mut context) = laid_out_column(position).await;
+            let header = *column.header.rect;
+            let body = *column.body.rect;
+            let knob = *column.header.knob.rect;
+            assert_eq!(header.min, Point::new(27, 39));
+
+            column.header.knob.style = knob_style(0.5);
+            let dirty = [AnyComponent::key(&column.header)];
+            layout
+                .compute_contents(&mut column, screen(), &dirty, &mut context)
+                .expect("layout");
+
+            assert_eq!(*column.header.rect, header);
+            assert_eq!(*column.body.rect, body);
+            assert_eq!(column.header.knob.rect.min.x, knob.min.x + 150);
+            assert_eq!(column.header.knob.rect.min.y, knob.min.y);
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "call mark_layout_dirty")]
+    async fn contents_relayout_of_a_component_that_resized_panics_in_tests() {
+        let (mut column, mut layout, mut context) = laid_out_column(Position::Relative).await;
+
+        column.header.style = header_style(200.0, Position::Relative);
+        let dirty = [AnyComponent::key(&column.header)];
+        let _ = layout.compute_contents(&mut column, screen(), &dirty, &mut context);
+    }
+
+    #[tokio::test]
+    async fn contents_relayout_of_an_unknown_component_lays_out_the_whole_tree() {
+        let (mut column, mut layout, mut context) = laid_out_column(Position::Relative).await;
+        let other = Leaf {
+            rect: LaidOut::default(),
+            height: 1.0,
+        };
+
+        column.header.style = header_style(200.0, Position::Relative);
+        layout
+            .compute_contents(
+                &mut column,
+                screen(),
+                &[AnyComponent::key(&other)],
+                &mut context,
+            )
+            .expect("layout");
+
+        assert_eq!(column.header.rect.height(), 200);
     }
 }

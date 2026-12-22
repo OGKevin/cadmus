@@ -75,8 +75,8 @@ impl SliderWithButtons {
     )]
     fn step(&mut self, amount: f32, ctx: &mut Ctx<Changed>) {
         self.slider.set_value(self.slider.value() + amount);
-        ctx.mark_layout_dirty();
-        ctx.request_paint(UpdateMode::Gui);
+        ctx.mark_child_contents_dirty(&self.slider);
+        ctx.request_paint(UpdateMode::FastMono);
         ctx.emit(Changed {
             value: self.slider.value(),
             status: FingerStatus::Up,
@@ -105,7 +105,7 @@ mod tests {
     use crate::input::DeviceEvent;
     use crate::view::Event;
     use crate::view::component::layout::Layout;
-    use crate::view::component::{Children, KOBO_SCREENS, Paint, dispatch};
+    use crate::view::component::{Children, KOBO_SCREENS, Owner, Paint, dispatch};
 
     fn screen(width: i32, height: i32) -> Rectangle {
         Rectangle::new(Point::new(0, 0), Point::new(width, height))
@@ -282,6 +282,8 @@ mod tests {
             mode: UpdateMode::FastMono,
             wait: false,
         }));
+        assert!(!ctx.pass.layout_dirty);
+        assert_eq!(ctx.pass.dirty_contents, vec![Owner::of(&swb.slider).key]);
     }
 
     #[tokio::test]

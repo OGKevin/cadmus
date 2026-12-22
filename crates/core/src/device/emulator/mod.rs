@@ -20,9 +20,9 @@ use crate::device::{
     DeviceCapabilities, DeviceIdentity, DeviceInput, DeviceLifecycle, DevicePaths, DeviceRotation,
     DeviceRuntime, EventOutcome, ExitStatus, InputSource,
 };
-use crate::framebuffer::{Framebuffer, UpdateMode};
+use crate::framebuffer::{Framebuffer, UpdateMode, is_clipped};
 use crate::frontlight::LightLevels;
-use crate::geom::{Axis, Point, Rectangle};
+use crate::geom::{Axis, Rectangle};
 use crate::gesture::GestureEvent;
 use crate::input::{ButtonCode, ButtonStatus, DeviceEvent, FingerStatus};
 use crate::settings::IntermKind;
@@ -362,9 +362,7 @@ unsafe impl Send for FBCanvas {}
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for FBCanvas {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let [red, green, blue] = color.rgb();
@@ -375,9 +373,7 @@ impl Framebuffer for FBCanvas {
     }
 
     fn set_blended_pixel(&mut self, x: u32, y: u32, color: Color, alpha: f32) {
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let [red, green, blue] = color.rgb();

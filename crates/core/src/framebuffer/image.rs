@@ -1,6 +1,6 @@
-use super::{Framebuffer, UpdateMode};
+use super::{Framebuffer, UpdateMode, is_clipped};
 use crate::color::{Color, WHITE};
-use crate::geom::{Point, Rectangle, lerp};
+use crate::geom::{Rectangle, lerp};
 use anyhow::{Context, Error, format_err};
 #[cfg(all(test, target_os = "linux"))]
 use std::collections::HashMap;
@@ -159,9 +159,7 @@ impl Framebuffer for Pixmap {
         if x >= self.width || y >= self.height {
             return;
         }
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         if self.data.is_empty() {
@@ -184,9 +182,7 @@ impl Framebuffer for Pixmap {
         if x >= self.width || y >= self.height {
             return;
         }
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         if self.data.is_empty() {

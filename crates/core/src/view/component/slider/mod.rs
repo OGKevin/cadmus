@@ -7,7 +7,8 @@
 //! with a margin. Rendering only draws into each component's own rectangle.
 //!
 //! While a finger is down on the slider it keeps the pointer, so dragging past
-//! the edge still moves the value to the end of the track.
+//! the edge still moves the value to the end of the track. Other fingers do not
+//! move it.
 
 use std::convert::Infallible;
 
@@ -147,7 +148,8 @@ pub struct Slider {
     value: f32,
     min_value: f32,
     max_value: f32,
-    active: bool,
+    /// The finger that holds the knob.
+    finger: Option<i32>,
     last_x: i32,
 }
 
@@ -189,7 +191,7 @@ impl Slider {
             value,
             min_value,
             max_value,
-            active: false,
+            finger: None,
             last_x: -1,
         };
         slider.sync();
@@ -282,7 +284,7 @@ impl Slider {
         });
         self.travel
             .knob
-            .set_fill(if self.active { BLACK } else { WHITE });
+            .set_fill(if self.finger.is_some() { BLACK } else { WHITE });
 
         let (inset, margin) = if self.value > (self.min_value + self.max_value) / 2.0 {
             (
@@ -341,7 +343,7 @@ impl Slider {
         self.update_value(x);
         self.sync();
         self.last_x = x;
-        ctx.mark_layout_dirty();
+        ctx.mark_contents_dirty();
         ctx.request_paint(UpdateMode::FastMono);
         ctx.emit(Changed {
             value: self.value,
@@ -356,43 +358,47 @@ impl Component for Slider {
     #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(event = ?evt, value = self.value), ret))]
     async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<Changed>) -> bool {
         let Event::Device(DeviceEvent::Finger {
-            status, position, ..
+            id,
+            status,
+            position,
+            ..
         }) = evt
         else {
             return false;
         };
+        let held = self.finger == Some(*id);
         let status = *status;
         match status {
             FingerStatus::Down => {
-                self.active = true;
+                self.finger = Some(*id);
                 self.drag_to(position.x, status, ctx);
                 true
             }
-            FingerStatus::Motion if self.active && position.x != self.last_x => {
+            FingerStatus::Motion if held && position.x != self.last_x => {
                 self.drag_to(position.x, status, ctx);
                 true
             }
-            FingerStatus::Up if self.active => {
-                self.active = false;
+            FingerStatus::Up if held => {
+                self.finger = None;
                 if position.x != self.last_x {
                     self.update_value(position.x);
                     self.last_x = position.x;
                 }
                 self.sync();
-                ctx.mark_layout_dirty();
-                ctx.request_paint(UpdateMode::Gui);
+                ctx.mark_contents_dirty();
+                ctx.request_paint(UpdateMode::FastMono);
                 ctx.emit(Changed {
                     value: self.value,
                     status,
                 });
                 true
             }
-            _ => self.active,
+            _ => held,
         }
     }
 
     fn captures_pointer(&self) -> bool {
-        self.active
+        self.finger.is_some()
     }
 
     fn render(&self, context: &mut AppContext) {
@@ -420,6 +426,7 @@ mod tests {
     use crate::context::test_helpers::create_test_context;
     use crate::geom::Point;
     use crate::view::component::Children;
+    use crate::view::component::Owner;
     use crate::view::component::layout::Layout;
     use crate::view::component::{KOBO_SCREENS, Paint, Pass, dispatch};
 
@@ -444,8 +451,12 @@ mod tests {
     }
 
     fn finger(status: FingerStatus, x: i32) -> Event {
+        finger_with_id(0, status, x)
+    }
+
+    fn finger_with_id(id: i32, status: FingerStatus, x: i32) -> Event {
         Event::Device(DeviceEvent::Finger {
-            id: 0,
+            id,
             time: 0.0,
             status,
             position: Point::new(x, 50),
@@ -502,6 +513,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_drag_lays_out_only_the_slider() {
+        let mut slider = placed_slider();
+        for (status, x) in [
+            (FingerStatus::Down, 100),
+            (FingerStatus::Motion, 500),
+            (FingerStatus::Up, 400),
+        ] {
+            let ctx = send(&mut slider, finger(status, x)).await;
+            assert!(!ctx.pass.layout_dirty, "{status:?}");
+            assert_eq!(
+                ctx.pass.dirty_contents,
+                vec![Owner::of(&slider).key],
+                "{status:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn captured_drag_past_the_edge_clamps_to_the_end() {
         let mut slider = placed_slider();
         send(&mut slider, finger(FingerStatus::Down, 100)).await;
@@ -516,6 +545,27 @@ mod tests {
         assert!(handled);
         assert_eq!(ctx.outputs.last().map(|c| c.value), Some(100.0));
         assert_eq!(slider.value(), 100.0);
+    }
+
+    #[tokio::test]
+    async fn another_finger_does_not_move_or_release_the_knob() {
+        let mut slider = placed_slider();
+        send(&mut slider, finger(FingerStatus::Down, 100)).await;
+        let held = slider.value();
+
+        for status in [FingerStatus::Motion, FingerStatus::Up] {
+            let mut ctx = Ctx::with_pass(Pass {
+                captured: true,
+                ..Pass::default()
+            });
+            assert!(!dispatch(&mut slider, &finger_with_id(1, status, 500), &mut ctx).await);
+            assert!(ctx.outputs.is_empty());
+            assert_eq!(slider.value(), held);
+            assert!(slider.captures_pointer());
+        }
+
+        send(&mut slider, finger(FingerStatus::Up, 100)).await;
+        assert!(!slider.captures_pointer());
     }
 
     #[test]

@@ -664,6 +664,11 @@ impl TestDevice {
         self.sleeps_safely_on_external_power = sleeps_safely;
     }
 
+    /// Sets the display density in dots per inch.
+    pub fn set_dpi(&mut self, dpi: u16) {
+        self.dpi = dpi;
+    }
+
     /// Builds the test device.
     pub async fn from_environment() -> anyhow::Result<Self> {
         Ok(Self::default())

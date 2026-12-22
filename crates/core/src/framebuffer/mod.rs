@@ -62,6 +62,23 @@ fn clipped_rect(rect: &Rectangle, clip: Option<Rectangle>) -> Option<Rectangle> 
     }
 }
 
+/// Whether drawing at a pixel is suppressed because it lies outside `clip`.
+#[inline]
+pub(crate) fn is_clipped(clip: Option<Rectangle>, x: u32, y: u32) -> bool {
+    clip.is_some_and(|clip| !clip.includes(Point::new(x as i32, y as i32)))
+}
+
+/// Where the `frame` part of a pixmap lands when its corner is drawn at `pt`.
+fn framed_dest(frame: &Rectangle, pt: Point) -> Rectangle {
+    Rectangle::new(
+        pt,
+        Point::new(
+            pt.x + frame.max.x - frame.min.x,
+            pt.y + frame.max.y - frame.min.y,
+        ),
+    )
+}
+
 /// Drawing and e-ink update surface.
 ///
 /// Uses `#[async_trait(?Send)]` because `wait` borrows `&self`. Kobo
@@ -265,14 +282,7 @@ pub trait Framebuffer {
     }
 
     fn draw_framed_pixmap(&mut self, pixmap: &Pixmap, rect: &Rectangle, pt: Point) {
-        let dest = Rectangle::new(
-            pt,
-            Point::new(
-                pt.x + rect.max.x - rect.min.x,
-                pt.y + rect.max.y - rect.min.y,
-            ),
-        );
-        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+        let Some(dest) = clipped_rect(&framed_dest(rect, pt), self.clip()) else {
             return;
         };
         for y in dest.min.y..dest.max.y {
@@ -297,14 +307,7 @@ pub trait Framebuffer {
             self.draw_framed_pixmap(pixmap, rect, pt);
             return;
         }
-        let dest = Rectangle::new(
-            pt,
-            Point::new(
-                pt.x + rect.max.x - rect.min.x,
-                pt.y + rect.max.y - rect.min.y,
-            ),
-        );
-        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+        let Some(dest) = clipped_rect(&framed_dest(rect, pt), self.clip()) else {
             return;
         };
         let rem_gray = 255.0 - gray;
@@ -330,14 +333,7 @@ pub trait Framebuffer {
     }
 
     fn draw_framed_pixmap_halftone(&mut self, pixmap: &Pixmap, rect: &Rectangle, pt: Point) {
-        let dest = Rectangle::new(
-            pt,
-            Point::new(
-                pt.x + rect.max.x - rect.min.x,
-                pt.y + rect.max.y - rect.min.y,
-            ),
-        );
-        let Some(dest) = clipped_rect(&dest, self.clip()) else {
+        let Some(dest) = clipped_rect(&framed_dest(rect, pt), self.clip()) else {
             return;
         };
         for y in dest.min.y..dest.max.y {

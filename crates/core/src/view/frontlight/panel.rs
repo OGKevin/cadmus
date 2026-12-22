@@ -91,33 +91,9 @@ impl Panel {
         let em = metrics.em as f32;
         let small = metrics.small;
 
-        let title = TitleBar::new("Frontlight", metrics.dpi).with_style(Style {
-            position: Position::Relative,
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            margin: Rect {
-                left: LengthPercentageAuto::length(-em),
-                right: LengthPercentageAuto::length(-em),
-                top: LengthPercentageAuto::length(-em),
-                bottom: LengthPercentageAuto::length(0.0),
-            },
-            padding: Rect {
-                left: LengthPercentage::length(0.0),
-                right: LengthPercentage::length(0.0),
-                top: LengthPercentage::length(em),
-                bottom: LengthPercentage::length(0.0),
-            },
-            ..fixed_height(small + metrics.em)
-        });
-
         let slider = |value: f32| {
             SliderWithButtons::new(value, 0.0, 100.0, metrics.dpi).with_style(fixed_height(small))
         };
-        let warmth = state
-            .natural_light
-            .then(|| slider(f32::from(state.levels.warmth)));
-        let warmth_label = state.natural_light.then(|| Label::new("Warmth"));
-
         let button_style = Style {
             size: Size {
                 width: Dimension::length((metrics.button_label_width + 2 * metrics.em) as f32),
@@ -126,55 +102,64 @@ impl Panel {
             flex_shrink: 0.0,
             ..Style::default()
         };
-        let save =
-            Button::new(Content::Text(String::from("Save"))).with_style(button_style.clone());
-        let guess = Button::new(Content::Text(String::from("Guess")))
-            .with_style(button_style)
-            .disabled(state.presets.len() < 2);
+        let frame_side = LengthPercentageAuto::length(em);
+        let presets_side =
+            LengthPercentageAuto::length((metrics.thickness + 4 * metrics.em) as f32);
 
-        let presets = if state.presets.is_empty() {
-            None
-        } else {
-            let side = LengthPercentageAuto::length((metrics.thickness + 4 * metrics.em) as f32);
-            Some(
+        Self {
+            rect: LaidOut::default(),
+            frame: Frame::new(metrics.dpi).with_style(Style {
+                flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
+                margin: Rect {
+                    left: frame_side,
+                    right: frame_side,
+                    top: LengthPercentageAuto::length(0.0),
+                    bottom: LengthPercentageAuto::length(0.0),
+                },
+                ..Style::default()
+            }),
+            title: TitleBar::new("Frontlight", metrics.dpi).with_style(Style {
+                position: Position::Relative,
+                justify_content: JustifyContent::CENTER,
+                align_items: AlignItems::CENTER,
+                margin: Rect {
+                    left: LengthPercentageAuto::length(-em),
+                    right: LengthPercentageAuto::length(-em),
+                    top: LengthPercentageAuto::length(-em),
+                    bottom: LengthPercentageAuto::length(0.0),
+                },
+                padding: Rect {
+                    left: LengthPercentage::length(0.0),
+                    right: LengthPercentage::length(0.0),
+                    top: LengthPercentage::length(em),
+                    bottom: LengthPercentage::length(0.0),
+                },
+                ..fixed_height(small + metrics.em)
+            }),
+            intensity_label: Label::new("Intensity"),
+            warmth_label: state.natural_light.then(|| Label::new("Warmth")),
+            intensity: slider(f32::from(state.levels.intensity)),
+            warmth: state
+                .natural_light
+                .then(|| slider(f32::from(state.levels.warmth))),
+            save: Button::new(Content::Text(String::from("Save"))).with_style(button_style.clone()),
+            guess: Button::new(Content::Text(String::from("Guess")))
+                .with_style(button_style)
+                .disabled(state.presets.len() < 2),
+            presets: (!state.presets.is_empty()).then(|| {
                 PresetsList::new(&state.presets, metrics.dpi)
                     .with_page(state.presets_page)
                     .with_style(Style {
                         margin: Rect {
-                            left: side,
-                            right: side,
+                            left: presets_side,
+                            right: presets_side,
                             top: LengthPercentageAuto::length(0.0),
                             bottom: LengthPercentageAuto::length(0.0),
                         },
                         ..fixed_height(small)
-                    }),
-            )
-        };
-
-        let side = LengthPercentageAuto::length(em);
-        let frame = Frame::new(metrics.dpi).with_style(Style {
-            flex_direction: FlexDirection::Column,
-            flex_shrink: 0.0,
-            margin: Rect {
-                left: side,
-                right: side,
-                top: LengthPercentageAuto::length(0.0),
-                bottom: LengthPercentageAuto::length(0.0),
-            },
-            ..Style::default()
-        });
-
-        Self {
-            rect: LaidOut::default(),
-            frame,
-            title,
-            intensity_label: Label::new("Intensity"),
-            warmth_label,
-            intensity: slider(f32::from(state.levels.intensity)),
-            warmth,
-            save,
-            guess,
-            presets,
+                    })
+            }),
             levels: state.levels,
             metrics: *metrics,
         }

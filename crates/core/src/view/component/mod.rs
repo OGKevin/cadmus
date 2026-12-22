@@ -21,23 +21,33 @@
 //! borrows. It then walks the fields mutably and calls [`AnyComponent::place`]
 //! with a [`Placement`], a token only the layout module can build. Components
 //! and views only read rectangles ([`Children::rect`], [`LaidOut::get`]) and
-//! ask for a relayout: [`Ctx::mark_layout_dirty`], `LegacyAdapter::relayout` or
-//! `LegacyAdapter::resize`, or a [`Component::laid_out`] that returns true.
+//! ask for a relayout: [`Ctx::mark_contents_dirty`], [`Ctx::mark_layout_dirty`],
+//! `LegacyAdapter::relayout` or `LegacyAdapter::resize`, or a
+//! [`Component::laid_out`] that returns true.
 //!
 //! Why: a rectangle written by hand would be overwritten by the next relayout,
 //! and it would desync a child from its parent, whose position taffy derives
 //! from the parent's style.
 //!
 //! How it is enforced: [`Placement`] has a private field, so only the layout
-//! module can construct one, and [`LaidOut`] sets its rectangle only through
-//! a `Placement`. The `#[rect]` field of a derived component is a `LaidOut`,
-//! so a stray write is a compile error.
+//! module can construct one, and [`LaidOut`] takes a chosen rectangle only
+//! through a `Placement`. The `#[rect]` field of a derived component is a
+//! `LaidOut`, which cannot be copied from one component to another. A component
+//! can still reset its own field to [`LaidOut::default`], because constructors
+//! need that value; the next layout writes it again.
 //!
 //! The legacy exception: `View::rect_mut` stays on legacy views until the new
 //! top-level View type replaces the legacy trait.
 //! A view that owns a [`LegacyAdapter`] returns its footprint, the area it
 //! draws, from both `rect` and `rect_mut`, and moves through `resize`, never by
 //! writing a component's rectangle.
+//!
+//! # How much is laid out again
+//!
+//! [`Ctx::mark_contents_dirty`] lays out one component's children inside the
+//! rectangle the component already has. [`Ctx::mark_layout_dirty`] lays out the
+//! whole tree. Use the first whenever the change cannot alter the component's own
+//! size, above all in a handler that runs for every finger motion.
 //!
 //! [`View`]: crate::view::View
 
@@ -261,7 +271,7 @@ struct Paint {
 /// a child's context and [`Ctx::absorb`] moves it back, so the state accumulates
 /// over one dispatch.
 #[derive(Default)]
-pub(super) struct Pass {
+struct Pass {
     /// Whether a component already claimed the positional event. Set by
     /// [`dispatch`] when the children of a component declined a positional event
     /// and the component is about to handle it itself. Every node dispatched
@@ -276,6 +286,11 @@ pub(super) struct Pass {
     /// [`Ctx::mark_layout_dirty`]; read by `LegacyAdapter::dispatch`, which
     /// relayouts after the dispatch.
     layout_dirty: bool,
+    /// The components whose children moved while their own rectangle stayed.
+    /// Written by [`Ctx::mark_contents_dirty`]; read by
+    /// `LegacyAdapter::dispatch`, which lays out only those subtrees unless
+    /// `layout_dirty` is set.
+    dirty_contents: Vec<ComponentKey>,
     /// The repaints requested during the dispatch. Written by
     /// [`Ctx::request_paint`]; read by `LegacyAdapter::dispatch`, which queues
     /// them as render data.
@@ -284,6 +299,22 @@ pub(super) struct Pass {
     /// Written by [`Ctx::request_paint`] for an interactive component; read by
     /// `LegacyAdapter::dispatch`, which schedules the flash.
     flashes: Vec<Rectangle>,
+}
+
+/// The component whose handler is running: where it is and which one it is.
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    rect: Rectangle,
+    key: ComponentKey,
+}
+
+impl Owner {
+    fn of<C: Children + 'static>(component: &C) -> Self {
+        Self {
+            rect: *Children::rect(component),
+            key: AnyComponent::key(component),
+        }
+    }
 }
 
 /// Per-event context. Collects outputs, paint requests and layout dirtiness
@@ -300,11 +331,11 @@ pub struct Ctx<O> {
     outputs: Vec<O>,
     /// The dispatch state shared with every child context, see [`Pass`].
     pass: Pass,
-    /// The rectangle that [`Ctx::request_paint`] repaints: the component whose
-    /// handler is running. Written by [`dispatch`] before it dispatches children
-    /// and again before the component handles the event itself. `None` outside
-    /// a dispatch.
-    owner: Option<Rectangle>,
+    /// The component whose handler is running, which [`Ctx::request_paint`]
+    /// repaints and [`Ctx::mark_contents_dirty`] lays out. Written by [`dispatch`]
+    /// before it dispatches children and again before the component handles the
+    /// event itself. `None` outside a dispatch.
+    owner: Option<Owner>,
     /// Whether the component that owns this context repaints interactively, see
     /// [`Refresh::Interactive`]. Written by [`dispatch`] from the component's
     /// refresh; read by [`Ctx::request_paint`].
@@ -337,7 +368,7 @@ impl<O> Ctx<O> {
     /// requested mode is then not used. Outside a dispatch there is no component
     /// rectangle to paint, so the request is dropped.
     pub fn request_paint(&mut self, mode: UpdateMode) {
-        if let Some(rect) = self.owner {
+        if let Some(Owner { rect, .. }) = self.owner {
             if self.interactive {
                 self.pass.paints.push(Paint {
                     rect,
@@ -355,7 +386,42 @@ impl<O> Ctx<O> {
         }
     }
 
-    /// Marks the component tree's layout as stale. The adapter relayouts after dispatch.
+    /// Marks the children of the component whose handler is running as stale. After
+    /// the dispatch the adapter lays out that subtree alone, inside the rectangle
+    /// the component already has.
+    ///
+    /// Use it when the change cannot alter the component's own size: a slider whose
+    /// knob moved, or any component whose size comes from its parent or from a
+    /// fixed style. When the size can change, such as a label that gets a longer
+    /// text inside a container that fits its content, call
+    /// [`Ctx::mark_layout_dirty`], because the siblings have to move too. The
+    /// emulator and the tests compare the result with a full relayout and panic
+    /// when they differ.
+    ///
+    /// Outside a dispatch the component is unknown, so the whole tree is marked.
+    pub fn mark_contents_dirty(&mut self) {
+        match self.owner {
+            Some(Owner { key, .. }) => self.mark_dirty_contents_of(key),
+            None => self.mark_layout_dirty(),
+        }
+    }
+
+    /// Marks the children of `child` as stale, as if `child` had called
+    /// [`Ctx::mark_contents_dirty`]. An owner that changes one child uses it to
+    /// leave the others where they are.
+    pub fn mark_child_contents_dirty<C: Children + 'static>(&mut self, child: &C) {
+        self.mark_dirty_contents_of(AnyComponent::key(child));
+    }
+
+    fn mark_dirty_contents_of(&mut self, key: ComponentKey) {
+        if !self.pass.dirty_contents.contains(&key) {
+            self.pass.dirty_contents.push(key);
+        }
+    }
+
+    /// Marks the whole component tree's layout as stale. The adapter relayouts
+    /// after dispatch. Prefer [`Ctx::mark_contents_dirty`] when the component keeps
+    /// its own size.
     pub fn mark_layout_dirty(&mut self) {
         self.pass.layout_dirty = true;
     }
@@ -620,7 +686,7 @@ fn reaches(rect: &Rectangle, position: Option<Point>, captured_drag: bool, claim
 #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(event = ?evt), ret))]
 pub async fn dispatch<C>(component: &mut C, evt: &Event, ctx: &mut Ctx<C::Output>) -> bool
 where
-    C: Children,
+    C: Children + 'static,
 {
     if component.is_hidden() {
         return false;
@@ -632,7 +698,8 @@ where
         return false;
     }
     let interactive = matches!(refresh_of(component), Refresh::Interactive);
-    ctx.owner = Some(rect);
+    let owner = Owner::of(component);
+    ctx.owner = Some(owner);
     ctx.interactive = interactive;
     if component.dispatch_children(evt, ctx).await {
         return true;
@@ -640,7 +707,7 @@ where
     if position.is_some() && !captured_drag {
         ctx.pass.claimed = true;
     }
-    ctx.owner = Some(rect);
+    ctx.owner = Some(owner);
     ctx.interactive = interactive;
     let handled = component.handle_event(evt, ctx).await;
     if captured_drag && handled {

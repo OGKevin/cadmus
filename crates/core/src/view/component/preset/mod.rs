@@ -1,6 +1,6 @@
 //! The saved frontlight presets as a paged row of times.
 //!
-//! A preset is drawn as its time of day. A finger down inverts it until the
+//! A preset is drawn as its time of day. A finger down inverts it until that
 //! finger lifts. A tap loads it, and a short hold asks the owner for the menu
 //! that removes it. The presets fill a row and turn in pages.
 //!
@@ -66,7 +66,8 @@ pub struct Preset {
     rect: LaidOut,
     #[child]
     label: Label,
-    active: bool,
+    /// The finger that holds the preset down.
+    finger: Option<i32>,
     metrics: Option<Metrics>,
 }
 
@@ -75,14 +76,14 @@ impl Preset {
         Self {
             rect: LaidOut::default(),
             label: Label::new(name),
-            active: false,
+            finger: None,
             metrics,
         }
     }
 
-    fn set_active(&mut self, active: bool) {
-        self.active = active;
-        let color = if active {
+    fn set_finger(&mut self, finger: Option<i32>) {
+        self.finger = finger;
+        let color = if finger.is_some() {
             TEXT_INVERTED_HARD[1]
         } else {
             TEXT_NORMAL[1]
@@ -96,22 +97,19 @@ impl Component for Preset {
 
     async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<PresetOutput>) -> bool {
         match evt {
-            Event::Device(DeviceEvent::Finger {
-                status: FingerStatus::Down,
-                ..
-            }) => {
-                self.set_active(true);
-                ctx.request_paint(UpdateMode::Fast);
-                true
-            }
-            Event::Device(DeviceEvent::Finger {
-                status: FingerStatus::Up,
-                ..
-            }) if self.active => {
-                self.set_active(false);
-                ctx.request_paint(UpdateMode::Gui);
-                true
-            }
+            Event::Device(DeviceEvent::Finger { id, status, .. }) => match status {
+                FingerStatus::Down => {
+                    self.set_finger(Some(*id));
+                    ctx.request_paint(UpdateMode::FastMono);
+                    true
+                }
+                FingerStatus::Up if self.finger == Some(*id) => {
+                    self.set_finger(None);
+                    ctx.request_paint(UpdateMode::FastMono);
+                    true
+                }
+                _ => false,
+            },
             Event::Gesture(GestureEvent::Tap(_)) => {
                 ctx.emit(PresetOutput::Load);
                 true
@@ -126,7 +124,7 @@ impl Component for Preset {
 
     fn render(&self, context: &mut AppContext) {
         let (fb, _, dpi) = context.framebuffer_and_fonts();
-        let (scheme, radius) = if self.active {
+        let (scheme, radius) = if self.finger.is_some() {
             (
                 TEXT_INVERTED_HARD,
                 scale_by_dpi(BORDER_RADIUS_MEDIUM, dpi) as i32,
@@ -164,7 +162,7 @@ impl Component for Preset {
     }
 
     fn captures_pointer(&self) -> bool {
-        self.active
+        self.finger.is_some()
     }
 }
 
@@ -394,7 +392,7 @@ mod tests {
         let mut ctx = Ctx::new();
 
         assert!(dispatch(&mut preset, &finger(FingerStatus::Down, point), &mut ctx).await);
-        assert!(preset.active);
+        assert_eq!(preset.finger, Some(0));
         assert!(Component::captures_pointer(&preset));
         assert!(
             ctx.pass
@@ -405,7 +403,7 @@ mod tests {
 
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut preset, &finger(FingerStatus::Up, point), &mut ctx).await);
-        assert!(!preset.active);
+        assert_eq!(preset.finger, None);
         assert!(!Component::captures_pointer(&preset));
         assert!(ctx.pass.paints.contains(&Paint {
             rect: *preset.rect,
@@ -413,6 +411,28 @@ mod tests {
             wait: false,
         }));
         assert!(ctx.outputs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn another_finger_lifting_keeps_a_preset_pressed() {
+        let mut preset = Preset::new("00:00".to_owned(), None);
+        preset.rect = LaidOut::at(bounds(100, 50));
+        let point = center(&preset.rect);
+        dispatch(
+            &mut preset,
+            &finger(FingerStatus::Down, point),
+            &mut Ctx::new(),
+        )
+        .await;
+
+        let other = Event::Device(DeviceEvent::Finger {
+            id: 1,
+            time: 0.0,
+            status: FingerStatus::Up,
+            position: point,
+        });
+        assert!(!dispatch(&mut preset, &other, &mut Ctx::new()).await);
+        assert!(Component::captures_pointer(&preset));
     }
 
     fn swipe(dir: Dir, start: Point) -> Event {
