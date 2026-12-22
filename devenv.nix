@@ -27,6 +27,12 @@ let
   # Renovate bumps both together (renovate.jsonc, group `kumo`).
   kumoVersion = "2.20.0";
 
+  # Fumadocs release whose upstream `fumadocs` agent skill is installed on shell
+  # enter. Renovate bumps it with the website's fumadocs packages (renovate.jsonc,
+  # group `fumadocs`). The skill first shipped in this release, so it can be
+  # ahead of website/package-lock.json.
+  fumadocsVersion = "16.20.4";
+
   openHtml =
     path:
     if isLinux then
@@ -1168,6 +1174,31 @@ in
       status = ''
         test -f "${config.devenv.root}/.agents/skills/kumo-design/SKILL.md" &&
           test "$(cat "${config.devenv.root}/.agents/skills/kumo-design/.version" 2>/dev/null)" = "${kumoVersion}"
+      '';
+      before = [ "devenv:enterShell" ];
+    };
+
+    # Install the upstream `fumadocs` skill from the Fumadocs release tag
+    # matching fumadocsVersion. Output is gitignored. A fetch failure warns
+    # instead of blocking shell entry.
+    "fumadocs-skill:install" = {
+      exec = ''
+        dir="${config.devenv.root}/.agents/skills/fumadocs"
+        mkdir -p "$dir"
+        tmp="$(mktemp)"
+        if ${pkgs.curl}/bin/curl -fsSL --retry 2 -o "$tmp" \
+          "https://raw.githubusercontent.com/fuma-nama/fumadocs/fumadocs%40${fumadocsVersion}/skills/fumadocs/SKILL.md"; then
+          mv "$tmp" "$dir/SKILL.md"
+          chmod 644 "$dir/SKILL.md"
+          echo "${fumadocsVersion}" > "$dir/.version"
+        else
+          rm -f "$tmp"
+          echo "warning: could not install the fumadocs skill (${fumadocsVersion})" >&2
+        fi
+      '';
+      status = ''
+        test -f "${config.devenv.root}/.agents/skills/fumadocs/SKILL.md" &&
+          test "$(cat "${config.devenv.root}/.agents/skills/fumadocs/.version" 2>/dev/null)" = "${fumadocsVersion}"
       '';
       before = [ "devenv:enterShell" ];
     };

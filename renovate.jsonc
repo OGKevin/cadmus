@@ -241,6 +241,18 @@
       "groupSlug": "kumo"
     },
     {
+      "description": "devenv.nix fumadocsVersion (upstream fumadocs skill tag) must move with the website fumadocs npm packages; overrides the website non-major group",
+      "matchManagers": ["npm", "custom.regex"],
+      "matchDepNames": [
+        "fumadocs-core",
+        "fumadocs-ui",
+        "fumadocs-openapi",
+        "fuma-nama/fumadocs"
+      ],
+      "groupName": "fumadocs",
+      "groupSlug": "fumadocs"
+    },
+    {
       "description": "Storybook visual baselines are generated in the Playwright image matching the playwright npm version; bump both together",
       "matchManagers": ["npm", "github-actions"],
       "matchPackageNames": ["playwright", "mcr.microsoft.com/playwright"],
@@ -396,6 +408,17 @@
       "depNameTemplate": "cloudflare/kumo",
       "packageNameTemplate": "cloudflare/kumo",
       "extractVersionTemplate": "^@cloudflare/kumo@(?<version>.+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Fumadocs release tag used to install the upstream fumadocs agent skill; pairs with the website fumadocs npm packages",
+      "customType": "regex",
+      "managerFilePatterns": ["/^devenv\\.nix$/"],
+      "matchStrings": ["fumadocsVersion = \"(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "fuma-nama/fumadocs",
+      "packageNameTemplate": "fuma-nama/fumadocs",
+      "extractVersionTemplate": "^fumadocs@(?<version>.+)$",
       "versioningTemplate": "semver"
     },
     {

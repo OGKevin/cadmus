@@ -38,6 +38,9 @@ devenv.local.yaml
 # Kumo design skill, installed from upstream by devenv (task kumo-skill:install)
 /.agents/skills/kumo-design/
 
+# Fumadocs skill, installed from upstream by devenv (task fumadocs-skill:install)
+/.agents/skills/fumadocs/
+
 # direnv
 .direnv
 

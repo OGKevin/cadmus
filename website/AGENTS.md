@@ -20,6 +20,20 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   both files are far too large to read whole.
 - `USAGE.md` and the registry can lag the skill. Where they disagree, the skill wins.
 
+## Fumadocs
+
+- Load the `fumadocs` skill before changing the API explorer. It is not committed: devenv
+  installs it from the upstream `fuma-nama/fumadocs` repo into `.agents/skills/fumadocs/` at
+  the tag matching `fumadocsVersion` in `devenv.nix` (task `fumadocs-skill:install`), so it
+  only exists after entering the devenv shell.
+- Fumadocs serves only the API explorer (`app/(explorer)/[locale]/` and
+  `components/api-explorer/`); the user guide is still mdBook under `docs/src`.
+- Installed types under `node_modules/fumadocs-*` win over online docs and examples when they
+  disagree.
+- Production builds use `output: "export"`, so a search route must be static or client-side;
+  dynamic server routes do not work. Search is disabled in the explorer layout.
+- Kumo-styled UI also needs the `kumo-design` skill.
+
 ## Storybook stories
 
 Stories live next to the component as `website/components/<name>/index.stories.tsx`. Storybook

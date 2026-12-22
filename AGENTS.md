@@ -30,6 +30,7 @@ For workflows, load the matching skill from [`.agents/skills/`](.agents/skills/)
 | `fetch-cadmus-logs`   | Look up Cadmus logs and traces by run ID                    |
 | `list-cadmus-devices` | Discover Cadmus devices on the LAN via mDNS                 |
 | `kumo-design`         | Design or review Kumo UI in `website/` (devenv installs it) |
+| `fumadocs`            | Build or change Fumadocs UI in `website/` (devenv installs) |
 
 ## Testing
 
