@@ -126,10 +126,13 @@ pub fn lease(attr: TokenStream, item: TokenStream) -> TokenStream {
     TokenStream::from(quote! { #input_fn })
 }
 
-/// Derives `Children` for a struct, visiting and dispatching its `#[child]` fields
-/// and exposing its `#[rect]` field.
+/// Derives `Children` for a struct, visiting its `#[child]` fields in declaration
+/// order, dispatching them in reverse, and exposing its `#[rect]` field.
+/// `#[child]` accepts `T`, `Option<T>` and `Vec<T>`. A child wired with
+/// `#[child(on = path)]` delivers its outputs to that owner handler; an unwired
+/// child must have `Output = Infallible`.
 /// `#[component(interactive)]` declares that the component's repaints are interactive.
-/// `#[component(message = Type)]` also implements `Component` with that message type,
+/// `#[component(output = Type)]` also implements `Component` with that output type,
 /// and a field marked `#[style]` supplies `Component::style` by cloning it.
 #[proc_macro_derive(Component, attributes(child, rect, style, component))]
 pub fn derive_component(input: TokenStream) -> TokenStream {

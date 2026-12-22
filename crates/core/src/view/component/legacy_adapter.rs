@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::layout::Layout;
-use super::{Children, Component, Ctx, Pass, dispatch, pointer_captured, render_tree};
+use super::{Children, Ctx, Pass, dispatch, pointer_captured, render_tree};
 use crate::device::AppContext;
 use crate::framebuffer::UpdateMode;
 use crate::geom::Rectangle;
@@ -32,21 +32,21 @@ const FLASH_COUNT: u8 = 2;
 /// legacy calls into component calls.
 ///
 /// Two ways out of the tree exist. An adapter placed in a legacy `children` list
-/// maps each root message to a global [`Event`] with the mapper given to
+/// maps each root output to a global [`Event`] with the mapper given to
 /// [`LegacyAdapter::new`]. A legacy view that owns the adapter as a field calls
-/// [`LegacyAdapter::dispatch`] instead and handles the returned messages itself.
+/// [`LegacyAdapter::dispatch`] instead and handles the returned outputs itself.
 ///
 /// Resizing relayouts the tree. Dispatch relayouts only when a component marked
 /// the layout dirty, and turns recorded paint requests into [`RenderData`].
 pub struct LegacyAdapter<C>
 where
-    C: Component,
+    C: Children + 'static,
 {
     id: Id,
     rect: Rectangle,
     children: Vec<Box<dyn View>>,
     component: C,
-    mapper: Box<dyn Fn(C::Message) -> Option<Event>>,
+    mapper: Box<dyn Fn(C::Output) -> Option<Event>>,
     layout: Layout,
     pending_flash: Vec<Rectangle>,
     flashing: Vec<Rectangle>,
@@ -57,19 +57,19 @@ where
 
 impl<C> LegacyAdapter<C>
 where
-    C: Component + Children<<C as Component>::Message>,
+    C: Children + 'static,
 {
     /// Wraps `component` so it can live in the legacy tree at `rect`.
     ///
-    /// `mapper` turns each message the root component emits into a global
+    /// `mapper` turns each output the root component reports into a global
     /// [`Event`] pushed onto the legacy bus; returning `None` drops the
-    /// message. The component is not laid out yet: call
+    /// output. The component is not laid out yet: call
     /// [`LegacyAdapter::laid_out`], or let the first `resize` do it.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(rect = ?rect)))]
     pub fn new(
         component: C,
         rect: Rectangle,
-        mapper: impl Fn(C::Message) -> Option<Event> + 'static,
+        mapper: impl Fn(C::Output) -> Option<Event> + 'static,
     ) -> Self {
         Self {
             id: ID_FEEDER.next(),
@@ -171,21 +171,19 @@ where
     }
 
     /// Dispatches `evt` to the root component and returns whether it was handled,
-    /// together with the messages the root emitted, unmapped.
+    /// together with the outputs the root reported, unmapped.
     ///
-    /// Events the subtree sends to the application go onto `bus`. Paint requests
-    /// are queued on `rq`, flashes are scheduled, and the layout is recomputed
-    /// when a component marked it dirty. A settle event for this adapter runs one
-    /// flash step and returns no messages.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt)))]
+    /// Paint requests are queued on `rq`, flashes are scheduled, and the layout
+    /// is recomputed when a component marked it dirty. A settle event for this
+    /// adapter runs one flash step and returns no outputs.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, rq, context), fields(event = ?evt)))]
     pub async fn dispatch(
         &mut self,
         evt: &Event,
         hub: &Hub,
-        bus: &mut Bus,
         rq: &mut RenderQueue,
         context: &mut AppContext,
-    ) -> (bool, Vec<C::Message>) {
+    ) -> (bool, Vec<C::Output>) {
         if let Event::InteractiveSettle(id, generation) = evt
             && *id == self.id
         {
@@ -197,7 +195,8 @@ where
             ..Pass::default()
         });
         let handled = dispatch(&mut self.component, evt, &mut ctx).await;
-        let (messages, pass) = ctx.finish(bus);
+        let outputs = std::mem::take(&mut ctx.outputs);
+        let pass = ctx.pass;
         for paint in pass.paints {
             rq.add(if paint.wait {
                 RenderData::new(self.id, paint.rect, paint.mode)
@@ -211,7 +210,7 @@ where
         if pass.layout_dirty {
             self.relayout(context);
         }
-        (handled, messages)
+        (handled, outputs)
     }
 }
 
@@ -233,12 +232,12 @@ fn merge_overlapping(rects: Vec<Rectangle>) -> Vec<Rectangle> {
 /// component tree, so it keeps its [`crate::view::LegacyView`] marker. The
 /// `expect` goes away together with the legacy tree.
 #[expect(deprecated)]
-impl<C> crate::view::LegacyView for LegacyAdapter<C> where C: Component {}
+impl<C> crate::view::LegacyView for LegacyAdapter<C> where C: Children + 'static {}
 
 #[async_trait::async_trait(?Send)]
 impl<C> View for LegacyAdapter<C>
 where
-    C: Component + Children<<C as Component>::Message> + 'static,
+    C: Children + 'static,
 {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
     async fn handle_event(
@@ -249,15 +248,12 @@ where
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
-        let start = bus.len();
-        let (handled, messages) = self.dispatch(evt, hub, bus, rq, context).await;
-        let events = bus.split_off(start);
-        for message in messages {
-            if let Some(event) = (self.mapper)(message) {
+        let (handled, outputs) = self.dispatch(evt, hub, rq, context).await;
+        for output in outputs {
+            if let Some(event) = (self.mapper)(output) {
                 bus.push_back(event);
             }
         }
-        bus.extend(events);
         handled
     }
 
@@ -331,21 +327,21 @@ mod tests {
     use crate::framebuffer::UpdateMode;
     use crate::geom::Point;
     use crate::gesture::GestureEvent;
-    use crate::view::component::AnyComponent;
-    use crate::view::component::Refresh;
-    use crate::view::component::{LaidOut, Placement};
+    use crate::view::component::{AnyComponent, Component, LaidOut, Placement, Refresh};
     use crate::view::{handle_event, hub_channel};
 
+    #[derive(crate::view::component::Component)]
     struct Probe {
-        message: u8,
+        output: u8,
+        #[rect]
         rect: LaidOut,
         renders: Cell<u32>,
     }
 
     impl Probe {
-        fn new(message: u8) -> Self {
+        fn new(output: u8) -> Self {
             Self {
-                message,
+                output,
                 rect: LaidOut::at(rect()),
                 renders: Cell::new(0),
             }
@@ -353,34 +349,16 @@ mod tests {
     }
 
     impl Component for Probe {
-        type Message = u8;
+        type Output = u8;
 
         async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<u8>) -> bool {
             ctx.request_paint(UpdateMode::Gui);
-            ctx.emit(self.message);
+            ctx.emit(self.output);
             true
         }
 
         fn render(&self, _context: &mut AppContext) {
             self.renders.set(self.renders.get() + 1);
-        }
-    }
-
-    impl Children<u8> for Probe {
-        fn rect(&self) -> &Rectangle {
-            self.rect.get()
-        }
-
-        fn place(&mut self, rect: Rectangle, placement: Placement) {
-            self.rect.set(rect, placement);
-        }
-
-        fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn AnyComponent)) {}
-
-        fn for_each_child_ref(&self, _f: &mut dyn FnMut(&dyn AnyComponent)) {}
-
-        async fn dispatch_children(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
-            false
         }
     }
 
@@ -433,8 +411,8 @@ mod tests {
         Rectangle::new(Point::new(0, 0), Point::new(10, 10))
     }
 
-    fn focus_mapper(message: u8) -> Option<Event> {
-        (message == 7).then_some(Event::Focus(None))
+    fn focus_mapper(output: u8) -> Option<Event> {
+        (output == 7).then_some(Event::Focus(None))
     }
 
     #[tokio::test]
@@ -466,7 +444,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unmapped_message_is_dropped() {
+    async fn unmapped_output_is_dropped() {
         let (hub, _receiver) = hub_channel();
         let mut bus = Bus::new();
         let mut rq = RenderQueue::new();
@@ -586,7 +564,7 @@ mod tests {
     }
 
     impl Component for Node {
-        type Message = ();
+        type Output = ();
 
         async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<()>) -> bool {
             self.tracker.log.lock().expect("log lock").push(self.id);
@@ -639,7 +617,7 @@ mod tests {
         }
     }
 
-    impl Children<()> for Node {
+    impl Children for Node {
         fn rect(&self) -> &Rectangle {
             self.rect.get()
         }
@@ -648,13 +626,17 @@ mod tests {
             self.rect.set(rect, placement);
         }
 
+        fn is_hidden(&self) -> bool {
+            self.rect.is_hidden()
+        }
+
         fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn AnyComponent)) {
             for child in &mut self.children {
                 f(child);
             }
         }
 
-        fn for_each_child_ref(&self, f: &mut dyn FnMut(&dyn AnyComponent)) {
+        fn for_each_child_ref<'a>(&'a self, f: &mut dyn FnMut(&'a dyn AnyComponent)) {
             for child in &self.children {
                 f(child);
             }
@@ -1216,8 +1198,8 @@ mod tests {
         )
         .await;
 
-        let message = tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await;
-        assert!(matches!(message, Ok(Some(_))));
+        let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await;
+        assert!(matches!(event, Ok(Some(_))));
     }
 
     #[tokio::test]
@@ -1472,20 +1454,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_returns_root_messages_unmapped_and_queues_paints() {
+    async fn dispatch_returns_root_outputs_unmapped_and_queues_paints() {
         let (hub, _receiver) = hub_channel();
-        let mut bus = Bus::new();
         let mut rq = RenderQueue::new();
         let mut context = create_test_context().await;
         let mut adapter = LegacyAdapter::new(Probe::new(3), rect(), |_| None);
 
-        let (handled, messages) = adapter
-            .dispatch(&Event::Focus(None), &hub, &mut bus, &mut rq, &mut context)
+        let (handled, outputs) = adapter
+            .dispatch(&Event::Focus(None), &hub, &mut rq, &mut context)
             .await;
 
         assert!(handled);
-        assert_eq!(messages, vec![3]);
-        assert!(bus.is_empty());
+        assert_eq!(outputs, vec![3]);
         assert!(!rq.is_empty());
     }
 

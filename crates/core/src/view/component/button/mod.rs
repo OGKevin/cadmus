@@ -1,8 +1,8 @@
 //! A tappable box that shows a text label or an icon.
 //!
-//! A tap emits the message the button was built with. While a finger is down on
-//! the button it is drawn inverted, and it keeps the pointer until the finger
-//! lifts, so a release outside the box still ends the press.
+//! A tap emits [`Tapped`]. While a finger is down on the button it is drawn
+//! inverted, and it keeps the pointer until the finger lifts, so a release
+//! outside the box still ends the press.
 //!
 //! The content is a child component, centred in the button by the button's own
 //! style. The button draws only its background and border, inside its rectangle.
@@ -29,25 +29,28 @@ pub enum Content {
     Icon(IconName),
 }
 
+/// The button was tapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tapped;
+
 #[derive(crate::view::component::Component)]
 #[component(interactive)]
-pub struct Button<M> {
+pub struct Button {
     #[rect]
     rect: LaidOut,
     #[child]
-    label: Option<Label<M>>,
+    label: Option<Label>,
     #[child]
-    icon: Option<Icon<M>>,
-    message: M,
+    icon: Option<Icon>,
     style: Style,
     corners: Option<CornerSpec>,
     active: bool,
     disabled: bool,
 }
 
-impl<M> Button<M> {
-    /// A button that shows `content` and emits `message` when tapped.
-    pub fn new(content: Content, message: M) -> Self {
+impl Button {
+    /// A button that shows `content` and emits [`Tapped`] when tapped.
+    pub fn new(content: Content) -> Self {
         let (label, icon) = match content {
             Content::Text(text) => (Some(Label::new(text)), None),
             Content::Icon(name) => (None, Some(Icon::new(name))),
@@ -56,7 +59,6 @@ impl<M> Button<M> {
             rect: LaidOut::default(),
             label,
             icon,
-            message,
             style: Style::default(),
             corners: None,
             active: false,
@@ -73,7 +75,7 @@ impl<M> Button<M> {
         self
     }
 
-    /// A disabled button is drawn greyed out and does not emit its message.
+    /// A disabled button is drawn greyed out and does not emit [`Tapped`].
     pub fn disabled(mut self, value: bool) -> Self {
         self.set_disabled(value);
         self
@@ -116,11 +118,11 @@ impl<M> Button<M> {
     }
 }
 
-impl<M: Clone> Component for Button<M> {
-    type Message = M;
+impl Component for Button {
+    type Output = Tapped;
 
     #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(event = ?evt, disabled = self.disabled), ret))]
-    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<M>) -> bool {
+    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<Tapped>) -> bool {
         match evt {
             Event::Device(DeviceEvent::Finger { status, .. }) => match status {
                 FingerStatus::Down if !self.disabled => {
@@ -139,7 +141,7 @@ impl<M: Clone> Component for Button<M> {
             },
             Event::Gesture(GestureEvent::Tap(_)) => {
                 if !self.disabled {
-                    ctx.emit(self.message.clone());
+                    ctx.emit(Tapped);
                 }
                 true
             }
@@ -195,8 +197,8 @@ mod tests {
         Rectangle::new(Point::new(0, 0), Point::new(width, height))
     }
 
-    fn placed_button(message: u8) -> Button<u8> {
-        let mut button = Button::new(Content::Text("Save".to_owned()), message);
+    fn placed_button() -> Button {
+        let mut button = Button::new(Content::Text("Save".to_owned()));
         button.rect = LaidOut::at(rect(100, 50));
         button
     }
@@ -223,42 +225,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tap_inside_emits_the_configured_message() {
-        let mut button = placed_button(7);
-        let mut ctx = Ctx::new();
+    async fn tap_inside_emits_tapped() {
+        let mut button = placed_button();
+        let mut ctx = Ctx::<Tapped>::new();
 
         let handled = dispatch(&mut button, &tap(10, 10), &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages, vec![7]);
+        assert_eq!(ctx.outputs, vec![Tapped]);
     }
 
     #[tokio::test]
     async fn disabled_button_consumes_the_tap_without_emitting() {
-        let mut button = Button::new(Content::Text("Save".to_owned()), 7u8).disabled(true);
+        let mut button = Button::new(Content::Text("Save".to_owned())).disabled(true);
         button.rect = LaidOut::at(rect(100, 50));
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Tapped>::new();
 
         let handled = dispatch(&mut button, &tap(10, 10), &mut ctx).await;
 
         assert!(handled);
-        assert!(ctx.messages.is_empty());
+        assert!(ctx.outputs.is_empty());
     }
 
     #[tokio::test]
     async fn tap_outside_is_not_handled() {
-        let mut button = placed_button(7);
+        let mut button = placed_button();
         let mut ctx = Ctx::new();
 
         let handled = dispatch(&mut button, &tap(500, 500), &mut ctx).await;
 
         assert!(!handled);
-        assert!(ctx.messages.is_empty());
+        assert!(ctx.outputs.is_empty());
     }
 
     #[tokio::test]
     async fn release_outside_the_button_ends_the_press() {
-        let mut button = placed_button(7);
+        let mut button = placed_button();
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut button, &finger(FingerStatus::Down, 10, 10), &mut ctx).await);
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
@@ -275,7 +277,7 @@ mod tests {
 
     #[tokio::test]
     async fn interactive_button_queues_fast_non_waiting_paints() {
-        let mut button = placed_button(7);
+        let mut button = placed_button();
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut button, &finger(FingerStatus::Down, 10, 10), &mut ctx).await);
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
@@ -290,7 +292,7 @@ mod tests {
 
     #[tokio::test]
     async fn pressing_inverts_the_label_and_releasing_restores_it() {
-        let mut button = placed_button(7);
+        let mut button = placed_button();
         let mut ctx = Ctx::new();
 
         dispatch(&mut button, &finger(FingerStatus::Down, 10, 10), &mut ctx).await;
@@ -309,11 +311,11 @@ mod tests {
 
     #[tokio::test]
     async fn disabling_greys_out_the_label_and_the_icon() {
-        let mut text = placed_button(7);
+        let mut text = placed_button();
         text.set_disabled(true);
         assert_eq!(text.label.as_ref().unwrap().color(), TEXT_NORMAL[2]);
 
-        let mut icon = Button::new(Content::Icon(IconName::Plus), 7u8);
+        let mut icon = Button::new(Content::Icon(IconName::Plus));
         assert_eq!(icon.icon.as_ref().unwrap().color(), TEXT_NORMAL[1]);
         icon.set_disabled(true);
         assert_eq!(icon.icon.as_ref().unwrap().color(), TEXT_NORMAL[2]);
@@ -326,7 +328,7 @@ mod tests {
         let mut context = create_test_context().await;
         let mut layout = Layout::new();
         for (width, height) in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
-            let mut button = placed_button(7);
+            let mut button = placed_button();
             layout
                 .compute(&mut button, rect(width, height), &mut context)
                 .expect("layout succeeds");
@@ -350,7 +352,7 @@ mod tests {
         let mut context = create_test_context().await;
         let mut layout = Layout::new();
         for (width, height) in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
-            let mut button = Button::new(Content::Icon(IconName::Plus), 7u8);
+            let mut button = Button::new(Content::Icon(IconName::Plus));
             layout
                 .compute(&mut button, rect(width, height), &mut context)
                 .expect("layout succeeds");

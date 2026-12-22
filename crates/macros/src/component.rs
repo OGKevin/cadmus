@@ -1,57 +1,48 @@
 //! Expansion of `#[derive(Component)]`.
 //!
-//! The derive implements `Children<M>` for the annotated struct: accessors for
-//! its `#[rect]` field, walks over its `#[child]` fields in declaration order,
-//! and an async event dispatch in reverse declaration order. Typed children and
-//! `Element` children emit messages that are routed into the parent's
-//! `Component::update`, after an optional `#[child(map = ...)]` conversion.
+//! The derive implements `Children` for the annotated struct: accessors for
+//! its `#[rect]` field, declaration-order child walks, and an async event
+//! dispatch in reverse declaration order. A child wired with
+//! `#[child(on = path)]` delivers each of its outputs to that owner handler; an
+//! unwired child must have `Output = Infallible`.
 //!
-//! With `#[component(message = <Type>)]` the derive also implements `Component`
-//! with that message type. A field marked `#[style]` supplies `Component::style`
-//! by cloning it; without `message`, the struct writes its own `Component` impl.
+//! With `#[component(output = <Type>)]` the derive also implements `Component`
+//! with that output type. A field marked `#[style]` supplies `Component::style`
+//! by cloning it; without `output`, the struct writes its own `Component` impl.
 
-use proc_macro2::TokenStream;
-use quote::quote;
+use proc_macro2::{Span, TokenStream};
+use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{
-    Data, DeriveInput, Field, Fields, GenericArgument, Ident, PathArguments, Type, TypeParamBound,
-    parse_quote,
+    Data, DeriveInput, Field, Fields, GenericArgument, Ident, PathArguments, Type, parse_quote,
 };
 
 const VIEW: &str = "::cadmus_core::view";
 
-const SUPPORTED: &str = "`T`, `Option<T>`, `Vec<T>`, `Vec<Box<dyn DynComponent>>`, `Element<M>`, `Option<Element<M>>` or `Vec<Element<M>>`";
+const SUPPORTED: &str = "`T`, `Option<T>` or `Vec<T>`";
 
 enum ChildKind {
     Single,
     Optional,
     List,
-    Erased,
-    Element,
-    OptionalElement,
-    ListElement,
 }
 
 struct Child {
     ident: Ident,
     kind: ChildKind,
-    /// The statically known child type; absent for the erased and `Element` kinds.
-    component: Option<Type>,
-    /// The `M` of an `Element<M>` child; the parent's message must be `M`.
-    message: Option<Type>,
-    /// The parent variant that converts the child's messages, from `#[child(map = ...)]`.
-    map: Option<syn::Path>,
+    component: Type,
+    handler: Option<syn::Path>,
 }
 
 pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let options = component_options(&input)?;
     let style = style_field(&input)?;
     if let Some(field) = &style
-        && options.message.is_none()
+        && options.output.is_none()
     {
         return Err(syn::Error::new(
             field.span(),
-            "`#[style]` requires `#[component(message = Type)]`",
+            "`#[style]` requires `#[component(output = Type)]`",
         ));
     }
     let children = children(&input)?;
@@ -61,43 +52,27 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let name = &input.ident;
     let (_, ty_generics, _) = input.generics.split_for_impl();
-    let message = quote!(<#name #ty_generics as #component::Component>::Message);
-    let self_ty = quote!(#name #ty_generics);
     let mut generics = input.generics.clone();
     let where_clause = generics.make_where_clause();
-    where_clause
-        .predicates
-        .push(parse_quote!(#name #ty_generics: #component::Component));
-    where_clause
-        .predicates
-        .extend(children.iter().filter_map(|child| {
-            child
-                .component
-                .as_ref()
-                .map(|ty| bound(ty, child.map.is_some(), &component, &message))
-        }));
-    where_clause.predicates.extend(
-        children
-            .iter()
-            .filter_map(|child| child.message.as_ref())
-            .flat_map(|element| element_bounds(element, &self_ty, &component)),
-    );
+    for child in &children {
+        where_clause.predicates.push(bound(child, &component)?);
+    }
 
     let refresh = if options.interactive {
         quote!(fn declared_refresh(&self) -> #component::Refresh { #component::Refresh::Interactive })
     } else {
         TokenStream::new()
     };
-    let body = body(&children, &rect, &component, &view, &message);
+    let body = body(&children, &rect, &component, &view);
     let children_impl = {
         let (impl_generics, _, where_clause) = generics.split_for_impl();
         quote! {
-            impl #impl_generics #component::Children<#message> for #name #ty_generics #where_clause {
+            impl #impl_generics #component::Children for #name #ty_generics #where_clause {
                 #body #refresh
             }
         }
     };
-    let component_impl = options.message.as_ref().map(|message| {
+    let component_impl = options.output.as_ref().map(|output| {
         let (impl_generics, _, where_clause) = input.generics.split_for_impl();
         let style = style.as_ref().map(|field| {
             quote! {
@@ -108,7 +83,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         });
         quote! {
             impl #impl_generics #component::Component for #name #ty_generics #where_clause {
-                type Message = #message;
+                type Output = #output;
                 #style
             }
         }
@@ -122,13 +97,13 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
 struct ComponentOptions {
     interactive: bool,
-    message: Option<Type>,
+    output: Option<Type>,
 }
 
 fn component_options(input: &DeriveInput) -> syn::Result<ComponentOptions> {
     let mut options = ComponentOptions {
         interactive: false,
-        message: None,
+        output: None,
     };
     for attr in input
         .attrs
@@ -139,14 +114,14 @@ fn component_options(input: &DeriveInput) -> syn::Result<ComponentOptions> {
             if meta.path.is_ident("interactive") {
                 options.interactive = true;
                 Ok(())
-            } else if meta.path.is_ident("message") {
-                if options.message.is_some() {
-                    return Err(meta.error("`message` is already set"));
+            } else if meta.path.is_ident("output") {
+                if options.output.is_some() {
+                    return Err(meta.error("`output` is already set"));
                 }
-                options.message = Some(meta.value()?.parse::<Type>()?);
+                options.output = Some(meta.value()?.parse::<Type>()?);
                 Ok(())
             } else {
-                Err(meta.error("`#[component]` only accepts `interactive` and `message = Type`"))
+                Err(meta.error("`#[component]` only accepts `interactive` and `output = Type`"))
             }
         })?;
     }
@@ -177,28 +152,24 @@ fn style_field(input: &DeriveInput) -> syn::Result<Option<Ident>> {
         .ok_or_else(|| syn::Error::new(field.span(), "`#[style]` requires a named field"))
 }
 
-/// The bound on a typed child. A mapped child may have any message type, since
-/// `map` converts it; an unmapped child must emit the parent's message type.
-fn bound(
-    ty: &Type,
-    mapped: bool,
-    component: &syn::Path,
-    message: &TokenStream,
-) -> syn::WherePredicate {
-    if mapped {
-        parse_quote!(#ty: #component::Component + #component::Children<<#ty as #component::Component>::Message>)
+/// The bound on a child. A wired child only needs `Children`; an unwired child
+/// must report `Infallible`, since no handler consumes its outputs.
+fn bound(child: &Child, component: &syn::Path) -> syn::Result<syn::WherePredicate> {
+    let ty = &child.component;
+    let span = ty.span();
+    let tokens = if child.handler.is_some() {
+        quote_spanned! { span =>
+            #ty: #component::Children + 'static
+        }
     } else {
-        parse_quote!(#ty: #component::Component<Message = #message> + #component::Children<#message>)
-    }
+        quote_spanned! { span =>
+            #ty: #component::Children + #component::Component<Output = ::core::convert::Infallible> + 'static
+        }
+    };
+    syn::parse2(tokens)
 }
 
-fn body(
-    children: &[Child],
-    rect: &Ident,
-    component: &syn::Path,
-    view: &syn::Path,
-    message: &TokenStream,
-) -> TokenStream {
+fn body(children: &[Child], rect: &Ident, component: &syn::Path, view: &syn::Path) -> TokenStream {
     let (f, evt, ctx) = if children.is_empty() {
         (quote!(_f), quote!(_evt), quote!(_ctx))
     } else {
@@ -208,15 +179,16 @@ fn body(
     let visit = children.iter().map(|child| {
         let ident = &child.ident;
         match child.kind {
-            ChildKind::Single | ChildKind::Element => quote! { #f(&mut self.#ident); },
-            ChildKind::Optional | ChildKind::OptionalElement => quote! {
-                if let ::core::option::Option::Some(child) = self.#ident.as_mut() { #f(child); }
+            ChildKind::Single => quote! { #f(&mut self.#ident); },
+            ChildKind::Optional => quote! {
+                if let ::core::option::Option::Some(child) = self.#ident.as_mut() {
+                    #f(child);
+                }
             },
-            ChildKind::List | ChildKind::ListElement => quote! {
-                for child in self.#ident.iter_mut() { #f(child); }
-            },
-            ChildKind::Erased => quote! {
-                for child in self.#ident.iter_mut() { #f(child.as_mut()); }
+            ChildKind::List => quote! {
+                for child in self.#ident.iter_mut() {
+                    #f(child);
+                }
             },
         }
     });
@@ -224,64 +196,51 @@ fn body(
     let visit_ref = children.iter().map(|child| {
         let ident = &child.ident;
         match child.kind {
-            ChildKind::Single | ChildKind::Element => quote! { #f(&self.#ident); },
-            ChildKind::Optional | ChildKind::OptionalElement => quote! {
-                if let ::core::option::Option::Some(child) = self.#ident.as_ref() { #f(child); }
+            ChildKind::Single => quote! { #f(&self.#ident); },
+            ChildKind::Optional => quote! {
+                if let ::core::option::Option::Some(child) = self.#ident.as_ref() {
+                    #f(child);
+                }
             },
-            ChildKind::List | ChildKind::ListElement => quote! {
-                for child in self.#ident.iter() { #f(child); }
-            },
-            ChildKind::Erased => quote! {
-                for child in self.#ident.iter() { #f(child.as_ref()); }
+            ChildKind::List => quote! {
+                for child in self.#ident.iter() {
+                    #f(child);
+                }
             },
         }
     });
 
     let dispatch = children.iter().rev().map(|child| {
         let ident = &child.ident;
-        let map = child.map.as_ref();
-        let element = is_element_kind(&child.kind);
+        let handler = child.handler.as_ref();
+        let span = match handler {
+            Some(handler) => handler.span(),
+            None => child.component.span(),
+        };
         match child.kind {
-            ChildKind::Single | ChildKind::Element => route(
-                quote!(&mut self.#ident),
-                element,
-                map,
-                rect,
-                component,
-                &evt,
-                &ctx,
-            ),
-            ChildKind::Optional | ChildKind::OptionalElement => {
-                let routed = route(quote!(child), element, map, rect, component, &evt, &ctx);
-                quote! {
-                    if let ::core::option::Option::Some(child) = self.#ident.as_mut() { #routed }
-                }
+            ChildKind::Single => {
+                let target = quote!(&mut self.#ident);
+                route(target, handler, false, span, component)
             }
-            ChildKind::List | ChildKind::ListElement => {
-                let routed = route(quote!(child), element, map, rect, component, &evt, &ctx);
+            ChildKind::Optional => {
+                let routed = route(quote!(child), handler, false, span, component);
                 quote! {
-                    for index in (0..self.#ident.len()).rev() {
-                        let child = &mut self.#ident[index];
+                    if let ::core::option::Option::Some(child) = self.#ident.as_mut() {
                         #routed
                     }
                 }
             }
-            ChildKind::Erased => quote! {
-                for index in (0..self.#ident.len()).rev() {
-                    let child = &mut self.#ident[index];
-                    let (__pass, __events) = #ctx.pass_and_events_mut();
-                    if #component::DynComponent::handle_event_dyn(
-                        child.as_mut(),
-                        #evt,
-                        __pass,
-                        __events,
-                    )
-                    .await
-                    {
-                        return true;
+            ChildKind::List => {
+                let routed = route(quote!(child), handler, true, span, component);
+                quote! {
+                    for __index in (0..self.#ident.len()).rev() {
+                        let ::core::option::Option::Some(child) = self.#ident.get_mut(__index) else {
+                            continue;
+                        };
+                        #routed
                     }
                 }
-            },
+            }
         }
     });
 
@@ -298,18 +257,22 @@ fn body(
             self.#rect.set(rect, placement);
         }
 
+        fn is_hidden(&self) -> bool {
+            self.#rect.is_hidden()
+        }
+
         fn for_each_child(&mut self, #f: &mut dyn FnMut(&mut dyn #component::AnyComponent)) {
             #(#visit)*
         }
 
-        fn for_each_child_ref(&self, #f: &mut dyn FnMut(&dyn #component::AnyComponent)) {
+        fn for_each_child_ref<'a>(&'a self, #f: &mut dyn FnMut(&'a dyn #component::AnyComponent)) {
             #(#visit_ref)*
         }
 
         async fn dispatch_children(
             &mut self,
             #evt: &#view::Event,
-            #ctx: &mut #component::Ctx<#message>,
+            #ctx: &mut #component::Ctx<Self::Output>,
         ) -> bool {
             #(#dispatch)*
             false
@@ -317,39 +280,38 @@ fn body(
     }
 }
 
-/// Dispatches one child, then delivers its messages to this component's
-/// `update`. A typed child is dispatched through `dispatch`; an `Element`
-/// dispatches itself. Each message is converted by `map` when given. The
-/// parent's messages from `update` are emitted upward through `ctx`.
+/// Dispatches one child and delivers every output it emitted to the owner
+/// handler. The handler runs after the child borrow has ended; a `Vec` child is
+/// re-fetched by index, so a handler may shrink the list during a broadcast.
 fn route(
     child: TokenStream,
-    element: bool,
-    map: Option<&syn::Path>,
-    rect: &Ident,
+    handler: Option<&syn::Path>,
+    index: bool,
+    span: Span,
     component: &syn::Path,
-    evt: &TokenStream,
-    ctx: &TokenStream,
 ) -> TokenStream {
-    let mapped = match map {
-        Some(path) => quote!(#path(__message)),
-        None => quote!(__message),
-    };
-    let handled = if element {
-        quote!((#child).dispatch(#evt, &mut __child).await)
-    } else {
-        quote!(#component::dispatch(#child, #evt, &mut __child).await)
-    };
-    quote! {
-        {
-            let mut __child = #ctx.child(*self.#rect.get());
-            let __handled = #handled;
-            for __message in #ctx.absorb(__child) {
-                let mut __parent = #ctx.child(*self.#rect.get());
-                <Self as #component::Component>::update(self, #mapped, &mut __parent);
-                for __out in #ctx.absorb(__parent) {
-                    #ctx.emit(__out);
+    let delivery = match handler {
+        Some(handler) => {
+            let call = if index {
+                quote_spanned! { span => #handler(self, __index, __output, ctx).await; }
+            } else {
+                quote_spanned! { span => #handler(self, __output, ctx).await; }
+            };
+            quote_spanned! { span =>
+                for __output in ctx.absorb(__child) {
+                    #call
                 }
             }
+        }
+        None => quote_spanned! { span =>
+            let _ = ctx.absorb(__child);
+        },
+    };
+    quote_spanned! { span =>
+        {
+            let mut __child = ctx.child();
+            let __handled = #component::dispatch(#child, evt, &mut __child).await;
+            #delivery
             if __handled {
                 return true;
             }
@@ -425,18 +387,21 @@ fn has_child_attr(field: &Field) -> bool {
     field.attrs.iter().any(|attr| attr.path().is_ident("child"))
 }
 
-/// Parses a `#[child]` field, with an optional `#[child(map = Parent::Variant)]`.
+/// Parses a `#[child]` field, with an optional `#[child(on = Path)]` handler.
 fn child(field: &Field) -> syn::Result<Child> {
-    let mut map = None;
+    let mut handler = None;
     for attr in field.attrs.iter().filter(|a| a.path().is_ident("child")) {
         if attr.meta.require_path_only().is_ok() {
             continue;
         }
         attr.parse_nested_meta(|meta| {
-            if !meta.path.is_ident("map") {
-                return Err(meta.error("`#[child]` only accepts `map = Path`"));
+            if !meta.path.is_ident("on") {
+                return Err(meta.error("`#[child]` only accepts `on = Path`"));
             }
-            map = Some(meta.value()?.parse::<syn::Path>()?);
+            if handler.is_some() {
+                return Err(meta.error("`on` is already set"));
+            }
+            handler = Some(meta.value()?.parse::<syn::Path>()?);
             Ok(())
         })?;
     }
@@ -446,7 +411,7 @@ fn child(field: &Field) -> syn::Result<Child> {
         .clone()
         .ok_or_else(|| syn::Error::new(field.span(), "`#[child]` requires a named field"))?;
 
-    let (kind, ty) = classify(&field.ty).ok_or_else(|| {
+    let (kind, component) = classify(&field.ty).ok_or_else(|| {
         let ty = &field.ty;
         syn::Error::new(
             field.ty.span(),
@@ -457,90 +422,22 @@ fn child(field: &Field) -> syn::Result<Child> {
         )
     })?;
 
-    if map.is_some() && is_element_kind(&kind) {
-        return Err(syn::Error::new(
-            field.ty.span(),
-            "`map` does not apply to `Element`; use `Element::map` when building the element",
-        ));
-    }
-
-    if map.is_some() && matches!(kind, ChildKind::Erased) {
-        return Err(syn::Error::new(
-            field.ty.span(),
-            "`map` does not apply to `Vec<Box<dyn DynComponent>>`; its messages become events through `boxed`",
-        ));
-    }
-
-    let (component, message) = if is_element_kind(&kind) {
-        (None, ty.cloned())
-    } else {
-        (ty.cloned(), None)
-    };
-
     Ok(Child {
         ident,
         kind,
-        component,
-        message,
-        map,
+        component: component.clone(),
+        handler,
     })
 }
 
-fn classify(ty: &Type) -> Option<(ChildKind, Option<&Type>)> {
+fn classify(ty: &Type) -> Option<(ChildKind, &Type)> {
     if let Some(inner) = sole_argument(ty, "Vec") {
-        return if is_boxed_dyn_component(inner) {
-            Some((ChildKind::Erased, None))
-        } else if is_element(inner) {
-            element_message(inner).map(|message| (ChildKind::ListElement, Some(message)))
-        } else if is_component_type(inner) {
-            Some((ChildKind::List, Some(inner)))
-        } else {
-            None
-        };
+        return is_component_type(inner).then_some((ChildKind::List, inner));
     }
-
     if let Some(inner) = sole_argument(ty, "Option") {
-        return if is_element(inner) {
-            element_message(inner).map(|message| (ChildKind::OptionalElement, Some(message)))
-        } else {
-            is_component_type(inner).then_some((ChildKind::Optional, Some(inner)))
-        };
+        return is_component_type(inner).then_some((ChildKind::Optional, inner));
     }
-
-    if is_element(ty) {
-        return element_message(ty).map(|message| (ChildKind::Element, Some(message)));
-    }
-    is_component_type(ty).then_some((ChildKind::Single, Some(ty)))
-}
-
-/// The `M` of an `Element<M>`; `None` for any other type or a different argument count.
-fn element_message(ty: &Type) -> Option<&Type> {
-    sole_argument(ty, "Element")
-}
-
-/// Whether the type is `Element<M>`, matched on the last path segment.
-fn is_element(ty: &Type) -> bool {
-    last_segment(ty).is_some_and(|segment| segment.ident == "Element")
-}
-
-/// The bounds an `Element<M>` child places on its parent: the parent's message is `M`,
-/// and `M` outlives the `'static` boxed child.
-fn element_bounds(
-    element: &Type,
-    parent: &TokenStream,
-    component: &syn::Path,
-) -> [syn::WherePredicate; 2] {
-    [
-        parse_quote!(#parent: #component::Component<Message = #element>),
-        parse_quote!(#element: 'static),
-    ]
-}
-
-fn is_element_kind(kind: &ChildKind) -> bool {
-    matches!(
-        kind,
-        ChildKind::Element | ChildKind::OptionalElement | ChildKind::ListElement
-    )
+    is_component_type(ty).then_some((ChildKind::Single, ty))
 }
 
 /// The `T` of `name<T>`, matched on the last path segment so `std::vec::Vec<T>` works.
@@ -574,21 +471,6 @@ fn is_component_type(ty: &Type) -> bool {
     })
 }
 
-fn is_boxed_dyn_component(ty: &Type) -> bool {
-    let Some(Type::TraitObject(object)) = sole_argument(ty, "Box") else {
-        return false;
-    };
-    let mut traits = object.bounds.iter().filter_map(|bound| match bound {
-        TypeParamBound::Trait(bound) => Some(bound),
-        _ => None,
-    });
-    matches!(
-        (traits.next(), traits.next()),
-        (Some(bound), None)
-            if bound.path.segments.last().is_some_and(|s| s.ident == "DynComponent")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,25 +492,28 @@ mod tests {
             "struct Dialog {
                 #[rect] rect: LaidOut,
                 #[child] title: Label,
-                #[child] buttons: Vec<Button<DialogMsg>>,
-                #[child] menu: Option<Menu>,
-                #[child] overlays: Vec<Box<dyn DynComponent>>,
+                #[child(on = Self::on_button)] buttons: Vec<Button>,
+                #[child(on = Self::on_menu)] menu: Option<Menu>,
                 view_id: ViewId,
             }",
         )
         .expect("supported fields expand");
-        assert!(expanded.contains("handle_event_dyn"));
-        assert!(expanded.contains("pass_and_events_mut"));
+        assert!(expanded.contains("Children for Dialog"));
         assert!(expanded.contains("dispatch_children"));
         assert!(expanded.contains("fn place"));
         assert!(expanded.contains("for_each_child_ref"));
+        assert!(expanded.contains("fn is_hidden"));
+        assert!(expanded.contains("Self :: on_button"));
+        assert!(expanded.contains("Self :: on_menu"));
     }
 
     #[test]
     fn childless_struct_still_implements_children() {
         let expanded = expand_str("struct Leaf { #[rect] rect: LaidOut }").unwrap();
-        assert!(expanded.contains("Children"));
+        assert!(expanded.contains("Children for Leaf"));
         assert!(expanded.contains("_f"));
+        assert!(expanded.contains("_evt"));
+        assert!(expanded.contains("_ctx"));
     }
 
     #[test]
@@ -655,14 +540,11 @@ mod tests {
         for ty in [
             "Vec<Option<A>>",
             "Option<Vec<A>>",
-            "Vec<Option<Element<A>>>",
-            "Option<Vec<Element<A>>>",
             "Option<Option<A>>",
             "Vec<Vec<A>>",
             "Box<A>",
-            "Box<dyn DynComponent>",
+            "Vec<Box<dyn AnyComponent>>",
             "Vec<Box<dyn Other>>",
-            "Vec<Box<dyn DynComponent + Other>>",
             "[A; 2]",
             "(A, B)",
         ] {
@@ -672,29 +554,17 @@ mod tests {
     }
 
     #[test]
-    fn accepts_mapped_child() {
-        let expanded = expand_str(
-            "struct Panel { #[rect] rect: LaidOut, #[child(map = PanelMsg::Slider)] slider: Slider }",
-        )
-        .expect("mapped child expands");
-        assert!(
-            expanded.contains("PanelMsg :: Slider (__message)"),
-            "{expanded}"
-        );
-    }
-
-    #[test]
     fn rejects_unknown_child_argument() {
         let message = error_of("struct P { #[child(to = X)] field: A }");
-        assert!(message.contains("only accepts `map = Path`"), "{message}");
+        assert!(message.contains("only accepts `on = Path`"), "{message}");
     }
 
     #[test]
-    fn rejects_map_on_erased_children() {
+    fn rejects_duplicate_child_handler() {
         let message = error_of(
-            "struct P { #[rect] rect: LaidOut, #[child(map = X::Y)] field: Vec<Box<dyn DynComponent>> }",
+            "struct P { #[rect] rect: LaidOut, #[child(on = Self::a, on = Self::b)] field: A }",
         );
-        assert!(message.contains("`map` does not apply"), "{message}");
+        assert!(message.contains("`on` is already set"), "{message}");
     }
 
     #[test]
@@ -728,53 +598,80 @@ mod tests {
     fn rejects_unknown_component_argument() {
         let message = error_of("#[component(fast)] struct P { #[rect] rect: LaidOut }");
         assert!(
-            message.contains("only accepts `interactive` and `message = Type`"),
+            message.contains("only accepts `interactive` and `output = Type`"),
             "{message}"
         );
     }
 
     #[test]
-    fn message_attribute_implements_component() {
+    fn output_attribute_implements_component() {
         let expanded =
-            expand_str("#[component(message = u8)] struct Leaf { #[rect] rect: LaidOut }")
-                .expect("message attribute expands");
+            expand_str("#[component(output = u8)] struct Leaf { #[rect] rect: LaidOut }")
+                .expect("output attribute expands");
         assert!(expanded.contains("Component for Leaf"), "{expanded}");
-        assert!(expanded.contains("type Message = u8"), "{expanded}");
+        assert!(expanded.contains("type Output = u8"), "{expanded}");
         assert!(!expanded.contains("fn style"), "{expanded}");
+    }
+    #[test]
+    fn generic_struct_expands_without_a_self_component_predicate() {
+        let expanded = expand_str(
+            "#[component(output = O)] struct Paged<T, O> {
+                #[rect] rect: LaidOut,
+                #[child(on = Self::on_item)] items: Vec<T>,
+            }",
+        )
+        .expect("generic container expands");
+        assert!(
+            !expanded
+                .contains("Paged < T , O > : :: cadmus_core :: view :: component :: Component"),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("T : :: cadmus_core :: view :: component :: Children + 'static"),
+            "{expanded}"
+        );
     }
 
     #[test]
-    fn message_attribute_with_style_field_implements_style() {
+    fn output_attribute_with_style_field_implements_style() {
         let expanded = expand_str(
-            "#[component(message = M)] struct Wrap<M> {
+            "#[component(output = M)] struct Wrap<M> {
                 #[rect] rect: LaidOut,
                 #[style] style: Style,
             }",
         )
-        .expect("message and style expand");
+        .expect("output and style expand");
         assert!(expanded.contains("Component for Wrap < M >"), "{expanded}");
-        assert!(expanded.contains("type Message = M"), "{expanded}");
+        assert!(expanded.contains("type Output = M"), "{expanded}");
         assert!(expanded.contains("fn style"), "{expanded}");
         assert!(expanded.contains("self . style . clone ()"), "{expanded}");
     }
 
     #[test]
-    fn interactive_and_message_attributes_combine() {
+    fn interactive_and_output_attributes_combine() {
         let expanded = expand_str(
-            "#[component(interactive, message = M)] struct Dial<M> { #[rect] rect: LaidOut }",
+            "#[component(interactive, output = M)] struct Dial<M> { #[rect] rect: LaidOut }",
         )
-        .expect("interactive and message expand");
+        .expect("interactive and output expand");
         assert!(expanded.contains("Component for Dial < M >"), "{expanded}");
-        assert!(expanded.contains("type Message = M"), "{expanded}");
+        assert!(expanded.contains("type Output = M"), "{expanded}");
         assert!(expanded.contains("fn declared_refresh"), "{expanded}");
         assert!(expanded.contains("Refresh :: Interactive"), "{expanded}");
     }
 
     #[test]
-    fn rejects_style_without_message() {
+    fn rejects_more_than_one_output() {
+        let message = error_of(
+            "#[component(output = u8, output = u16)] struct Leaf { #[rect] rect: LaidOut }",
+        );
+        assert!(message.contains("`output` is already set"), "{message}");
+    }
+
+    #[test]
+    fn rejects_style_without_output() {
         let message = error_of("struct P { #[rect] rect: LaidOut, #[style] style: Style }");
         assert!(
-            message.contains("`#[style]` requires `#[component(message = Type)]`"),
+            message.contains("`#[style]` requires `#[component(output = Type)]`"),
             "{message}"
         );
     }
@@ -782,7 +679,7 @@ mod tests {
     #[test]
     fn rejects_more_than_one_style_field() {
         let message = error_of(
-            "#[component(message = ())] struct P {
+            "#[component(output = ())] struct P {
                 #[rect] rect: LaidOut,
                 #[style] a: Style,
                 #[style] b: Style,
@@ -805,47 +702,9 @@ mod tests {
             expanded.contains("self . rect . set (rect , placement)"),
             "{expanded}"
         );
-    }
-
-    #[test]
-    fn accepts_element_children_and_dispatches_through_them() {
-        let expanded = expand_str(
-            "struct Column {
-                #[rect] rect: LaidOut,
-                #[child] label: Element<ColumnMsg>,
-                #[child] maybe: Option<Element<ColumnMsg>>,
-                #[child] items: Vec<Element<ColumnMsg>>,
-            }",
-        )
-        .expect("element children expand");
-        assert!(expanded.contains(") . dispatch (evt"), "{expanded}");
-        assert!(!expanded.contains("component :: dispatch"), "{expanded}");
-    }
-
-    #[test]
-    fn element_children_pin_the_parent_message_and_require_it_static() {
-        for field in ["children: Vec<Element<M>>", "content: Option<Element<M>>"] {
-            let expanded = expand_str(&format!(
-                "struct Container<M> {{ #[rect] rect: LaidOut, #[child] {field} }}"
-            ))
-            .expect("generic element container expands");
-            assert!(
-                expanded.contains(
-                    "Container < M > : :: cadmus_core :: view :: component :: Component < Message = M >"
-                ),
-                "{expanded}"
-            );
-            assert!(expanded.contains("M : 'static"), "{expanded}");
-        }
-    }
-
-    #[test]
-    fn rejects_map_on_element_children() {
-        let message =
-            error_of("struct P { #[rect] rect: LaidOut, #[child(map = X::Y)] field: Element<X> }");
         assert!(
-            message.contains("`map` does not apply to `Element`"),
-            "{message}"
+            expanded.contains("self . rect . is_hidden ()"),
+            "{expanded}"
         );
     }
 }

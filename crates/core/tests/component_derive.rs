@@ -3,18 +3,16 @@
 //! These live outside the crate because the derive emits `::cadmus_core` paths.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use cadmus_core::device::AppContext;
 use cadmus_core::geom::Rectangle;
 use cadmus_core::view::Event;
 use cadmus_core::view::component::{
-    AnyComponent, Children, Component, Ctx, DynComponent, Element, LaidOut, Pass, Placement, boxed,
-    dispatch,
+    AnyComponent, Children, Component, Ctx, LaidOut, Placement, dispatch,
 };
 
 type Log = Arc<Mutex<Vec<u8>>>;
@@ -22,7 +20,7 @@ type Log = Arc<Mutex<Vec<u8>>>;
 struct Probe {
     id: u8,
     consume: bool,
-    emit: Option<u8>,
+    output: Option<u8>,
     log: Log,
     rect: LaidOut,
 }
@@ -32,28 +30,32 @@ impl Probe {
         Self {
             id,
             consume: false,
-            emit: None,
+            output: None,
             log: Arc::clone(log),
             rect: LaidOut::default(),
         }
     }
 }
 
+fn reporting(id: u8, output: u8, log: &Log) -> Probe {
+    let mut probe = Probe::new(id, log);
+    probe.output = Some(output);
+    probe
+}
+
 impl Component for Probe {
-    type Message = u8;
+    type Output = u8;
 
     async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<u8>) -> bool {
         self.log.lock().expect("log lock").push(self.id);
-        if let Some(message) = self.emit {
-            ctx.emit(message);
+        if let Some(output) = self.output {
+            ctx.emit(output);
         }
         self.consume
     }
-
-    fn render(&self, _context: &mut AppContext) {}
 }
 
-impl Children<u8> for Probe {
+impl Children for Probe {
     fn rect(&self) -> &Rectangle {
         self.rect.get()
     }
@@ -62,11 +64,15 @@ impl Children<u8> for Probe {
         self.rect.set(rect, placement);
     }
 
+    fn is_hidden(&self) -> bool {
+        self.rect.is_hidden()
+    }
+
     fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn AnyComponent)) {
         self.log.lock().expect("log lock").push(self.id);
     }
 
-    fn for_each_child_ref(&self, _f: &mut dyn FnMut(&dyn AnyComponent)) {}
+    fn for_each_child_ref<'a>(&'a self, _f: &mut dyn FnMut(&'a dyn AnyComponent)) {}
 
     async fn dispatch_children(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
         false
@@ -78,25 +84,29 @@ struct Tree {
     log: Log,
     #[rect]
     rect: LaidOut,
-    #[child]
+    #[child(on = Self::on_first)]
     first: Probe,
-    #[child]
+    #[child(on = Self::on_maybe)]
     maybe: Option<Probe>,
-    #[child]
+    #[child(on = Self::on_many)]
     many: Vec<Probe>,
-    #[child]
-    erased: Vec<Box<dyn DynComponent>>,
+}
+
+impl Tree {
+    async fn on_first(&mut self, _output: u8, _ctx: &mut Ctx<u8>) {}
+
+    async fn on_maybe(&mut self, _output: u8, _ctx: &mut Ctx<u8>) {}
+
+    async fn on_many(&mut self, _index: usize, _output: u8, _ctx: &mut Ctx<u8>) {}
 }
 
 impl Component for Tree {
-    type Message = u8;
+    type Output = u8;
 
     async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
         self.log.lock().expect("log lock").push(0);
         false
     }
-
-    fn render(&self, _context: &mut AppContext) {}
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -115,12 +125,11 @@ fn tree(log: &Log) -> Tree {
         first: Probe::new(1, log),
         maybe: Some(Probe::new(2, log)),
         many: vec![Probe::new(3, log), Probe::new(4, log)],
-        erased: vec![boxed(Probe::new(5, log), |_: u8| Some(Event::Focus(None)))],
     }
 }
 
 fn visit(tree: &mut Tree) {
-    Children::<u8>::for_each_child(tree, &mut |child: &mut dyn AnyComponent| {
+    Children::for_each_child(tree, &mut |child: &mut dyn AnyComponent| {
         child.for_each_child(&mut |_: &mut dyn AnyComponent| {});
     });
 }
@@ -132,7 +141,7 @@ fn for_each_child_visits_in_declaration_order() {
 
     visit(&mut tree);
 
-    assert_eq!(*log.lock().expect("log lock"), vec![1, 2, 3, 4, 5]);
+    assert_eq!(*log.lock().expect("log lock"), vec![1, 2, 3, 4]);
 }
 
 #[test]
@@ -141,7 +150,6 @@ fn absent_option_and_empty_vecs_are_skipped() {
     let mut tree = tree(&log);
     tree.maybe = None;
     tree.many.clear();
-    tree.erased.clear();
 
     visit(&mut tree);
 
@@ -157,7 +165,7 @@ fn dispatch_runs_children_in_reverse_then_self() {
     let handled = block_on(dispatch(&mut tree, &Event::Focus(None), &mut ctx));
 
     assert!(!handled);
-    assert_eq!(*log.lock().expect("log lock"), vec![5, 4, 3, 2, 1, 0]);
+    assert_eq!(*log.lock().expect("log lock"), vec![4, 3, 2, 1, 0]);
 }
 
 #[test]
@@ -170,251 +178,410 @@ fn consuming_child_stops_dispatch() {
     let handled = block_on(dispatch(&mut tree, &Event::Focus(None), &mut ctx));
 
     assert!(handled);
-    assert_eq!(*log.lock().expect("log lock"), vec![5, 4]);
+    assert_eq!(*log.lock().expect("log lock"), vec![4]);
 }
 
 #[derive(cadmus_core::view::component::Component)]
-struct Elements {
-    log: Log,
-    messages: Log,
-    #[rect]
-    rect: LaidOut,
-    #[child]
-    first: Element<u8>,
-    #[child]
-    maybe: Option<Element<u8>>,
-    #[child]
-    many: Vec<Element<u8>>,
-}
-
-impl Component for Elements {
-    type Message = u8;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
-        self.log.lock().expect("log lock").push(0);
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, msg: u8, _ctx: &mut Ctx<u8>) {
-        self.messages.lock().expect("messages lock").push(msg);
-    }
-}
-
-fn probe(id: u8, log: &Log) -> Probe {
-    let mut probe = Probe::new(id, log);
-    probe.emit = Some(id);
-    probe
-}
-
-#[test]
-fn element_children_dispatch_in_reverse_and_map_messages() {
-    let log = Log::default();
-    let messages = Log::default();
-    let mut elements = Elements {
-        log: Arc::clone(&log),
-        messages: Arc::clone(&messages),
-        rect: LaidOut::default(),
-        first: Element::new(probe(1, &log)),
-        maybe: Some(Element::map(probe(2, &log), |message| message + 10)),
-        many: vec![
-            Element::map(probe(3, &log), |message| message + 20),
-            Element::new(probe(4, &log)),
-        ],
-    };
-    let mut ctx = Ctx::new();
-
-    let handled = block_on(dispatch(&mut elements, &Event::Focus(None), &mut ctx));
-
-    assert!(!handled);
-    assert_eq!(*log.lock().expect("log lock"), vec![4, 3, 2, 1, 0]);
-    assert_eq!(*messages.lock().expect("messages lock"), vec![4, 23, 12, 1]);
-}
-
-#[test]
-fn boxed_child_dispatches_through_dyn_and_maps_messages_to_events() {
-    let log = Log::default();
-    let mut probe = Probe::new(9, &log);
-    probe.emit = Some(9);
-    probe.consume = true;
-    let mut child: Box<dyn DynComponent> = boxed(probe, |message: u8| {
-        (message == 9).then_some(Event::Focus(None))
-    });
-    let mut pass = Pass::default();
-    let mut bus = VecDeque::new();
-
-    let handled = block_on(child.handle_event_dyn(&Event::Focus(None), &mut pass, &mut bus));
-
-    assert!(handled);
-    assert_eq!(*log.lock().expect("log lock"), vec![9]);
-    assert!(matches!(bus.front(), Some(Event::Focus(None))));
-    assert_eq!(bus.len(), 1);
-}
-
-#[derive(cadmus_core::view::component::Component)]
+#[component(output = u8)]
 struct Relay {
-    log: Log,
     #[rect]
     rect: LaidOut,
-    #[child]
+    #[child(on = Self::on_probe)]
     probe: Probe,
+    received: Vec<u8>,
 }
 
-impl Component for Relay {
-    type Message = u8;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, message: u8, _ctx: &mut Ctx<u8>) {
-        self.log.lock().expect("log lock").push(100 + message);
+impl Relay {
+    async fn on_probe(&mut self, output: u8, _ctx: &mut Ctx<u8>) {
+        self.received.push(output);
     }
 }
 
 #[test]
-fn child_message_reaches_parent_update_and_not_the_bus() {
+fn handler_receives_the_output_and_mutates_its_owner() {
     let log = Log::default();
     let mut relay = Relay {
-        log: Arc::clone(&log),
         rect: LaidOut::default(),
         probe: Probe {
-            emit: Some(7),
+            output: Some(7),
             ..Probe::new(1, &log)
         },
+        received: Vec::new(),
     };
     let mut ctx = Ctx::new();
 
-    block_on(dispatch(&mut relay, &Event::Focus(None), &mut ctx));
+    let handled = block_on(dispatch(&mut relay, &Event::Focus(None), &mut ctx));
 
-    assert_eq!(*log.lock().expect("log lock"), vec![1, 107]);
-    let (_, bus) = ctx.pass_and_events_mut();
-    assert!(bus.is_empty());
-}
-
-#[derive(Debug, PartialEq)]
-enum PanelMsg {
-    Slider(u8),
-}
-
-#[derive(cadmus_core::view::component::Component)]
-struct Panel {
-    log: Log,
-    #[rect]
-    rect: LaidOut,
-    #[child(map = PanelMsg::Slider)]
-    slider: Probe,
-}
-
-impl Component for Panel {
-    type Message = PanelMsg;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<PanelMsg>) -> bool {
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, message: PanelMsg, _ctx: &mut Ctx<PanelMsg>) {
-        let PanelMsg::Slider(value) = message;
-        self.log.lock().expect("log lock").push(200 + value);
-    }
+    assert!(!handled);
+    assert_eq!(*log.lock().expect("log lock"), vec![1]);
+    assert_eq!(relay.received, vec![7]);
 }
 
 #[test]
-fn mapped_child_message_is_converted_before_parent_update() {
+fn handler_runs_when_the_child_consumes_the_event_too() {
     let log = Log::default();
-    let mut panel = Panel {
-        log: Arc::clone(&log),
+    let mut relay = Relay {
         rect: LaidOut::default(),
-        slider: Probe {
-            emit: Some(7),
+        probe: Probe {
+            consume: true,
+            output: Some(7),
             ..Probe::new(1, &log)
         },
+        received: Vec::new(),
     };
     let mut ctx = Ctx::new();
 
-    block_on(dispatch(&mut panel, &Event::Focus(None), &mut ctx));
+    let handled = block_on(dispatch(&mut relay, &Event::Focus(None), &mut ctx));
 
-    assert_eq!(*log.lock().expect("log lock"), vec![1, 207]);
+    assert!(handled);
+    assert_eq!(*log.lock().expect("log lock"), vec![1]);
+    assert_eq!(relay.received, vec![7]);
 }
 
-struct Tap<M> {
-    message: M,
+#[derive(cadmus_core::view::component::Component)]
+struct Tap<O: Clone> {
+    output: O,
+    #[rect]
     rect: LaidOut,
 }
 
-impl<M: Clone> Component for Tap<M> {
-    type Message = M;
+impl<O: Clone> Component for Tap<O> {
+    type Output = O;
 
-    async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<M>) -> bool {
-        ctx.emit(self.message.clone());
+    async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<O>) -> bool {
+        ctx.emit(self.output.clone());
         true
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-}
-
-impl<M: Clone> Children<M> for Tap<M> {
-    fn rect(&self) -> &Rectangle {
-        self.rect.get()
-    }
-
-    fn place(&mut self, rect: Rectangle, placement: Placement) {
-        self.rect.set(rect, placement);
-    }
-
-    fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn AnyComponent)) {}
-
-    fn for_each_child_ref(&self, _f: &mut dyn FnMut(&dyn AnyComponent)) {}
-
-    async fn dispatch_children(&mut self, _evt: &Event, _ctx: &mut Ctx<M>) -> bool {
-        false
     }
 }
 
 #[derive(cadmus_core::view::component::Component)]
+#[component(output = u8)]
 struct Shelf {
     log: Log,
     #[rect]
     rect: LaidOut,
-    #[child]
+    #[child(on = Self::on_tap)]
     tap: Tap<u8>,
 }
 
-impl Component for Shelf {
-    type Message = u8;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, message: u8, _ctx: &mut Ctx<u8>) {
-        self.log.lock().expect("log lock").push(message);
+impl Shelf {
+    async fn on_tap(&mut self, output: u8, _ctx: &mut Ctx<u8>) {
+        self.log.lock().expect("log lock").push(output);
     }
 }
 
 #[test]
-fn leaf_generic_over_parent_message_delivers_to_parent_update() {
+fn leaf_generic_over_output_delivers_to_its_handler() {
     let log = Log::default();
     let mut shelf = Shelf {
         log: Arc::clone(&log),
         rect: LaidOut::default(),
         tap: Tap {
-            message: 5,
+            output: 5,
             rect: LaidOut::default(),
         },
     };
     let mut ctx = Ctx::new();
 
-    block_on(dispatch(&mut shelf, &Event::Focus(None), &mut ctx));
+    let handled = block_on(dispatch(&mut shelf, &Event::Focus(None), &mut ctx));
 
+    assert!(handled);
     assert_eq!(*log.lock().expect("log lock"), vec![5]);
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct List {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_row)]
+    rows: Vec<Probe>,
+    received: Vec<(usize, u8)>,
+}
+
+impl List {
+    async fn on_row(&mut self, index: usize, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.received.push((index, output));
+    }
+}
+
+#[test]
+fn vec_handlers_get_the_right_index() {
+    let log = Log::default();
+    let mut list = List {
+        rect: LaidOut::default(),
+        rows: vec![
+            reporting(1, 10, &log),
+            reporting(2, 20, &log),
+            reporting(3, 30, &log),
+        ],
+        received: Vec::new(),
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut list, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(list.received, vec![(2, 30), (1, 20), (0, 10)]);
+    assert_eq!(*log.lock().expect("log lock"), vec![3, 2, 1]);
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct Maybe {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_child)]
+    child: Option<Probe>,
+    received: Vec<u8>,
+}
+
+impl Maybe {
+    async fn on_child(&mut self, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.received.push(output);
+    }
+}
+
+#[test]
+fn option_child_handler_runs_only_while_present() {
+    let log = Log::default();
+    let mut maybe = Maybe {
+        rect: LaidOut::default(),
+        child: Some(reporting(1, 9, &log)),
+        received: Vec::new(),
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut maybe, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(maybe.received, vec![9]);
+    assert_eq!(*log.lock().expect("log lock"), vec![1]);
+
+    maybe.child = None;
+    maybe.received.clear();
+    log.lock().expect("log lock").clear();
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut maybe, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert!(maybe.received.is_empty());
+    assert!(log.lock().expect("log lock").is_empty());
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct Shrinker {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_item)]
+    items: Vec<Probe>,
+    received: Vec<(usize, u8)>,
+}
+
+impl Shrinker {
+    async fn on_item(&mut self, index: usize, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.received.push((index, output));
+        self.items.truncate(1);
+    }
+}
+
+#[test]
+fn handler_shrinking_vec_during_broadcast_does_not_panic() {
+    let log = Log::default();
+    let mut shrinker = Shrinker {
+        rect: LaidOut::default(),
+        items: vec![
+            reporting(1, 1, &log),
+            reporting(2, 2, &log),
+            reporting(3, 3, &log),
+        ],
+        received: Vec::new(),
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut shrinker, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(shrinker.received, vec![(2, 3), (0, 1)]);
+    assert_eq!(*log.lock().expect("log lock"), vec![3, 1]);
+}
+
+#[derive(cadmus_core::view::component::Component)]
+struct Multi {
+    #[rect]
+    rect: LaidOut,
+    outputs: Vec<u8>,
+}
+
+impl Component for Multi {
+    type Output = u8;
+
+    async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<u8>) -> bool {
+        for &output in &self.outputs {
+            ctx.emit(output);
+        }
+        false
+    }
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = u8)]
+struct Middle {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_multi)]
+    multi: Multi,
+}
+
+impl Middle {
+    async fn on_multi(&mut self, output: u8, ctx: &mut Ctx<u8>) {
+        ctx.emit(output);
+    }
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct Top {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_middle)]
+    middle: Middle,
+    received: Vec<u8>,
+}
+
+impl Top {
+    async fn on_middle(&mut self, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.received.push(output);
+    }
+}
+
+#[test]
+fn several_outputs_from_one_broadcast_reach_the_owners_owner_in_order() {
+    let mut top = Top {
+        rect: LaidOut::default(),
+        middle: Middle {
+            rect: LaidOut::default(),
+            multi: Multi {
+                rect: LaidOut::default(),
+                outputs: vec![1, 2, 3],
+            },
+        },
+        received: Vec::new(),
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut top, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(top.received, vec![1, 2, 3]);
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = u8)]
+struct Stepper {
+    log: Log,
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_button)]
+    up: Probe,
+    #[child(on = Self::on_button)]
+    down: Probe,
+}
+
+impl Stepper {
+    async fn on_button(&mut self, output: u8, ctx: &mut Ctx<u8>) {
+        self.log.lock().expect("log lock").push(30 + output);
+        ctx.emit(output);
+    }
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = u8)]
+struct Doubler {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_probe)]
+    probe: Probe,
+}
+
+impl Doubler {
+    async fn on_probe(&mut self, output: u8, ctx: &mut Ctx<u8>) {
+        ctx.emit(output);
+        ctx.emit(output + 1);
+    }
+}
+
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct Collector {
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_doubler)]
+    doubler: Doubler,
+    received: Vec<u8>,
+}
+
+impl Collector {
+    async fn on_doubler(&mut self, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.received.push(output);
+    }
+}
+
+#[test]
+fn handler_emitting_twice_delivers_both_outputs_in_order() {
+    let log = Log::default();
+    let mut collector = Collector {
+        rect: LaidOut::default(),
+        doubler: Doubler {
+            rect: LaidOut::default(),
+            probe: reporting(1, 5, &log),
+        },
+        received: Vec::new(),
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut collector, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(collector.received, vec![5, 6]);
+}
+#[derive(cadmus_core::view::component::Component)]
+#[component(output = Infallible)]
+struct Dialog {
+    log: Log,
+    #[rect]
+    rect: LaidOut,
+    #[child(on = Self::on_stepper)]
+    stepper: Stepper,
+}
+
+impl Dialog {
+    async fn on_stepper(&mut self, output: u8, _ctx: &mut Ctx<Infallible>) {
+        self.log.lock().expect("log lock").push(40 + output);
+    }
+}
+
+#[test]
+fn two_levels_of_owners_deliver_each_output() {
+    let log = Log::default();
+    let mut dialog = Dialog {
+        log: Arc::clone(&log),
+        rect: LaidOut::default(),
+        stepper: Stepper {
+            log: Arc::clone(&log),
+            rect: LaidOut::default(),
+            up: reporting(1, 7, &log),
+            down: Probe::new(2, &log),
+        },
+    };
+    let mut ctx = Ctx::new();
+
+    let handled = block_on(dispatch(&mut dialog, &Event::Focus(None), &mut ctx));
+
+    assert!(!handled);
+    assert_eq!(*log.lock().expect("log lock"), vec![2, 1, 37, 47]);
 }
 
 #[derive(cadmus_core::view::component::Component)]
@@ -425,7 +592,7 @@ struct Holder {
 }
 
 impl Component for Holder {
-    type Message = u8;
+    type Output = u8;
 
     async fn handle_event(&mut self, _evt: &Event, ctx: &mut Ctx<u8>) -> bool {
         let shared = Rc::clone(&self.shared);
@@ -434,8 +601,6 @@ impl Component for Holder {
         ctx.emit(1);
         true
     }
-
-    fn render(&self, _context: &mut AppContext) {}
 }
 
 #[test]
@@ -451,88 +616,4 @@ fn component_future_may_hold_non_send_state_across_await() {
 
     assert!(handled);
     assert_eq!(*shared.borrow(), vec![1]);
-}
-
-#[derive(Debug, PartialEq)]
-enum StepMsg {
-    Button(u8),
-}
-
-#[derive(cadmus_core::view::component::Component)]
-struct Stepper {
-    log: Log,
-    #[rect]
-    rect: LaidOut,
-    #[child(map = StepMsg::Button)]
-    up: Probe,
-    #[child(map = StepMsg::Button)]
-    down: Probe,
-}
-
-impl Component for Stepper {
-    type Message = StepMsg;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<StepMsg>) -> bool {
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, message: StepMsg, ctx: &mut Ctx<StepMsg>) {
-        let StepMsg::Button(value) = message;
-        self.log.lock().expect("log lock").push(30 + value);
-        ctx.emit(StepMsg::Button(value));
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum DialogMsg {
-    Stepper(StepMsg),
-}
-
-#[derive(cadmus_core::view::component::Component)]
-struct Dialog {
-    log: Log,
-    #[rect]
-    rect: LaidOut,
-    #[child(map = DialogMsg::Stepper)]
-    stepper: Stepper,
-}
-
-impl Component for Dialog {
-    type Message = DialogMsg;
-
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<DialogMsg>) -> bool {
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-
-    fn update(&mut self, message: DialogMsg, _ctx: &mut Ctx<DialogMsg>) {
-        let DialogMsg::Stepper(StepMsg::Button(value)) = message;
-        self.log.lock().expect("log lock").push(40 + value);
-    }
-}
-
-#[test]
-fn two_level_mapped_child_message_reaches_grandparent_update() {
-    let log = Log::default();
-    let mut dialog = Dialog {
-        log: Arc::clone(&log),
-        rect: LaidOut::default(),
-        stepper: Stepper {
-            log: Arc::clone(&log),
-            rect: LaidOut::default(),
-            up: Probe {
-                emit: Some(7),
-                ..Probe::new(1, &log)
-            },
-            down: Probe::new(2, &log),
-        },
-    };
-    let mut ctx = Ctx::new();
-
-    block_on(dispatch(&mut dialog, &Event::Focus(None), &mut ctx));
-
-    assert_eq!(*log.lock().expect("log lock"), vec![2, 1, 37, 47]);
 }

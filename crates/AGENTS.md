@@ -28,6 +28,11 @@
 
 - New and touched views are written as `Component`s. Do not add a new `impl View`. See
   [`ui.md`](../docs/src/contributing/ui.md).
+- Children are typed fields wired to handler methods with `#[child(on = Self::on_child)]`; a child
+  that never reports an output needs no handler.
+- `layout()` only borrows the children. The default places every `#[child]` field in declaration
+  order; an override lists them again with `node(&self.child)` or `hidden(&self.child)`.
+- Declare a frame field before the fields it surrounds, because paint order is field order.
 - A new `impl View` without `impl LegacyView` fails to compile with a note that links the guide. An
   `impl LegacyView` without `#[expect(deprecated)]` fails under `-D warnings`.
 - Migrate bottom-up. When a view migrates, delete its `impl View` and its

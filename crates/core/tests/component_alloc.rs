@@ -5,16 +5,13 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use cadmus_core::device::AppContext;
-use cadmus_core::geom::Rectangle;
 use cadmus_core::view::Event;
-use cadmus_core::view::component::{
-    AnyComponent, Children, Component, Ctx, LaidOut, Placement, dispatch,
-};
+use cadmus_core::view::component::{Component, Ctx, LaidOut, dispatch};
 
 struct CountingAlloc;
 
@@ -49,37 +46,19 @@ fn allocations_during(f: impl FnOnce()) -> usize {
 
 type Log = Arc<Mutex<Vec<u8>>>;
 
+#[derive(cadmus_core::view::component::Component)]
 struct Leaf {
     id: u8,
     log: Log,
+    #[rect]
     rect: LaidOut,
 }
 
 impl Component for Leaf {
-    type Message = u8;
+    type Output = Infallible;
 
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
+    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<Infallible>) -> bool {
         self.log.lock().expect("log lock").push(self.id);
-        false
-    }
-
-    fn render(&self, _context: &mut AppContext) {}
-}
-
-impl Children<u8> for Leaf {
-    fn rect(&self) -> &Rectangle {
-        self.rect.get()
-    }
-
-    fn place(&mut self, rect: Rectangle, placement: Placement) {
-        self.rect.set(rect, placement);
-    }
-
-    fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn AnyComponent)) {}
-
-    fn for_each_child_ref(&self, _f: &mut dyn FnMut(&dyn AnyComponent)) {}
-
-    async fn dispatch_children(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
         false
     }
 }
@@ -98,14 +77,12 @@ struct Panel {
 }
 
 impl Component for Panel {
-    type Message = u8;
+    type Output = Infallible;
 
-    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<u8>) -> bool {
+    async fn handle_event(&mut self, _evt: &Event, _ctx: &mut Ctx<Infallible>) -> bool {
         self.log.lock().expect("log lock").push(0);
         false
     }
-
-    fn render(&self, _context: &mut AppContext) {}
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {

@@ -5,7 +5,7 @@
 //! page size from one item: the first layout pass places all items in a row that
 //! does not shrink, [`Component::laid_out`] reads their widths against the
 //! width the container was given, and the split is fixed from those. Only the
-//! items of the current page and the controls are children afterwards, so the
+//! items of the current page and the controls are shown afterwards, so the
 //! last page never overflows.
 //!
 //! Settings lists are the next users of this container: any item type that
@@ -18,17 +18,26 @@ use taffy::{AlignItems, Display, FlexDirection, JustifyContent, LengthPercentage
 use crate::color::WHITE;
 use crate::device::AppContext;
 use crate::framebuffer::UpdateMode;
-use crate::geom::{CycleDir, Dir, Rectangle};
+use crate::geom::{CycleDir, Dir};
 use crate::gesture::GestureEvent;
 use crate::icons::IconName;
 use crate::view::Event;
 
 use super::{
-    AnyComponent, Button, Children, Component, Content, Ctx, LaidOut, Placement, dispatch,
+    AnyComponent, Button, Children, Component, Content, Ctx, LaidOut, Node, Tapped, hidden, node,
 };
 
 const PREVIOUS_ICON: IconName = IconName::AngleLeft;
 const NEXT_ICON: IconName = IconName::AngleRight;
+
+/// What a paged row reports to its owner.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PagedOutput<O> {
+    /// The item at this index over all items reported `O`.
+    Item(usize, O),
+    /// The user turned to the page at this zero-based index.
+    Page(usize),
+}
 
 /// The sizes read from a layout pass and the page split derived from them.
 struct Measured {
@@ -54,24 +63,26 @@ struct Measured {
 /// growing (`flex_grow: 1.0`) or by a percentage size: the pages are split
 /// against it. An item wider than a page gets a page of its own.
 ///
-/// The messages of the items are re-emitted as they are, so `Paged<T>` has the
-/// message type of `T`. The previous and next controls and the swipe gestures
+/// The output of an item is reported with its index over all items in
+/// [`PagedOutput::Item`]. The previous and next controls and the swipe gestures
 /// turn the page and stay inside the container: tapping a control or swiping
 /// left or right over the list repaints the container and marks the layout dirty.
-/// Whoever replaces the items with [`Paged::set_items`] must relayout.
-///
-/// A page turn by the user is reported as the message of
-/// [`Paged::with_page_message`], when one is set, so the owner can keep the page
-/// across a rebuild.
-pub struct Paged<T: Component> {
+/// A page turn is reported as [`PagedOutput::Page`], so the owner can keep the
+/// page across a rebuild with [`Paged::with_page`]. Whoever replaces the items
+/// with [`Paged::set_items`] must relayout.
+#[derive(crate::view::component::Component)]
+pub struct Paged<T: Children + 'static> {
+    #[rect]
     rect: LaidOut,
+    #[child(on = Self::on_previous)]
+    previous: Button,
+    #[child(on = Self::on_item)]
     items: Vec<T>,
-    previous: Button<CycleDir>,
-    next: Button<CycleDir>,
+    #[child(on = Self::on_next)]
+    next: Button,
     style: Style,
     gap: i32,
     page: usize,
-    page_message: Option<fn(usize) -> T::Message>,
     measured: Option<Measured>,
     widths_stale: bool,
 }
@@ -83,25 +94,21 @@ fn control_style() -> Style {
     }
 }
 
-fn control(icon: IconName, dir: CycleDir, style: Style) -> Button<CycleDir> {
-    Button::new(Content::Icon(icon), dir).with_style(Style {
-        flex_shrink: 0.0,
-        ..style
-    })
+fn control(icon: IconName) -> Button {
+    Button::new(Content::Icon(icon)).with_style(control_style())
 }
 
-impl<T: Component> Paged<T> {
+impl<T: Children + 'static> Paged<T> {
     /// A container that pages `items`, starting on the first page.
     pub fn new(items: Vec<T>) -> Self {
         Self {
             rect: LaidOut::default(),
+            previous: control(PREVIOUS_ICON),
             items,
-            previous: control(PREVIOUS_ICON, CycleDir::Previous, control_style()),
-            next: control(NEXT_ICON, CycleDir::Next, control_style()),
+            next: control(NEXT_ICON),
             style: Style::default(),
             gap: 0,
             page: 0,
-            page_message: None,
             measured: None,
             widths_stale: false,
         }
@@ -111,13 +118,6 @@ impl<T: Component> Paged<T> {
     /// pages that the items split into.
     pub fn with_page(mut self, page: usize) -> Self {
         self.page = page;
-        self
-    }
-
-    /// Reports each page the user turns to as `message(page)`, so the owner can
-    /// keep the page when it rebuilds the container.
-    pub fn with_page_message(mut self, message: fn(usize) -> T::Message) -> Self {
-        self.page_message = Some(message);
         self
     }
 
@@ -191,7 +191,7 @@ impl<T: Component> Paged<T> {
         self.next.set_disabled(self.page >= last);
     }
 
-    fn turn(&mut self, dir: CycleDir, ctx: &mut Ctx<T::Message>) {
+    fn turn(&mut self, dir: CycleDir, ctx: &mut Ctx<PagedOutput<T::Output>>) {
         let last = self.page_count().saturating_sub(1);
         let target = match dir {
             CycleDir::Next => (self.page + 1).min(last),
@@ -202,20 +202,31 @@ impl<T: Component> Paged<T> {
         }
         self.page = target;
         self.sync_controls();
-        if let Some(message) = self.page_message {
-            ctx.emit(message(self.page));
-        }
-        let mut own = ctx.child::<T::Message>(*self.rect);
-        own.request_paint(UpdateMode::Gui);
-        own.mark_layout_dirty();
-        ctx.absorb(own);
+        ctx.emit(PagedOutput::Page(self.page));
+        ctx.request_paint(UpdateMode::Gui);
+        ctx.mark_layout_dirty();
     }
-}
 
-impl<T> Paged<T>
-where
-    T: Component + Children<T::Message>,
-{
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(page = self.page)))]
+    async fn on_previous(&mut self, _: Tapped, ctx: &mut Ctx<PagedOutput<T::Output>>) {
+        self.turn(CycleDir::Previous, ctx);
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(index = index)))]
+    async fn on_item(
+        &mut self,
+        index: usize,
+        output: T::Output,
+        ctx: &mut Ctx<PagedOutput<T::Output>>,
+    ) {
+        ctx.emit(PagedOutput::Item(index, output));
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(page = self.page)))]
+    async fn on_next(&mut self, _: Tapped, ctx: &mut Ctx<PagedOutput<T::Output>>) {
+        self.turn(CycleDir::Next, ctx);
+    }
+
     fn measure_pages(&mut self) {
         let available = self.rect.width() as i32;
         let visible = self.visible();
@@ -240,23 +251,6 @@ where
         self.page = self.page.min(measured.pages.len().saturating_sub(1));
         self.measured = Some(measured);
         self.sync_controls();
-    }
-
-    async fn dispatch_control(
-        &mut self,
-        dir: CycleDir,
-        evt: &Event,
-        ctx: &mut Ctx<T::Message>,
-    ) -> bool {
-        let mut child = ctx.child::<CycleDir>(*self.rect);
-        let handled = match dir {
-            CycleDir::Next => dispatch(&mut self.next, evt, &mut child).await,
-            CycleDir::Previous => dispatch(&mut self.previous, evt, &mut child).await,
-        };
-        for message in ctx.absorb(child) {
-            self.turn(message, ctx);
-        }
-        handled
     }
 }
 
@@ -299,13 +293,10 @@ fn split(widths: &[i32], available: i32, control: i32, gap: i32) -> Vec<Range<us
     pages
 }
 
-impl<T> Component for Paged<T>
-where
-    T: Component + Children<T::Message>,
-{
-    type Message = T::Message;
+impl<T: Children + 'static> Component for Paged<T> {
+    type Output = PagedOutput<T::Output>;
 
-    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<T::Message>) -> bool {
+    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<Self::Output>) -> bool {
         match evt {
             Event::Gesture(GestureEvent::Swipe { dir, .. }) => match dir {
                 Dir::West => {
@@ -320,6 +311,30 @@ where
             },
             _ => false,
         }
+    }
+
+    fn layout(&self) -> Node<'_> {
+        let visible = self.visible();
+        let controls = self.controls_shown();
+        Node::group(
+            std::iter::once(if controls {
+                node(&self.previous)
+            } else {
+                hidden(&self.previous)
+            })
+            .chain((0..self.items.len()).map(|index| {
+                if visible.contains(&index) {
+                    node(&self.items[index])
+                } else {
+                    hidden(&self.items[index])
+                }
+            }))
+            .chain(std::iter::once(if controls {
+                node(&self.next)
+            } else {
+                hidden(&self.next)
+            })),
+        )
     }
 
     fn render(&self, context: &mut AppContext) {
@@ -359,71 +374,13 @@ where
     }
 }
 
-impl<T> Children<T::Message> for Paged<T>
-where
-    T: Component + Children<T::Message>,
-{
-    fn rect(&self) -> &Rectangle {
-        self.rect.get()
-    }
-
-    fn place(&mut self, rect: Rectangle, placement: Placement) {
-        self.rect.set(rect, placement);
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn AnyComponent)) {
-        let visible = self.visible();
-        let controls = self.controls_shown();
-        if controls {
-            f(&mut self.previous);
-        }
-        for item in &mut self.items[visible] {
-            f(item);
-        }
-        if controls {
-            f(&mut self.next);
-        }
-    }
-
-    fn for_each_child_ref(&self, f: &mut dyn FnMut(&dyn AnyComponent)) {
-        let controls = self.controls_shown();
-        if controls {
-            f(&self.previous);
-        }
-        for item in &self.items[self.visible()] {
-            f(item);
-        }
-        if controls {
-            f(&self.next);
-        }
-    }
-
-    async fn dispatch_children(&mut self, evt: &Event, ctx: &mut Ctx<T::Message>) -> bool {
-        let controls = self.controls_shown();
-        if controls && self.dispatch_control(CycleDir::Next, evt, ctx).await {
-            return true;
-        }
-        for index in self.visible().rev() {
-            let mut child = ctx.child::<T::Message>(*self.rect);
-            let handled = dispatch(&mut self.items[index], evt, &mut child).await;
-            for message in ctx.absorb(child) {
-                ctx.emit(message);
-            }
-            if handled {
-                return true;
-            }
-        }
-        controls && self.dispatch_control(CycleDir::Previous, evt, ctx).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::test_helpers::create_test_context;
-    use crate::geom::Point;
+    use crate::geom::{Point, Rectangle};
     use crate::view::component::layout::Layout;
-    use crate::view::component::{KOBO_SCREENS, Paint};
+    use crate::view::component::{KOBO_SCREENS, Paint, dispatch};
     use taffy::Dimension;
 
     const CHIP_WIDTH: f32 = 120.0;
@@ -439,7 +396,7 @@ mod tests {
     }
 
     impl Component for Chip {
-        type Message = usize;
+        type Output = usize;
 
         async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<usize>) -> bool {
             match evt {
@@ -488,7 +445,9 @@ mod tests {
     fn child_rects(paged: &Paged<Chip>) -> Vec<Rectangle> {
         let mut rects = Vec::new();
         <Paged<Chip> as AnyComponent>::for_each_child_ref(paged, &mut |child| {
-            rects.push(*child.rect());
+            if !child.is_hidden() {
+                rects.push(*child.rect());
+            }
         });
         rects
     }
@@ -634,14 +593,14 @@ mod tests {
         let mut context = create_test_context().await;
         let mut paged = chips(20);
         relayout(&mut paged, 600, &mut context);
-        let next = *child_rects(&paged).last().expect("next control");
+        let next = *AnyComponent::rect(&paged.next);
 
         let mut ctx = Ctx::new();
         let handled = dispatch(&mut paged, &tap(center(&next)), &mut ctx).await;
 
         assert!(handled);
         assert_eq!(paged.page(), 1);
-        assert!(ctx.messages.is_empty());
+        assert_eq!(ctx.outputs, vec![PagedOutput::Page(1)]);
         assert!(ctx.pass.layout_dirty);
         assert!(ctx.pass.paints.contains(&Paint {
             rect: *paged.rect,
@@ -655,7 +614,7 @@ mod tests {
         let mut context = create_test_context().await;
         let mut paged = chips(20);
         relayout(&mut paged, 600, &mut context);
-        let previous = child_rects(&paged)[0];
+        let previous = *AnyComponent::rect(&paged.previous);
 
         let mut ctx = Ctx::new();
         let handled = dispatch(&mut paged, &tap(center(&previous)), &mut ctx).await;
@@ -677,6 +636,7 @@ mod tests {
         assert!(dispatch(&mut paged, &swipe(Dir::East, start), &mut ctx).await);
         assert_eq!(paged.page(), 0);
         assert!(!ctx.pass.layout_dirty);
+        assert!(ctx.outputs.is_empty());
 
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
@@ -686,6 +646,18 @@ mod tests {
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut paged, &swipe(Dir::East, start), &mut ctx).await);
         assert_eq!(paged.page(), 0);
+
+        while paged.page() + 1 < paged.page_count() {
+            let mut ctx = Ctx::new();
+            assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
+            relayout(&mut paged, 600, &mut context);
+        }
+        let last = paged.page();
+        assert!(last > 0);
+        let mut ctx = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut ctx).await);
+        assert_eq!(paged.page(), last);
+        assert!(ctx.outputs.is_empty());
 
         let mut ctx = Ctx::new();
         assert!(!dispatch(&mut paged, &swipe(Dir::North, start), &mut ctx).await);
@@ -710,17 +682,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_item_message_reaches_the_parent() {
+    async fn an_item_output_reaches_the_owner_with_its_index() {
         let mut context = create_test_context().await;
         let mut paged = chips(20);
         relayout(&mut paged, 600, &mut context);
-        let second = child_rects(&paged)[2];
+        let start = center(&area(600));
+        let mut turn = Ctx::new();
+        assert!(dispatch(&mut paged, &swipe(Dir::West, start), &mut turn).await);
+        relayout(&mut paged, 600, &mut context);
+        assert_eq!(paged.page(), 1);
 
+        let expected = paged.visible_items()[0].id;
+        assert!(expected > 0, "the second page starts after the first");
+        let item = *AnyComponent::rect(&paged.items[expected]);
         let mut ctx = Ctx::new();
-        let handled = dispatch(&mut paged, &tap(center(&second)), &mut ctx).await;
+        let handled = dispatch(&mut paged, &tap(center(&item)), &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages, vec![1]);
+        assert_eq!(ctx.outputs, vec![PagedOutput::Item(expected, expected)]);
     }
 
     #[tokio::test]
@@ -761,5 +740,53 @@ mod tests {
         assert_eq!(paged.page(), 1);
         relayout(&mut paged, 600, &mut context);
         assert_eq!(paged.page(), 1);
+    }
+
+    #[tokio::test]
+    async fn repaging_wide_narrow_wide_keeps_every_item() {
+        let mut context = create_test_context().await;
+        let mut paged = chips(20);
+
+        async fn collect(
+            paged: &mut Paged<Chip>,
+            width: i32,
+            context: &mut AppContext,
+        ) -> Vec<Vec<usize>> {
+            let bounds = area(width);
+            relayout(paged, width, context);
+            let mut pages = Vec::new();
+            loop {
+                for rect in child_rects(paged) {
+                    assert!(bounds.contains(&rect), "{rect:?} leaves {bounds:?}");
+                }
+                pages.push(paged.visible_items().iter().map(|chip| chip.id).collect());
+                if paged.page() + 1 >= paged.page_count() {
+                    break;
+                }
+                let mut ctx = Ctx::new();
+                let start = center(&bounds);
+                assert!(dispatch(paged, &swipe(Dir::West, start), &mut ctx).await);
+                relayout(paged, width, context);
+            }
+            while paged.page() > 0 {
+                let mut ctx = Ctx::new();
+                let start = center(&bounds);
+                assert!(dispatch(paged, &swipe(Dir::East, start), &mut ctx).await);
+                relayout(paged, width, context);
+            }
+            pages
+        }
+
+        let wide = collect(&mut paged, 600, &mut context).await;
+        let narrow = collect(&mut paged, 300, &mut context).await;
+        let again = collect(&mut paged, 600, &mut context).await;
+
+        assert_eq!(again, wide);
+        assert!(narrow.len() > wide.len(), "narrow width makes more pages");
+        assert!(narrow.iter().all(|page| !page.is_empty()));
+        let mut seen = wide.iter().flatten().copied().collect::<Vec<_>>();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..20).collect::<Vec<_>>());
+        assert_eq!(narrow.iter().flatten().count(), 20);
     }
 }
