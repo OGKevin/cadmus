@@ -1839,6 +1839,8 @@ impl Engine {
             }
 
             let mut start_command_index = page.len();
+            let mut line_ascent = ascender;
+            let mut rect_before_line = page_rect;
 
             for i in last_index..index {
                 match items[i] {
@@ -1914,6 +1916,7 @@ impl Engine {
                                                 as f32
                                                 / height as f32;
                                         if ratio < 0.33 {
+                                            rects.push(page_rect.take());
                                             display_list.push(page);
                                             position.y = root_data.rect.min.y;
                                             page = Vec::new();
@@ -1964,25 +1967,28 @@ impl Engine {
                                         position.y - element.height - element.vertical_align
                                     );
 
-                                    let y_min = position.y - ascender;
+                                    let y_min = position.y - line_ascent;
                                     let delta = y_min - pt.y;
                                     if delta > 0 {
+                                        line_ascent += delta;
                                         pt.y += delta;
                                         let y_max = root_data.rect.max.y - space_bottom;
                                         if pt.y + element.height > y_max {
                                             let mut start_commands = page
                                                 .drain(start_command_index..)
                                                 .collect::<Vec<DrawCommand>>();
+                                            rects.push(rect_before_line.take());
+                                            page_rect = None;
                                             display_list.push(page);
                                             let next_baseline = (root_data.rect.min.y + space_top
                                                 - ascender
                                                 + element.height)
                                                 .min(y_max);
-                                            for dc in &mut start_commands {
-                                                if let Some(pt) = dc.position_mut() {
-                                                    pt.y += next_baseline - position.y;
-                                                }
-                                            }
+                                            shift_line(
+                                                &mut start_commands,
+                                                next_baseline - position.y,
+                                                &mut page_rect,
+                                            );
                                             pt.y = next_baseline
                                                 - element.height
                                                 - element.vertical_align;
@@ -1990,11 +1996,11 @@ impl Engine {
                                             page = start_commands;
                                             start_command_index = 0;
                                         } else {
-                                            for dc in &mut page[start_command_index..] {
-                                                if let Some(pt) = dc.position_mut() {
-                                                    pt.y += delta;
-                                                }
-                                            }
+                                            shift_line(
+                                                &mut page[start_command_index..],
+                                                delta,
+                                                &mut page_rect,
+                                            );
                                             position.y += delta;
                                         }
                                     }
@@ -2499,6 +2505,17 @@ impl Engine {
         }
 
         Some(fb)
+    }
+}
+
+/// Moves the commands of one line down by `dy` and grows `page_rect` to cover
+/// where they end up.
+fn shift_line(commands: &mut [DrawCommand], dy: i32, page_rect: &mut Option<Rectangle>) {
+    for command in commands {
+        command.shift_y(dy);
+        if let Some(rect) = command.rect() {
+            page_rect.get_or_insert(rect).absorb(&rect);
+        }
     }
 }
 

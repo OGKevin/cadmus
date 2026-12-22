@@ -377,19 +377,18 @@ impl DrawCommand {
         }
     }
 
-    pub fn position_mut(&mut self) -> Option<&mut Point> {
-        match *self {
-            DrawCommand::Text(TextCommand {
-                ref mut position, ..
-            }) => Some(position),
-            DrawCommand::ExtraText(TextCommand {
-                ref mut position, ..
-            }) => Some(position),
-            DrawCommand::Image(ImageCommand {
-                ref mut position, ..
-            }) => Some(position),
-            _ => None,
-        }
+    /// Moves the command down by `dy`, both where it is drawn (`position`) and
+    /// where it is hit-tested (`rect`).
+    pub(super) fn shift_y(&mut self, dy: i32) {
+        let (position, rect) = match self {
+            DrawCommand::Text(text) | DrawCommand::ExtraText(text) => {
+                (&mut text.position, &mut text.rect)
+            }
+            DrawCommand::Image(image) => (&mut image.position, &mut image.rect),
+            DrawCommand::Marker(_) => return,
+        };
+        *position += pt!(0, dy);
+        *rect += pt!(0, dy);
     }
 }
 
