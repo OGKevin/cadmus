@@ -1,4 +1,4 @@
-//! Loopback HTTP helpers for source tests.
+//! Loopback HTTP servers and dictionary files for tests.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -143,4 +143,68 @@ pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(bytes).expect("gzip test body");
     encoder.finish().expect("finish gzip test body")
+}
+
+/// Compresses `content` like `dictzip` does: separately readable chunks of
+/// `chunk_length` bytes, an empty final block, a checksum and the size.
+pub(crate) fn dictzip(content: &[u8], chunk_length: u16) -> Vec<u8> {
+    use flate2::{Compress, Compression, Crc, FlushCompress};
+
+    let mut compressor = Compress::new(Compression::default(), false);
+    let mut chunks = Vec::new();
+    for chunk in content.chunks(usize::from(chunk_length)) {
+        let mut compressed = Vec::with_capacity(chunk.len() * 2 + 64);
+        compressor
+            .compress_vec(chunk, &mut compressed, FlushCompress::Full)
+            .expect("compress chunk");
+        chunks.push(compressed);
+    }
+    let mut final_block = Vec::with_capacity(64);
+    compressor
+        .compress_vec(&[], &mut final_block, FlushCompress::Finish)
+        .expect("finish stream");
+    let mut checksum = Crc::new();
+    checksum.update(content);
+
+    let table_length = 2 * chunks.len() as u16;
+    let mut file = vec![0x1f, 0x8b, 8, 0b0000_1100, 0, 0, 0, 0, 2, 3];
+    file.extend_from_slice(&(10 + table_length).to_le_bytes());
+    file.extend_from_slice(b"RA");
+    file.extend_from_slice(&(6 + table_length).to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&chunk_length.to_le_bytes());
+    file.extend_from_slice(&(chunks.len() as u16).to_le_bytes());
+    for chunk in &chunks {
+        file.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
+    }
+    file.extend_from_slice(b"words.dict\0");
+    for chunk in &chunks {
+        file.extend_from_slice(chunk);
+    }
+    file.extend_from_slice(&final_block);
+    file.extend_from_slice(&checksum.sum().to_le_bytes());
+    file.extend_from_slice(&(content.len() as u32).to_le_bytes());
+    file
+}
+
+/// Records an index file as the indexing task does. Without `dict_id`, the file
+/// waits for indexing.
+pub(crate) async fn record_index_file(
+    pool: &sqlx::SqlitePool,
+    index_path: &std::path::Path,
+    dict_id: Option<i64>,
+) {
+    use crate::helpers::Fingerprint as _;
+
+    let stamp = index_path.stamp().expect("index file stamp");
+    sqlx::query!(
+        "INSERT OR REPLACE INTO dictionary_index_file (index_path, dict_id, mtime, size) VALUES (?, ?, ?, ?)",
+        index_path.display().to_string(),
+        dict_id,
+        stamp.mtime.map(i64::from),
+        i64::from(stamp.size),
+    )
+    .execute(pool)
+    .await
+    .expect("record index file");
 }

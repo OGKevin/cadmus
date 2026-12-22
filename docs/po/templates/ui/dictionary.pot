@@ -7,7 +7,7 @@ msgid "Dictionary"
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "Look up word definitions while you read. Dictionaries are stored on your device and work without an internet connection once downloaded."
+msgid "Look up word definitions while you read. Dictionaries are stored on your device and work without an internet connection once downloaded. To look words up in a browser, use the **Look up** tab on the [Dictionaries](../companion/dictionaries.md) page in Companion."
 msgstr ""
 
 #: docs/src/ui/dictionary.md

@@ -9,26 +9,21 @@ use crate::device::soft_suspend::SoftSuspendBackend as _;
 #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 use crate::device::suspend::{DeferredSuspend, SuspendCycle};
 use crate::device::wifi::WifiSession;
-use crate::dictionary::{
-    Dictionary, DictionaryDb, DictionaryId, dictionary_id_from_relative_path,
-    load_dictionary_from_db,
-};
+use crate::dictionary::{DictionaryDb, SharedDictionaries};
 use crate::encryption::Encryption;
 use crate::font::Fonts;
 use crate::framebuffer::{Display, Framebuffer};
 use crate::frontlight::Frontlight as _;
 use crate::geom::Rectangle;
-use crate::helpers::{Fingerprint, IsHidden};
 use crate::library::Library;
 use crate::mdns::MdnsSession;
 use crate::settings::Settings;
 use crate::view::ViewId;
 use crate::view::keyboard::{Layout, bundled};
 use chrono::Local;
-use globset::Glob;
 use rand_core::SeedableRng;
 use rand_xoshiro::Xoroshiro128Plus;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, VecDeque};
 #[cfg(test)]
 use std::env;
@@ -37,7 +32,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::error;
-use walkdir::WalkDir;
 
 use sqlx::SqlitePool;
 
@@ -61,21 +55,6 @@ fn bundled_keyboard_layouts() -> BTreeMap<String, Layout> {
         })
         .collect()
 }
-pub struct LoadedDictionary {
-    pub(crate) dictionary: Dictionary,
-    /// Name from the dictionary file; it can contain the version.
-    pub(crate) name: String,
-    /// Name shown to the user, different for every loaded dictionary.
-    pub(crate) label: String,
-    pub(crate) languages: Vec<String>,
-}
-
-fn dictionary_label_suffix(id: &DictionaryId) -> String {
-    match id {
-        DictionaryId::Source { source, .. } => source.info().name.to_owned(),
-        DictionaryId::Manual { path } => path.clone(),
-    }
-}
 
 pub struct Context<D: Device> {
     pub device: D,
@@ -88,7 +67,7 @@ pub struct Context<D: Device> {
     /// Rebuildable word index. Dictionary reloads read this file.
     dictionary_db: DictionaryDb,
     pub fonts: Fonts,
-    pub dictionaries: BTreeMap<DictionaryId, LoadedDictionary>,
+    pub(crate) dictionaries: SharedDictionaries,
     pub keyboard_layouts: BTreeMap<String, Layout>,
     pub input_history: FxHashMap<ViewId, VecDeque<String>>,
     pub notification_index: u8,
@@ -232,7 +211,7 @@ impl<D: Device> Context<D> {
             dictionary_db,
             settings,
             fonts,
-            dictionaries: BTreeMap::new(),
+            dictionaries: SharedDictionaries::default(),
             keyboard_layouts: bundled_keyboard_layouts(),
             input_history: FxHashMap::default(),
             notification_index: 0,
@@ -295,117 +274,8 @@ impl<D: Device> Context<D> {
     }
 
     async fn load_dictionaries_at(&mut self, path: PathBuf) {
-        self.dictionaries.clear();
-        let pool = self.dictionary_db.pool().clone();
-        let meta_by_path = crate::dictionary::index_meta_by_path(&pool).await;
-        let root = path.clone();
-
-        let entries = match crate::runtime::spawn_blocking(move || {
-            let glob = Glob::new("**/*.index").unwrap().compile_matcher();
-            let mut entries = Vec::new();
-            for entry in WalkDir::new(path)
-                .min_depth(1)
-                .into_iter()
-                .filter_entry(|e| !e.is_hidden())
-            {
-                let Ok(entry) = entry else { continue };
-                if !glob.is_match(entry.path()) {
-                    continue;
-                }
-                let index_path = entry.path().to_path_buf();
-                let mut content_path = index_path.clone();
-                content_path.set_extension("dict.dz");
-                if !content_path.exists() {
-                    content_path.set_extension("");
-                }
-                let stamp = index_path.stamp().ok();
-                entries.push((index_path, content_path, stamp));
-            }
-            entries
-        })
-        .await
-        {
-            Ok(entries) => entries,
-            Err(e) => {
-                tracing::error!(error = %e, "dictionary index walk failed");
-                return;
-            }
-        };
-
-        for (index_path, content_path, stamp) in entries {
-            let Ok(relative) = index_path.strip_prefix(&root) else {
-                continue;
-            };
-            let id = dictionary_id_from_relative_path(relative);
-            let path_key = index_path.to_string_lossy().into_owned();
-            let fp = match meta_by_path.get(&path_key) {
-                Some((stored_fp, stored))
-                    if stamp.is_some_and(|current| current.is_unchanged_from(stored)) =>
-                {
-                    *stored_fp
-                }
-                Some(_) | None => match index_path.fingerprint().await {
-                    Ok(fp) => fp,
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %path_key,
-                            error = %e,
-                            "failed to fingerprint index file, skipping dictionary"
-                        );
-                        continue;
-                    }
-                },
-            };
-
-            let dict_result = load_dictionary_from_db(&content_path, &pool, fp).await;
-
-            if let Ok(mut dict) = dict_result {
-                let name = match dict.short_name().await {
-                    Ok(name) => name,
-                    Err(_) => index_path
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                };
-                let languages = match &id {
-                    DictionaryId::Source { source, key } => (source.info().languages)(key)
-                        .map(|(from, _)| vec![from])
-                        .unwrap_or_default(),
-                    DictionaryId::Manual { .. } => Vec::new(),
-                };
-                self.dictionaries.insert(
-                    id,
-                    LoadedDictionary {
-                        dictionary: dict,
-                        label: name.clone(),
-                        name,
-                        languages,
-                    },
-                );
-            }
-        }
-
-        self.disambiguate_dictionary_labels();
-    }
-
-    fn disambiguate_dictionary_labels(&mut self) {
-        let mut counts: FxHashMap<String, usize> = FxHashMap::default();
-        for entry in self.dictionaries.values() {
-            *counts.entry(entry.label.clone()).or_default() += 1;
-        }
-        let mut used: FxHashSet<String> = FxHashSet::default();
-        for (id, entry) in self.dictionaries.iter_mut() {
-            let mut candidate = if counts.get(&entry.label).copied().unwrap_or(0) > 1 {
-                format!("{} ({})", entry.label, dictionary_label_suffix(id))
-            } else {
-                entry.label.clone()
-            };
-            while used.contains(&candidate) {
-                candidate = format!("{candidate} ({id})");
-            }
-            used.insert(candidate.clone());
-            entry.label = candidate;
-        }
+        let loaded = crate::dictionary::load_dictionaries(&path, self.dictionary_db.pool()).await;
+        self.dictionaries.replace(loaded);
     }
 
     pub fn record_input(&mut self, text: &str, id: ViewId) {
@@ -702,7 +572,7 @@ pub mod test_helpers {
         #[cfg(feature = "kobo")]
         assert!(context.suspend.is_none());
         assert_eq!(context.notification_index, 0);
-        assert!(context.dictionaries.is_empty());
+        assert!(context.dictionaries.current().by_id.is_empty());
         assert!(context.keyboard_layouts.contains_key("English"));
         assert!(context.input_history.is_empty());
         assert_eq!(context.kb_rect, Rectangle::default());
@@ -841,16 +711,15 @@ pub mod test_helpers {
             .await
             .expect("fingerprint test index")
             .to_string();
-        let path_key = index_path.to_string_lossy().into_owned();
         sqlx::query!(
-            "INSERT OR IGNORE INTO dictionary_index_meta (dict_id, fingerprint, dict_path, total_lines, indexed_lines, completed) VALUES (?, ?, ?, 0, 0, 1)",
+            "INSERT OR IGNORE INTO dictionary_index_meta (dict_id, fingerprint, total_lines, indexed_lines, completed) VALUES (?, ?, 0, 0, 1)",
             dict_id,
             fingerprint,
-            path_key,
         )
         .execute(&pool)
         .await
         .expect("insert index meta");
+        crate::dictionary::test_support::record_index_file(&pool, &index_path, Some(dict_id)).await;
 
         for (word, offset, size) in [
             ("00-database-allchars", 1, 1),
@@ -884,24 +753,19 @@ pub mod test_helpers {
 
         context.load_dictionaries_at(root).await;
 
-        assert_eq!(context.dictionaries.len(), 2);
-        let reader = DictionaryId::Source {
+        let loaded = context.dictionaries.current();
+        assert_eq!(loaded.by_id.len(), 2);
+        let reader = crate::dictionary::DictionaryId::Source {
             source: crate::dictionary::SourceId::ReaderDictMonolingual,
             key: "eng".to_owned(),
         };
-        let manual = DictionaryId::Manual {
+        let manual = crate::dictionary::DictionaryId::Manual {
             path: "custom/fre".to_owned(),
         };
-        assert_eq!(
-            context.dictionaries[&reader].label,
-            "Test Dict (reader.dict)"
-        );
-        assert_eq!(
-            context.dictionaries[&manual].label,
-            "Test Dict (custom/fre)"
-        );
-        assert_eq!(context.dictionaries[&reader].languages, ["eng"]);
-        assert!(context.dictionaries[&manual].languages.is_empty());
+        assert_eq!(loaded.by_id[&reader].label, "Test Dict (reader.dict)");
+        assert_eq!(loaded.by_id[&manual].label, "Test Dict (custom/fre)");
+        assert_eq!(loaded.by_id[&reader].languages, ["eng"]);
+        assert!(loaded.by_id[&manual].languages.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -916,11 +780,12 @@ pub mod test_helpers {
 
         context.load_dictionaries_at(root).await;
 
-        let id = DictionaryId::Manual {
+        let id = crate::dictionary::DictionaryId::Manual {
             path: "custom/fr".to_owned(),
         };
-        assert_eq!(context.dictionaries.len(), 1);
-        let entry = &context.dictionaries[&id];
+        let loaded = context.dictionaries.current();
+        assert_eq!(loaded.by_id.len(), 1);
+        let entry = &loaded.by_id[&id];
         assert_eq!(entry.label, "Test Dict");
         assert!(entry.languages.is_empty());
     }

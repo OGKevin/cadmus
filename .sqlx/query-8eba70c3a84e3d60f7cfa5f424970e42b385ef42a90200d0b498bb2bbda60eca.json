@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM dictionary_index_file WHERE index_path = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8eba70c3a84e3d60f7cfa5f424970e42b385ef42a90200d0b498bb2bbda60eca"
+}

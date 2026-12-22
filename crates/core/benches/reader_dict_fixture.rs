@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use cadmus_core::dictionary::DictionaryDb;
 use cadmus_core::dictionary::Metadata;
 use cadmus_core::dictionary::db_index::DbIndexReader;
-use cadmus_core::dictionary::indexing::{Entry, IndexReader, normalize};
+use cadmus_core::dictionary::indexing::{Entry, normalize};
 use sqlx::SqlitePool;
 use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
 use zip::ZipArchive;
@@ -191,11 +191,10 @@ async fn index_reader_dict_into_memory(index_path: &Path) -> (DictionaryDb, usiz
 
     let pool = db.pool().clone();
     sqlx::query(
-        "INSERT INTO dictionary_index_meta (dict_id, fingerprint, dict_path, total_lines, indexed_lines, completed) VALUES (?, ?, ?, 0, 0, 0)",
+        "INSERT INTO dictionary_index_meta (dict_id, fingerprint, total_lines, indexed_lines, completed) VALUES (?, ?, 0, 0, 0)",
     )
     .bind(READER_DICT_BENCH_DICT_ID)
     .bind("reader-dict-en-bench")
-    .bind(index_path.display().to_string())
     .execute(&pool)
     .await
     .expect("insert dictionary_index_meta");

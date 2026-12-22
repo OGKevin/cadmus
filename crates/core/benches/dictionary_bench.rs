@@ -15,7 +15,7 @@ use cadmus_core::dictionary::Metadata;
 #[cfg(feature = "bench")]
 use cadmus_core::dictionary::db_index::DbIndexReader;
 #[cfg(feature = "bench")]
-use cadmus_core::dictionary::indexing::{Entry, IndexReader, normalize};
+use cadmus_core::dictionary::indexing::{Entry, normalize};
 #[cfg(feature = "bench")]
 use cadmus_core::task::BackgroundTask;
 #[cfg(feature = "bench")]

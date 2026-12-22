@@ -10,6 +10,11 @@ import {
   type DictionariesOverview,
   type InstallOption,
 } from "@/lib/companion";
+import {
+  lookUp,
+  suggest,
+  type LookUpResponse,
+} from "@/lib/companion-dictionary-lookup";
 
 export type CompanionDictionariesApi = {
   getOverview: (token: string) => Promise<DictionariesOverview>;
@@ -23,6 +28,18 @@ export type CompanionDictionariesApi = {
   ) => Promise<DictionariesOverview>;
   cancel: (token: string, id: string) => Promise<DictionariesOverview>;
   remove: (token: string, id: string) => Promise<DictionariesOverview>;
+  lookUp: (
+    token: string,
+    word: string,
+    dictionary?: string,
+    signal?: AbortSignal,
+  ) => Promise<LookUpResponse>;
+  suggest: (
+    token: string,
+    prefix: string,
+    dictionary?: string,
+    signal?: AbortSignal,
+  ) => Promise<string[]>;
 };
 
 export const liveDictionariesApi: CompanionDictionariesApi = {
@@ -33,4 +50,6 @@ export const liveDictionariesApi: CompanionDictionariesApi = {
   install: installDictionary,
   cancel: cancelInstall,
   remove: deleteDictionary,
+  lookUp,
+  suggest,
 };

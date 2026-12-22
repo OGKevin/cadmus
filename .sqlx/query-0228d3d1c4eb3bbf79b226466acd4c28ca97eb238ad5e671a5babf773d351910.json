@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE dictionary_index_file\n               SET dict_id = ?1\n               WHERE index_path = ?2 AND dict_id IS NOT ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0228d3d1c4eb3bbf79b226466acd4c28ca97eb238ad5e671a5babf773d351910"
+}

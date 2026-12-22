@@ -10,6 +10,12 @@
 //! │   │   └── Reader-Dict-fr.dict.dz
 //! │   ├── .fr.partial/             new version while it is unpacked
 //! │   └── .fr.replaced/            old version until the new one is recorded
+//! ├── manual/                      folder for uploads
+//! │   └── my-dutch-words/          manual:manual/my-dutch-words/my-dutch-words
+//! │       ├── my-dutch-words.index
+//! │       ├── my-dutch-words.dict
+//! │       └── my-dutch-words.name  name the user typed
+//! ├── .upload-<id>/                upload that is not finished
 //! ├── my-words.index               manual:my-words
 //! ├── my-words.dict
 //! └── work/
@@ -115,6 +121,48 @@ pub(crate) fn valid_manual_path(path: &str) -> bool {
             .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
+const MAX_UPLOAD_SLUG_BYTES: usize = 128;
+
+/// Derives a safe folder name for an uploaded dictionary from the name the
+/// user typed. Never empty, never hidden, and never a source folder. The
+/// dictionary files are named after the slug and the name is stored in
+/// `<slug>.name` beside them as the label for the e-reader and the overview.
+pub(crate) fn upload_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut separator = false;
+    for ch in name.trim().chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() {
+            if separator && !slug.is_empty() {
+                if slug.len() + 1 > MAX_UPLOAD_SLUG_BYTES {
+                    break;
+                }
+                slug.push('-');
+            }
+            separator = false;
+            if slug.len() + ch.len_utf8() > MAX_UPLOAD_SLUG_BYTES {
+                break;
+            }
+            slug.push(ch);
+        } else {
+            separator = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    let reserved = slug == "manual"
+        || slug.starts_with('.')
+        || SourceId::ALL
+            .into_iter()
+            .any(|source| source.info().folder == slug);
+    if slug.is_empty() || reserved {
+        let digest = blake3::hash(name.trim().as_bytes());
+        let hex = digest.to_hex();
+        return format!("dict-{}", &hex.as_str()[..8]);
+    }
+    slug
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +216,19 @@ mod tests {
             }
         );
         assert_ne!(backslash, slash);
+    }
+
+    #[test]
+    fn upload_slugs_are_safe_and_bounded_in_bytes() {
+        assert_eq!(upload_slug("../x"), "x");
+        assert_ne!(upload_slug("!!!"), "");
+        let source_folder = crate::dictionary::SourceId::ALL[0].info().folder;
+        assert_ne!(upload_slug(source_folder), source_folder);
+        let long = "অ".repeat(100);
+        let slug = upload_slug(&long);
+        assert!(!slug.is_empty());
+        assert!(slug.len() <= 128);
+        assert!(!slug.starts_with('.'));
     }
 
     #[test]

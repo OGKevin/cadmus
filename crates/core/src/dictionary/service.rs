@@ -19,6 +19,7 @@ use super::source::{
 };
 use crate::db::Database;
 use crate::db::types::UnixTimestamp;
+use crate::fs::ensure_free_space;
 use crate::helpers::IsHidden;
 use crate::memory::BufferPath;
 use cadmus_fs::{RemovePathOnDrop, RestorePathOnDrop};
@@ -384,7 +385,7 @@ impl DictionaryService {
         let spec = client.download(&entry, etymologies);
         let archive_size = probe_size(client.http(), &spec.url).await?;
         tokio::fs::create_dir_all(&self.dict_dir).await?;
-        check_disk_space(&self.dict_dir, archive_size).await?;
+        ensure_free_space(&self.dict_dir, archive_size).await?;
 
         let root = self.source_dir(source);
         tokio::fs::create_dir_all(&root).await?;
@@ -422,7 +423,7 @@ impl DictionaryService {
                 (DownloadedArchive::File(path), size)
             }
         };
-        check_disk_space(&self.dict_dir, unpacked_size).await?;
+        ensure_free_space(&self.dict_dir, unpacked_size).await?;
         progress(InstallProgress::Unpacking);
 
         let staging_for_task = staging.clone();
@@ -665,8 +666,12 @@ impl DictionaryService {
                     tokio::fs::remove_file(&path).await?;
                 }
             }
-
             let base = self.dict_dir.join(&relative);
+            let label = super::upload::label_path_for_relative(&self.dict_dir, &relative);
+            if tokio::fs::try_exists(&label).await? {
+                tokio::fs::remove_file(&label).await?;
+            }
+
             let mut dir = base.parent();
             while let Some(current) = dir {
                 if current == self.dict_dir {
@@ -825,18 +830,6 @@ fn installed_dictionary(row: InstalledRow, size_on_disk: u64) -> InstalledDictio
     }
 }
 
-async fn check_disk_space(path: &Path, required: u64) -> Result<(), DictionaryError> {
-    let stats = crate::fs::filesystem_stats(path).await?;
-    let available = stats.blocks_available() as u64 * stats.fragment_size() as u64;
-    if available < required {
-        return Err(DictionaryError::InsufficientSpace {
-            required,
-            available,
-        });
-    }
-    Ok(())
-}
-
 async fn commit_install(
     db: Db,
     commit: CommitInstall,
@@ -939,6 +932,9 @@ pub(crate) async fn reconcile_installed_dictionaries(
 
 async fn reconcile_all(db: &Db, dict_dir: &Path) -> Result<(), DictionaryError> {
     let mut failures = Vec::new();
+    if let Err(error) = super::upload::reconcile_upload_staging(dict_dir).await {
+        failures.push(("uploads", error));
+    }
     for source in SourceId::ALL {
         if let Err(error) =
             reconcile_source_tree(db, &dict_dir.join(source.info().folder), source).await

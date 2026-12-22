@@ -1,4 +1,5 @@
 use super::xz::{self, XzSource};
+use crate::fs::{FreeSpaceError, ensure_free_space};
 use crate::github::types::{
     Artifact, ArtifactsResponse, Release, ReleaseAsset, WorkflowRun, WorkflowRunsResponse,
 };
@@ -1289,7 +1290,7 @@ impl OtaClient {
         let staging_path = self.staging_path();
         self.ensure_deploy_dir(&deploy_path).await?;
         let deploy_dir = deploy_dir(&deploy_path)?;
-        check_disk_space(&deploy_dir, expected_len).await?;
+        ensure_free_space(&deploy_dir, expected_len).await?;
         let unpublished = cadmus_fs::RemovePathOnDrop::file(staging_path.clone());
         let staging = tokio::fs::File::create(&staging_path).await?;
         Ok((deploy_path, staging_path, unpublished, staging))
@@ -1318,7 +1319,9 @@ impl OtaClient {
             freed_bytes,
             "Checking that the bundle fits once unpacked"
         );
-        check_disk_space(&deploy_dir, unpacked_bytes.saturating_sub(freed_bytes)).await
+        ensure_free_space(&deploy_dir, unpacked_bytes.saturating_sub(freed_bytes))
+            .await
+            .map_err(OtaError::from)
     }
 
     /// Verifies that a published bundle fits in the space that is free now.
@@ -1337,7 +1340,9 @@ impl OtaClient {
         let deploy_dir = deploy_dir(deploy_path)?;
         let unpacked_bytes =
             unpacked_bundle_bytes(deploy_path, &deploy_dir, CancelFunc::never()).await?;
-        check_disk_space(&deploy_dir, unpacked_bytes).await
+        ensure_free_space(&deploy_dir, unpacked_bytes)
+            .await
+            .map_err(OtaError::from)
     }
 
     #[cfg_attr(
@@ -1916,12 +1921,6 @@ fn api_error(error: impl std::fmt::Display + HttpFailure) -> OtaError {
     }
 }
 
-/// Spare bytes kept free on a filesystem on top of what an update writes.
-///
-/// The deploy filesystem is the Kobo's internal storage, which Nickel and the
-/// user keep writing to while the update runs.
-const SPACE_HEADROOM_BYTES: u64 = 16 * 1024 * 1024;
-
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
 /// Bytes an update step writes to the filesystem that holds `dir`.
@@ -1931,7 +1930,7 @@ struct SpaceNeed {
     /// Id of the device that holds `dir`, from `st_dev`. Two directories with
     /// the same id share one pool of free space.
     device: u64,
-    /// Bytes the step writes, excluding [`SPACE_HEADROOM_BYTES`].
+    /// Bytes the step writes.
     bytes: u64,
 }
 
@@ -1972,36 +1971,26 @@ async fn check_download_space(
         SpaceNeed::for_dir(deploy_dir, deploy_bytes).await?,
     );
     for (dir, bytes) in requirements {
-        check_disk_space(&dir, bytes).await?;
+        ensure_free_space(&dir, bytes).await?;
     }
     Ok(())
 }
 
-/// Fails with [`OtaError::InsufficientSpace`] unless the filesystem holding
-/// `path` has `required_bytes` plus [`SPACE_HEADROOM_BYTES`] available to
-/// unprivileged writers.
-async fn check_disk_space(path: &Path, required_bytes: u64) -> Result<(), OtaError> {
-    let stat = crate::fs::filesystem_stats(path)
-        .await
-        .map_err(OtaError::Io)?;
-    let available_bytes = stat.blocks_available() as u64 * stat.fragment_size() as u64;
-    let needed_bytes = required_bytes.saturating_add(SPACE_HEADROOM_BYTES);
-    tracing::debug!(path = ?path, available_bytes, needed_bytes, "Checking disk space");
-
-    if available_bytes < needed_bytes {
-        tracing::error!(
-            path = ?path,
-            available_bytes,
-            needed_bytes,
-            "Insufficient disk space"
-        );
-        return Err(OtaError::InsufficientSpace {
-            path: path.to_owned(),
-            required_mb: needed_bytes.div_ceil(BYTES_PER_MB),
-            available_mb: available_bytes / BYTES_PER_MB,
-        });
+impl From<FreeSpaceError> for OtaError {
+    fn from(error: FreeSpaceError) -> Self {
+        match error {
+            FreeSpaceError::Insufficient {
+                path,
+                required,
+                available,
+            } => Self::InsufficientSpace {
+                path,
+                required_mb: required.div_ceil(BYTES_PER_MB),
+                available_mb: available / BYTES_PER_MB,
+            },
+            FreeSpaceError::Io(error) => Self::Io(error),
+        }
     }
-    Ok(())
 }
 
 /// Returns the directory that receives the staged bundle.
@@ -3354,33 +3343,24 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn check_disk_space_accepts_a_request_that_fits() {
-        use tempfile::TempDir;
-        let temp_dir = TempDir::new().unwrap();
-        assert!(check_disk_space(temp_dir.path(), 0).await.is_ok());
-    }
+    #[test]
+    fn too_little_space_is_reported_in_whole_megabytes() {
+        let error = OtaError::from(FreeSpaceError::Insufficient {
+            path: PathBuf::from("/mnt/onboard"),
+            required: 2 * BYTES_PER_MB + 1,
+            available: 2 * BYTES_PER_MB - 1,
+        });
 
-    #[tokio::test]
-    async fn check_disk_space_rejects_a_request_larger_than_the_filesystem() {
-        use tempfile::TempDir;
-        let temp_dir = TempDir::new().unwrap();
-
-        let error = check_disk_space(temp_dir.path(), u64::MAX / 2)
-            .await
-            .unwrap_err();
-
-        match error {
-            OtaError::InsufficientSpace {
-                path,
-                required_mb,
-                available_mb,
-            } => {
-                assert_eq!(path, temp_dir.path());
-                assert!(required_mb > available_mb);
-            }
-            other => panic!("expected InsufficientSpace, got {other:?}"),
-        }
+        let OtaError::InsufficientSpace {
+            path,
+            required_mb,
+            available_mb,
+        } = error
+        else {
+            panic!("expected InsufficientSpace, got {error:?}");
+        };
+        assert_eq!(path, Path::new("/mnt/onboard"));
+        assert_eq!((required_mb, available_mb), (3, 1));
     }
 
     #[test]

@@ -144,6 +144,9 @@ where
     validate_complete_pair(dest).await
 }
 
+/// Keeps only `.index`, `.dict` and `.dict.dz` members and renames them to
+/// `file_stem`. Other members are skipped, and a complete pair is validated
+/// afterwards, so a ZIP may hold only one dictionary pair.
 fn zip_targets(
     cdrs: &[CDR],
     file_stem: &str,

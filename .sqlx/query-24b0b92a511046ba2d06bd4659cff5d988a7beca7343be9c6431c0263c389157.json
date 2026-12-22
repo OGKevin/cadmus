@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT file.index_path, file.dict_id, file.mtime, file.size,\n                  meta.completed AS \"completed?\"\n           FROM dictionary_index_file AS file\n           LEFT JOIN dictionary_index_meta AS meta ON meta.dict_id = file.dict_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "index_path",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "index_path"
+          }
+        }
+      },
+      {
+        "name": "dict_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "dict_id"
+          }
+        }
+      },
+      {
+        "name": "mtime",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "completed?",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "completed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "24b0b92a511046ba2d06bd4659cff5d988a7beca7343be9c6431c0263c389157"
+}

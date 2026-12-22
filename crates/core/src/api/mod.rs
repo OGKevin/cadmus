@@ -7,6 +7,8 @@
 //! on a oneshot.
 
 mod dictionaries;
+mod dictionary_lookup;
+mod dictionary_uploads;
 mod files;
 mod internal_rpc;
 cfg_select! {
@@ -73,6 +75,45 @@ enum Command {
     Ota(ota::Command),
     /// The public start job finished; its result waits in [`public::PendingStart`].
     ListenerReady { generation: u64 },
+    /// Sets or removes the languages of a dictionary in the settings.
+    DictionaryLanguage {
+        dictionary: String,
+        language: Option<String>,
+        reply: tokio::sync::oneshot::Sender<Result<(), connectrpc::ConnectError>>,
+    },
+}
+
+/// Queues dictionary language changes on the main loop.
+#[derive(Clone)]
+pub(in crate::api) struct DictionaryLanguages {
+    tx: mpsc::UnboundedSender<Command>,
+    hub: Hub,
+    inhibitor: Arc<crate::device::inhibitor::Inhibitor>,
+}
+
+impl DictionaryLanguages {
+    pub(in crate::api) fn new(
+        tx: mpsc::UnboundedSender<Command>,
+        hub: Hub,
+        inhibitor: Arc<crate::device::inhibitor::Inhibitor>,
+    ) -> Self {
+        Self { tx, hub, inhibitor }
+    }
+
+    pub(in crate::api) async fn set(
+        &self,
+        dictionary: String,
+        language: Option<String>,
+    ) -> Result<(), connectrpc::ConnectError> {
+        shared_rpc::ask(&self.tx, &self.hub, &self.inhibitor, |reply| {
+            Command::DictionaryLanguage {
+                dictionary,
+                language,
+                reply,
+            }
+        })
+        .await
+    }
 }
 
 /// Listeners, Wi-Fi lease, and in-memory token for this process.
@@ -422,6 +463,25 @@ async fn drain(
                     public::turn_off(context, GoodbyeReason::PinLockout).await;
                     hub.send((Event::Close(ViewId::Companion)).into()).ok();
                 }
+            }
+            Command::DictionaryLanguage {
+                dictionary,
+                language,
+                reply,
+            } => {
+                let result = match dictionary.parse::<crate::dictionary::DictionaryId>() {
+                    Ok(id) => {
+                        crate::view::dictionary::set_languages(
+                            context,
+                            &id,
+                            language.as_deref().unwrap_or(""),
+                        );
+                        settings::save(context, runtime).await;
+                        Ok(())
+                    }
+                    Err(_) => Err(connectrpc::ConnectError::not_found("dictionary not found")),
+                };
+                let _ = reply.send(result);
             }
         }
     }

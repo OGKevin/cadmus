@@ -74,6 +74,22 @@ const procedures = new Map([
       ["Delete", UNARY_TYPE],
     ]),
   ],
+  [
+    "/cadmus.api.public.v1.DictionaryUploads/",
+    new Map([
+      ["Start", UNARY_TYPE],
+      ["SendPart", UNARY_TYPE],
+      ["Finish", UNARY_TYPE],
+      ["Cancel", UNARY_TYPE],
+    ]),
+  ],
+  [
+    "/cadmus.api.public.v1.DictionaryLookup/",
+    new Map([
+      ["LookUp", UNARY_TYPE],
+      ["Suggest", UNARY_TYPE],
+    ]),
+  ],
 ]);
 
 const OPENAPI_PATH = "/openapi.json";
@@ -307,7 +323,7 @@ function readBody(req) {
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > 1_000_000) {
+      if (size > 4_000_000) {
         reject(new Error("body too large"));
         req.destroy();
         return;

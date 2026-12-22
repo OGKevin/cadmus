@@ -4,7 +4,7 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Text } from "@cloudflare/kumo/components/text";
-import { WarningCircleIcon } from "@phosphor-icons/react";
+import { PlusIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   useCallback,
@@ -40,6 +40,8 @@ import {
   type Tab,
 } from "./entries";
 import { InProgress, isActiveInstall } from "./progress";
+import { DictionariesLookup } from "./lookup";
+import { DictionaryUploadDialog, type CompanionUploadApi } from "./upload";
 
 export type { CompanionDictionariesApi } from "./api";
 
@@ -50,11 +52,17 @@ const COMPACT_WIDTH = 768;
 export type CompanionDictionariesProps = {
   token: string;
   api?: CompanionDictionariesApi;
+  uploadApi?: CompanionUploadApi;
   onTokenRejected?: () => void;
   initialTab?: Tab;
   initialSearch?: string;
   initialLanguage?: string | null;
   initialSource?: DictionarySource | "all";
+  initialLookupQuery?: string;
+  initialLookupWord?: string | null;
+  initialLookupDictionaryId?: string;
+  initialLookupTrail?: string[];
+  initialLookupTrailIndex?: number;
 };
 
 type DetailsTarget = {
@@ -65,11 +73,17 @@ type DetailsTarget = {
 export function CompanionDictionaries({
   token,
   api = liveDictionariesApi,
+  uploadApi,
   onTokenRejected,
   initialTab = "installed",
   initialSearch = "",
   initialLanguage = null,
   initialSource = "all",
+  initialLookupQuery = "",
+  initialLookupWord = null,
+  initialLookupDictionaryId = "all",
+  initialLookupTrail,
+  initialLookupTrailIndex,
 }: CompanionDictionariesProps) {
   const t = useTranslations("companion.dictionaries");
   const locale = useLocale();
@@ -99,6 +113,7 @@ export function CompanionDictionaries({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [etymologyOpen, setEtymologyOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [detailsTarget, setDetailsTarget] = useState<DetailsTarget | null>(
     null,
   );
@@ -405,6 +420,20 @@ export function CompanionDictionaries({
     setDeleteOpen(true);
   }
 
+  async function refreshAfterUpload() {
+    setTab("installed");
+    setActionError(null);
+    try {
+      const next = await api.getOverview(token);
+      if (!alive.current) return;
+      storeOverview(next);
+    } catch (error) {
+      if (!alive.current) return;
+      const message = handleFailure(error);
+      if (message) setRefreshError(message);
+    }
+  }
+
   function changeSearch(next: string) {
     setSearch(next);
     setPageLimit(PAGE_SIZE);
@@ -474,13 +503,23 @@ export function CompanionDictionaries({
           className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-0.5"
           ref={rootRef}
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <Text as="h1" size="lg" variant="heading">
-              {t("title")}
-            </Text>
-            <Text variant="secondary" size="sm">
-              {t("subtitle")}
-            </Text>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <Text as="h1" size="lg" variant="heading">
+                {t("title")}
+              </Text>
+              <Text variant="secondary" size="sm">
+                {t("subtitle")}
+              </Text>
+            </div>
+            <Button
+              icon={PlusIcon}
+              onClick={() => setUploadOpen(true)}
+              type="button"
+              variant="secondary"
+            >
+              {t("upload.button")}
+            </Button>
           </div>
 
           {refreshError ? (
@@ -509,7 +548,11 @@ export function CompanionDictionaries({
               variant="error"
             />
           ) : null}
-          {actionError && !etymologyOpen && !deleteOpen && !detailsOpen ? (
+          {actionError &&
+          !etymologyOpen &&
+          !deleteOpen &&
+          !detailsOpen &&
+          !uploadOpen ? (
             <Banner
               description={actionError}
               icon={<WarningCircleIcon size={18} />}
@@ -571,7 +614,20 @@ export function CompanionDictionaries({
             tab={tab}
           />
 
-          {tab === "installed" ? (
+          {tab === "lookup" ? (
+            <DictionariesLookup
+              api={api}
+              dictionaries={installed}
+              initialDictionaryId={initialLookupDictionaryId}
+              initialQuery={initialLookupQuery}
+              initialTrail={initialLookupTrail}
+              initialTrailIndex={initialLookupTrailIndex}
+              initialWord={initialLookupWord}
+              onBrowseAvailable={() => setTab("available")}
+              onTokenRejected={onTokenRejected}
+              token={token}
+            />
+          ) : tab === "installed" ? (
             <InstalledSection
               available={offered}
               busyId={busyId}
@@ -654,6 +710,17 @@ export function CompanionDictionaries({
           }
         }}
         open={deleteOpen}
+      />
+      <DictionaryUploadDialog
+        api={uploadApi}
+        onOpenChange={(next) => {
+          setUploadOpen(next);
+          if (!next) setActionError(null);
+        }}
+        onTokenRejected={onTokenRejected}
+        onUploaded={() => void refreshAfterUpload()}
+        open={uploadOpen}
+        token={token}
       />
     </div>
   );

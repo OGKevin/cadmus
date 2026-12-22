@@ -81,8 +81,8 @@ message DictionariesOverview {
 message InstalledDictionary {
   string id = 1;
   DictionarySource source = 2;
-  // File name of a Manually added dictionary. For others, a name to show when
-  // the languages are unknown.
+  // Name of a Manually added dictionary. For others, a name to show when the
+  // languages are unknown.
   string label = 3;
   // BCP 47 language of the headwords. Empty when unknown.
   string from_language = 4;
