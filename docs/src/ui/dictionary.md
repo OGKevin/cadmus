@@ -5,7 +5,7 @@ and work without an internet connection once downloaded.
 
 > [!IMPORTANT]
 > Download a dictionary first — see
-> [Dictionaries](settings/dictionaries.md) for how to install one.
+> [Dictionaries](../companion/dictionaries.md) for how to install one.
 
 ## Looking Up Words While Reading
 
@@ -51,10 +51,16 @@ To look up another word from a definition:
 
 ## Choosing Which Dictionary to Search
 
-Tap the label in the bottom bar to pick a specific dictionary or **All**.
+Tap the label in the bottom bar to pick any dictionary, or **All**.
 
-When you open the dictionary from the reader, Cadmus may already pick a
-dictionary that matches the book's language.
+When you open the dictionary from a book with **All** selected, Cadmus searches
+the dictionaries for the book's language. Dictionaries that do not say which
+language they are for are always searched.
+
+To set the languages for a dictionary yourself, tap the bottom label to pick
+that dictionary, then press and hold the label. Type the language codes
+separated by commas, like `en, fr`. Clear the field to go back to the
+automatic language.
 
 ## Fuzzy Search
 

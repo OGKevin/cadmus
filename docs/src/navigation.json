@@ -34,10 +34,7 @@
             "ui/filechooser.md",
             "ui/keyboard.md",
             "ui/dictionary.md",
-            {
-              "page": "ui/settings/index.md",
-              "children": ["ui/settings/dictionaries.md"]
-            }
+            "ui/settings/index.md"
           ]
         },
         {
@@ -51,7 +48,10 @@
           "children": ["reader/reflowable.md", "reader/paged.md"]
         },
         "wifi.md",
-        "companion.md",
+        {
+          "page": "companion.md",
+          "children": ["companion/dictionaries.md"]
+        },
         "time-sync.md",
         "auto-frontlight.md",
         "soft-suspend.md",
@@ -121,7 +121,11 @@
           "children": [
             { "page": "contributing/companion/logs.md", "label": "logs" },
             "contributing/companion/connection-watch.md",
-            "contributing/companion/ota.md"
+            "contributing/companion/ota.md",
+            {
+              "page": "contributing/companion/dictionaries.md",
+              "label": "dictionaries"
+            }
           ]
         },
         {

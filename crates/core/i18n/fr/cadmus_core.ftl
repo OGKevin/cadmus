@@ -17,10 +17,6 @@ startup-loading = Cadmus démarre…
 # Notifications
 
 notification-battery-low = La batterie est faible.
-notification-dictionary-install-failed = Échec dans l'installation du dictionnaire "{ $lang }"
-notification-downloading-dictionary = Téléchargement du dictionnaire "{ $lang }"
-notification-downloading-dictionary-completed = Téléchargement du dictionnaire "{ $lang }" terminé
-notification-downloading-dictionary-progress = Téléchargement { $lang } en cours ({ $downloaded }/{ $total })
 notification-dictionary-indexing = Indexation de "{ $name }" en cours
 notification-network-up = Connecté au réseau ({ $ip }, { $essid }).
 notification-not-online = Le WiFi doit être connecté pour cette action.
@@ -46,7 +42,6 @@ top-menu-sync-time = Synchroniser l'horloge
 top-menu-wifi = Wifi
 
 # Companion View
-
 
 # OTA
 
@@ -144,18 +139,6 @@ settings-telemetry-otlp-endpoint = Endpoint OTLP
 settings-telemetry-pyroscope-endpoint = Endpoint Pyroscope
 settings-telemetry-enable-kernel-log = Activer les Logs Kernel
 settings-telemetry-enable-dbus-log = Activer les Logs D-Bus
-# Settings - Dictionaries
-settings-dictionaries-confirm-download = Télécharger le dictionnaire "{ $lang }" ?
-settings-dictionaries-confirm-download-cancel = Annuler
-settings-dictionaries-confirm-download-confirm = Télécharger
-settings-dictionaries-delete = { delete }
-settings-dictionaries-download = Télécharger
-settings-dictionaries-downloading = Téléchargement
-settings-dictionaries-installed = Installé
-settings-dictionaries-re-download = Re-Télécharger
-settings-dictionaries-update = Mettre à jour
-settings-dictionaries-update-available = Mise à jour disponible
-english = Anglais
 
 # Library metadata
 

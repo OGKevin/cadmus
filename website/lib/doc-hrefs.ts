@@ -28,6 +28,10 @@ export function companionOtaHref(locale: string) {
   return `${basePath}/${locale}/companion/#ota`;
 }
 
+export function companionDictionariesHref(locale: string) {
+  return `${basePath}/${locale}/companion/#dictionaries`;
+}
+
 export function rustApiHref(locale: string) {
   return `${basePath}/${locale}/api/cadmus_core/`;
 }

@@ -20,7 +20,10 @@ const LANGUAGE_WRAPPER_CLASS = [
 export type SiteTopbarProps = {
   current: SiteArea;
   onSelect?: Partial<
-    Record<"companion" | "settings" | "logs" | "ota", () => void>
+    Record<
+      "companion" | "settings" | "logs" | "ota" | "dictionaries",
+      () => void
+    >
   >;
   deviceConnected?: boolean;
   sidebarTrigger?: ReactNode;

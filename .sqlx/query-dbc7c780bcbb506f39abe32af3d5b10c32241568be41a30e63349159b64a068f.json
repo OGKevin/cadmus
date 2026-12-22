@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT from_lang, to_lang, name, native_name, words, version, released\n               FROM dictionary_catalogue WHERE source = ? AND key = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "from_lang",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "from_lang"
+          }
+        }
+      },
+      {
+        "name": "to_lang",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "to_lang"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "native_name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "native_name"
+          }
+        }
+      },
+      {
+        "name": "words",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "words"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "released",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "released"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "dbc7c780bcbb506f39abe32af3d5b10c32241568be41a30e63349159b64a068f"
+}

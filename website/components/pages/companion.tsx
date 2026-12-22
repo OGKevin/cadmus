@@ -11,6 +11,10 @@ import { Text } from "@cloudflare/kumo/components/text";
 import { useTranslations } from "next-intl";
 import { CompanionEditor } from "@/components/companion-editor/index";
 import {
+  CompanionDictionaries,
+  type CompanionDictionariesApi,
+} from "@/components/companion-dictionaries/index";
+import {
   type CompanionConnectionApi,
   DisconnectedOverlay,
   Overlay,
@@ -42,7 +46,7 @@ import {
   subscribeToken,
 } from "@/lib/companion-token-store";
 
-type CompanionView = "home" | "settings" | "logs" | "ota";
+type CompanionView = "home" | "settings" | "logs" | "ota" | "dictionaries";
 
 /** The shown view and, inside it, the open sub-page (a log file in Logs). */
 type Route = { view: CompanionView; sub: string | null };
@@ -51,6 +55,7 @@ const HASH_VIEWS: Record<string, CompanionView> = {
   settings: "settings",
   logs: "logs",
   ota: "ota",
+  dictionaries: "dictionaries",
 };
 
 function hashRoute(): Route | null {
@@ -79,6 +84,7 @@ export function CompanionPage({
   status,
   view: initialView = "home",
   otaApi,
+  dictionariesApi,
   connection,
   onToken,
 }: {
@@ -87,6 +93,7 @@ export function CompanionPage({
   status?: CompanionStatus;
   view?: CompanionView;
   otaApi?: CompanionOtaApi;
+  dictionariesApi?: CompanionDictionariesApi;
   connection?: CompanionConnectionApi;
   onToken?: (token: string) => void;
 }) {
@@ -130,7 +137,7 @@ export function CompanionPage({
   }
 
   return (
-    <div className="companion relative flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
+    <div className="companion relative isolate flex h-dvh flex-col overflow-hidden bg-kumo-base text-kumo-default">
       <div
         className="contents"
         inert={overlay !== null}
@@ -144,6 +151,7 @@ export function CompanionPage({
             settings: () => navigate({ view: "settings", sub: null }),
             logs: () => navigate({ view: "logs", sub: null }),
             ota: () => navigate({ view: "ota", sub: null }),
+            dictionaries: () => navigate({ view: "dictionaries", sub: null }),
           }}
         />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
@@ -155,9 +163,11 @@ export function CompanionPage({
             view={view}
             sub={route.sub}
             otaApi={otaApi}
+            dictionariesApi={dictionariesApi}
             onSettings={() => navigate({ view: "settings", sub: null })}
             onLogs={() => navigate({ view: "logs", sub: null })}
             onOta={() => navigate({ view: "ota", sub: null })}
+            onDictionaries={() => navigate({ view: "dictionaries", sub: null })}
             onOpenSub={(sub) => navigate({ view, sub })}
             onCloseSub={up}
             onToken={submitToken}
@@ -236,9 +246,11 @@ function CompanionBody({
   view,
   sub,
   otaApi,
+  dictionariesApi,
   onSettings,
   onLogs,
   onOta,
+  onDictionaries,
   onOpenSub,
   onCloseSub,
   onToken,
@@ -252,9 +264,11 @@ function CompanionBody({
   view: CompanionView;
   sub: string | null;
   otaApi?: CompanionOtaApi;
+  dictionariesApi?: CompanionDictionariesApi;
   onSettings: () => void;
   onLogs: () => void;
   onOta: () => void;
+  onDictionaries: () => void;
   onOpenSub: (sub: string) => void;
   onCloseSub: () => void;
   onToken?: (token: string) => void;
@@ -296,6 +310,14 @@ function CompanionBody({
         onHandOff={onHandOff}
       />
     );
+  } else if (view === "dictionaries") {
+    body = (
+      <CompanionDictionaries
+        token={token}
+        api={dictionariesApi}
+        onTokenRejected={onTokenRejected}
+      />
+    );
   } else {
     body = (
       <CompanionHome
@@ -303,14 +325,11 @@ function CompanionBody({
         onSettings={onSettings}
         onLogs={onLogs}
         onOta={onOta}
+        onDictionaries={onDictionaries}
       />
     );
   }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-0.5">
-      {body}
-    </div>
-  );
+  return <div className="flex min-h-0 flex-1 flex-col p-0.5">{body}</div>;
 }
 
 export function CompanionQuery({

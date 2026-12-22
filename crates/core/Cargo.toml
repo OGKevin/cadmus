@@ -47,6 +47,7 @@ memchr = { workspace = true }
 levenshtein = "1.0.5"
 nix = { version = "0.32.0", features = ["fs", "inotify", "ioctl", "mount", "poll", "time", "user"] }
 indexmap = { version = "2.14.2", features = ["serde"] }
+isolang = { workspace = true }
 arc-swap = "1.9.5"
 anyhow = "1.0.105"
 async-trait = { workspace = true }

@@ -1976,23 +1976,13 @@ async fn check_download_space(
     Ok(())
 }
 
-/// Reads the statistics of the filesystem that holds `path`.
-///
-/// `statvfs(2)` has no async equivalent, so the call runs on the runtime's
-/// blocking pool instead of an async worker.
-async fn filesystem_stats(path: &Path) -> Result<nix::sys::statvfs::Statvfs, OtaError> {
-    let path = path.to_owned();
-    let stats = crate::runtime::spawn_blocking(move || nix::sys::statvfs::statvfs(&path))
-        .await
-        .map_err(|error| OtaError::Io(Error::other(error)))??;
-    Ok(stats)
-}
-
 /// Fails with [`OtaError::InsufficientSpace`] unless the filesystem holding
 /// `path` has `required_bytes` plus [`SPACE_HEADROOM_BYTES`] available to
 /// unprivileged writers.
 async fn check_disk_space(path: &Path, required_bytes: u64) -> Result<(), OtaError> {
-    let stat = filesystem_stats(path).await?;
+    let stat = crate::fs::filesystem_stats(path)
+        .await
+        .map_err(OtaError::Io)?;
     let available_bytes = stat.blocks_available() as u64 * stat.fragment_size() as u64;
     let needed_bytes = required_bytes.saturating_add(SPACE_HEADROOM_BYTES);
     tracing::debug!(path = ?path, available_bytes, needed_bytes, "Checking disk space");
@@ -2025,7 +2015,9 @@ fn deploy_dir(deploy_path: &Path) -> Result<PathBuf, OtaError> {
 /// Every file occupies a whole number of these units, which on the FAT
 /// internal storage is what makes many small files larger on disk than raw.
 async fn filesystem_cluster_bytes(path: &Path) -> Result<u64, OtaError> {
-    let stat = filesystem_stats(path).await?;
+    let stat = crate::fs::filesystem_stats(path)
+        .await
+        .map_err(OtaError::Io)?;
     Ok((stat.fragment_size() as u64).max(1))
 }
 

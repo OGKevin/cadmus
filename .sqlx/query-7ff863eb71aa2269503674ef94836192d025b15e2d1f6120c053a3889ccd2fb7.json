@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM dictionary_catalogue WHERE source = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7ff863eb71aa2269503674ef94836192d025b15e2d1f6120c053a3889ccd2fb7"
+}

@@ -29,14 +29,11 @@ pub(super) const DBUS_LOG: Option<SettingIdentity> = Some(SettingIdentity::Enabl
 #[cfg(not(all(feature = "test", feature = "kobo")))]
 pub(super) const DBUS_LOG: Option<SettingIdentity> = None;
 
-/// Rows the API exposes: every device-editor row except dictionaries and full import.
-pub(crate) async fn kinds(context: &AppContext) -> Vec<Box<dyn SettingKind>> {
+/// Rows the API exposes: every device-editor row except full import.
+pub(crate) fn kinds(context: &AppContext) -> Vec<Box<dyn SettingKind>> {
     let mut kinds = Vec::new();
     for category in Category::all() {
-        if matches!(category, Category::Dictionaries) {
-            continue;
-        }
-        kinds.extend(category.settings(context, None).await);
+        kinds.extend(category.settings(context));
     }
     kinds.retain(|kind| kind.identity() != SettingIdentity::ForceFullImport);
     kinds
