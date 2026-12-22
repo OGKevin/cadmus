@@ -7,7 +7,7 @@
 use std::{
     ffi::OsStr,
     path::Path,
-    process::{Command, ExitStatus},
+    process::{Command, ExitStatus, Stdio},
 };
 
 use anyhow::{Context, Result, bail};
@@ -69,6 +69,52 @@ pub fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Re
 /// ```
 pub fn output(program: &str, args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Result<String> {
     let out = build_command(program, args, dir, env)
+        .output()
+        .with_context(|| format!("failed to spawn `{program}`"))?;
+
+    check_status(program, out.status)?;
+
+    let stdout = String::from_utf8(out.stdout)
+        .with_context(|| format!("`{program}` produced non-UTF-8 output"))?;
+
+    Ok(stdout.trim().to_owned())
+}
+
+/// Runs an external command, capturing its stdout and inheriting its stderr.
+///
+/// Use this when stdout is machine-readable but diagnostics go to stderr and
+/// should reach the user, such as `cargo --message-format=json-render-diagnostics`
+/// builds. [`output`] captures both streams, so a failing build reports only the
+/// exit status while hiding the compiler errors. The returned stdout has
+/// leading and trailing whitespace trimmed.
+///
+/// # Errors
+///
+/// Returns an error if the process cannot be spawned, exits with a non-zero
+/// status, or produces non-UTF-8 stdout.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use xtask_lib::tasks::util::cmd::output_inherit_stderr;
+///
+/// let json = output_inherit_stderr(
+///     "cargo",
+///     &["build", "--message-format=json"],
+///     Path::new("."),
+///     &[],
+/// )?;
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+pub fn output_inherit_stderr(
+    program: &str,
+    args: &[&str],
+    dir: &Path,
+    env: &[(&str, &str)],
+) -> Result<String> {
+    let out = build_command(program, args, dir, env)
+        .stderr(Stdio::inherit())
         .output()
         .with_context(|| format!("failed to spawn `{program}`"))?;
 

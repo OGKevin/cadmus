@@ -2,11 +2,11 @@
 //!
 //! The benchmark is cross-compiled for ARM, pushed with the in-process rsync
 //! engine into [`BENCH_DIR`]`/<name>/` on the device's flash storage, run over
-//! SSH with its output streamed live, and its criterion output is copied back to
-//! `target/kobo-bench/<name>/`. The installed Cadmus under
-//! [`INSTALL_DIR`](super::INSTALL_DIR) is never touched, and the scratch
-//! directory handed to the benchmark lives on flash instead of the RAM-backed
-//! `/tmp`.
+//! SSH with its output streamed live, and its criterion output and any `report/`
+//! directory are copied back to `target/kobo-bench/<name>/`. The installed
+//! Cadmus under [`INSTALL_DIR`](super::INSTALL_DIR) is never touched, and the
+//! scratch directory handed to the benchmark lives on flash instead of the
+//! RAM-backed `/tmp`.
 
 use std::path::{Path, PathBuf};
 
@@ -24,9 +24,16 @@ use super::{BENCH_DIR, BenchArgs, rsync, ssh};
 
 const TARGET: &str = "arm-unknown-linux-gnueabihf";
 
-/// The `bench` feature swaps the device for `TestDevice`, which collides with
-/// the `kobo` feature's device, so a device-less build carries the benchmarks.
-const BENCH_FEATURES: &str = "deviceless,bench";
+/// The `bench` feature is device-neutral when a device feature is enabled, so
+/// a device-less build carries the existing benchmarks whose
+/// `required-features` do not select a device.
+const BASE_BENCH_FEATURES: [&str; 2] = ["deviceless", "bench"];
+
+/// Features that select a device implementation.
+const DEVICE_FEATURES: [&str; 3] = ["kobo", "emulator", "deviceless"];
+
+/// Result directories copied back from the device when present.
+const RESULT_DIRS: [&str; 2] = ["criterion", "report"];
 
 /// Compiler flag override for the cross build.
 ///
@@ -59,6 +66,8 @@ struct Package {
 struct Target {
     name: String,
     kind: Vec<String>,
+    #[serde(rename = "required-features", default)]
+    required_features: Vec<String>,
 }
 
 /// A criterion benchmark target of a workspace package.
@@ -66,6 +75,7 @@ struct Target {
 struct BenchTarget {
     package: String,
     name: String,
+    required_features: Vec<String>,
 }
 
 /// One line of cargo's `--message-format=json` output.
@@ -144,7 +154,7 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
         println!("Results copied to {}", results.display());
         println!("{}", view_hint(&results, &target, &args.args));
     } else {
-        println!("The benchmark wrote no criterion output; nothing to copy.");
+        println!("The benchmark wrote no results; nothing to copy.");
     }
     Ok(())
 }
@@ -177,6 +187,7 @@ fn bench_targets(metadata: &Metadata) -> Vec<BenchTarget> {
                 .map(|target| BenchTarget {
                     package: package.name.clone(),
                     name: target.name.clone(),
+                    required_features: target.required_features.clone(),
                 })
         })
         .collect();
@@ -198,8 +209,44 @@ fn select<'a>(targets: &'a [BenchTarget], name: &str) -> Result<&'a BenchTarget>
         })
 }
 
+/// Cargo features for the cross build of one benchmark.
+///
+/// Benchmarks whose `required-features` are covered by the device-less
+/// `deviceless,bench` pair keep that default. A target that asks for a device
+/// feature (for example `kobo,bench` for `eink_update`) gets its required
+/// features instead; targets that only add unrelated features keep the
+/// default pair plus their required features.
+fn bench_features(target: &BenchTarget) -> String {
+    let required = &target.required_features;
+    if required
+        .iter()
+        .all(|feature| BASE_BENCH_FEATURES.contains(&feature.as_str()))
+    {
+        return BASE_BENCH_FEATURES.join(",");
+    }
+
+    let mut features: Vec<String> = Vec::new();
+    if !required
+        .iter()
+        .any(|feature| DEVICE_FEATURES.contains(&feature.as_str()))
+    {
+        features.extend(
+            BASE_BENCH_FEATURES
+                .iter()
+                .map(|feature| (*feature).to_owned()),
+        );
+    }
+    for feature in required {
+        if !features.contains(feature) {
+            features.push(feature.clone());
+        }
+    }
+    features.join(",")
+}
+
 /// Arguments for the cross build of one benchmark.
 fn cargo_args(target: &BenchTarget) -> Vec<String> {
+    let features = bench_features(target);
     [
         "bench",
         "--no-run",
@@ -208,7 +255,7 @@ fn cargo_args(target: &BenchTarget) -> Vec<String> {
         "-p",
         &target.package,
         "--features",
-        BENCH_FEATURES,
+        &features,
         "--bench",
         &target.name,
         "--message-format=json-render-diagnostics",
@@ -245,7 +292,7 @@ fn build_stage(root: &Path, target: &BenchTarget, target_dir: &Path) -> Result<P
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut env = CROSS_ENV.to_vec();
     env.push(CROSS_CFLAGS);
-    let stdout = cmd::output("cargo", &args, root, &env)?;
+    let stdout = cmd::output_inherit_stderr("cargo", &args, root, &env)?;
     let built = executable(&stdout, &target.name)?;
 
     let stage = target_dir.join("kobo-bench-stage").join(&target.name);
@@ -289,20 +336,26 @@ fn with_noplot(bench_args: &[String]) -> Vec<String> {
 /// and starts the benchmark; the numbers stay the Kobo's. Criterion panics for
 /// a benchmark that has no stored sample, so the arguments of the device run
 /// (filters) are repeated to select exactly the benchmarks that were measured.
-/// `--noplot`/`-n` is dropped: it would also suppress the HTML report.
+/// Live-only options (`--force`, `--list`, and the ignored `--bench`) and
+/// noplot options (`--noplot`/`-n`) are dropped: the live-only flags would be
+/// rejected by criterion's `configure_from_args` and noplot would suppress the
+/// HTML report.
 fn view_hint(results: &Path, target: &BenchTarget, bench_args: &[String]) -> String {
     let criterion = results.join("criterion");
+    let features = bench_features(target);
     let mut command = format!(
-        "CRITERION_HOME={home} cargo bench -p {package} --features {BENCH_FEATURES} \
+        "CRITERION_HOME={home} cargo bench -p {package} --features {features} \
          --bench {name} -- --load-baseline new --baseline base",
         home = shell_quote(&criterion.to_string_lossy()),
         package = target.package,
         name = target.name,
     );
-    for arg in bench_args
-        .iter()
-        .filter(|arg| *arg != "--noplot" && *arg != "-n")
-    {
+    for arg in bench_args.iter().filter(|arg| {
+        !matches!(
+            arg.as_str(),
+            "--noplot" | "-n" | "--force" | "--list" | "--bench"
+        )
+    }) {
         command.push(' ');
         command.push_str(&shell_quote(arg));
     }
@@ -335,21 +388,25 @@ fn run_script(remote: &str, bench_args: &[String]) -> String {
     script
 }
 
-/// Copies `criterion/` from the device into `destination`, replacing it.
+/// Copies the result directories from the device into `destination`, replacing
+/// it.
 ///
-/// Returns `false` when the run wrote no criterion output (for example
+/// Returns `false` when the run wrote none of [`RESULT_DIRS`] (for example
 /// `--list`), leaving `destination` untouched.
 async fn pull_results(
     handle: &mut russh::client::Handle<ssh::Handler>,
     remote: &str,
     destination: &Path,
 ) -> Result<bool> {
-    let present = ssh::exec(
-        handle,
-        &format!("test -d {}/criterion", shell_quote(remote)),
-    )
-    .await?;
-    if present.exit_status != Some(0) {
+    let mut dirs = Vec::new();
+    for dir in RESULT_DIRS {
+        let present =
+            ssh::exec(handle, &format!("test -d {}/{}", shell_quote(remote), dir)).await?;
+        if present.exit_status == Some(0) {
+            dirs.push(dir);
+        }
+    }
+    if dirs.is_empty() {
         return Ok(false);
     }
 
@@ -357,14 +414,14 @@ async fn pull_results(
     let mut stderr = Vec::new();
     let status = ssh::exec_to(
         handle,
-        &format!("tar -C {} -cf - criterion", shell_quote(remote)),
+        &format!("tar -C {} -cf - {}", shell_quote(remote), dirs.join(" ")),
         &mut archive,
         &mut stderr,
     )
     .await?;
     if status != Some(0) {
         bail!(
-            "failed to read the criterion results on the device: {}",
+            "failed to read the results on the device: {}",
             String::from_utf8_lossy(&stderr).trim()
         );
     }
@@ -392,9 +449,17 @@ mod tests {
     use super::*;
 
     fn target(package: &str, name: &str) -> BenchTarget {
+        target_with_required(package, name, &[])
+    }
+
+    fn target_with_required(package: &str, name: &str, required_features: &[&str]) -> BenchTarget {
         BenchTarget {
             package: package.to_owned(),
             name: name.to_owned(),
+            required_features: required_features
+                .iter()
+                .map(|feature| (*feature).to_owned())
+                .collect(),
         }
     }
 
@@ -406,7 +471,7 @@ mod tests {
                     {"name": "cadmus-core", "targets": [
                         {"name": "dictionary_bench", "kind": ["bench"]},
                         {"name": "cadmus_core", "kind": ["lib"]},
-                        {"name": "parse", "kind": ["bench"]}
+                        {"name": "parse", "kind": ["bench"], "required-features": ["bench"]}
                     ]},
                     {"name": "xtask", "targets": [{"name": "cadmuscli", "kind": ["bin"]}]}
                 ]
@@ -421,7 +486,7 @@ mod tests {
             bench_targets(&metadata()),
             [
                 target("cadmus-core", "dictionary_bench"),
-                target("cadmus-core", "parse")
+                target_with_required("cadmus-core", "parse", &["bench"])
             ]
         );
     }
@@ -431,7 +496,7 @@ mod tests {
         let targets = bench_targets(&metadata());
         assert_eq!(
             select(&targets, "parse").unwrap(),
-            &target("cadmus-core", "parse")
+            &target_with_required("cadmus-core", "parse", &["bench"])
         );
     }
 
@@ -445,7 +510,7 @@ mod tests {
 
     #[test]
     fn cargo_args_build_one_bench_for_arm_with_json_messages() {
-        let args = cargo_args(&target("cadmus-core", "parse"));
+        let args = cargo_args(&target_with_required("cadmus-core", "parse", &["bench"]));
         assert_eq!(
             args,
             [
@@ -462,6 +527,57 @@ mod tests {
                 "--message-format=json-render-diagnostics",
             ]
         );
+    }
+
+    #[test]
+    fn cargo_args_use_the_bench_target_required_features() {
+        let args = cargo_args(&target_with_required(
+            "cadmus-core",
+            "eink_update",
+            &["kobo", "bench"],
+        ));
+        assert_eq!(
+            args,
+            [
+                "bench",
+                "--no-run",
+                "--target",
+                "arm-unknown-linux-gnueabihf",
+                "-p",
+                "cadmus-core",
+                "--features",
+                "kobo,bench",
+                "--bench",
+                "eink_update",
+                "--message-format=json-render-diagnostics",
+            ]
+        );
+    }
+
+    #[test]
+    fn bench_features_keep_defaults_or_use_required_features() {
+        let metadata: Metadata = serde_json::from_str(
+            r#"{
+                "target_directory": "/work/target",
+                "packages": [
+                    {"name": "cadmus-core", "targets": [
+                        {"name": "dictionary_bench", "kind": ["bench"]},
+                        {"name": "parse", "kind": ["bench"], "required-features": ["bench"]},
+                        {"name": "eink_update", "kind": ["bench"], "required-features": ["kobo", "bench"]},
+                        {"name": "telemetry_bench", "kind": ["bench"], "required-features": ["telemetry"]},
+                        {"name": "tracing_bench", "kind": ["bench"], "required-features": ["bench", "tracing"]}
+                    ]}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let targets = bench_targets(&metadata);
+        let features = |name: &str| bench_features(select(&targets, name).unwrap());
+        assert_eq!(features("dictionary_bench"), "deviceless,bench");
+        assert_eq!(features("parse"), "deviceless,bench");
+        assert_eq!(features("eink_update"), "kobo,bench");
+        assert_eq!(features("telemetry_bench"), "deviceless,bench,telemetry");
+        assert_eq!(features("tracing_bench"), "deviceless,bench,tracing");
     }
 
     #[test]
@@ -502,13 +618,17 @@ mod tests {
 
     #[test]
     fn view_hint_renders_only_what_the_run_measured() {
+        let parse = target_with_required("cadmus-core", "parse", &["bench"]);
         let hint = view_hint(
             Path::new("/w/it's/target/kobo-bench/parse"),
-            &target("cadmus-core", "parse"),
+            &parse,
             &[
                 "--noplot".to_owned(),
                 "normalize/sorted 10k".to_owned(),
                 "-n".to_owned(),
+                "--force".to_owned(),
+                "--list".to_owned(),
+                "--bench".to_owned(),
             ],
         );
         assert!(hint.contains(
@@ -517,9 +637,22 @@ mod tests {
              --load-baseline new --baseline base 'normalize/sorted 10k'\n"
         ));
         assert!(hint.contains("/w/it's/target/kobo-bench/parse/criterion/report/index.html"));
+        for flag in ["'--noplot'", "'-n'", "'--force'", "'--list'", "'--bench'"] {
+            assert!(!hint.contains(flag), "{flag} was forwarded: {hint}");
+        }
 
-        let unfiltered = view_hint(Path::new("/w"), &target("cadmus-core", "parse"), &[]);
+        let unfiltered = view_hint(Path::new("/w"), &parse, &[]);
         assert!(unfiltered.contains("--baseline base\n"));
+
+        let eink = view_hint(
+            Path::new("/w"),
+            &target_with_required("cadmus-core", "eink_update", &["kobo", "bench"]),
+            &[],
+        );
+        assert!(
+            eink.contains("--features kobo,bench --bench eink_update"),
+            "{eink}"
+        );
     }
 
     #[test]
@@ -541,6 +674,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let stage = dir.path();
+        std::fs::create_dir_all(stage.join("report")).unwrap();
+        std::fs::write(stage.join("report/stale.txt"), "old").unwrap();
         let binary = stage.join("bench");
         std::fs::write(
             &binary,
@@ -548,6 +683,8 @@ mod tests {
              printf '%s\\n' \"$CADMUS_BENCH_DIR\" \"$LD_LIBRARY_PATH\" \"$CRITERION_HOME\" \"$@\" \
              > \"$CRITERION_HOME.out\"\n\
              test -d \"$CADMUS_BENCH_DIR\" || exit 9\n\
+             mkdir -p \"$CADMUS_BENCH_DIR/report\"\n\
+             printf new > \"$CADMUS_BENCH_DIR/report/device.json\"\n\
              exit 3\n",
         )
         .unwrap();
@@ -563,14 +700,19 @@ mod tests {
 
         assert_eq!(status.code(), Some(3));
         let seen = std::fs::read_to_string(stage.join("criterion.out")).unwrap();
-        let stage = stage.display();
+        let displayed = stage.display();
         assert_eq!(
             seen,
             format!(
-                "{stage}/scratch\n{stage}/libs\n{stage}/criterion\n--bench\na b; reboot\n--noplot\n"
+                "{displayed}/scratch\n{displayed}/libs\n{displayed}/criterion\n--bench\na b; reboot\n--noplot\n"
             )
         );
-        assert!(!dir.path().join("scratch").exists());
+        assert_eq!(
+            std::fs::read_to_string(stage.join("report/device.json")).unwrap(),
+            "new"
+        );
+        assert!(!stage.join("report/stale.txt").exists());
+        assert!(!stage.join("scratch").exists());
     }
 
     #[test]
@@ -584,6 +726,9 @@ mod tests {
         builder
             .append_data(&mut header, "criterion/report/index.html", &body[..])
             .unwrap();
+        builder
+            .append_data(&mut header, "report/device.json", &body[..])
+            .unwrap();
         let archive = builder.into_inner().unwrap();
 
         let dir = tempfile::tempdir().unwrap();
@@ -595,6 +740,10 @@ mod tests {
 
         assert_eq!(
             std::fs::read_to_string(destination.join("criterion/report/index.html")).unwrap(),
+            "report"
+        );
+        assert_eq!(
+            std::fs::read_to_string(destination.join("report/device.json")).unwrap(),
             "report"
         );
         assert!(!destination.join("stale.txt").exists());

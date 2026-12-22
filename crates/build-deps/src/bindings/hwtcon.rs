@@ -42,6 +42,10 @@ pub(super) fn unit(ctx: &Context) -> anyhow::Result<Option<Unit>> {
                 "HWTCON_WAIT_FOR_UPDATE_COMPLETE",
                 "HWTCON_WAIT_FOR_UPDATE_COMPLETE",
             ),
+            (
+                "HWTCON_WAIT_FOR_UPDATE_SUBMISSION",
+                "HWTCON_WAIT_FOR_UPDATE_SUBMISSION",
+            ),
         ],
         linux_only: true,
         ..Default::default()

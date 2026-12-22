@@ -47,6 +47,8 @@
   - [FFI bindings](contributing/thirdparty/ffi-bindings.md)
 - [SSH](contributing/ssh.md)
 - [Benchmarks](contributing/benchmarks.md)
+  - [Results](contributing/benchmarks/results.md)
+    - [E-ink update latency on the Kobo Libra Colour](contributing/benchmarks/results/eink-update-libra-colour.md)
 - [Code Style and Linting](contributing/code-style.md)
 - [Event System](contributing/event-system.md)
 - [Input Pipeline](contributing/input.md)

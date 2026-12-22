@@ -9,11 +9,25 @@ mod kobo2;
 mod linuxfb_sys;
 #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod mxcfb_sys;
+#[cfg(all(
+    feature = "bench",
+    any(feature = "kobo", all(docsrs, target_os = "linux"))
+))]
+pub use mxcfb_sys::{
+    HWTCON_FLAG_CFA_SKIP, HWTCON_FLAG_FORCE_A2_OUTPUT, HWTCON_FLAG_USE_DITHERING_Y8_Y1_B,
+    HWTCON_FLAG_USE_DITHERING_Y8_Y1_Q, HWTCON_FLAG_USE_DITHERING_Y8_Y1_S,
+    HWTCON_FLAG_USE_DITHERING_Y8_Y4_B, HWTCON_FLAG_USE_DITHERING_Y8_Y4_Q,
+    HWTCON_FLAG_USE_DITHERING_Y8_Y4_S, HWTCON_WAVEFORM_MODE_A2, HWTCON_WAVEFORM_MODE_DU,
+    HWTCON_WAVEFORM_MODE_GC16, HWTCON_WAVEFORM_MODE_GL16,
+};
 #[cfg(any(feature = "kobo", all(docsrs, target_os = "linux")))]
 mod sunxi_sys;
 mod transform;
 
-use crate::color::{BLACK, Color, WHITE};
+cfg_select! {
+    feature = "bench" => { pub use crate::color::{BLACK, Color, WHITE}; }
+    _ => { use crate::color::{BLACK, Color, WHITE}; }
+}
 use crate::geom::{BorderSpec, ColorSource, CornerSpec, Vec2};
 use crate::geom::{Point, Rectangle, lerp, nearest_segment_point, surface_area};
 use anyhow::Error;
@@ -54,6 +68,49 @@ pub trait Framebuffer {
     fn shift_region(&mut self, rect: &Rectangle, drift: u8);
     fn update(&mut self, rect: &Rectangle, mode: UpdateMode) -> Result<u32, Error>;
     async fn wait(&self, token: u32) -> Result<i32, Error>;
+
+    /// Submits an update with explicit waveform, dither mode and driver flags.
+    ///
+    /// Benchmark-only hook. Drivers without raw submission report it as unsupported.
+    ///
+    /// `dither` accepts `0` for no dithering, or one of the MediaTek Y8 values
+    /// `HWTCON_FLAG_USE_DITHERING_Y8_Y4_S`,
+    /// `HWTCON_FLAG_USE_DITHERING_Y8_Y1_S`, `HWTCON_FLAG_USE_DITHERING_Y8_Y4_Q`,
+    /// `HWTCON_FLAG_USE_DITHERING_Y8_Y1_Q`, `HWTCON_FLAG_USE_DITHERING_Y8_Y4_B`
+    /// and `HWTCON_FLAG_USE_DITHERING_Y8_Y1_B`. The `_S` variants apply
+    /// Floyd-Steinberg-like error diffusion, `_Q` quantizes without error
+    /// diffusion, and `_B` uses Bayer (ordered) dithering. The values come from
+    /// FBInk's `eink/mtk-kobo.h`, mirrored from MediaTek's
+    /// `hwtcon_ioctl_cmd.h`.
+    #[cfg(feature = "bench")]
+    fn send_update_raw(
+        &mut self,
+        _rect: &Rectangle,
+        _waveform: u32,
+        _dither: u32,
+        _flags: u32,
+    ) -> Result<u32, Error> {
+        Err(anyhow::anyhow!("raw framebuffer updates are not supported"))
+    }
+
+    /// Waits until the driver has accepted an update submitted with `send_update_raw`.
+    ///
+    /// Benchmark-only hook. Drivers without submission tracking report it as unsupported.
+    #[cfg(feature = "bench")]
+    async fn wait_for_submission(&self, _token: u32) -> Result<(), Error> {
+        Err(anyhow::anyhow!(
+            "update submission tracking is not supported"
+        ))
+    }
+
+    /// Returns the framebuffer's configured bits per pixel.
+    ///
+    /// Benchmark-only hook. Drivers that do not expose it return zero.
+    #[cfg(feature = "bench")]
+    fn bits_per_pixel(&self) -> u32 {
+        0
+    }
+
     fn save(&self, path: &str) -> Result<(), Error>;
     fn set_rotation(&mut self, n: i8) -> Result<(u32, u32), Error>;
     fn set_monochrome(&mut self, enable: bool);
@@ -486,6 +543,24 @@ impl<T: Framebuffer + ?Sized> Framebuffer for Box<T> {
     }
     async fn wait(&self, token: u32) -> Result<i32, Error> {
         (**self).wait(token).await
+    }
+    #[cfg(feature = "bench")]
+    fn send_update_raw(
+        &mut self,
+        rect: &Rectangle,
+        waveform: u32,
+        dither: u32,
+        flags: u32,
+    ) -> Result<u32, Error> {
+        (**self).send_update_raw(rect, waveform, dither, flags)
+    }
+    #[cfg(feature = "bench")]
+    async fn wait_for_submission(&self, token: u32) -> Result<(), Error> {
+        (**self).wait_for_submission(token).await
+    }
+    #[cfg(feature = "bench")]
+    fn bits_per_pixel(&self) -> u32 {
+        (**self).bits_per_pixel()
     }
     fn save(&self, path: &str) -> Result<(), Error> {
         (**self).save(path)

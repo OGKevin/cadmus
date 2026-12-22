@@ -9,6 +9,8 @@ use anyhow::{Context, Error};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::ops::Drop;
+#[cfg(feature = "bench")]
+use std::os::raw::c_int;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::ptr;
@@ -138,6 +140,15 @@ impl KoboFramebuffer1 {
                 model,
             })
         }
+    }
+
+    /// Seeds the next update marker with a per-invocation baseline for benchmarks.
+    ///
+    /// Using a fresh baseline keeps markers from earlier runs or other writers
+    /// from colliding with the records produced by the current benchmark run.
+    #[cfg(feature = "bench")]
+    pub fn set_next_marker(&mut self, token: u32) {
+        self.token = token;
     }
 
     fn as_bytes(&self) -> &[u8] {
@@ -365,6 +376,64 @@ impl Framebuffer for KoboFramebuffer1 {
         })
         .await
         .map_err(Error::new)?
+    }
+
+    /// Submits a hwtcon update with caller-chosen waveform, dither mode and flags.
+    #[cfg(feature = "bench")]
+    fn send_update_raw(
+        &mut self,
+        rect: &Rectangle,
+        waveform: u32,
+        dither: u32,
+        flags: u32,
+    ) -> Result<u32, Error> {
+        let mark = self.mark;
+        if mark < 11 {
+            return Err(anyhow::anyhow!(
+                "raw hwtcon updates need mark 11 or newer, device is mark {mark}"
+            ));
+        }
+        let update_marker = self.token;
+        let update_mode = match waveform {
+            NTX_WFM_MODE_GC16 | HWTCON_WAVEFORM_MODE_GCC16 => UPDATE_MODE_FULL,
+            _ => UPDATE_MODE_PARTIAL,
+        };
+        let update_data = hwtcon_update_data {
+            update_region: (*rect).into(),
+            waveform_mode: waveform,
+            update_mode,
+            update_marker,
+            flags,
+            dither_mode: c_int::try_from(dither).context("dithering mode exceeds c_int range")?,
+        };
+        let result = unsafe { send_update_v3(self.file.as_raw_fd(), &update_data) };
+        result.context("can't send raw framebuffer update")?;
+        self.token = self.token.wrapping_add(1);
+        Ok(update_marker)
+    }
+
+    /// Waits until the hwtcon driver has accepted the update identified by `token`.
+    #[cfg(feature = "bench")]
+    async fn wait_for_submission(&self, token: u32) -> Result<(), Error> {
+        let mark = self.mark;
+        if mark < 11 {
+            return Err(anyhow::anyhow!(
+                "update submission tracking needs mark 11 or newer, device is mark {mark}"
+            ));
+        }
+        let file = Arc::clone(&self.file);
+        crate::runtime::spawn_blocking(move || {
+            let result = unsafe { wait_for_update_submission(file.as_raw_fd(), &token) };
+            result.context("can't wait for framebuffer update submission")?;
+            Ok(())
+        })
+        .await
+        .map_err(Error::new)?
+    }
+
+    #[cfg(feature = "bench")]
+    fn bits_per_pixel(&self) -> u32 {
+        self.var_info.bits_per_pixel
     }
 
     fn save(&self, path: &str) -> Result<(), Error> {

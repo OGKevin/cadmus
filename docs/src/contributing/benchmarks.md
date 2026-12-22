@@ -78,4 +78,22 @@ Open `target/kobo-bench/<name>/criterion/report/index.html` afterwards.
 The benchmark binary runs on the Kobo, away from the source tree. The rules for
 fixtures and scratch data are in `crates/core/benches/AGENTS.md`.
 
+## E-ink update benchmark
+
+`eink_update` measures raw panel update latency on a Kobo: the time from update
+submission to completion for each combination of waveform, region size, colour
+processing and dithering. It is a criterion target with `harness = false` and
+`required-features = ["kobo", "bench"]`, and it runs only on Kobos with the
+MediaTek `hwtcon` driver. It is not part of `cadmuscli bench` on the host.
+
+On the device, freeze Cadmus with `kill -STOP $(pidof cadmus)`, then run the
+full matrix from the host and resume Cadmus with `kill -CONT $(pidof cadmus)`
+afterwards:
+
+```sh
+cadmuscli kobo bench --bench eink_update -- --force
+```
+
+Measured results are in [Results](benchmarks/results.md).
+
 <!-- i18n:skip-end -->
