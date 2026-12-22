@@ -24,15 +24,25 @@ use crate::settings::LightPreset;
 use crate::unit::scale_by_dpi;
 use crate::view::{BORDER_RADIUS_MEDIUM, Event};
 
-use super::{Component, Ctx, Label, LaidOut, Paged};
+use super::{Component, Ctx, Label, LaidOut, Paged, PagedOutput};
+
+/// What one preset reports to its owner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PresetOutput {
+    /// The preset was tapped, to be loaded.
+    Load,
+    /// The preset was held. The rectangle is the preset's own, so the owner can
+    /// place a menu beside it.
+    Menu(Rectangle),
+}
 
 /// What a presets list reports to its owner.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PresetsMessage {
-    /// The preset at this index was tapped, to be loaded.
+pub enum PresetsOutput {
+    /// The preset at this index over all presets was tapped, to be loaded.
     Load(usize),
-    /// The preset at this index was held. The rectangle is the preset's own,
-    /// so the owner can place a menu beside it.
+    /// The preset at this index over all presets was held. The rectangle is the
+    /// preset's own, so the owner can place a menu beside it.
     Menu(Rectangle, usize),
     /// The user turned to the page at this zero-based index.
     Page(usize),
@@ -55,18 +65,16 @@ pub struct Preset {
     #[rect]
     rect: LaidOut,
     #[child]
-    label: Label<PresetsMessage>,
-    index: usize,
+    label: Label,
     active: bool,
     metrics: Option<Metrics>,
 }
 
 impl Preset {
-    fn new(index: usize, name: String, metrics: Option<Metrics>) -> Self {
+    fn new(name: String, metrics: Option<Metrics>) -> Self {
         Self {
             rect: LaidOut::default(),
             label: Label::new(name),
-            index,
             active: false,
             metrics,
         }
@@ -84,9 +92,9 @@ impl Preset {
 }
 
 impl Component for Preset {
-    type Message = PresetsMessage;
+    type Output = PresetOutput;
 
-    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<PresetsMessage>) -> bool {
+    async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<PresetOutput>) -> bool {
         match evt {
             Event::Device(DeviceEvent::Finger {
                 status: FingerStatus::Down,
@@ -105,11 +113,11 @@ impl Component for Preset {
                 true
             }
             Event::Gesture(GestureEvent::Tap(_)) => {
-                ctx.emit(PresetsMessage::Load(self.index));
+                ctx.emit(PresetOutput::Load);
                 true
             }
             Event::Gesture(GestureEvent::HoldFingerShort(..)) => {
-                ctx.emit(PresetsMessage::Menu(*self.rect, self.index));
+                ctx.emit(PresetOutput::Menu(*self.rect));
                 true
             }
             _ => false,
@@ -168,7 +176,7 @@ impl Component for Preset {
 pub struct PresetsList {
     #[rect]
     rect: LaidOut,
-    #[child]
+    #[child(on = Self::on_paged)]
     paged: Paged<Preset>,
     style: Style,
     names: Vec<String>,
@@ -180,18 +188,16 @@ impl PresetsList {
     /// A list of the given presets, for a device at the given dpi.
     pub fn new(presets: &[LightPreset], dpi: u16) -> Self {
         let names = names_of(presets);
-        let paged = Paged::new(preset_items(&names, None))
-            .with_page_message(PresetsMessage::Page)
-            .with_style(Style {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                flex_basis: Dimension::length(0.0),
-                min_size: Size {
-                    width: LengthPercentageAuto::length(0.0),
-                    height: LengthPercentageAuto::auto(),
-                },
-                ..Style::default()
-            });
+        let paged = Paged::new(preset_items(&names, None)).with_style(Style {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: Dimension::length(0.0),
+            min_size: Size {
+                width: LengthPercentageAuto::length(0.0),
+                height: LengthPercentageAuto::auto(),
+            },
+            ..Style::default()
+        });
         Self {
             rect: LaidOut::default(),
             paged,
@@ -214,6 +220,19 @@ impl PresetsList {
             ..self
         }
     }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(output = ?output)))]
+    async fn on_paged(&mut self, output: PagedOutput<PresetOutput>, ctx: &mut Ctx<PresetsOutput>) {
+        match output {
+            PagedOutput::Item(index, PresetOutput::Load) => {
+                ctx.emit(PresetsOutput::Load(index));
+            }
+            PagedOutput::Item(index, PresetOutput::Menu(rect)) => {
+                ctx.emit(PresetsOutput::Menu(rect, index));
+            }
+            PagedOutput::Page(page) => ctx.emit(PresetsOutput::Page(page)),
+        }
+    }
 }
 
 fn names_of(presets: &[LightPreset]) -> Vec<String> {
@@ -223,13 +242,12 @@ fn names_of(presets: &[LightPreset]) -> Vec<String> {
 fn preset_items(names: &[String], metrics: Option<Metrics>) -> Vec<Preset> {
     names
         .iter()
-        .enumerate()
-        .map(|(index, name)| Preset::new(index, name.clone(), metrics))
+        .map(|name| Preset::new(name.clone(), metrics))
         .collect()
 }
 
 impl Component for PresetsList {
-    type Message = PresetsMessage;
+    type Output = PresetsOutput;
 
     fn style(&self) -> Style {
         self.style.clone()
@@ -250,6 +268,13 @@ impl Component for PresetsList {
         let items = preset_items(&self.names, Some(metrics));
         self.paged.set_items(items);
         true
+    }
+}
+
+#[cfg(test)]
+impl PresetsList {
+    pub(crate) fn visible_presets(&self) -> &[Preset] {
+        self.paged.visible_items()
     }
 }
 
@@ -343,7 +368,7 @@ mod tests {
         let handled = dispatch(&mut list, &tap, &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages, vec![PresetsMessage::Load(1)]);
+        assert_eq!(ctx.outputs, vec![PresetsOutput::Load(1)]);
     }
 
     #[tokio::test]
@@ -358,12 +383,12 @@ mod tests {
         let handled = dispatch(&mut list, &hold, &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages, vec![PresetsMessage::Menu(first, 0)]);
+        assert_eq!(ctx.outputs, vec![PresetsOutput::Menu(first, 0)]);
     }
 
     #[tokio::test]
     async fn a_finger_inverts_a_preset_until_it_lifts() {
-        let mut preset = Preset::new(0, "00:00".to_owned(), None);
+        let mut preset = Preset::new("00:00".to_owned(), None);
         preset.rect = LaidOut::at(bounds(100, 50));
         let point = center(&preset.rect);
         let mut ctx = Ctx::new();
@@ -387,7 +412,7 @@ mod tests {
             mode: UpdateMode::FastMono,
             wait: false,
         }));
-        assert!(ctx.messages.is_empty());
+        assert!(ctx.outputs.is_empty());
     }
 
     fn swipe(dir: Dir, start: Point) -> Event {
@@ -424,5 +449,62 @@ mod tests {
             }
             assert_eq!(names, expected, "at {width}x{height}");
         }
+    }
+
+    #[tokio::test]
+    async fn wide_narrow_wide_relayout_keeps_every_preset() {
+        let mut context = create_test_context().await;
+        let mut list = PresetsList::new(&presets(20), 300);
+
+        async fn collect(
+            list: &mut PresetsList,
+            bounds: Rectangle,
+            context: &mut AppContext,
+        ) -> Vec<Vec<String>> {
+            relayout(list, bounds, context);
+            let mut pages = Vec::new();
+            loop {
+                let visible = list.paged.visible_items();
+                for preset in visible {
+                    assert!(
+                        bounds.contains(&preset.rect),
+                        "{:?} leaves {bounds:?}",
+                        preset.rect
+                    );
+                }
+                pages.push(
+                    visible
+                        .iter()
+                        .map(|preset| preset.label.text().to_owned())
+                        .collect(),
+                );
+                if list.paged.page() + 1 >= list.paged.page_count() {
+                    break;
+                }
+                let mut ctx = Ctx::new();
+                let start = center(&bounds);
+                assert!(dispatch(list, &swipe(Dir::West, start), &mut ctx).await);
+                relayout(list, bounds, context);
+            }
+            while list.paged.page() > 0 {
+                let mut ctx = Ctx::new();
+                let start = center(&bounds);
+                assert!(dispatch(list, &swipe(Dir::East, start), &mut ctx).await);
+                relayout(list, bounds, context);
+            }
+            pages
+        }
+
+        let wide = collect(&mut list, bounds(600, 800), &mut context).await;
+        let narrow = collect(&mut list, bounds(300, 800), &mut context).await;
+        let again = collect(&mut list, bounds(600, 800), &mut context).await;
+
+        assert_eq!(again, wide);
+        assert!(narrow.len() > wide.len(), "narrow width makes more pages");
+        let mut seen = wide.iter().flatten().cloned().collect::<Vec<_>>();
+        seen.sort();
+        let mut expected: Vec<String> = presets(20).iter().map(LightPreset::name).collect();
+        expected.sort();
+        assert_eq!(seen, expected);
     }
 }

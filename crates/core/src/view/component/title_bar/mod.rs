@@ -5,9 +5,8 @@
 //! absolutely positioned inside the bar, so it does not move the title.
 //!
 //! ```ignore
-//! let window = Stack::column()
-//!     .child(TitleBar::new("Frontlight", Msg::Close, dpi))
-//!     .child(body);
+//! let bar = TitleBar::new("Frontlight", dpi);
+//! let window = Stack::column([node(&bar), body]);
 //! ```
 
 use taffy::{
@@ -19,33 +18,39 @@ use crate::icons::IconName;
 use crate::unit::scale_by_dpi;
 use crate::view::{BORDER_RADIUS_MEDIUM, SMALL_BAR_HEIGHT, THICKNESS_LARGE};
 
-use super::{Button, Content, Label, LaidOut};
+use super::button::Tapped;
+use super::{Button, Content, Ctx, Label, LaidOut};
 
-/// A row with a centred title and a close button, whose messages have type `M`.
+/// The close button was tapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed;
+
+/// A row with a centred title and a close button.
 #[derive(crate::view::component::Component)]
-#[component(message = M)]
-pub struct TitleBar<M> {
+#[component(output = Closed)]
+pub struct TitleBar {
     #[rect]
     rect: LaidOut,
     #[child]
-    label: Label<M>,
-    #[child]
-    close: Button<M>,
+    label: Label,
+    #[child(on = Self::on_close)]
+    close: Button,
     #[style]
     style: Style,
 }
 
-impl<M> TitleBar<M> {
-    /// A bar titled `title` whose close button emits `close_message`. The height,
-    /// border thickness and corner radius of the close button are those for `dpi`.
-    pub fn new(title: impl Into<String>, close_message: M, dpi: u16) -> Self {
+impl TitleBar {
+    /// A bar titled `title` that reports [`Closed`] when the close button is
+    /// tapped. The height, border thickness and corner radius of the close
+    /// button are those for `dpi`.
+    pub fn new(title: impl Into<String>, dpi: u16) -> Self {
         let small = scale_by_dpi(SMALL_BAR_HEIGHT, dpi) as i32;
         let thickness = scale_by_dpi(THICKNESS_LARGE, dpi) as i32;
         let radius = scale_by_dpi(BORDER_RADIUS_MEDIUM, dpi) as i32;
         Self {
             rect: LaidOut::default(),
             label: Label::new(title),
-            close: Button::new(Content::Icon(IconName::Close), close_message)
+            close: Button::new(Content::Icon(IconName::Close))
                 .with_style(Style {
                     position: Position::Absolute,
                     size: Size {
@@ -87,6 +92,11 @@ impl<M> TitleBar<M> {
         self.style = style;
         self
     }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all))]
+    async fn on_close(&mut self, _: Tapped, ctx: &mut Ctx<Closed>) {
+        ctx.emit(Closed);
+    }
 }
 
 #[cfg(test)]
@@ -97,9 +107,35 @@ mod tests {
     use crate::gesture::GestureEvent;
     use crate::view::Event;
     use crate::view::component::layout::Layout;
-    use crate::view::component::{AnyComponent, Ctx, KOBO_SCREENS, Stack, dispatch};
+    use crate::view::component::{AnyComponent, Component, KOBO_SCREENS, dispatch};
+    use taffy::FlexDirection;
 
     const DPI: u16 = 300;
+
+    #[derive(crate::view::component::Component)]
+    struct Parent {
+        #[rect]
+        rect: LaidOut,
+        #[child(on = Self::on_bar)]
+        bar: TitleBar,
+    }
+
+    impl Parent {
+        async fn on_bar(&mut self, _: Closed, ctx: &mut Ctx<Closed>) {
+            ctx.emit(Closed);
+        }
+    }
+
+    impl Component for Parent {
+        type Output = Closed;
+
+        fn style(&self) -> Style {
+            Style {
+                flex_direction: FlexDirection::Column,
+                ..Style::default()
+            }
+        }
+    }
 
     fn screen(width: i32, height: i32) -> Rectangle {
         Rectangle::new(Point::new(0, 0), Point::new(width, height))
@@ -118,12 +154,8 @@ mod tests {
         rects
     }
 
-    fn bar_and_children(stack: &dyn AnyComponent) -> (Rectangle, Vec<Rectangle>) {
-        let mut found = None;
-        stack.for_each_child_ref(&mut |bar: &dyn AnyComponent| {
-            found = Some((*bar.rect(), child_rects(bar)));
-        });
-        found.expect("the stack holds one title bar")
+    fn bar_and_children(parent: &Parent) -> (Rectangle, Vec<Rectangle>) {
+        (*parent.bar.rect(), child_rects(&parent.bar))
     }
 
     fn width(rect: &Rectangle) -> i32 {
@@ -139,11 +171,14 @@ mod tests {
         for (screen_width, screen_height) in
             KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
         {
-            let mut stack: Stack<u8> = Stack::column().child(TitleBar::new("Frontlight", 1u8, DPI));
+            let mut parent = Parent {
+                rect: LaidOut::default(),
+                bar: TitleBar::new("Frontlight", DPI),
+            };
 
-            lay_out(&mut stack, screen_width, screen_height).await;
+            lay_out(&mut parent, screen_width, screen_height).await;
 
-            let (bar, children) = bar_and_children(&stack);
+            let (bar, children) = bar_and_children(&parent);
             let label = children[0];
             assert_eq!(width(&bar), screen_width);
             assert!(((label.min.x + label.max.x) - (bar.min.x + bar.max.x)).abs() <= 2);
@@ -158,11 +193,14 @@ mod tests {
         for (screen_width, screen_height) in
             KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
         {
-            let mut stack: Stack<u8> = Stack::column().child(TitleBar::new("Frontlight", 1u8, DPI));
+            let mut parent = Parent {
+                rect: LaidOut::default(),
+                bar: TitleBar::new("Frontlight", DPI),
+            };
 
-            lay_out(&mut stack, screen_width, screen_height).await;
+            lay_out(&mut parent, screen_width, screen_height).await;
 
-            let (bar, children) = bar_and_children(&stack);
+            let (bar, children) = bar_and_children(&parent);
             let close = children[1];
             assert_eq!(height(&bar), small);
             assert_eq!(width(&close), small - thickness);
@@ -175,27 +213,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn close_tap_emits_the_close_message() {
-        let mut stack: Stack<u8> = Stack::column().child(TitleBar::new("Frontlight", 9u8, DPI));
+    async fn close_tap_emits_closed() {
+        let mut parent = Parent {
+            rect: LaidOut::default(),
+            bar: TitleBar::new("Frontlight", DPI),
+        };
 
-        lay_out(&mut stack, 758, 1024).await;
+        lay_out(&mut parent, 758, 1024).await;
 
-        let (_, children) = bar_and_children(&stack);
+        let (_, children) = bar_and_children(&parent);
         let close = children[1];
         let centre = Point::new(
             (close.min.x + close.max.x) / 2,
             (close.min.y + close.max.y) / 2,
         );
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Closed>::new();
 
         let handled = dispatch(
-            &mut stack,
+            &mut parent,
             &Event::Gesture(GestureEvent::Tap(centre)),
             &mut ctx,
         )
         .await;
 
         assert!(handled);
-        assert_eq!(ctx.messages, vec![9]);
+        assert_eq!(ctx.outputs, vec![Closed]);
     }
 }

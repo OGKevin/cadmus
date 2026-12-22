@@ -7,7 +7,7 @@
 //! letters. Ascenders and descenders overflow the box.
 
 use std::cell::Cell;
-use std::marker::PhantomData;
+use std::convert::Infallible;
 
 use taffy::{AvailableSpace, Size, Style};
 
@@ -25,10 +25,9 @@ struct Measured {
     size: Size<f32>,
 }
 
-/// A line of text that emits nothing. It is generic over the message type of
-/// its parent, so that the parent can hold it as an unmapped child.
+/// A line of text that emits nothing.
 #[derive(crate::view::component::Component)]
-pub struct Label<M> {
+pub struct Label {
     #[rect]
     rect: LaidOut,
     text: String,
@@ -36,10 +35,9 @@ pub struct Label<M> {
     color: Color,
     style: Style,
     measured: Cell<Option<Measured>>,
-    message: PhantomData<fn() -> M>,
 }
 
-impl<M> Label<M> {
+impl Label {
     /// A label in the normal font and the normal text colour.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
@@ -49,7 +47,6 @@ impl<M> Label<M> {
             color: TEXT_NORMAL[1],
             style: Style::default(),
             measured: Cell::new(None),
-            message: PhantomData,
         }
     }
 
@@ -97,8 +94,8 @@ impl<M> Label<M> {
     }
 }
 
-impl<M> Component for Label<M> {
-    type Message = M;
+impl Component for Label {
+    type Output = Infallible;
 
     fn render(&self, context: &mut AppContext) {
         let (fb, fonts, dpi) = context.framebuffer_and_fonts();
@@ -174,11 +171,11 @@ mod tests {
         #[rect]
         rect: LaidOut,
         #[child]
-        label: Label<()>,
+        label: Label,
     }
 
     impl Component for Parent {
-        type Message = ();
+        type Output = Infallible;
 
         fn style(&self) -> Style {
             Style {
@@ -198,7 +195,7 @@ mod tests {
     #[tokio::test]
     async fn measure_is_the_planned_width_by_the_x_height() {
         let mut context = create_test_context().await;
-        let label = Label::<()>::new("Hello");
+        let label = Label::new("Hello");
         let (width, x_height) = natural(&mut context, "Hello");
 
         let size = label
@@ -211,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn measure_plans_the_text_at_the_definite_available_width() {
         let mut context = create_test_context().await;
-        let label = Label::<()>::new("A fairly long line of text that cannot fit");
+        let label = Label::new("A fairly long line of text that cannot fit");
         let (natural_width, _) = natural(&mut context, label.text());
         let available = Size {
             width: AvailableSpace::Definite(natural_width as f32 / 2.0),
@@ -228,7 +225,7 @@ mod tests {
     #[tokio::test]
     async fn measure_is_reused_until_the_text_changes() {
         let mut context = create_test_context().await;
-        let mut label = Label::<()>::new("a");
+        let mut label = Label::new("a");
         let first = label.measure(&mut context, UNKNOWN, UNBOUNDED).unwrap();
         assert!(label.measured.get().is_some());
 

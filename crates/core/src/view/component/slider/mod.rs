@@ -9,7 +9,7 @@
 //! While a finger is down on the slider it keeps the pointer, so dragging past
 //! the edge still moves the value to the end of the track.
 
-use std::marker::PhantomData;
+use std::convert::Infallible;
 
 use taffy::{AlignItems, Dimension, LengthPercentageAuto, Position, Rect, Size, Style};
 
@@ -28,7 +28,7 @@ use super::{Component, Ctx, Label, LaidOut};
 
 mod with_buttons;
 
-pub use with_buttons::{Message as SliderWithButtonsMessage, SliderWithButtons};
+pub use with_buttons::SliderWithButtons;
 
 const PROGRESS_HEIGHT: f32 = 7.0;
 const BUTTON_DIAMETER: f32 = 46.0;
@@ -63,17 +63,16 @@ impl Metrics {
 
 /// A rounded rectangle, optionally bordered. It has no children and emits nothing.
 #[derive(crate::view::component::Component)]
-struct Shape<M> {
+struct Shape {
     #[rect]
     rect: LaidOut,
     style: Style,
     corners: CornerSpec,
     fill: Color,
     border: Option<BorderSpec>,
-    message: PhantomData<fn() -> M>,
 }
 
-impl<M> Shape<M> {
+impl Shape {
     fn new(fill: Color, corners: CornerSpec, border: Option<BorderSpec>) -> Self {
         Self {
             rect: LaidOut::default(),
@@ -81,7 +80,6 @@ impl<M> Shape<M> {
             corners,
             fill,
             border,
-            message: PhantomData,
         }
     }
 
@@ -94,8 +92,8 @@ impl<M> Shape<M> {
     }
 }
 
-impl<M> Component for Shape<M> {
-    type Message = M;
+impl Component for Shape {
+    type Output = Infallible;
 
     fn render(&self, context: &mut AppContext) {
         let (fb, _, _) = context.framebuffer_and_fonts();
@@ -116,21 +114,21 @@ impl<M> Component for Shape<M> {
 /// diameter. The knob's left inset is a percentage of this width, so the knob
 /// moves from the start to the end of the travel exactly.
 #[derive(crate::view::component::Component)]
-#[component(message = M)]
-struct Travel<M> {
+#[component(output = Infallible)]
+struct Travel {
     #[rect]
     rect: LaidOut,
     #[style]
     style: Style,
     #[child]
-    fill: Shape<M>,
+    fill: Shape,
     #[child]
-    knob: Shape<M>,
+    knob: Shape,
     #[child]
-    value: Label<M>,
+    value: Label,
 }
 
-impl<M> Travel<M> {
+impl Travel {
     fn set_style(&mut self, style: Style) {
         self.style = style;
     }
@@ -142,9 +140,9 @@ pub struct Slider {
     #[rect]
     rect: LaidOut,
     #[child]
-    track: Shape<Changed>,
+    track: Shape,
     #[child]
-    travel: Travel<Changed>,
+    travel: Travel,
     dpi: u16,
     value: f32,
     min_value: f32,
@@ -202,7 +200,7 @@ impl Slider {
         self.value
     }
 
-    /// Sets the value, clamped to the bounds. Does not emit a message.
+    /// Sets the value, clamped to the bounds. Does not emit an output.
     pub fn set_value(&mut self, value: f32) {
         self.value = value.clamp(self.min_value, self.max_value);
         self.sync();
@@ -353,7 +351,7 @@ impl Slider {
 }
 
 impl Component for Slider {
-    type Message = Changed;
+    type Output = Changed;
 
     #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(event = ?evt, value = self.value), ret))]
     async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<Changed>) -> bool {
@@ -481,19 +479,19 @@ mod tests {
 
         let ctx = send(&mut slider, finger(FingerStatus::Down, 100)).await;
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
-        let pressed = ctx.messages[0];
+        let pressed = ctx.outputs[0];
         assert_eq!(pressed.status, FingerStatus::Down);
 
         let ctx = send(&mut slider, finger(FingerStatus::Motion, 500)).await;
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
-        let dragged = ctx.messages[0];
+        let dragged = ctx.outputs[0];
         assert_eq!(dragged.status, FingerStatus::Motion);
         assert!(dragged.value > pressed.value);
 
         let ctx = send(&mut slider, finger(FingerStatus::Up, 500)).await;
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
         assert_eq!(
-            ctx.messages,
+            ctx.outputs,
             vec![Changed {
                 value: dragged.value,
                 status: FingerStatus::Up,
@@ -516,7 +514,7 @@ mod tests {
         let handled = dispatch(&mut slider, &finger(FingerStatus::Motion, 5000), &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages.last().map(|c| c.value), Some(100.0));
+        assert_eq!(ctx.outputs.last().map(|c| c.value), Some(100.0));
         assert_eq!(slider.value(), 100.0);
     }
 

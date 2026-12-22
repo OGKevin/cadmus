@@ -4,7 +4,7 @@
 //! blends the pixmap into the top-left corner of its rectangle, in one colour.
 
 use std::cell::Cell;
-use std::marker::PhantomData;
+use std::convert::Infallible;
 
 use taffy::{AvailableSpace, Size, Style};
 
@@ -15,20 +15,18 @@ use crate::view::icon::load_icon_pixmap;
 
 use super::{Component, LaidOut};
 
-/// A named icon that emits nothing. It is generic over the message type of its
-/// parent, so that the parent can hold it as an unmapped child.
+/// A named icon that emits nothing.
 #[derive(crate::view::component::Component)]
-pub struct Icon<M> {
+pub struct Icon {
     #[rect]
     rect: LaidOut,
     name: IconName,
     color: Color,
     style: Style,
     measured: Cell<Option<(u16, Size<f32>)>>,
-    message: PhantomData<fn() -> M>,
 }
 
-impl<M> Icon<M> {
+impl Icon {
     /// An icon from the `icons` directory, in the normal text colour.
     pub fn new(name: IconName) -> Self {
         Self {
@@ -37,7 +35,6 @@ impl<M> Icon<M> {
             color: TEXT_NORMAL[1],
             style: Style::default(),
             measured: Cell::new(None),
-            message: PhantomData,
         }
     }
 
@@ -64,8 +61,8 @@ impl<M> Icon<M> {
     }
 }
 
-impl<M> Component for Icon<M> {
-    type Message = M;
+impl Component for Icon {
+    type Output = Infallible;
 
     fn render(&self, context: &mut AppContext) {
         let dpi = context.device.dpi();
@@ -121,11 +118,11 @@ mod tests {
         #[rect]
         rect: LaidOut,
         #[child]
-        icon: Icon<()>,
+        icon: Icon,
     }
 
     impl Component for Parent {
-        type Message = ();
+        type Output = Infallible;
 
         fn style(&self) -> Style {
             Style {
@@ -142,7 +139,7 @@ mod tests {
         let dpi = context.device.dpi();
         let install_dir = context.device.install_dir();
         let pixmap = load_icon_pixmap("minus", dpi, &install_dir).expect("minus is installed");
-        let icon = Icon::<()>::new(IconName::Minus);
+        let icon = Icon::new(IconName::Minus);
 
         let size = icon
             .measure(

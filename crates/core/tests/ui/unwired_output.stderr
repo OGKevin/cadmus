@@ -1,0 +1,13 @@
+error[E0271]: type mismatch resolving `<Leaf as Component>::Output == !`
+  --> tests/ui/unwired_output.rs:21:11
+   |
+21 |     leaf: Leaf,
+   |           ^^^^ type mismatch resolving `<Leaf as Component>::Output == !`
+   |
+note: expected this to be `!`
+  --> tests/ui/unwired_output.rs:12:19
+   |
+12 |     type Output = u8;
+   |                   ^^
+   = note: expected type `!`
+              found type `u8`

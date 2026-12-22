@@ -2,22 +2,15 @@
 //! outer [`FrontlightView`] is still a legacy [`View`], because the app's view
 //! tree only accepts legacy views until the new top-level View type replaces
 //! the legacy trait. That shell owns the tree through a [`LegacyAdapter`] and
-//! applies the tree's messages to the device and the settings.
+//! applies the tree's outputs to the device and the settings.
 //!
-//! The tree is built by [`build`] from the view state out of the generic
-//! components only: [`Stack`], [`Frame`], [`Spacer`], [`TitleBar`], [`Label`],
-//! [`Button`], [`SliderWithButtons`] and [`PresetsList`]. It is a full-display
-//! column of a spacer, the framed panel and a spacer. The spacers share the free
-//! height 1:2, which puts the panel one third down the screen. Taffy lays out
-//! every row, so nothing here does coordinate arithmetic.
+//! The tree lives in [`panel`] as [`Panel`], built from the view's [`State`].
+//! It is a full-display column of a spacer, the framed panel and a spacer. The
+//! spacers share the free height 1:2, which puts the panel one third down the
+//! screen. Taffy lays out every row, so nothing here does coordinate arithmetic.
 //!
-//! The tree holds no state of its own that the view needs to read back. A change
-//! of levels or presets rebuilds the tree from [`State`] and lays it out again.
-
-use taffy::{
-    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto,
-    Position, Rect, Size, Style,
-};
+//! The view rebuilds the panel from its state on external changes and keeps the
+//! presets page across those rebuilds.
 
 use crate::device::{
     AppContext, DeviceCapabilities as _, DeviceHardware as _, DeviceIdentity as _,
@@ -30,37 +23,17 @@ use crate::gesture::GestureEvent;
 use crate::lightsensor::LightSensor as _;
 use crate::settings::{LightPreset, guess_frontlight};
 use crate::unit::scale_by_dpi;
-use crate::view::component::{
-    AnyComponent, Button, Content, Frame, Label, LegacyAdapter, PresetsList, PresetsMessage,
-    SliderWithButtons, SliderWithButtonsMessage, Spacer, Stack, TitleBar,
-};
+use crate::view::component::LegacyAdapter;
 use crate::view::{
     Bus, EntryId, Event, Hub, Id, RenderData, RenderQueue, SMALL_BAR_HEIGHT, THICKNESS_LARGE, View,
     ViewId,
 };
 
-/// Messages emitted by the component tree.
-#[derive(Debug, Clone)]
-enum FrontlightMessage {
-    /// Close the window.
-    Close,
-    /// Save the current levels as a new preset.
-    Save,
-    /// Guess the levels from the light sensor and the presets.
-    Guess,
-    /// Load the preset at the given index.
-    Load(usize),
-    /// Open the menu of the preset at the given index, anchored to a rectangle.
-    Menu(Rectangle, usize),
-    /// The presets row turned to the page at this zero-based index.
-    Page(usize),
-    /// A message from the intensity slider.
-    Intensity(SliderWithButtonsMessage),
-    /// A message from the warmth slider.
-    Warmth(SliderWithButtonsMessage),
-}
+mod panel;
 
-/// What the component tree shows. [`build`] derives the whole tree from it.
+use panel::{Panel, PanelOutput};
+
+/// What the component tree shows. [`Panel::new`] derives the whole tree from it.
 struct State {
     /// The levels the sliders show.
     levels: LightLevels,
@@ -109,213 +82,10 @@ impl Metrics {
     }
 }
 
-/// A style of auto width and the given fixed height that never shrinks.
-fn fixed_height(height: i32) -> Style {
-    Style {
-        size: Size {
-            width: Dimension::auto(),
-            height: Dimension::length(height as f32),
-        },
-        flex_shrink: 0.0,
-        ..Style::default()
-    }
-}
-
-/// The index of the panel among the children of the root of [`build`].
-const PANEL_INDEX: usize = 1;
-
-/// Builds the whole component tree for `state`.
+/// Window that shows the frontlight component tree and handles its outputs.
 ///
-/// ```text
-/// Stack::column                          the display
-/// ├─ Spacer::grow(1)                     free height, one share
-/// ├─ Frame                               the panel: em margins left and right
-/// │  └─ Stack::column                    padding em minus the border
-/// │     ├─ TitleBar                      bleeds over the padding to the border
-/// │     ├─ Stack::row                    the sliders block, gap em
-/// │     │  ├─ Stack::column              the labels, only with natural light
-/// │     │  │  └─ Stack::row              one per label, centred on its slider
-/// │     │  │     └─ Label
-/// │     │  └─ Stack::column              the sliders
-/// │     │     └─ SliderWithButtons       intensity, then warmth with natural light
-/// │     ├─ Stack::row                    the buttons: Save, Guess
-/// │     │  └─ Button
-/// │     └─ PresetsList                   only with at least one preset
-/// └─ Spacer::grow(2)                     free height, two shares
-/// ```
-///
-/// The panel is the child at [`PANEL_INDEX`] of the returned root. The panel's
-/// padding is an em on every side counted from the outside of its border, so the
-/// rows keep the geometry they have without a border: the title spans the full
-/// panel width and the rows are an em inside it.
-fn build(state: &State, metrics: &Metrics) -> Stack<FrontlightMessage> {
-    let em = metrics.em as f32;
-    let small = metrics.small;
-
-    let title =
-        TitleBar::new("Frontlight", FrontlightMessage::Close, metrics.dpi).with_style(Style {
-            position: Position::Relative,
-            justify_content: JustifyContent::CENTER,
-            align_items: AlignItems::CENTER,
-            margin: Rect {
-                left: LengthPercentageAuto::length(-em),
-                right: LengthPercentageAuto::length(-em),
-                top: LengthPercentageAuto::length(-em),
-                bottom: LengthPercentageAuto::length(0.0),
-            },
-            padding: Rect {
-                left: LengthPercentage::length(0.0),
-                right: LengthPercentage::length(0.0),
-                top: LengthPercentage::length(em),
-                bottom: LengthPercentage::length(0.0),
-            },
-            ..fixed_height(small + metrics.em)
-        });
-
-    let slider = |value: f32| {
-        SliderWithButtons::new(value, 0.0, 100.0, metrics.dpi).with_style(fixed_height(small))
-    };
-    let mut sliders = Stack::<FrontlightMessage>::column()
-        .with_style(Style {
-            flex_grow: 1.0,
-            ..Style::default()
-        })
-        .child_map(
-            slider(f32::from(state.levels.intensity)),
-            FrontlightMessage::Intensity,
-        );
-    if state.natural_light {
-        sliders = sliders.child_map(
-            slider(f32::from(state.levels.warmth)),
-            FrontlightMessage::Warmth,
-        );
-    }
-
-    let mut sliders_block = Stack::<FrontlightMessage>::row()
-        .align_items(AlignItems::START)
-        .gap(em);
-    if state.natural_light {
-        let label_row = |text: &'static str| {
-            Stack::<FrontlightMessage>::row()
-                .with_style(fixed_height(small))
-                .align_items(AlignItems::CENTER)
-                .child(Label::new(text))
-        };
-        sliders_block = sliders_block.child(
-            Stack::<FrontlightMessage>::column()
-                .with_style(Style {
-                    size: Size {
-                        width: Dimension::length(metrics.label_width as f32),
-                        height: Dimension::auto(),
-                    },
-                    flex_shrink: 0.0,
-                    ..Style::default()
-                })
-                .align_items(AlignItems::FLEX_END)
-                .child(label_row("Intensity"))
-                .child(label_row("Warmth")),
-        );
-    }
-    let sliders_block = sliders_block.child(sliders);
-
-    let button_style = Style {
-        size: Size {
-            width: Dimension::length((metrics.button_label_width + 2 * metrics.em) as f32),
-            height: Dimension::length((4 * metrics.x_height) as f32),
-        },
-        flex_shrink: 0.0,
-        ..Style::default()
-    };
-    let buttons = Stack::<FrontlightMessage>::row()
-        .with_style(Style {
-            padding: Rect {
-                left: LengthPercentage::length(2.0 * em),
-                right: LengthPercentage::length(2.0 * em),
-                top: LengthPercentage::length(0.0),
-                bottom: LengthPercentage::length(0.0),
-            },
-            ..fixed_height(small)
-        })
-        .align_items(AlignItems::FLEX_END)
-        .justify_content(JustifyContent::SPACE_BETWEEN)
-        .child(
-            Button::new(Content::Text(String::from("Save")), FrontlightMessage::Save)
-                .with_style(button_style.clone()),
-        )
-        .child(
-            Button::new(
-                Content::Text(String::from("Guess")),
-                FrontlightMessage::Guess,
-            )
-            .with_style(button_style)
-            .disabled(state.presets.len() < 2),
-        );
-
-    let mut body = Stack::<FrontlightMessage>::column()
-        .padding((metrics.em - metrics.thickness) as f32)
-        .child(title)
-        .child(sliders_block)
-        .child(buttons);
-    if !state.presets.is_empty() {
-        let side = LengthPercentageAuto::length((metrics.thickness + 4 * metrics.em) as f32);
-        let presets = PresetsList::new(&state.presets, metrics.dpi)
-            .with_page(state.presets_page)
-            .with_style(Style {
-                margin: Rect {
-                    left: side,
-                    right: side,
-                    top: LengthPercentageAuto::length(0.0),
-                    bottom: LengthPercentageAuto::length(0.0),
-                },
-                ..fixed_height(small)
-            });
-        body = body.child_map(presets, |message| match message {
-            PresetsMessage::Load(index) => FrontlightMessage::Load(index),
-            PresetsMessage::Menu(rect, index) => FrontlightMessage::Menu(rect, index),
-            PresetsMessage::Page(page) => FrontlightMessage::Page(page),
-        });
-    }
-
-    let side = LengthPercentageAuto::length(em);
-    let panel = Frame::<FrontlightMessage>::new(metrics.dpi)
-        .with_style(Style {
-            flex_direction: FlexDirection::Column,
-            flex_shrink: 0.0,
-            margin: Rect {
-                left: side,
-                right: side,
-                top: LengthPercentageAuto::length(0.0),
-                bottom: LengthPercentageAuto::length(0.0),
-            },
-            ..Style::default()
-        })
-        .child(body);
-
-    Stack::column()
-        .child(Spacer::grow(1.0))
-        .child(panel)
-        .child(Spacer::grow(2.0))
-}
-
-/// Returns the laid-out rectangle of the panel, the child at [`PANEL_INDEX`] of
-/// the root that [`build`] returns. The tree is type-erased, so the panel is
-/// found by its place in the tree.
-fn panel_rect(root: &dyn AnyComponent) -> Rectangle {
-    let mut index = 0;
-    let mut panel = None;
-    root.for_each_child_ref(&mut |child: &dyn AnyComponent| {
-        if index == PANEL_INDEX {
-            panel = Some(*child.rect());
-        }
-        index += 1;
-    });
-    panel.expect("the root of the frontlight tree holds the panel")
-}
-
-/// Window that shows the frontlight component tree and handles its messages.
-///
-/// The adapter maps no messages to events: every message is handled in
-/// [`FrontlightView::handle_message`], which needs the device and settings.
+/// The adapter maps no outputs to events: every output is handled in
+/// [`FrontlightView::handle_output`], which needs the device and settings.
 ///
 /// # Rectangle
 ///
@@ -326,7 +96,7 @@ fn panel_rect(root: &dyn AnyComponent) -> Rectangle {
 /// owns the panel's position, so a write through `rect_mut` is overwritten by
 /// the next layout; move or resize the window with [`View::resize`] instead.
 pub struct FrontlightView {
-    adapter: LegacyAdapter<Stack<FrontlightMessage>>,
+    adapter: LegacyAdapter<Panel>,
     rect: Rectangle,
     state: State,
     metrics: Metrics,
@@ -349,9 +119,12 @@ impl FrontlightView {
     /// Builds and lays out the window that shows `state`.
     fn from_state(context: &mut AppContext, state: State) -> FrontlightView {
         let metrics = Metrics::new(context);
-        let adapter = LegacyAdapter::new(build(&state, &metrics), display_rect(context), |_| None)
+        let adapter =
+            LegacyAdapter::new(Panel::new(&state, &metrics), display_rect(context), |_| {
+                None
+            })
             .laid_out(context);
-        let rect = panel_rect(adapter.component());
+        let rect = adapter.component().footprint();
         FrontlightView {
             adapter,
             rect,
@@ -362,7 +135,7 @@ impl FrontlightView {
 
     /// Copies the panel's laid-out rectangle into the window's footprint.
     fn sync_rect(&mut self) {
-        self.rect = panel_rect(self.adapter.component());
+        self.rect = self.adapter.component().footprint();
     }
 
     /// Lays the window out for the current display and presets. Repaints the
@@ -383,7 +156,7 @@ impl FrontlightView {
         self.state
             .presets
             .clone_from(&context.settings.frontlight_presets);
-        *self.adapter.component_mut() = build(&self.state, &self.metrics);
+        *self.adapter.component_mut() = Panel::new(&self.state, &self.metrics);
         self.fit_window(hub, rq, context);
     }
 
@@ -392,35 +165,28 @@ impl FrontlightView {
         rq.add(RenderData::new(self.id(), *self.rect(), UpdateMode::Gui));
     }
 
-    /// Applies one message from the component. Messages that need the device
+    /// Applies one output from the component. Outputs that need the device
     /// or the settings are handled here; the rest become events for the hub.
-    fn handle_message(
+    fn handle_output(
         &mut self,
-        message: FrontlightMessage,
+        output: PanelOutput,
         hub: &Hub,
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        match message {
-            FrontlightMessage::Close => {
+        match output {
+            PanelOutput::Close => {
                 hub.send(Event::Close(ViewId::Frontlight).into()).ok();
             }
-            FrontlightMessage::Intensity(SliderWithButtonsMessage::Changed(changed)) => {
-                self.state.levels.intensity = changed.value.into();
-                hub.send(Event::SetFrontlightLevels(self.state.levels).into())
-                    .ok();
+            PanelOutput::Levels(levels) => {
+                self.state.levels = levels;
+                hub.send(Event::SetFrontlightLevels(levels).into()).ok();
             }
-            FrontlightMessage::Warmth(SliderWithButtonsMessage::Changed(changed)) => {
-                self.state.levels.warmth = changed.value.into();
-                hub.send(Event::SetFrontlightLevels(self.state.levels).into())
-                    .ok();
-            }
-            FrontlightMessage::Intensity(_) | FrontlightMessage::Warmth(_) => {}
-            FrontlightMessage::Menu(rect, index) => {
+            PanelOutput::Menu(rect, index) => {
                 hub.send(Event::TogglePresetMenu(rect, index).into()).ok();
             }
-            FrontlightMessage::Page(page) => self.state.presets_page = page,
-            FrontlightMessage::Load(index) => {
+            PanelOutput::Page(page) => self.state.presets_page = page,
+            PanelOutput::Load(index) => {
                 let Some(preset) = context.settings.frontlight_presets.get(index) else {
                     return;
                 };
@@ -429,7 +195,7 @@ impl FrontlightView {
                 self.rebuild(hub, rq, context);
                 hub.send(Event::SetFrontlightLevels(levels).into()).ok();
             }
-            FrontlightMessage::Guess => {
+            PanelOutput::Guess => {
                 let level = lightsensor_level(context);
                 if let Some(levels) = guess_frontlight(level, &context.settings.frontlight_presets)
                 {
@@ -438,7 +204,7 @@ impl FrontlightView {
                     hub.send(Event::SetFrontlightLevels(levels).into()).ok();
                 }
             }
-            FrontlightMessage::Save => {
+            PanelOutput::Save => {
                 let light_preset = LightPreset {
                     lightsensor_level: lightsensor_level(context),
                     frontlight_levels: context.device.frontlight().levels(),
@@ -475,12 +241,12 @@ impl crate::view::LegacyView for FrontlightView {}
 
 #[async_trait::async_trait(?Send)]
 impl View for FrontlightView {
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
     async fn handle_event(
         &mut self,
         evt: &Event,
         hub: &Hub,
-        bus: &mut Bus,
+        _bus: &mut Bus,
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
@@ -493,16 +259,16 @@ impl View for FrontlightView {
         }
 
         if let Event::Gesture(GestureEvent::Tap(point)) = evt
-            && !panel_rect(self.adapter.component()).includes(*point)
+            && !self.adapter.component().footprint().includes(*point)
         {
-            self.handle_message(FrontlightMessage::Close, hub, rq, context);
+            self.handle_output(PanelOutput::Close, hub, rq, context);
             return true;
         }
 
-        let (handled, messages) = self.adapter.dispatch(evt, hub, bus, rq, context).await;
+        let (handled, outputs) = self.adapter.dispatch(evt, hub, rq, context).await;
         self.sync_rect();
-        for message in messages {
-            self.handle_message(message, hub, rq, context);
+        for output in outputs {
+            self.handle_output(output, hub, rq, context);
         }
         handled || matches!(evt, Event::Gesture(_))
     }
@@ -555,16 +321,12 @@ mod tests {
     use super::*;
     use crate::context::test_helpers::create_test_context;
     use crate::frontlight::LightLevel;
-    use crate::view::component::KOBO_SCREENS;
+    use crate::view::component::{AnyComponent, KOBO_SCREENS};
     use std::collections::VecDeque;
 
-    /// The body of the panel: the title, the sliders block, the buttons and the
-    /// presets when there are any.
-    const BODY: [usize; 2] = [PANEL_INDEX, 0];
-    const TITLE: [usize; 3] = [PANEL_INDEX, 0, 0];
-    const SLIDERS_BLOCK: [usize; 3] = [PANEL_INDEX, 0, 1];
-    const BUTTONS: [usize; 3] = [PANEL_INDEX, 0, 2];
-    const PRESETS: usize = 3;
+    fn panel(view: &FrontlightView) -> &Panel {
+        view.adapter.component()
+    }
 
     fn height(rect: &Rectangle) -> i32 {
         rect.max.y - rect.min.y
@@ -605,32 +367,22 @@ mod tests {
         child_rects_at(node, parent)[*last]
     }
 
-    fn path(prefix: &[usize], tail: &[usize]) -> Vec<usize> {
-        prefix.iter().chain(tail).copied().collect()
-    }
-
-    fn root(view: &FrontlightView) -> &Stack<FrontlightMessage> {
-        view.adapter.component()
-    }
-
-    /// The sliders column: the last child of the sliders block, which the labels
-    /// column precedes with natural light.
-    fn sliders_column(natural_light: bool) -> Vec<usize> {
-        path(&SLIDERS_BLOCK, &[usize::from(natural_light)])
-    }
-
-    fn intensity_slider(view: &FrontlightView) -> Vec<usize> {
-        path(&sliders_column(view.state.natural_light), &[0])
+    fn sliders(panel: &Panel) -> Vec<Rectangle> {
+        let mut rects = vec![*panel.intensity.rect()];
+        if let Some(warmth) = &panel.warmth {
+            rects.push(*warmth.rect());
+        }
+        rects
     }
 
     /// The knob of the intensity slider: the slider's travel holds the fill, the
     /// knob and the value, and the slider holds the track and the travel.
     fn knob(view: &FrontlightView) -> Rectangle {
-        rect_at(root(view), &path(&intensity_slider(view), &[1, 1, 1]))
+        rect_at(&panel(view).intensity, &[1, 1, 1])
     }
 
     fn plus_point(view: &FrontlightView) -> Point {
-        let rect = rect_at(root(view), &intensity_slider(view));
+        let rect = *panel(view).intensity.rect();
         Point::new(rect.max.x - 1, (rect.min.y + rect.max.y) / 2)
     }
 
@@ -704,7 +456,7 @@ mod tests {
     async fn swipe_presets_west(window: &mut FrontlightView, hub: &Hub, context: &mut AppContext) {
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
-        let start = center(&rect_at(root(window), &path(&BODY, &[PRESETS])));
+        let start = center(panel(window).presets.as_ref().expect("presets row").rect());
         crate::view::handle_event(
             window,
             &Event::Gesture(GestureEvent::Swipe {
@@ -730,7 +482,14 @@ mod tests {
     ) -> usize {
         let mut bus: Bus = VecDeque::new();
         let mut rq = RenderQueue::new();
-        let first = child_rects_at(root(window), &path(&BODY, &[PRESETS, 0]))[1];
+        let first = *panel(window)
+            .presets
+            .as_ref()
+            .expect("presets row")
+            .visible_presets()
+            .first()
+            .expect("a visible preset")
+            .rect();
         crate::view::handle_event(
             window,
             &Event::Gesture(GestureEvent::HoldFingerShort(center(&first), 0)),
@@ -761,7 +520,7 @@ mod tests {
         let before = first_visible_preset_index(&mut window, &hub, &mut rx, &mut context).await;
         assert!(before > 0, "the second page starts after the first");
 
-        window.handle_message(FrontlightMessage::Load(0), &hub, &mut rq, &mut context);
+        window.handle_output(PanelOutput::Load(0), &hub, &mut rq, &mut context);
         assert_eq!(window.state.presets_page, 1);
         let after = first_visible_preset_index(&mut window, &hub, &mut rx, &mut context).await;
         assert_eq!(after, before);
@@ -775,7 +534,7 @@ mod tests {
         let mut window = laid_out(&mut context, presets(PAGED_PRESETS), false, 600, 800);
 
         swipe_presets_west(&mut window, &hub, &mut context).await;
-        window.handle_message(FrontlightMessage::Save, &hub, &mut rq, &mut context);
+        window.handle_output(PanelOutput::Save, &hub, &mut rq, &mut context);
         assert_eq!(window.state.presets_page, 1);
     }
 
@@ -812,7 +571,7 @@ mod tests {
         let mut rq = RenderQueue::new();
 
         let mut window = FrontlightView::new(&mut context);
-        let point = center(&rect_at(root(&window), &path(&TITLE, &[1])));
+        let point = center(&rect_at(&panel(&window).title, &[1]));
         crate::view::handle_event(
             &mut window,
             &Event::Gesture(GestureEvent::Tap(point)),
@@ -839,7 +598,7 @@ mod tests {
 
         for count in [0usize, 1] {
             let mut window = laid_out(&mut context, presets(count), false, 600, 800);
-            let point = center(&rect_at(root(&window), &path(&BUTTONS, &[1])));
+            let point = center(panel(&window).guess.rect());
             crate::view::handle_event(
                 &mut window,
                 &Event::Gesture(GestureEvent::Tap(point)),
@@ -860,16 +619,16 @@ mod tests {
         let mut rq = RenderQueue::new();
 
         let mut window = FrontlightView::new(&mut context);
-        let panel = rect_at(root(&window), &[PANEL_INDEX]);
-        assert_eq!(*window.rect(), panel);
-        assert_eq!(*window.rect_mut(), panel);
+        let frame = panel(&window).footprint();
+        assert_eq!(*window.rect(), frame);
+        assert_eq!(*window.rect_mut(), frame);
 
         *window.rect_mut() += Point::new(10, 10);
-        assert_eq!(window.rect().min, panel.min + Point::new(10, 10));
+        assert_eq!(window.rect().min, frame.min + Point::new(10, 10));
 
         let display = *window.adapter.rect();
         window.resize(display, &hub, &mut rq, &mut context);
-        assert_eq!(*window.rect(), panel);
+        assert_eq!(*window.rect(), frame);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -881,7 +640,7 @@ mod tests {
 
         let mut window = FrontlightView::new(&mut context);
         let old = *window.rect();
-        window.handle_message(FrontlightMessage::Save, &hub, &mut rq, &mut context);
+        window.handle_output(PanelOutput::Save, &hub, &mut rq, &mut context);
 
         assert_eq!(context.settings.frontlight_presets.len(), 1);
         assert!(height(window.rect()) > height(&old));
@@ -941,12 +700,12 @@ mod tests {
         context.settings.frontlight_presets = vec![preset(10.0), preset(90.0)];
 
         let mut window = FrontlightView::new(&mut context);
-        window.handle_message(FrontlightMessage::Load(0), &hub, &mut rq, &mut context);
+        window.handle_output(PanelOutput::Load(0), &hub, &mut rq, &mut context);
         let low = knob(&window);
         drain_levels(&mut rx);
 
         rq = RenderQueue::new();
-        window.handle_message(FrontlightMessage::Load(1), &hub, &mut rq, &mut context);
+        window.handle_output(PanelOutput::Load(1), &hub, &mut rq, &mut context);
         let high = knob(&window);
 
         let mut sent = None;
@@ -991,61 +750,89 @@ mod tests {
                             width,
                             height_px,
                         );
-                        let tree = root(&view);
-                        let panel = rect_at(tree, &[PANEL_INDEX]);
+                        let component = panel(&view);
+                        let frame = component.footprint();
                         let em = view.metrics.em;
                         let small = view.metrics.small;
                         let display =
                             Rectangle::new(Point::new(0, 0), Point::new(width, height_px));
 
-                        assert!(contains(&display, &panel));
-                        assert_eq!(*view.rect(), panel);
-                        assert_eq!(panel.min.x, em);
-                        assert_eq!(panel.max.x, width - em);
-                        let expected_y = (height_px - height(&panel)) / 3;
-                        assert!((panel.min.y - expected_y).abs() <= 1);
+                        assert!(contains(&display, &frame));
+                        assert_eq!(*view.rect(), frame);
+                        assert_eq!(frame.min.x, em);
+                        assert_eq!(frame.max.x, width - em);
+                        let expected_y = (height_px - height(&frame)) / 3;
+                        assert!((frame.min.y - expected_y).abs() <= 1);
 
                         let expected_rows = 3 + i32::from(natural_light) + i32::from(count > 0);
-                        assert_eq!(height(&panel), expected_rows * small + 2 * em);
+                        assert_eq!(height(&frame), expected_rows * small + 2 * em);
 
-                        let body = child_rects_at(tree, &BODY);
-                        assert_eq!(body.len(), 3 + usize::from(count > 0));
-                        let title = body[0];
-                        let sliders_block = body[1];
-                        let buttons = body[2];
-                        let sliders = child_rects_at(tree, &sliders_column(natural_light));
-                        assert_eq!(sliders.len(), 1 + usize::from(natural_light));
+                        assert_eq!(component.warmth.is_some(), natural_light);
+                        assert_eq!(component.warmth_label.is_some(), natural_light);
+                        assert_eq!(component.presets.is_some(), count > 0);
+
+                        let title = *component.title.rect();
+                        let sliders = sliders(component);
+                        let save = *component.save.rect();
+                        let guess = *component.guess.rect();
+                        let presets_rect =
+                            component.presets.as_ref().map(|presets| *presets.rect());
+
+                        let buttons = Rectangle::new(
+                            Point::new(save.min.x - 2 * em, save.max.y - small),
+                            Point::new(guess.max.x + 2 * em, save.max.y),
+                        );
 
                         let mut rows = vec![title];
                         rows.extend(&sliders);
                         rows.push(buttons);
-                        if count > 0 {
-                            rows.push(body[PRESETS]);
+                        if let Some(presets) = presets_rect {
+                            rows.push(presets);
                         }
                         for row in &rows {
-                            assert!(contains(&panel, row));
+                            assert!(contains(&frame, row));
                         }
                         for pair in rows.windows(2) {
                             assert!(pair[0].max.y <= pair[1].min.y);
                         }
 
-                        assert_eq!(title.min.x, panel.min.x);
-                        assert_eq!(title.max.x, panel.max.x);
-                        assert_eq!(buttons.min.x, panel.min.x + em);
-                        assert_eq!(buttons.max.x, panel.max.x - em);
-                        assert!(contains(&panel, &sliders_block));
+                        assert_eq!(title.min.x, frame.min.x);
+                        assert_eq!(title.max.x, frame.max.x);
+                        assert_eq!(buttons.min.x, frame.min.x + em);
+                        assert_eq!(buttons.max.x, frame.max.x - em);
+                        for slider in &sliders {
+                            assert!(contains(&frame, slider));
+                        }
+                        assert!(contains(&frame, &save));
+                        assert!(contains(&frame, &guess));
 
-                        for owner in [&BODY[..], &TITLE, &SLIDERS_BLOCK, &BUTTONS] {
-                            for child in child_rects_at(tree, owner) {
-                                assert!(contains(&panel, &child));
+                        for child in child_rects_at(&component.title, &[]) {
+                            assert!(contains(&frame, &child));
+                        }
+                        for child in child_rects_at(&component.intensity, &[]) {
+                            assert!(contains(&frame, &child));
+                        }
+                        if let Some(warmth) = &component.warmth {
+                            for child in child_rects_at(warmth, &[]) {
+                                assert!(contains(&frame, &child));
                             }
                         }
-                        for child in child_rects_at(tree, &path(&TITLE, &[])) {
+                        for child in child_rects_at(&component.save, &[]) {
+                            assert!(contains(&frame, &child));
+                        }
+                        for child in child_rects_at(&component.guess, &[]) {
+                            assert!(contains(&frame, &child));
+                        }
+                        if let Some(presets) = &component.presets {
+                            for child in child_rects_at(presets, &[]) {
+                                assert!(contains(&frame, &child));
+                            }
+                        }
+                        for child in child_rects_at(&component.title, &[]) {
                             assert!(contains(&title, &child));
                         }
-                        for child in child_rects_at(tree, &BUTTONS) {
-                            assert!(contains(&buttons, &child));
-                        }
+                        assert!(contains(&buttons, &save));
+                        assert!(contains(&buttons, &guess));
                         assert!(contains(&sliders[0], &knob(&view)));
 
                         let share_left = sliders
@@ -1054,13 +841,22 @@ mod tests {
                         assert!(share_left);
 
                         if natural_light {
-                            let labels_path = path(&SLIDERS_BLOCK, &[0]);
-                            let rows = child_rects_at(tree, &labels_path);
-                            assert_eq!(rows.len(), 2);
+                            let labels = [
+                                *component.intensity_label.rect(),
+                                *component
+                                    .warmth_label
+                                    .as_ref()
+                                    .expect("warmth label")
+                                    .rect(),
+                            ];
                             let mut label_rights = Vec::new();
-                            for (index, row) in rows.iter().enumerate() {
-                                let label = rect_at(tree, &path(&labels_path, &[index, 0]));
-                                assert!(contains(row, &label));
+                            for (index, label) in labels.iter().enumerate() {
+                                assert!(contains(&frame, label));
+                                assert!(label.min.x >= frame.min.x + em);
+                                assert!(
+                                    (center(label).y - center(&sliders[index]).y).abs() <= 1,
+                                    "label {index} is not centred on its slider"
+                                );
                                 label_rights.push(label.max.x);
                             }
                             assert_eq!(label_rights[0], label_rights[1]);
@@ -1079,16 +875,16 @@ mod tests {
         let mut rq = RenderQueue::new();
         let mut view = laid_out(&mut context, Vec::new(), false, 600, 800);
         let before = height(view.rect());
-        assert_eq!(child_rects_at(root(&view), &BODY).len(), 3);
+        assert!(panel(&view).presets.is_none());
 
         context.settings.frontlight_presets = presets(1);
         view.rebuild(&hub, &mut rq, &mut context);
-        assert_eq!(child_rects_at(root(&view), &BODY).len(), 4);
+        assert!(panel(&view).presets.is_some());
         assert_eq!(height(view.rect()) - before, view.metrics.small);
 
         context.settings.frontlight_presets.clear();
         view.rebuild(&hub, &mut rq, &mut context);
-        assert_eq!(child_rects_at(root(&view), &BODY).len(), 3);
+        assert!(panel(&view).presets.is_none());
         assert_eq!(height(view.rect()), before);
     }
 
@@ -1129,5 +925,124 @@ mod tests {
         }
         let sent = sent.expect("plus tap sends SetFrontlightLevels");
         assert_eq!(f32::from(sent.intensity), 11.0);
+    }
+
+    fn plus_point_of(rect: &Rectangle) -> Point {
+        Point::new(rect.max.x - 1, center(rect).y)
+    }
+
+    async fn tap(view: &mut FrontlightView, point: Point, hub: &Hub, context: &mut AppContext) {
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        crate::view::handle_event(
+            view,
+            &Event::Gesture(GestureEvent::Tap(point)),
+            hub,
+            &mut bus,
+            &mut rq,
+            context,
+        )
+        .await;
+    }
+
+    fn take_levels(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::view::HubMessage>,
+    ) -> Option<LightLevels> {
+        let mut sent = None;
+        while let Ok(message) = rx.try_recv() {
+            if let Event::SetFrontlightLevels(levels) = message.into_parts().0 {
+                sent = Some(levels);
+            }
+        }
+        sent
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tapping_save_adds_a_preset() {
+        let mut context = create_test_context().await;
+        let (hub, _rx) = crate::view::hub_channel();
+        context.settings.frontlight_presets.clear();
+        let mut window = FrontlightView::new(&mut context);
+
+        let save = center(panel(&window).save.rect());
+        tap(&mut window, save, &hub, &mut context).await;
+
+        assert_eq!(context.settings.frontlight_presets.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tapping_guess_applies_levels() {
+        let mut context = create_test_context().await;
+        let (hub, mut rx) = crate::view::hub_channel();
+        let mut window = laid_out(&mut context, presets(2), false, 600, 800);
+        drain_levels(&mut rx);
+
+        let guess = center(panel(&window).guess.rect());
+        tap(&mut window, guess, &hub, &mut context).await;
+
+        let sent = take_levels(&mut rx).expect("guess tap sends SetFrontlightLevels");
+        assert_eq!(window.state.levels.intensity, sent.intensity);
+        assert_eq!(window.state.levels.warmth, sent.warmth);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tapping_second_preset_loads_its_levels() {
+        let mut context = create_test_context().await;
+        let (hub, mut rx) = crate::view::hub_channel();
+        let preset = |intensity: f32| LightPreset {
+            frontlight_levels: LightLevels {
+                intensity: LightLevel::from(intensity),
+                warmth: LightLevel::from(5.0),
+            },
+            ..Default::default()
+        };
+        context.settings.frontlight_presets = vec![preset(10.0), preset(90.0)];
+        let stored = context.settings.frontlight_presets.clone();
+        let mut window = laid_out(&mut context, stored, false, 1264, 1680);
+        drain_levels(&mut rx);
+        let second = *panel(&window)
+            .presets
+            .as_ref()
+            .expect("presets row")
+            .visible_presets()
+            .get(1)
+            .expect("second preset")
+            .rect();
+
+        tap(&mut window, center(&second), &hub, &mut context).await;
+
+        assert_eq!(f32::from(window.state.levels.intensity), 90.0);
+        let sent = take_levels(&mut rx).expect("load tap sends SetFrontlightLevels");
+        assert_eq!(f32::from(sent.intensity), 90.0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sliders_change_only_their_own_level() {
+        let mut context = create_test_context().await;
+        let (hub, mut rx) = crate::view::hub_channel();
+        let levels = LightLevels {
+            intensity: LightLevel::from(10.0),
+            warmth: LightLevel::from(20.0),
+        };
+        let state = || State {
+            levels,
+            natural_light: true,
+            presets: Vec::new(),
+            presets_page: 0,
+        };
+
+        let mut window = FrontlightView::from_state(&mut context, state());
+        let warmth_plus = plus_point_of(panel(&window).warmth.as_ref().expect("warmth").rect());
+        tap(&mut window, warmth_plus, &hub, &mut context).await;
+        let sent = take_levels(&mut rx).expect("warmth plus sends levels");
+        assert_eq!(f32::from(sent.warmth), 21.0);
+        assert_eq!(f32::from(sent.intensity), 10.0);
+
+        let mut window = FrontlightView::from_state(&mut context, state());
+        let intensity_plus = plus_point(&window);
+        tap(&mut window, intensity_plus, &hub, &mut context).await;
+        let sent = take_levels(&mut rx).expect("intensity plus sends levels");
+        assert_eq!(f32::from(sent.intensity), 11.0);
+        assert_eq!(f32::from(sent.warmth), 20.0);
     }
 }

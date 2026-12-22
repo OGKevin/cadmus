@@ -1,7 +1,8 @@
 //! A slider with a minus button on the left and a plus button on the right.
 //!
-//! The buttons step the slider's value by one. The adapter only sees `Changed`:
-//! the buttons' and the slider's own messages stay inside the component.
+//! The buttons step the slider's value by one. The buttons report `Tapped` and
+//! the slider reports `Changed`; the handlers keep those inside the component
+//! and only report `Changed` to the owner.
 
 use taffy::{Dimension, Size, Style};
 
@@ -11,33 +12,23 @@ use crate::framebuffer::UpdateMode;
 use crate::geom::Rectangle;
 use crate::icons::IconName;
 use crate::input::FingerStatus;
-use crate::view::component::button::{Button, Content};
-use crate::view::component::{Component, Ctx, LaidOut};
+use crate::view::component::button::{Button, Content, Tapped};
+use crate::view::component::{Ctx, LaidOut};
 
 const BUTTON_WIDTH: f32 = 40.0;
 
-/// Messages within the component and the one message the adapter receives.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Message {
-    /// From the slider, re-emitted as `Changed`.
-    Slider(Changed),
-    /// From a button, steps the value by this amount.
-    Step(f32),
-    /// Emitted to the adapter. Never delivered back to this component.
-    Changed(Changed),
-}
-
 #[derive(crate::view::component::Component)]
-#[component(interactive)]
+#[component(interactive, output = Changed)]
 pub struct SliderWithButtons {
     #[rect]
     rect: LaidOut,
-    #[child]
-    decrement: Button<Message>,
-    #[child(map = Message::Slider)]
+    #[child(on = Self::on_decrement)]
+    decrement: Button,
+    #[child(on = Self::on_slider)]
     slider: Slider,
-    #[child]
-    increment: Button<Message>,
+    #[child(on = Self::on_increment)]
+    increment: Button,
+    #[style]
     style: Style,
 }
 
@@ -45,11 +36,9 @@ impl SliderWithButtons {
     pub fn new(value: f32, min_value: f32, max_value: f32, dpi: u16) -> Self {
         Self {
             rect: LaidOut::default(),
-            decrement: Button::new(Content::Icon(IconName::Minus), Message::Step(-1.0))
-                .with_style(button_style()),
+            decrement: Button::new(Content::Icon(IconName::Minus)).with_style(button_style()),
             slider: Slider::new(value, min_value, max_value, dpi),
-            increment: Button::new(Content::Icon(IconName::Plus), Message::Step(1.0))
-                .with_style(button_style()),
+            increment: Button::new(Content::Icon(IconName::Plus)).with_style(button_style()),
             style: Style::default(),
         }
     }
@@ -64,6 +53,35 @@ impl SliderWithButtons {
     pub fn set_value(&mut self, value: f32) {
         self.slider.set_value(value);
     }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all))]
+    async fn on_decrement(&mut self, _: Tapped, ctx: &mut Ctx<Changed>) {
+        self.step(-1.0, ctx);
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(changed = ?changed)))]
+    async fn on_slider(&mut self, changed: Changed, ctx: &mut Ctx<Changed>) {
+        ctx.emit(changed);
+    }
+
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all))]
+    async fn on_increment(&mut self, _: Tapped, ctx: &mut Ctx<Changed>) {
+        self.step(1.0, ctx);
+    }
+
+    #[cfg_attr(
+        feature = "tracing",
+        tracing::instrument(level = "trace", skip(self, ctx))
+    )]
+    fn step(&mut self, amount: f32, ctx: &mut Ctx<Changed>) {
+        self.slider.set_value(self.slider.value() + amount);
+        ctx.mark_layout_dirty();
+        ctx.request_paint(UpdateMode::Gui);
+        ctx.emit(Changed {
+            value: self.slider.value(),
+            status: FingerStatus::Up,
+        });
+    }
 }
 
 fn button_style() -> Style {
@@ -74,34 +92,6 @@ fn button_style() -> Style {
         },
         flex_shrink: 0.0,
         ..Style::default()
-    }
-}
-
-impl Component for SliderWithButtons {
-    type Message = Message;
-
-    #[cfg_attr(
-        feature = "tracing",
-        tracing::instrument(level = "trace", skip(self, ctx))
-    )]
-    fn update(&mut self, msg: Message, ctx: &mut Ctx<Message>) {
-        match msg {
-            Message::Slider(changed) => ctx.emit(Message::Changed(changed)),
-            Message::Step(amount) => {
-                self.slider.set_value(self.slider.value() + amount);
-                ctx.mark_layout_dirty();
-                ctx.request_paint(UpdateMode::Gui);
-                ctx.emit(Message::Changed(Changed {
-                    value: self.slider.value(),
-                    status: FingerStatus::Up,
-                }));
-            }
-            Message::Changed(_) => {}
-        }
-    }
-
-    fn style(&self) -> Style {
-        self.style.clone()
     }
 }
 
@@ -144,24 +134,24 @@ mod tests {
         let minus = center(swb.decrement.rect());
         let plus = center(swb.increment.rect());
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &tap(minus), &mut ctx).await;
         assert_eq!(
-            ctx.messages,
-            vec![Message::Changed(Changed {
+            ctx.outputs,
+            vec![Changed {
                 value: 49.0,
                 status: FingerStatus::Up,
-            })]
+            }]
         );
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &tap(plus), &mut ctx).await;
         assert_eq!(
-            ctx.messages,
-            vec![Message::Changed(Changed {
+            ctx.outputs,
+            vec![Changed {
                 value: 50.0,
                 status: FingerStatus::Up,
-            })]
+            }]
         );
     }
 
@@ -171,26 +161,26 @@ mod tests {
 
         let mut top = laid_out(100.0, &mut context);
         let plus = center(top.increment.rect());
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut top, &tap(plus), &mut ctx).await;
         assert_eq!(
-            ctx.messages,
-            vec![Message::Changed(Changed {
+            ctx.outputs,
+            vec![Changed {
                 value: 100.0,
                 status: FingerStatus::Up,
-            })]
+            }]
         );
 
         let mut bottom = laid_out(0.0, &mut context);
         let minus = center(bottom.decrement.rect());
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut bottom, &tap(minus), &mut ctx).await;
         assert_eq!(
-            ctx.messages,
-            vec![Message::Changed(Changed {
+            ctx.outputs,
+            vec![Changed {
                 value: 0.0,
                 status: FingerStatus::Up,
-            })]
+            }]
         );
     }
 
@@ -206,17 +196,17 @@ mod tests {
             position: middle,
         });
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         let handled = dispatch(&mut swb, &down, &mut ctx).await;
 
         assert!(handled);
-        assert_eq!(ctx.messages.len(), 1);
+        assert_eq!(ctx.outputs.len(), 1);
         assert!(matches!(
-            ctx.messages[0],
-            Message::Changed(Changed {
+            ctx.outputs[0],
+            Changed {
                 status: FingerStatus::Down,
                 ..
-            })
+            }
         ));
     }
 
@@ -284,7 +274,7 @@ mod tests {
         let rect = *swb.rect();
         let minus = center(swb.decrement.rect());
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &tap(minus), &mut ctx).await;
 
         assert!(ctx.pass.paints.contains(&Paint {
@@ -301,7 +291,7 @@ mod tests {
         let minus_rect = *swb.decrement.rect();
         let minus = center(&minus_rect);
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &finger(FingerStatus::Down, minus), &mut ctx).await;
         assert_eq!(
             ctx.pass.paints,
@@ -312,7 +302,7 @@ mod tests {
             }]
         );
 
-        let mut ctx = Ctx::new();
+        let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &finger(FingerStatus::Up, minus), &mut ctx).await;
         assert!(ctx.pass.paints.iter().all(|paint| !paint.wait));
         assert!(ctx.pass.paints.contains(&Paint {
