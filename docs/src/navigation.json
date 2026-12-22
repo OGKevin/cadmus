@@ -219,7 +219,8 @@
           "page": "contributing/adr/0001-async-device-io-serial-event-handling.md",
           "label": "adr0001"
         },
-        "contributing/adr/0002-companion-connection-watch.md"
+        "contributing/adr/0002-companion-connection-watch.md",
+        "contributing/adr/0003-own-renderer-with-taffy-layout.md"
       ]
     },
     {

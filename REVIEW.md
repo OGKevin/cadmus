@@ -48,7 +48,8 @@ same pull request or say why not.
 ## Legacy view gate
 
 - New or touched views are `Component`s. A PR that adds `impl View` needs `impl LegacyView`, which
-  is deprecated, so reject it unless the PR is a justified exception.
+  is deprecated, so reject it. The one exception is a new screen whose `impl View` only owns a
+  `LegacyAdapter` and handles its outputs, with no layout or drawing of its own.
 - A migrated view deletes its `impl View` and its `#[expect(deprecated)] impl LegacyView` marker in
   the same change. A leftover marker on a `Component` fails to compile (`E0119`).
 - A stale `#[expect(deprecated)]` fails as `unfulfilled_lint_expectations`. Remove it.

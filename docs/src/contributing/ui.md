@@ -9,7 +9,8 @@ and two small examples. Signatures are in the
 
 - **Legacy view**: anything still written against the old `View` trait, both screens and small
   widgets. The trait keeps the name `View` in code until the new top-level View type replaces the
-  legacy trait, and no new `impl View` is added.
+  legacy trait. No new `impl View` is added, with the one exception described in
+  [Migration](#migration).
 - **View**: the top-level piece the user sees, such as the frontlight or the Reader. It is built
   from components and rebuilt from its state when external state changes. In code, a View is for
   now a component tree owned by a legacy view.
@@ -45,8 +46,8 @@ view owning the adapter handles the outputs itself, or a mapper turns them into 
 
 Paint order is field declaration order and input is offered in reverse; `layout()` only places the
 children and does not change either order. A component marked `#[component(interactive)]` repaints
-without waiting, and the adapter flashes the touched regions once input has been quiet for 400 ms,
-which clears the ghosting.
+without waiting. After 400 ms without input, the adapter flashes the touched regions twice, which
+clears the ghosting.
 
 `LegacyAdapter` is the bridge. It is a legacy view that owns the root component and its layout, and
 it turns legacy calls into component calls. Its `dispatch` returns whether the event was handled and
@@ -104,7 +105,8 @@ impl for a component that needs no custom `layout()`.
 ## Building a view
 
 A View is a component tree owned by a legacy view until the new top-level View type replaces the
-legacy trait. This sketch follows `FrontlightView` in `crates/core/src/view/frontlight/mod.rs`.
+legacy trait, so a new screen still needs a thin `impl View`, see [Migration](#migration). This
+sketch follows `FrontlightView` in `crates/core/src/view/frontlight/mod.rs`.
 `Panel` is a component with typed fields: a `Frame`, a `TitleBar`, a `SliderWithButtons` and a
 `Save` `Button`. The frame is declared first, because paint order is field order. Its `layout()`
 overrides the default: a `Stack::column` of a spacer, `self.frame.around(...)` of the other three
@@ -131,6 +133,11 @@ in `frontlight/mod.rs` handles those.
 Every new or touched view is written as a `Component`, and no new `impl View` is added. When a view
 migrates, delete its `impl View` and its `#[expect(deprecated)] impl LegacyView` marker in the same
 change.
+
+There is one exception. Until the new top-level View type exists, a new screen may have a thin
+`impl View` with an `#[expect(deprecated)] impl LegacyView` marker, when all it does is own a
+`LegacyAdapter`, forward the legacy calls to it and handle its outputs. Layout and drawing stay in
+components.
 
 ## Further reading
 
