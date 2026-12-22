@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use cadmus_core::device::{AppContext, AppDevice, DeviceIdentity as _};
+use cadmus_core::fl;
 use cadmus_core::framebuffer::UpdateMode;
 use cadmus_core::geom::{Point, Rectangle};
 use cadmus_core::gesture::GestureEvent;
@@ -181,9 +182,9 @@ impl Panel {
         Self {
             rect: LaidOut::default(),
             frame: Frame::new(dpi),
-            title: TitleBar::new("Frontlight", dpi),
+            title: TitleBar::new(fl!("frontlight-title"), dpi),
             intensity: SliderWithButtons::new(intensity, 0.0, 100.0, dpi),
-            save: Button::new(Content::Text(String::from("Save"))),
+            save: Button::new(Content::Text(fl!("frontlight-save"))),
         }
     }
 

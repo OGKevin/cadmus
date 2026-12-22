@@ -43,9 +43,9 @@ use cadmus_core::view::common::{
 use cadmus_core::view::common::{toggle_input_history_menu, toggle_keyboard_layout_menu};
 use cadmus_core::view::dialog::Dialog;
 use cadmus_core::view::dictionary::Dictionary as DictionaryApp;
-use cadmus_core::view::frontlight::FrontlightView;
+use cadmus_core::view::frontlight::{FrontlightView, preset_menu};
 use cadmus_core::view::home::Home;
-use cadmus_core::view::menu::{Menu, MenuKind};
+use cadmus_core::view::menu::Menu;
 use cadmus_core::view::notification::Notification;
 use cadmus_core::view::ota::{show_ota_view, show_ota_view_for};
 use cadmus_core::view::reader::Reader;
@@ -55,8 +55,8 @@ use cadmus_core::view::sketch::Sketch;
 use cadmus_core::view::startup::StartupScreen;
 use cadmus_core::view::touch_events::TouchEvents;
 use cadmus_core::view::{
-    AppCmd, Bus, EntryId, EntryKind, Event, Hub, NotificationEvent, RenderData, RenderQueue,
-    UpdateData, View, ViewId,
+    AppCmd, Bus, EntryId, Event, Hub, NotificationEvent, RenderData, RenderQueue, UpdateData, View,
+    ViewId,
 };
 use cadmus_core::view::{handle_event, process_render_queue, wait_for_all};
 use std::collections::VecDeque;
@@ -1106,16 +1106,7 @@ pub async fn run() -> Result<(), Error> {
                     view.children_mut().remove(index);
                     rq.add(RenderData::expose(rect, UpdateMode::Gui));
                 } else {
-                    let preset_menu = Menu::new(
-                        rect,
-                        ViewId::PresetMenu,
-                        MenuKind::Contextual,
-                        vec![EntryKind::Command(
-                            "Remove".to_string(),
-                            EntryId::RemovePreset(index),
-                        )],
-                        &mut context,
-                    );
+                    let preset_menu = preset_menu(rect, index, &mut context);
                     rq.add(RenderData::new(
                         preset_menu.id(),
                         *preset_menu.rect(),

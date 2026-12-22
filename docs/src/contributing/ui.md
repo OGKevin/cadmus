@@ -94,7 +94,7 @@ compiler knows that such a child never reports anything. A `Button` child withou
 compile.
 
 ```rust
-{{#include ../../../crates/core/tests/ui_examples.rs:30:136}}
+{{#include ../../../crates/core/tests/ui_examples.rs:31:137}}
 ```
 
 The counter changes its count and label in place, marks the layout dirty because the label's width
@@ -115,7 +115,7 @@ is a pure function of `State`: `rebuild` replaces the `Panel` and lays it out ag
 state changes.
 
 ```rust
-{{#include ../../../crates/core/tests/ui_examples.rs:140:393}}
+{{#include ../../../crates/core/tests/ui_examples.rs:141:394}}
 ```
 
 `FrontlightView` owns `LegacyAdapter<Panel>` and applies each `PanelOutput` with `AppContext`:
@@ -127,6 +127,10 @@ tree is laid out in. The mapper is `|_| None` because this view handles every ou
 sketch keeps only the intensity in `State` and leaves out the warmth, menu, load and guess outputs,
 the `RemovePreset` event and the tap outside the panel that closes the window. The real `handle_event`
 in `frontlight/mod.rs` handles those.
+
+Take every visible string from `fl!`, as the title and the button do here. When a size depends on a
+string, measure the translated string and not the English one. See
+[adding a UI string](translations/developers.md#adding-a-ui-string).
 
 ## Migration
 

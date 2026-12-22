@@ -10,6 +10,7 @@ use taffy::{
     Position, Rect, Size, Style,
 };
 
+use crate::fl;
 use crate::frontlight::LightLevels;
 use crate::geom::Rectangle;
 use crate::view::component::{
@@ -119,7 +120,7 @@ impl Panel {
                 },
                 ..Style::default()
             }),
-            title: TitleBar::new("Frontlight", metrics.dpi).with_style(Style {
+            title: TitleBar::new(fl!("frontlight-title"), metrics.dpi).with_style(Style {
                 position: Position::Relative,
                 justify_content: JustifyContent::CENTER,
                 align_items: AlignItems::CENTER,
@@ -137,14 +138,17 @@ impl Panel {
                 },
                 ..fixed_height(small + metrics.em)
             }),
-            intensity_label: Label::new("Intensity"),
-            warmth_label: state.natural_light.then(|| Label::new("Warmth")),
+            intensity_label: Label::new(fl!("frontlight-intensity")),
+            warmth_label: state
+                .natural_light
+                .then(|| Label::new(fl!("frontlight-warmth"))),
             intensity: slider(f32::from(state.levels.intensity)),
             warmth: state
                 .natural_light
                 .then(|| slider(f32::from(state.levels.warmth))),
-            save: Button::new(Content::Text(String::from("Save"))).with_style(button_style.clone()),
-            guess: Button::new(Content::Text(String::from("Guess")))
+            save: Button::new(Content::Text(fl!("frontlight-save")))
+                .with_style(button_style.clone()),
+            guess: Button::new(Content::Text(fl!("frontlight-guess")))
                 .with_style(button_style)
                 .disabled(state.presets.len() < 2),
             presets: (!state.presets.is_empty()).then(|| {
