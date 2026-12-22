@@ -86,6 +86,31 @@ fn render(&self, context: &mut AppContext, _rect: Rectangle) {
   `_hub`, `_bus`, etc.).
 - Verify with `cargo check --features tracing`.
 
+## Component Layout
+
+Lay out as little as possible. In a component's handler, pick the call by what the
+change can move:
+
+- `ctx.mark_contents_dirty()` — the default. The component's children moved or
+  changed, and its own rectangle stays where it is. Only its subtree is laid out.
+- `ctx.mark_child_contents_dirty(&self.child)` — the same for one child that the
+  owner changed.
+- `ctx.mark_layout_dirty()` — only when the component's own size can change, such
+  as a longer label in a container that fits its content, or when children of a
+  content-sized component are added or removed. The whole tree is laid out.
+
+A handler that runs for every finger motion must not call `mark_layout_dirty`. On
+a Kobo Libra Colour one frontlight drag step costs 0.55 ms with a contents
+relayout and 1.74 ms with a full one.
+
+To make a component eligible, give it a size that does not depend on its contents:
+a fixed size, or one from its parent (`flex_grow`, a percentage, stretching).
+[`Slider`](src/view/component/slider/mod.rs) is the reference.
+
+The emulator and the unit tests compare each contents relayout with a full one and
+panic when a rectangle differs by more than one pixel. Devices do not check, so
+run the handler through a `LegacyAdapter` in a unit test or on the emulator.
+
 ## View Rendering
 
 `render()` is called **only** when:

@@ -26,7 +26,8 @@
 
 ## Views and Components
 
-- New and touched views are written as `Component`s. Do not add a new `impl View`. See
+- New and touched views are written as `Component`s. Do not add a new `impl View`, except a thin one
+  that only owns a `LegacyAdapter` and handles its outputs, for a new screen. See
   [`ui.md`](../docs/src/contributing/ui.md).
 - Children are typed fields wired to handler methods with `#[child(on = Self::on_child)]`; a child
   that never reports an output needs no handler.

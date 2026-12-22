@@ -9,7 +9,8 @@ and two small examples. Signatures are in the
 
 - **Legacy view**: anything still written against the old `View` trait, both screens and small
   widgets. The trait keeps the name `View` in code until the new top-level View type replaces the
-  legacy trait, and no new `impl View` is added.
+  legacy trait. No new `impl View` is added, with the one exception described in
+  [Migration](#migration).
 - **View**: the top-level piece the user sees, such as the frontlight or the Reader. It is built
   from components and rebuilt from its state when external state changes. In code, a View is for
   now a component tree owned by a legacy view.
@@ -34,8 +35,22 @@ and two small examples. Signatures are in the
 
 A View is a tree of components. Taffy lays the tree out, and only the layout pass writes each
 component's rectangle into its `#[rect]` field, a `LaidOut`. `render` draws only the component's own
-rectangle and never computes where something goes, so anything at a position is a child. A component
-that changes size or position calls `ctx.mark_layout_dirty()`, and the tree is laid out again.
+rectangle and never computes where something goes, so anything at a position is a child.
+
+A component that changes its children asks for a new layout, as small as the change allows:
+
+| Call                                 | Use it when                                               | What is laid out     |
+| ------------------------------------ | --------------------------------------------------------- | -------------------- |
+| `ctx.mark_contents_dirty()`          | Its children moved, its own size cannot change            | Its own subtree      |
+| `ctx.mark_child_contents_dirty(&..)` | It changed one child, and that child's size cannot change | That child's subtree |
+| `ctx.mark_layout_dirty()`            | Its own size can change, so its siblings may have to move | The whole tree       |
+
+Prefer the first two, and always use them in a handler that runs for every finger motion. A slider
+gets its size from its parent, so a drag lays out the 6 components of the slider and not the 42 of
+the frontlight window: 0.55 ms instead of 1.74 ms per step on a Kobo Libra Colour. A `Counter` that
+fits its label has to call `mark_layout_dirty`, because a longer number makes it wider. The emulator
+and the tests compare each contents relayout with a full one and panic when they differ, so a wrong
+choice shows up before it reaches a device.
 
 A child reports an output with `ctx.emit`; only its owner's named handler receives it. A handler can
 report further to its own owner with `ctx.emit`, any number of times. Outputs stay inside the
@@ -45,8 +60,8 @@ view owning the adapter handles the outputs itself, or a mapper turns them into 
 
 Paint order is field declaration order and input is offered in reverse; `layout()` only places the
 children and does not change either order. A component marked `#[component(interactive)]` repaints
-without waiting, and the adapter flashes the touched regions once input has been quiet for 400 ms,
-which clears the ghosting.
+without waiting. After 400 ms without input, the adapter flashes the touched regions twice, which
+clears the ghosting.
 
 `LegacyAdapter` is the bridge. It is a legacy view that owns the root component and its layout, and
 it turns legacy calls into component calls. Its `dispatch` returns whether the event was handled and
@@ -75,9 +90,9 @@ owner's `Ctx<Self::Output>`. It returns nothing. The child's field type decides 
 | `Vec<T>`    | `index: usize, output: T::Output, ctx: &mut Ctx<Self::Output>` | `index` is the child's position in the field; the other two are as above.  |
 
 A handler reports further with `ctx.emit(output)`, any number of times, and can also call
-`ctx.request_paint` or `ctx.mark_layout_dirty`. It runs after the child's borrow has ended, so it
-can change any field of the owner without `Rc` or `RefCell`. Give every handler the
-`tracing::instrument` attribute shown in the example, so a trace shows which one ran.
+`ctx.request_paint`, `ctx.mark_contents_dirty` or `ctx.mark_layout_dirty`. It runs after the child's
+borrow has ended, so it can change any field of the owner without `Rc` or `RefCell`. Give every
+handler the `tracing::instrument` attribute shown in the example, so a trace shows which one ran.
 
 The default `layout()` is `Node::children()`: every `#[child]` field in declaration order as a
 direct child of the component. Override it only for nested stacks, a frame around siblings, a
@@ -104,7 +119,8 @@ impl for a component that needs no custom `layout()`.
 ## Building a view
 
 A View is a component tree owned by a legacy view until the new top-level View type replaces the
-legacy trait. This sketch follows `FrontlightView` in `crates/core/src/view/frontlight/mod.rs`.
+legacy trait, so a new screen still needs a thin `impl View`, see [Migration](#migration). This
+sketch follows `FrontlightView` in `crates/core/src/view/frontlight/mod.rs`.
 `Panel` is a component with typed fields: a `Frame`, a `TitleBar`, a `SliderWithButtons` and a
 `Save` `Button`. The frame is declared first, because paint order is field order. Its `layout()`
 overrides the default: a `Stack::column` of a spacer, `self.frame.around(...)` of the other three
@@ -131,6 +147,11 @@ in `frontlight/mod.rs` handles those.
 Every new or touched view is written as a `Component`, and no new `impl View` is added. When a view
 migrates, delete its `impl View` and its `#[expect(deprecated)] impl LegacyView` marker in the same
 change.
+
+There is one exception. Until the new top-level View type exists, a new screen may have a thin
+`impl View` with an `#[expect(deprecated)] impl LegacyView` marker, when all it does is own a
+`LegacyAdapter`, forward the legacy calls to it and handle its outputs. Layout and drawing stay in
+components.
 
 ## Further reading
 
