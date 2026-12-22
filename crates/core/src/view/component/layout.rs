@@ -19,8 +19,8 @@
 //! desyncs a child from its parent, which taffy still places by style.
 //!
 //! How it is enforced: the field of [`Placement`] is private, and [`LaidOut`]
-//! has no public way to set a rectangle without one, so a stray write is a
-//! compile error.
+//! has no public way to take a chosen rectangle without one. It is not `Clone`
+//! either, so a rectangle cannot be copied from one component to another.
 //!
 //! The legacy exception: `View::rect_mut` stays on legacy views until the new
 //! top-level View type replaces the legacy trait.
@@ -32,7 +32,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use taffy::{AvailableSpace, Dimension, NodeId, Size, Style, TaffyResult, TaffyTree};
+use taffy::{AvailableSpace, Dimension, NodeId, Position, Size, Style, TaffyResult, TaffyTree};
 
 use super::node::{Kind, Node};
 use super::{AnyComponent, ComponentKey};
@@ -91,7 +91,18 @@ impl Placement {
 /// let panel = Panel { rect: LaidOut::default() };
 /// let width = panel.rect.width();
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// It is neither `Clone` nor `Copy`, so one component's rectangle cannot be
+/// given to another:
+///
+/// ```compile_fail
+/// use cadmus_core::view::component::LaidOut;
+///
+/// let owner = LaidOut::default();
+/// let child = owner;
+/// let sibling = owner;
+/// ```
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct LaidOut {
     rect: Rectangle,
     hidden: bool,
@@ -429,7 +440,12 @@ impl<'a> Builder<'a, '_> {
 }
 
 /// Records the absolute rectangle of each component node, including nodes
-/// nested in stacks and wrappers. Taffy locations are relative to the parent.
+/// nested in stacks and wrappers.
+///
+/// Taffy reports an in-flow node relative to its parent, but an absolutely
+/// positioned one relative to the ancestor that positions it. Such a node is
+/// therefore skipped under its parent and visited through that ancestor's
+/// hoisted children.
 fn collect_rects(
     tree: &TaffyTree<usize>,
     node: NodeId,
@@ -450,6 +466,14 @@ fn collect_rects(
         rects.insert(components[index].key(), Rectangle::new(min, max));
     }
     for child in tree.children(node)? {
+        if !matches!(
+            tree.style(child)?.position,
+            Position::Absolute | Position::Fixed
+        ) {
+            collect_rects(tree, child, min, components, rects)?;
+        }
+    }
+    for &child in tree.hoisted_children(node)? {
         collect_rects(tree, child, min, components, rects)?;
     }
     Ok(())
@@ -571,12 +595,11 @@ fn run_laid_out_hooks(component: &mut dyn AnyComponent, context: &mut AppContext
 mod tests {
     use std::convert::Infallible;
 
-    use taffy::FlexDirection;
+    use taffy::{FlexDirection, LengthPercentageAuto, Rect};
 
     use super::*;
     use crate::context::test_helpers::create_test_context;
-    use crate::view::component::node;
-    use crate::view::component::{Children, Component};
+    use crate::view::component::{Children, Component, Stack, node};
 
     #[derive(Component)]
     struct Leaf {
@@ -952,6 +975,85 @@ mod tests {
 
         assert!(!Children::is_hidden(&root.content));
         assert!(Children::rect(&root.content).width() > 0);
+    }
+
+    /// A child pinned to the bottom right of whatever positions it.
+    #[derive(Component)]
+    #[component(output = Infallible)]
+    struct Pinned {
+        #[rect]
+        rect: LaidOut,
+        #[style]
+        style: Style,
+    }
+
+    /// Owns a pinned child inside a 300 pixel stack that is 100 pixels away
+    /// from the screen origin.
+    #[derive(Component)]
+    struct PinnedOwner {
+        #[rect]
+        rect: LaidOut,
+        #[child]
+        child: Pinned,
+        stack: Position,
+    }
+
+    impl Component for PinnedOwner {
+        type Output = Infallible;
+
+        fn layout(&self) -> Node<'_> {
+            let stack = Stack::row([node(&self.child)]).with_style(Style {
+                position: self.stack,
+                size: Size {
+                    width: Dimension::length(300.0),
+                    height: Dimension::length(300.0),
+                },
+                flex_shrink: 0.0,
+                ..Style::default()
+            });
+            Stack::row([stack.into()]).padding(100.0).into()
+        }
+    }
+
+    async fn pinned_rect(stack: Position) -> Rectangle {
+        let mut context = create_test_context().await;
+        let mut owner = PinnedOwner {
+            rect: LaidOut::default(),
+            child: Pinned {
+                rect: LaidOut::default(),
+                style: Style {
+                    position: Position::Absolute,
+                    inset: Rect {
+                        left: LengthPercentageAuto::auto(),
+                        right: LengthPercentageAuto::length(0.0),
+                        top: LengthPercentageAuto::auto(),
+                        bottom: LengthPercentageAuto::length(0.0),
+                    },
+                    size: Size {
+                        width: Dimension::length(50.0),
+                        height: Dimension::length(50.0),
+                    },
+                    ..Style::default()
+                },
+            },
+            stack,
+        };
+        Layout::new()
+            .compute(&mut owner, screen(), &mut context)
+            .expect("layout");
+        *owner.child.rect.get()
+    }
+
+    #[tokio::test]
+    async fn absolute_child_is_placed_from_the_ancestor_that_positions_it() {
+        assert_eq!(
+            pinned_rect(Position::Relative).await,
+            Rectangle::new(Point::new(350, 350), Point::new(400, 400))
+        );
+        assert_eq!(
+            pinned_rect(Position::Static).await,
+            Rectangle::new(Point::new(550, 750), Point::new(600, 800))
+        );
     }
 
     #[tokio::test]

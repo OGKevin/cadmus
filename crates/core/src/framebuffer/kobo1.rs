@@ -1,10 +1,10 @@
 use super::linuxfb_sys::*;
 use super::mxcfb_sys::*;
 use super::transform::*;
-use super::{Framebuffer, UpdateMode};
+use super::{Framebuffer, UpdateMode, is_clipped};
 use crate::color::Color;
 use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
-use crate::geom::{Point, Rectangle};
+use crate::geom::Rectangle;
 use anyhow::{Context, Error};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -166,9 +166,7 @@ impl KoboFramebuffer1 {
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for KoboFramebuffer1 {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let c = (self.transform)(x, y, color);
@@ -180,9 +178,7 @@ impl Framebuffer for KoboFramebuffer1 {
             self.set_pixel(x, y, color);
             return;
         }
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let background = Color::from_rgb(&(self.get_pixel_rgb)(self, x, y));

@@ -2,7 +2,9 @@
 //!
 //! The bar is one row as tall as the small bar height for the dpi. The title is
 //! the only child in flow, so it is centred in the row. The close button is
-//! absolutely positioned inside the bar, so it does not move the title.
+//! absolutely positioned inside the bar, so it does not move the title. The
+//! title keeps the button's width free on both sides, and is cut off when it
+//! does not fit between them.
 //!
 //! ```ignore
 //! let bar = TitleBar::new("Frontlight", dpi);
@@ -49,7 +51,19 @@ impl TitleBar {
         let radius = scale_by_dpi(BORDER_RADIUS_MEDIUM, dpi) as i32;
         Self {
             rect: LaidOut::default(),
-            label: Label::new(title),
+            label: Label::new(title).with_style(Style {
+                margin: Rect {
+                    left: LengthPercentageAuto::length(small as f32),
+                    right: LengthPercentageAuto::length(small as f32),
+                    top: LengthPercentageAuto::length(0.0),
+                    bottom: LengthPercentageAuto::length(0.0),
+                },
+                min_size: Size {
+                    width: LengthPercentageAuto::length(0.0),
+                    height: LengthPercentageAuto::auto(),
+                },
+                ..Style::default()
+            }),
             close: Button::new(Content::Icon(IconName::Close))
                 .with_style(Style {
                     position: Position::Absolute,
@@ -183,6 +197,29 @@ mod tests {
             assert_eq!(width(&bar), screen_width);
             assert!(((label.min.x + label.max.x) - (bar.min.x + bar.max.x)).abs() <= 2);
             assert!(((label.min.y + label.max.y) - (bar.min.y + bar.max.y)).abs() <= 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn long_title_stays_centred_and_clear_of_the_close_button() {
+        for (screen_width, screen_height) in
+            KOBO_SCREENS.into_iter().flat_map(|(w, h)| [(w, h), (h, w)])
+        {
+            let mut parent = Parent {
+                rect: LaidOut::default(),
+                bar: TitleBar::new("Frontlight settings for this document ".repeat(5), DPI),
+            };
+
+            lay_out(&mut parent, screen_width, screen_height).await;
+
+            let (bar, children) = bar_and_children(&parent);
+            let (label, close) = (children[0], children[1]);
+            assert!(width(&label) > 0);
+            assert!(
+                bar.contains(&label) && label.max.x <= close.min.x,
+                "label {label:?} and close button {close:?} at {screen_width}"
+            );
+            assert!(((label.min.x + label.max.x) - (bar.min.x + bar.max.x)).abs() <= 2);
         }
     }
 

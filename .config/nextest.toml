@@ -27,11 +27,7 @@ store-failure-output = true
 
 # trybuild compiles each compile-fail case as its own crate, which takes
 # minutes on a cold CI runner. Those tests get ten minutes; everything else
-# keeps the one-minute kill.
+# keeps the one-minute kill. The ci profile inherits this override.
 [[profile.default.overrides]]
-filter = "test(compile_fail)"
-slow-timeout = { period = "60s", terminate-after = 10 }
-
-[[profile.ci.overrides]]
 filter = "test(compile_fail)"
 slow-timeout = { period = "60s", terminate-after = 10 }

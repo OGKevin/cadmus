@@ -29,9 +29,11 @@
 //! from the parent's style.
 //!
 //! How it is enforced: [`Placement`] has a private field, so only the layout
-//! module can construct one, and [`LaidOut`] sets its rectangle only through
-//! a `Placement`. The `#[rect]` field of a derived component is a `LaidOut`,
-//! so a stray write is a compile error.
+//! module can construct one, and [`LaidOut`] takes a chosen rectangle only
+//! through a `Placement`. The `#[rect]` field of a derived component is a
+//! `LaidOut`, which cannot be copied from one component to another. A component
+//! can still reset its own field to [`LaidOut::default`], because constructors
+//! need that value; the next layout writes it again.
 //!
 //! The legacy exception: `View::rect_mut` stays on legacy views until the new
 //! top-level View type replaces the legacy trait.
@@ -261,7 +263,7 @@ struct Paint {
 /// a child's context and [`Ctx::absorb`] moves it back, so the state accumulates
 /// over one dispatch.
 #[derive(Default)]
-pub(super) struct Pass {
+struct Pass {
     /// Whether a component already claimed the positional event. Set by
     /// [`dispatch`] when the children of a component declined a positional event
     /// and the component is about to handle it itself. Every node dispatched

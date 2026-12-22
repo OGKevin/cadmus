@@ -37,7 +37,7 @@ struct Child {
 pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let options = component_options(&input)?;
     let style = style_field(&input)?;
-    if let Some(field) = &style
+    if let Some((field, _)) = &style
         && options.output.is_none()
     {
         return Err(syn::Error::new(
@@ -74,9 +74,9 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     };
     let component_impl = options.output.as_ref().map(|output| {
         let (impl_generics, _, where_clause) = input.generics.split_for_impl();
-        let style = style.as_ref().map(|field| {
+        let style = style.as_ref().map(|(field, ty)| {
             quote! {
-                fn style(&self) -> Style {
+                fn style(&self) -> #ty {
                     self.#field.clone()
                 }
             }
@@ -128,7 +128,9 @@ fn component_options(input: &DeriveInput) -> syn::Result<ComponentOptions> {
     Ok(options)
 }
 
-fn style_field(input: &DeriveInput) -> syn::Result<Option<Ident>> {
+/// The `#[style]` field and its type. The generated method returns that type as
+/// the author wrote it, so the derive does not depend on what is imported.
+fn style_field(input: &DeriveInput) -> syn::Result<Option<(Ident, Type)>> {
     let Data::Struct(data) = &input.data else {
         return Ok(None);
     };
@@ -148,7 +150,7 @@ fn style_field(input: &DeriveInput) -> syn::Result<Option<Ident>> {
     field
         .ident
         .clone()
-        .map(Some)
+        .map(|ident| Some((ident, field.ty.clone())))
         .ok_or_else(|| syn::Error::new(field.span(), "`#[style]` requires a named field"))
 }
 
@@ -637,13 +639,16 @@ mod tests {
         let expanded = expand_str(
             "#[component(output = M)] struct Wrap<M> {
                 #[rect] rect: LaidOut,
-                #[style] style: Style,
+                #[style] style: taffy::Style,
             }",
         )
         .expect("output and style expand");
         assert!(expanded.contains("Component for Wrap < M >"), "{expanded}");
         assert!(expanded.contains("type Output = M"), "{expanded}");
-        assert!(expanded.contains("fn style"), "{expanded}");
+        assert!(
+            expanded.contains("fn style (& self) -> taffy :: Style"),
+            "{expanded}"
+        );
         assert!(expanded.contains("self . style . clone ()"), "{expanded}");
     }
 

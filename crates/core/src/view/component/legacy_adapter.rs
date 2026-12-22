@@ -15,11 +15,11 @@ const FLASH_AFTER_QUIET: Duration = Duration::from_millis(400);
 ///
 /// Device testing on a Kobo Libra Colour showed that a single GC16 flash leaves
 /// a faint ghost of the slider knob, and that two flashes remove it. An INIT
-/// refresh was tested as a cleanup too and excluded. See Backlog doc-5, "E-ink
-/// cleanup refresh findings". Each flash after the first is queued by the
-/// follow-up [`Event::InteractiveSettle`] that the previous flash's step sends,
-/// so the flashes never queue together. A later flash's render waits on the
-/// earlier flash's framebuffer update while that update is younger than
+/// refresh was tested as a cleanup too and excluded. Each flash after the first
+/// is queued by the follow-up [`Event::InteractiveSettle`] that the previous
+/// flash's step sends, so the flashes never queue together. A later flash's
+/// render waits on the earlier flash's framebuffer update while that update is
+/// younger than
 /// [`MAX_UPDATE_DELAY`](crate::view::MAX_UPDATE_DELAY).
 const FLASH_COUNT: u8 = 2;
 
@@ -140,6 +140,16 @@ where
         }));
     }
 
+    /// Drops the regions waiting for a flash and cancels the timer. A settle
+    /// event that is already in the hub becomes stale.
+    fn forget_flashes(&mut self) {
+        self.pending_flash.clear();
+        self.flashing.clear();
+        self.flashes_left = 0;
+        self.flash_generation += 1;
+        self.flash = None;
+    }
+
     /// Runs one step of the flash sequence for the burst that `generation`
     /// names.
     ///
@@ -239,6 +249,16 @@ impl<C> View for LegacyAdapter<C>
 where
     C: Children + 'static,
 {
+    fn stop_jobs(&self) {
+        if let Some(job) = &self.flash {
+            job.cancel();
+        }
+    }
+
+    fn take_background_jobs(&mut self, jobs: &mut Vec<Job>) {
+        jobs.extend(self.flash.take());
+    }
+
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
     async fn handle_event(
         &mut self,
@@ -274,6 +294,10 @@ where
         rect.intersection(&self.rect).unwrap_or(*rect)
     }
 
+    /// Lays the tree out inside `rect`. When the rectangle changes, the regions
+    /// waiting for a flash belong to the old screen and are dropped. A rebuild
+    /// inside the same rectangle keeps them, because the ghosting is where the
+    /// component was when it was touched.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, _rq, context), fields(rect = ?rect)))]
     fn resize(
         &mut self,
@@ -282,6 +306,9 @@ where
         _rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
+        if rect != self.rect {
+            self.forget_flashes();
+        }
         self.rect = rect;
         self.relayout(context);
     }
@@ -1200,6 +1227,63 @@ mod tests {
 
         let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await;
         assert!(matches!(event, Ok(Some(_))));
+    }
+
+    /// An adapter whose only component was just tapped, so a flash is pending.
+    async fn tapped_adapter(
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) -> LegacyAdapter<Node> {
+        let tracker = Tracker::default();
+        let mut first = Node::new(1, || sized(100.0, 50.0), &tracker, Vec::new());
+        first.interactive = true;
+        first.paints = Some(UpdateMode::FastMono);
+        let root = Node::new(
+            0,
+            || column(AlignItems::START, JustifyContent::START),
+            &tracker,
+            vec![first],
+        );
+        let mut adapter = LegacyAdapter::new(root, screen(600, 800), |()| None).laid_out(context);
+        adapter.dispatch(&tap(10, 10), hub, rq, context).await;
+        assert_eq!(adapter.pending_flash.len(), 1);
+        adapter
+    }
+
+    #[tokio::test]
+    async fn resize_keeps_a_pending_flash_only_inside_the_same_rectangle() {
+        let (hub, _receiver) = hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context().await;
+        let mut adapter = tapped_adapter(&hub, &mut rq, &mut context).await;
+        let settle = Event::InteractiveSettle(adapter.id, adapter.flash_generation);
+
+        View::resize(&mut adapter, screen(600, 800), &hub, &mut rq, &mut context);
+        assert_eq!(adapter.pending_flash.len(), 1);
+
+        View::resize(&mut adapter, screen(800, 600), &hub, &mut rq, &mut context);
+        assert!(adapter.flash.is_none());
+        adapter.dispatch(&settle, &hub, &mut rq, &mut context).await;
+        assert!(!rq.0.contains_key(&(UpdateMode::Full, true)));
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_and_hands_over_the_flash_timer() {
+        let (hub, mut receiver) = hub_channel();
+        let mut rq = RenderQueue::new();
+        let mut context = create_test_context().await;
+        let mut adapter = tapped_adapter(&hub, &mut rq, &mut context).await;
+
+        let mut jobs = Vec::new();
+        View::stop_jobs(&adapter);
+        View::take_background_jobs(&mut adapter, &mut jobs);
+
+        assert_eq!(jobs.len(), 1);
+        for job in jobs {
+            let _ = job.join(Duration::from_secs(1)).await;
+        }
+        assert!(receiver.try_recv().is_err());
     }
 
     #[tokio::test]

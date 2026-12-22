@@ -13,7 +13,10 @@
 
 use std::ops::Range;
 
-use taffy::{AlignItems, Display, FlexDirection, JustifyContent, LengthPercentage, Size, Style};
+use taffy::{
+    AlignItems, Display, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto,
+    Rect, Size, Style,
+};
 
 use crate::color::WHITE;
 use crate::device::AppContext;
@@ -48,10 +51,12 @@ struct Measured {
 
 /// A row of items that the container pages by size.
 ///
-/// The container lays its children out as a centred row: the previous control,
-/// the items of the current page, the next control. It splits the items into
-/// pages when it is laid out, in [`Component::laid_out`], from the widths the
-/// items got, and asks for another layout pass when the visible items change.
+/// The container lays its children out as a row: the previous control, the items
+/// of the current page, the next control. The controls sit at the two ends of the
+/// row and the items are centred between them, so the controls do not move when a
+/// page holds fewer items. The container splits the items into pages when it is
+/// laid out, in [`Component::laid_out`], from the widths the items got, and asks
+/// for another layout pass when the visible items change.
 ///
 /// What an item type `T` has to satisfy:
 ///
@@ -87,25 +92,31 @@ pub struct Paged<T: Children + 'static> {
     widths_stale: bool,
 }
 
-fn control_style() -> Style {
-    Style {
+/// A paging control. An automatic margin on the side of the items takes the free
+/// space of the row, which pins the control to its own end.
+fn control(icon: IconName, left: LengthPercentageAuto, right: LengthPercentageAuto) -> Button {
+    Button::new(Content::Icon(icon)).with_style(Style {
         flex_shrink: 0.0,
+        margin: Rect {
+            left,
+            right,
+            top: LengthPercentageAuto::length(0.0),
+            bottom: LengthPercentageAuto::length(0.0),
+        },
         ..Style::default()
-    }
-}
-
-fn control(icon: IconName) -> Button {
-    Button::new(Content::Icon(icon)).with_style(control_style())
+    })
 }
 
 impl<T: Children + 'static> Paged<T> {
     /// A container that pages `items`, starting on the first page.
     pub fn new(items: Vec<T>) -> Self {
+        let none = LengthPercentageAuto::length(0.0);
+        let free = LengthPercentageAuto::auto();
         Self {
             rect: LaidOut::default(),
-            previous: control(PREVIOUS_ICON),
+            previous: control(PREVIOUS_ICON, none, free),
             items,
-            next: control(NEXT_ICON),
+            next: control(NEXT_ICON, free, none),
             style: Style::default(),
             gap: 0,
             page: 0,
@@ -623,6 +634,25 @@ mod tests {
         assert_eq!(paged.page(), 0);
         assert!(!ctx.pass.layout_dirty);
         assert!(ctx.pass.paints.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_controls_keep_their_place_on_every_page() {
+        let mut context = create_test_context().await;
+        for width in KOBO_SCREENS.into_iter().flat_map(|(w, h)| [w, h]) {
+            let mut paged = chips(20);
+            relayout(&mut paged, width, &mut context);
+            let previous = *AnyComponent::rect(&paged.previous);
+            let next = *AnyComponent::rect(&paged.next);
+            assert_eq!((previous.min.x, next.max.x), (0, width));
+
+            while paged.page() + 1 < paged.page_count() {
+                dispatch(&mut paged, &tap(center(&next)), &mut Ctx::new()).await;
+                relayout(&mut paged, width, &mut context);
+                assert_eq!(*AnyComponent::rect(&paged.previous), previous);
+                assert_eq!(*AnyComponent::rect(&paged.next), next);
+            }
+        }
     }
 
     #[tokio::test]

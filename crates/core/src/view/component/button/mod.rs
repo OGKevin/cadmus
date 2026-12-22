@@ -1,8 +1,9 @@
 //! A tappable box that shows a text label or an icon.
 //!
 //! A tap emits [`Tapped`]. While a finger is down on the button it is drawn
-//! inverted, and it keeps the pointer until the finger lifts, so a release
-//! outside the box still ends the press.
+//! inverted, and it keeps the pointer until that finger lifts, so a release
+//! outside the box still ends the press and another finger does not. The button
+//! is interactive, so all its repaints use `UpdateMode::FastMono`.
 //!
 //! The content is a child component, centred in the button by the button's own
 //! style. The button draws only its background and border, inside its rectangle.
@@ -44,7 +45,8 @@ pub struct Button {
     icon: Option<Icon>,
     style: Style,
     corners: Option<CornerSpec>,
-    active: bool,
+    /// The finger that holds the button down.
+    finger: Option<i32>,
     disabled: bool,
 }
 
@@ -61,7 +63,7 @@ impl Button {
             icon,
             style: Style::default(),
             corners: None,
-            active: false,
+            finger: None,
             disabled: false,
         };
         button.sync_colors();
@@ -95,7 +97,7 @@ impl Button {
     }
 
     fn scheme(&self) -> [Color; 3] {
-        if self.active {
+        if self.finger.is_some() {
             TEXT_INVERTED_HARD
         } else {
             TEXT_NORMAL
@@ -124,17 +126,17 @@ impl Component for Button {
     #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(event = ?evt, disabled = self.disabled), ret))]
     async fn handle_event(&mut self, evt: &Event, ctx: &mut Ctx<Tapped>) -> bool {
         match evt {
-            Event::Device(DeviceEvent::Finger { status, .. }) => match status {
+            Event::Device(DeviceEvent::Finger { id, status, .. }) => match status {
                 FingerStatus::Down if !self.disabled => {
-                    self.active = true;
+                    self.finger = Some(*id);
                     self.sync_colors();
-                    ctx.request_paint(UpdateMode::Fast);
+                    ctx.request_paint(UpdateMode::FastMono);
                     true
                 }
-                FingerStatus::Up if self.active => {
-                    self.active = false;
+                FingerStatus::Up if self.finger == Some(*id) => {
+                    self.finger = None;
                     self.sync_colors();
-                    ctx.request_paint(UpdateMode::Gui);
+                    ctx.request_paint(UpdateMode::FastMono);
                     true
                 }
                 _ => false,
@@ -150,10 +152,10 @@ impl Component for Button {
     }
 
     fn captures_pointer(&self) -> bool {
-        self.active
+        self.finger.is_some()
     }
 
-    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(rect = ?self.rect, active = self.active)))]
+    #[cfg_attr(feature = "tracing", tracing::instrument(level = "trace", skip_all, fields(rect = ?self.rect, finger = ?self.finger)))]
     fn render(&self, context: &mut AppContext) {
         let scheme = self.scheme();
         let foreground = self.foreground();
@@ -212,8 +214,12 @@ mod tests {
     }
 
     fn finger(status: FingerStatus, x: i32, y: i32) -> Event {
+        finger_with_id(0, status, x, y)
+    }
+
+    fn finger_with_id(id: i32, status: FingerStatus, x: i32, y: i32) -> Event {
         Event::Device(DeviceEvent::Finger {
-            id: 0,
+            id,
             time: 0.0,
             status,
             position: Point::new(x, y),
@@ -272,6 +278,33 @@ mod tests {
         });
         assert!(dispatch(&mut button, &finger(FingerStatus::Up, 500, 500), &mut ctx).await);
         assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
+        assert!(!button.captures_pointer());
+    }
+
+    #[tokio::test]
+    async fn another_finger_lifting_does_not_end_the_press() {
+        let mut button = placed_button();
+        dispatch(
+            &mut button,
+            &finger(FingerStatus::Down, 10, 10),
+            &mut Ctx::new(),
+        )
+        .await;
+
+        let mut ctx = Ctx::with_pass(Pass {
+            captured: true,
+            ..Pass::default()
+        });
+        let other = finger_with_id(1, FingerStatus::Up, 500, 500);
+        assert!(!dispatch(&mut button, &other, &mut ctx).await);
+        assert!(ctx.pass.paints.is_empty());
+        assert!(button.captures_pointer());
+
+        let mut ctx = Ctx::with_pass(Pass {
+            captured: true,
+            ..Pass::default()
+        });
+        assert!(dispatch(&mut button, &finger(FingerStatus::Up, 10, 10), &mut ctx).await);
         assert!(!button.captures_pointer());
     }
 

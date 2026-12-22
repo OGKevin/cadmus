@@ -165,6 +165,19 @@ impl FrontlightView {
         rq.add(RenderData::new(self.id(), *self.rect(), UpdateMode::Gui));
     }
 
+    /// Shows `levels` in the rebuilt tree and sends them to the device.
+    fn apply_levels(
+        &mut self,
+        levels: LightLevels,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
+        self.state.levels = levels;
+        self.rebuild(hub, rq, context);
+        hub.send(Event::SetFrontlightLevels(levels).into()).ok();
+    }
+
     /// Applies one output from the component. Outputs that need the device
     /// or the settings are handled here; the rest become events for the hub.
     fn handle_output(
@@ -187,21 +200,15 @@ impl FrontlightView {
             }
             PanelOutput::Page(page) => self.state.presets_page = page,
             PanelOutput::Load(index) => {
-                let Some(preset) = context.settings.frontlight_presets.get(index) else {
-                    return;
-                };
-                let levels = preset.frontlight_levels;
-                self.state.levels = levels;
-                self.rebuild(hub, rq, context);
-                hub.send(Event::SetFrontlightLevels(levels).into()).ok();
+                if let Some(preset) = context.settings.frontlight_presets.get(index) {
+                    self.apply_levels(preset.frontlight_levels, hub, rq, context);
+                }
             }
             PanelOutput::Guess => {
                 let level = lightsensor_level(context);
                 if let Some(levels) = guess_frontlight(level, &context.settings.frontlight_presets)
                 {
-                    self.state.levels = levels;
-                    self.rebuild(hub, rq, context);
-                    hub.send(Event::SetFrontlightLevels(levels).into()).ok();
+                    self.apply_levels(levels, hub, rq, context);
                 }
             }
             PanelOutput::Save => {
@@ -241,6 +248,14 @@ impl crate::view::LegacyView for FrontlightView {}
 
 #[async_trait::async_trait(?Send)]
 impl View for FrontlightView {
+    fn stop_jobs(&self) {
+        self.adapter.stop_jobs();
+    }
+
+    fn take_background_jobs(&mut self, jobs: &mut Vec<crate::runtime::Job>) {
+        self.adapter.take_background_jobs(jobs);
+    }
+
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]
     async fn handle_event(
         &mut self,
@@ -447,6 +462,31 @@ mod tests {
         }
         let sent = sent.expect("plus tap sends SetFrontlightLevels");
         assert_eq!(f32::from(sent.intensity), before + 1.0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_reaches_the_flash_timer_of_the_tree() {
+        let mut context = create_test_context().await;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        let mut window = FrontlightView::new(&mut context);
+        let plus = plus_point(&window);
+        crate::view::handle_event(
+            &mut window,
+            &Event::Gesture(GestureEvent::Tap(plus)),
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+
+        let mut jobs = Vec::new();
+        crate::view::cancel_view_jobs(&window);
+        crate::view::take_view_jobs(&mut window, &mut jobs);
+
+        assert_eq!(jobs.len(), 1);
     }
 
     /// Enough presets for several pages on the test display.

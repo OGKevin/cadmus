@@ -4,10 +4,10 @@ use super::ion_sys::*;
 use super::linuxfb_sys::*;
 use super::sunxi_sys::*;
 use super::transform::*;
-use super::{Framebuffer, UpdateMode};
+use super::{Framebuffer, UpdateMode, is_clipped};
 use crate::color::Color;
 use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
-use crate::geom::{Point, Rectangle};
+use crate::geom::Rectangle;
 use anyhow::{Context, Error};
 use std::fs::File;
 use std::io;
@@ -253,9 +253,7 @@ impl KoboFramebuffer2 {
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for KoboFramebuffer2 {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let mut c = (self.transform)(x, y, color);
@@ -272,9 +270,7 @@ impl Framebuffer for KoboFramebuffer2 {
             self.set_pixel(x, y, color);
             return;
         }
-        if let Some(clip) = self.clip
-            && !clip.includes(Point::new(x as i32, y as i32))
-        {
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let background = self.get_pixel(x, y);

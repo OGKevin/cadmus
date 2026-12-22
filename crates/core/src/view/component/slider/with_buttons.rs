@@ -76,7 +76,7 @@ impl SliderWithButtons {
     fn step(&mut self, amount: f32, ctx: &mut Ctx<Changed>) {
         self.slider.set_value(self.slider.value() + amount);
         ctx.mark_layout_dirty();
-        ctx.request_paint(UpdateMode::Gui);
+        ctx.request_paint(UpdateMode::FastMono);
         ctx.emit(Changed {
             value: self.slider.value(),
             status: FingerStatus::Up,
