@@ -1,18 +1,20 @@
+# Database
 
-# Library Database
+Cadmus keeps one SQLite database, `cadmus.sqlite`, for the app. It holds
+library data such as scan roots, files, book metadata, reading progress,
+thumbnails, tables of contents and reading events. It also holds dictionary
+sources, catalogues and installed dictionaries, encrypted secrets, the app
+version stamp and migration bookkeeping. The rebuildable word index lives in
+`dictionary.sqlite` beside this file; see [SQLite & SQLx](sqlite-sqlx.md).
 
-Cadmus stores library roots, scanned files, book metadata, reading progress,
-thumbnails, and table-of-contents data in SQLite. This page explains where each
-category of library data belongs and how scans move data from disk into the
-database.
+This page explains where library data belongs and how scans move it from disk
+into the database.
 
-Installed-dictionary metadata lives here too. The rebuildable word index lives
-in `dictionary.sqlite` beside the library file; see
-[SQLite & SQLx](sqlite-sqlx.md).
+## Library Data
 
-## Core Shape
+### Core Shape
 
-The library database separates four concerns:
+The library data separates four concerns:
 
 ```mermaid
 erDiagram
@@ -67,7 +69,7 @@ Use join tables for many-to-many relationships such as authors and categories.
 Use child tables for optional or repeatable data such as reading state,
 thumbnails, and TOC entries.
 
-## Scan Flow
+### Scan Flow
 
 Library scans move from the filesystem toward canonical book data:
 
@@ -85,29 +87,6 @@ the file has not changed, Cadmus can skip re-fingerprinting and metadata
 extraction. If the file is new or changed, Cadmus updates the canonical book row
 and any derived data collected during import.
 
-## What Goes Where
-
-Use these rules when adding or reviewing library database changes:
-
-| Data kind                               | Belongs in                                           |
-| --------------------------------------- | ---------------------------------------------------- |
-| Library root path or display name       | `libraries`                                          |
-| File path inside one scanned library    | `library_books`                                      |
-| File modification or size cache         | `library_books`                                      |
-| Stable book identity or extracted title | `books`                                              |
-| Data shared by all copies of a book     | `books` or a per-book child table                    |
-| Many-to-many metadata                   | Named entity table plus join table                   |
-| Reading progress                        | `reading_states`                                     |
-| Generated cover image                   | `thumbnails`                                         |
-| Nested table of contents                | `toc_entries`, using parent references and positions |
-| Migration bookkeeping                   | Migration tables managed by the migration runner     |
-| Installed dictionary metadata           | Library tables in `cadmus.sqlite`                    |
-| Dictionary word index                   | `dictionary.sqlite`, not this database               |
-
-If data describes a file's current location, put it in library membership. If it
-describes the book identified by its fingerprint, put it in canonical book data
-or a per-book child table.
-
 ## Schema Details
 
 For exact schema details, read the migrations in `crates/core/migrations/` in
@@ -117,13 +96,17 @@ that exist at each database version.
 ## Data Access
 
 The
+<a href="/api/cadmus_core/db/struct.Database.html">`cadmus_core::db::Database`</a>
+type is the general entry point for the database. It owns the connection pool
+and handles startup integrity checks, version gating, backups and migrations.
+The
 <a href="/api/cadmus_core/library/db/struct.Db.html">`cadmus_core::library::db::Db`</a>
-type is the entry point for library database operations. It wraps the shared
-SQLite pool and presents a synchronous API to the rest of the app.
+type is the entry point for library data only; it wraps the shared pool and
+presents a synchronous API.
 
-Keep database access behind this layer so callers work with domain types instead
-of raw SQL rows. For SQLx conventions, type overrides, and migration review
-rules, see the related pages below.
+Keep database access behind these layers so callers work with domain types
+instead of raw SQL rows. For SQLx conventions, type overrides, and migration
+review rules, see the related pages below.
 
 ## Related Pages
 

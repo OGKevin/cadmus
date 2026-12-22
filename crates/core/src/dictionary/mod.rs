@@ -3,11 +3,14 @@
 //! This crate can read dictionaries in the dict format, as used by dictd. It supports both
 //! uncompressed and compressed dictionaries.
 //!
-//! It also provides support for downloading dictionaries from the monolingual project.
+//! It also provides support for dictionaries from external sources.
 
+mod archive;
 mod db;
 mod dictreader;
 mod errors;
+mod id;
+pub(crate) mod language;
 mod migrations;
 
 pub use db::DictionaryDb;
@@ -20,12 +23,16 @@ cfg_select! {
     feature = "bench" => { pub mod db_index; }
     _ => { pub(crate) mod db_index; }
 }
-mod monolingual;
+mod registry;
+mod service;
+mod source;
+#[cfg(test)]
+mod test_support;
 
-pub(crate) use monolingual::{
-    DictionaryEntry, MonolingualDictionaryService, dictionary_label,
-    reconcile_installed_dictionaries,
-};
+pub(crate) use errors::DictionaryError;
+pub(crate) use id::{DictionaryId, dictionary_id_from_relative_path};
+pub(crate) use service::{DictionaryService, InstallProgress, reconcile_installed_dictionaries};
+pub(crate) use source::{CatalogueEntry, SourceId};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -101,7 +108,7 @@ impl Dictionary {
         }
         let entries = self.index.find(&query, false).await;
         let entry = entries
-            .get(0)
+            .first()
             .ok_or_else(|| errors::DictError::WordNotFound(name.into()))?;
         self.content
             .fetch_definition(entry.offset, entry.size)
@@ -121,15 +128,6 @@ impl Dictionary {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub async fn short_name(&mut self) -> Result<String, errors::DictError> {
         self.metadata("short").await
-    }
-
-    /// Get the URL.
-    ///
-    /// This returns the URL of a dictionary. This corresponds to the
-    /// value passed to the `-u` option of `dictfmt`.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
-    pub async fn url(&mut self) -> Result<String, errors::DictError> {
-        self.metadata("url").await
     }
 }
 

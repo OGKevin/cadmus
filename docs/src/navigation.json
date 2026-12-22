@@ -121,7 +121,11 @@
           "children": [
             { "page": "contributing/companion/logs.md", "label": "logs" },
             "contributing/companion/connection-watch.md",
-            "contributing/companion/ota.md"
+            "contributing/companion/ota.md",
+            {
+              "page": "contributing/companion/dictionaries.md",
+              "label": "dictionaries"
+            }
           ]
         },
         {
@@ -198,8 +202,8 @@
           "page": "contributing/sqlite-sqlx.md",
           "children": [
             {
-              "page": "contributing/library-database.md",
-              "label": "libraryDatabase"
+              "page": "contributing/database.md",
+              "label": "database"
             },
             {
               "page": "contributing/runtime-migrations.md",

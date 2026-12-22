@@ -53,8 +53,6 @@ pub enum SettingIdentity {
     EnableKernLog,
     #[cfg(all(feature = "test", feature = "kobo"))]
     EnableDbusLog,
-    /// Identity for a monolingual dictionary row, keyed by ISO 639-1 language code.
-    DictionaryInfo(String),
     /// Summary row in the Reader category showing "regular / inverted".
     RefreshRate,
     /// Global refresh rate (regular, non-inverted page turns).

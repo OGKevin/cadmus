@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_source (source, validator, checked_at)\n               VALUES (?, ?, ?)\n               ON CONFLICT(source) DO UPDATE SET\n                   validator = excluded.validator,\n                   checked_at = excluded.checked_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "bfede8dbc383b597f34acad5b68000c7cdb76dc517a19a0d3271c1087a59b2d1"
+}

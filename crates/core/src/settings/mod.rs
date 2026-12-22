@@ -615,6 +615,8 @@ pub struct ImportSettings {
 pub struct DictionarySettings {
     pub margin_width: i32,
     pub font_size: f32,
+    /// Languages set by hand, by dictionary ID. Older versions saved them under
+    /// the name of the dictionary; those entries still apply.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub languages: BTreeMap<String, Vec<String>>,
 }

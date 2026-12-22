@@ -20,7 +20,7 @@ use buffa::EnumValue;
 use std::path::Path;
 
 pub(super) async fn read(context: &AppContext) -> proto::SettingsDocument {
-    let kinds = rows::kinds(context).await;
+    let kinds = rows::kinds(context);
     build(&kinds, context)
 }
 

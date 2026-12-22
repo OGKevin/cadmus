@@ -155,17 +155,17 @@ mod tests {
     fn fl_or_accepts_mixed_fluent_arg_types() {
         assert_eq!(
             fl_or!(
-                "notification-downloading-dictionary-progress",
+                "ota-insufficient-space",
                 "unused",
-                lang = "fr",
-                downloaded = 3usize,
-                total = 10u32,
+                path = "/mnt/onboard",
+                required = 3usize,
+                available = 10u32,
             ),
             fl!(
-                "notification-downloading-dictionary-progress",
-                lang = "fr",
-                downloaded = 3usize,
-                total = 10u32,
+                "ota-insufficient-space",
+                path = "/mnt/onboard",
+                required = 3usize,
+                available = 10u32,
             ),
         );
     }

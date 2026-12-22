@@ -1,4 +1,5 @@
-//! Rebuildable dictionary word index, stored beside the library database.
+//! Rebuildable dictionary word index, stored beside the main database,
+//! `cadmus.sqlite`.
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use crate::db::backup::remove_sqlite_files;
 
 /// SQLite file that stores the rebuildable dictionary word index.
 ///
-/// Installed-dictionary rows stay in the library database. This file holds
+/// Installed-dictionary rows stay in the main database. This file holds
 /// only the word index, which the dictionary index task rebuilds from the
 /// dictionary files on disk.
 #[derive(Clone)]
@@ -94,9 +95,7 @@ mod tests {
         let library_path = dir.path().join(crate::db::DB_FILENAME);
         let dictionary_path = dir.path().join(DictionaryDb::FILENAME);
 
-        let mut database = Database::new(&library_path)
-            .await
-            .expect("library database");
+        let mut database = Database::new(&library_path).await.expect("database");
         database.init_for_test(0).await.expect("library init");
 
         tokio::fs::write(&dictionary_path, b"not a database")

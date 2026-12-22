@@ -30,10 +30,6 @@ startup-loading = Cadmus starting up…
 # Notifications
 
 notification-battery-low = The battery capacity is getting low.
-notification-dictionary-install-failed = Failed to install dictionary for "{ $lang }"
-notification-downloading-dictionary = Downloading dictionary for "{ $lang }"
-notification-downloading-dictionary-completed = Downloading dictionary for "{ $lang }" completed
-notification-downloading-dictionary-progress = Downloading { $lang } ({ $downloaded }/{ $total })
 notification-dictionary-indexing = Indexing "{ $name }"
 notification-network-up = Network is up ({ $ip }, { $essid }).
 notification-not-online = WiFi must be connected for this action.
@@ -46,6 +42,13 @@ soft-suspend-mode-failed = The Soft suspend mode could not be changed.
 # Common
 cancel = Cancel
 delete = Delete
+
+# Dictionary
+
+dictionary-all = All
+dictionary-install-hint = No dictionaries installed. Open Companion from the main menu to install dictionaries.
+dictionary-languages = Languages
+dictionary-no-definitions = No definitions found.
 
 # GitHub device authorization
 device-auth-connecting = Connecting to GitHub…
@@ -117,7 +120,6 @@ settings-finished-action-close = Close
 settings-finished-action-goto-next = Go to Next
 
 # Settings - Categories
-settings-category-dictionaries = Dictionaries
 settings-category-general = General
 settings-category-import = Import
 settings-category-intermissions = Intermission Screens
@@ -245,52 +247,10 @@ settings-telemetry-pyroscope-endpoint = Pyroscope Endpoint
 settings-telemetry-enable-kernel-log = Enable Kernel Log
 settings-telemetry-enable-dbus-log = Enable D-Bus Log
 
-# Settings - Dictionaries
-settings-dictionaries-confirm-download = Download dictionary for "{ $lang }"?
-settings-dictionaries-confirm-download-cancel = Cancel
-settings-dictionaries-confirm-download-confirm = Download
-settings-dictionaries-delete = {delete}
-settings-dictionaries-download = Download
-settings-dictionaries-downloading = Downloading
-settings-dictionaries-installed = Installed
-settings-dictionaries-re-download = Re-download
-settings-dictionaries-update = Update
-settings-dictionaries-update-available = Update Available
-
 # Sketch
 sketch-eraser = Eraser
 sketch-redo = Redo
 sketch-undo = Undo
-
-# Languages
-catalan = Catalan
-chinese = Chinese
-czech = Czech
-danish = Danish
-dutch = Dutch
-english = English
-esperanto = Esperanto
-finnish = Finnish
-french = French
-german = German
-greek = Greek
-italian = Italian
-japanese = Japanese
-korean = Korean
-latin = Latin
-lithuanian = Lithuanian
-lojban = Lojban
-malagasy = Malagasy
-norwegian = Norwegian
-polish = Polish
-portuguese = Portuguese
-romanian = Romanian
-russian = Russian
-spanish = Spanish
-swedish = Swedish
-thai = Thai
-turkish = Turkish
-ukrainian = Ukrainian
 
 # Library metadata
 
