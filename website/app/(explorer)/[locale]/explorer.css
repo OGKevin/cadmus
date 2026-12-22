@@ -1,11 +1,7 @@
-@import "tailwindcss";
-@import "@cloudflare/kumo/styles/tailwind";
-@import "fumadocs-ui/css/neutral.css";
-@import "fumadocs-ui/css/preset.css";
+/* One Tailwind build for the page: a second one would re-emit utilities out of order. */
+@import "../../../components/guide/layout/guide.css";
 @import "fumadocs-openapi/css/preset.css";
 
-@source "../../../node_modules/fumadocs-ui/dist";
+@variant dark (&:where(.dark, .dark *));
+
 @source "../../../node_modules/fumadocs-openapi/dist";
-@source "../../../components/api-explorer/**/*.{ts,tsx}";
-@source "../../../components/docs-menu/**/*.{ts,tsx}";
-@source "../../../components/language-switcher/**/*.{ts,tsx}";

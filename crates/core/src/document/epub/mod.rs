@@ -1581,6 +1581,59 @@ mod tests {
             start_offset += doc.spine[i].size;
         }
     }
+    #[test]
+    fn documentation_epub_opens_with_nested_toc() {
+        fn find_toc<'a>(entries: &'a [TocEntry], title: &str) -> Option<&'a TocEntry> {
+            for entry in entries {
+                if entry.title == title {
+                    return Some(entry);
+                }
+                if let Some(found) = find_toc(&entry.children, title) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        fn assert_locations(doc: &EpubDocumentFile, entries: &[TocEntry]) {
+            for entry in entries {
+                if let Location::Uri(uri) = &entry.location {
+                    let target = uri.split('#').next().unwrap_or(uri);
+                    assert!(
+                        doc.spine.iter().any(|chunk| chunk.path.ends_with(target)),
+                        "toc entry '{}' does not reach a chapter: {uri}",
+                        entry.title
+                    );
+                }
+                assert_locations(doc, &entry.children);
+            }
+        }
+
+        let mut doc = setup_epub();
+        assert_eq!(doc.title().as_deref(), Some("Cadmus Documentation"));
+        let toc = doc.toc().expect("built documentation must have a toc");
+        for title in [
+            "Overview",
+            "User guide",
+            "Contributor guide",
+            "Architecture decisions",
+            "Investigations",
+            "Changelog",
+        ] {
+            assert!(
+                find_toc(&toc, title).is_some(),
+                "missing toc entry '{title}': {toc:?}"
+            );
+        }
+        let user_guide = find_toc(&toc, "User guide").expect("user guide entry");
+        let installation =
+            find_toc(&user_guide.children, "Installation").expect("nested installation entry");
+        assert!(
+            find_toc(&installation.children, "Test builds").is_some(),
+            "third-level toc entry is missing"
+        );
+        assert_locations(&doc, &toc);
+    }
 
     /// Build a minimal in-memory zip with arbitrary named entries and return it
     /// as a `ZipArchive` ready for `build_spine`.

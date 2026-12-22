@@ -49,8 +49,8 @@ const testCommand = update
   : "npx vitest run --project=storybook";
 
 /**
- * Mounts the repository root so `prestorybook` sees docs/po and the git
- * version, matching CI, while the website node_modules stays container-only.
+ * Mounts the repository root so `prestorybook` sees the repository and the
+ * git version, matching CI, while the website node_modules stays container-only.
  */
 const args = [
   "run",

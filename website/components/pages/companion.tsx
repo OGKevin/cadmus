@@ -137,10 +137,9 @@ export function CompanionPage({
         aria-hidden={overlay !== null}
       >
         <CompanionTopBar
-          settingsCurrent={view === "settings"}
-          logsCurrent={view === "logs"}
-          otaCurrent={view === "ota"}
+          view={view}
           version={shown?.version ?? ""}
+          deviceConnected={connection ? live.link.state === "connected" : false}
           onHome={() => navigate({ view: "home", sub: null })}
           onSettings={() => navigate({ view: "settings", sub: null })}
           onLogs={() => navigate({ view: "logs", sub: null })}

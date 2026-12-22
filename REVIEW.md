@@ -3,9 +3,9 @@
 ## Documentation freshness
 
 When a PR changes or introduces user-facing or contributor-facing behavior,
-docs under `docs/src/` must stay accurate. Docs-area detail (POT, devenv,
-formatting) lives in [`docs/REVIEW.md`](docs/REVIEW.md). Crate-local review
-pointers live in nested `REVIEW.md` files.
+docs under `docs/src/` must stay accurate. Docs-area detail (translations,
+devenv, formatting) lives in [`docs/REVIEW.md`](docs/REVIEW.md). Crate-local
+review pointers live in nested `REVIEW.md` files.
 
 ### Update existing docs
 
@@ -18,12 +18,12 @@ When a PR introduces a new user-facing or contributor-facing surface (feature,
 workflow, setting category, install path, CLI/dev command, subsystem):
 
 - **User-facing** — add or extend page(s) under `docs/src/**` outside
-  `contributing/`, list them in `docs/src/SUMMARY.md`, and run POT sync per
-  [`docs/REVIEW.md`](docs/REVIEW.md).
+  `contributing/` and `investigations/`, and list them in
+  `docs/src/navigation.json`. Crowdin gets the English Markdown on the next
+  push to `main` or `master`; see [`docs/REVIEW.md`](docs/REVIEW.md).
 - **Contributor/dev** — add or extend page(s) under `docs/src/contributing/**`
-  (and `SUMMARY.md`); follow tone in [`docs/AGENTS.md`](docs/AGENTS.md).
-  Wrap pages in `<!-- i18n:skip-start -->` / `<!-- i18n:skip-end -->`.
-  POT sync is not required for contributor-only changes.
+  (and `navigation.json`); follow tone in [`docs/AGENTS.md`](docs/AGENTS.md).
+  No translation-file update is needed.
 - Prefer extending an existing page when the change is a small addition to an
   existing topic. Add a new page when it is a distinct workflow users or
   contributors must discover.

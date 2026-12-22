@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Reading IP and ESSID via dhcpcd-dbus
 
@@ -161,5 +160,3 @@ method return …
 ```
 
 Prefer the SSID from `ListNetworks` for display.
-
-<!-- i18n:skip-end -->

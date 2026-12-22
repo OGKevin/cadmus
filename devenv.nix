@@ -31,7 +31,13 @@ let
   # enter. Renovate bumps it with the website's fumadocs packages (renovate.jsonc,
   # group `fumadocs`). The skill first shipped in this release, so it can be
   # ahead of website/package-lock.json.
-  fumadocsVersion = "16.20.4";
+  fumadocsVersion = "17.0.4";
+
+  # Guide translation tool versions; Renovate keeps these in sync with
+  # website/scripts/install-translate-toolkit.sh (renovate.jsonc, group
+  # `translate-toolkit`).
+  translateToolkitVersion = "3.21.4";
+  markdownItPyVersion = "4.4.0";
 
   openHtml =
     path:
@@ -197,6 +203,39 @@ let
       doCheck = false;
     };
 
+  # Translate Toolkit and markdown-it-py for the guide translation scripts.
+  # Renovate bumps the version variables above only; after a bump, refresh each
+  # `hash` from the nix error. The fetcher `name` includes the version so Nix
+  # cannot silently reuse a cached `source` when a bump keeps a stale hash.
+  markdown-it-py = pkgs.python3Packages.markdown-it-py.overridePythonAttrs (old: {
+    version = markdownItPyVersion;
+    src = pkgs.fetchFromGitHub {
+      owner = "executablebooks";
+      repo = "markdown-it-py";
+      tag = "v${markdownItPyVersion}";
+      name = "markdown-it-py-${markdownItPyVersion}-source";
+      hash = "sha256-h4j7N8Rorqgs9mS/7hMdkFawCIbuw59fhfx96CmxrEo=";
+    };
+  });
+
+  translate-toolkit = pkgs.python3Packages.toPythonApplication (
+    pkgs.python3Packages.translate-toolkit.overridePythonAttrs (old: {
+      version = translateToolkitVersion;
+      src = pkgs.fetchFromGitHub {
+        owner = "translate";
+        repo = "translate";
+        tag = translateToolkitVersion;
+        name = "translate-toolkit-${translateToolkitVersion}-source";
+        hash = "sha256-C6+QPspW50z/LGvPXbLrBBBOdlO+3C4Y4v4TH0gHY6M=";
+      };
+      dependencies = (old.dependencies or [ ]) ++ [ markdown-it-py ];
+      optional-dependencies = (old.optional-dependencies or { }) // {
+        markdown = [ markdown-it-py ];
+        yaml = (old.optional-dependencies.yaml or [ ]) ++ [ pkgs.python3Packages.babel ];
+      };
+    })
+  );
+
   # Linaro GCC toolchain for Kobo - same as used by Kobo Reader
   # https://github.com/kobolabs/Kobo-Reader/blob/master/toolchain/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabihf.tar.xz
   # On macOS, we download the Darwin-compatible Linaro compiler from Google Drive.
@@ -241,57 +280,6 @@ let
     dontStrip = isDarwin;
   };
 
-  # Custom mdbook-epub from specific commit
-  mdbook-epub-custom = pkgs.rustPlatform.buildRustPackage rec {
-    pname = "mdbook-epub";
-    version = "21a1c813";
-
-    src = pkgs.fetchFromGitHub {
-      owner = "Michael-F-Bryan";
-      repo = "mdbook-epub";
-      rev = "21a1c8134134201a2d555313447c96e56e2a8996";
-      hash = "sha256-7QxIggAioJ92iCPCxs2ZwtML3OtCcg0h2/kvTNMB/pw=";
-    };
-
-    cargoHash = "sha256-yxB1PMbc7Ck+PEAm/v/BrC6xMTi6jb1uLH++/whiKFU=";
-
-    nativeBuildInputs = [ pkgs.pkg-config ];
-
-    buildInputs = [ pkgs.bzip2 ];
-
-    # Tests are broken upstream
-    doCheck = false;
-  };
-
-  mdbook-i18n-helpers-custom = pkgs.rustPlatform.buildRustPackage {
-    pname = "mdbook-i18n-helpers";
-    version = "0.4.0-ogkevin";
-
-    # Nix cannot use the git submodule checkout here. Pin the same commit as
-    # thirdparty/mdbook-i18n-helpers via fetchFromGitHub; Renovate keeps rev in
-    # sync with the submodule — update hash (and cargoHash if needed).
-    src = pkgs.fetchFromGitHub {
-      owner = "ogkevin";
-      repo = "mdbook-i18n-helpers";
-      rev = "0ddd35244156456c0a1a785306b8ecf469a067f6";
-      hash = "sha256-AE2JTIO8fgGshma6PDQTUBh12m2qaZdYoO7WiAw9iC8=";
-    };
-
-    # Use the below code with `devenv --impure` for local development
-    # src = builtins.path {
-    #   path = "${config.devenv.root}/thirdparty/mdbook-i18n-helpers";
-    #   name = "mdbook-i18n-helpers-src";
-    # };
-
-    cargoHash = "sha256-LG5au6TQK2XnLswr/fBLwE6hLfz9/YJQ5MOunvVRHZw=";
-    cargoBuildFlags = [
-      "-p"
-      "mdbook-i18n-helpers"
-    ];
-
-    doCheck = true;
-  };
-
   # Base ports only; devenv allocates upward from these when the manager runs
   # (and falls back to the base port otherwise). Every config, probe, env var
   # and banner below reads the resolved `.value`, so a port taken by another
@@ -303,7 +291,6 @@ let
   prometheusPorts = config.processes.prometheus.ports;
   otelPorts = config.processes.opentelemetry-collector.ports;
   websitePorts = config.processes.website.ports;
-  mdbookPorts = config.processes.mdbook.ports;
   storybookPorts = config.processes.storybook.ports;
 
   # The native manager publishes its pid here; a different pid means the
@@ -398,12 +385,7 @@ in
     pkgs.yamllint
     pkgs.check-jsonschema
 
-    pkgs.mdbook
-    mdbook-epub-custom
-    pkgs.mdbook-mermaid
-    mdbook-i18n-helpers-custom
     protoc-gen-connect-openapi
-    pkgs.gettext
 
     cargo-diff-tools
     pkgs.cargo-nextest
@@ -450,6 +432,7 @@ in
 
     pkgs.cargo-llvm-cov
     pkgs.python3Packages.diff-cover
+    translate-toolkit
     pkgs.xdg-utils
 
     # Linaro ARM cross-compilation toolchain (provides arm-linux-gnueabihf-* commands)
@@ -536,7 +519,6 @@ in
     PROMETHEUS_URL = "http://127.0.0.1:${toString prometheusPorts.main.value}";
     GRAFANA_URL = "http://127.0.0.1:${toString grafanaPorts.http.value}";
     WEBSITE_URL = "http://127.0.0.1:${toString websitePorts.http.value}";
-    MDBOOK_URL = "http://127.0.0.1:${toString mdbookPorts.http.value}";
     STORYBOOK_URL = "http://127.0.0.1:${toString storybookPorts.http.value}";
     NEXTEST_NO_TESTS = "pass";
 
@@ -1080,50 +1062,43 @@ in
       '';
     };
 
-    mdbook = {
-      cwd = "${config.devenv.root}/docs";
-      ports.http.allocate = 3002;
-
-      ready = {
-        initial_delay = 5;
-        failure_threshold = 10;
-        http.get = {
-          port = mdbookPorts.http.value;
-          path = "/";
-        };
-      };
-
-      # mdbook-mermaid skips any asset that already exists, so a file cut short
-      # by an interrupted install would never be repaired. Install into a
-      # scratch copy of the book and publish the asset with an atomic rename.
-      # The preview renders outside docs/book, which `docs:build` tracks.
-      exec = ''
-        set -e
-        stage=$(mktemp -d .mermaid-install.XXXXXX)
-        trap 'rm -rf -- "$stage"' EXIT
-        cp book.toml "$stage/"
-        mdbook-mermaid install "$stage"
-        mv -f -- "$stage/mermaid.min.js" mermaid.min.js
-        rm -rf -- "$stage"
-        trap - EXIT
-        exec mdbook serve --hostname 0.0.0.0 --port ${toString mdbookPorts.http.value} \
-          --dest-dir ${pkgs.lib.escapeShellArg "${config.devenv.state}/mdbook-preview"}
-      '';
-    };
   };
 
   # Tasks for building components with proper dependencies
   tasks = {
-    # Build documentation EPUB (required for embedded assets)
-    # Only rebuilds when docs files have changed (tracked via content hash)
-    "docs:build" = {
-      exec = "cadmuscli docs --mdbook-only";
+    # Install root npm dependencies (mmdc/puppeteer for guide diagrams)
+    "root:install" = {
+      exec = "cd ${config.devenv.root} && npm install";
       execIfModified = [
-        "docs/**/*.md"
-        "docs/book.toml"
-        "docs/book"
-        "docs/po"
+        "package.json"
+        "package-lock.json"
       ];
+      before = [ "devenv:enterShell" ];
+    };
+
+    # Build the embedded documentation EPUB from the Markdown sources
+    # Only rebuilds when its inputs have changed (tracked via content hash)
+    "docs:build" = {
+      exec = "cadmuscli docs --epub-only";
+      execIfModified = [
+        "docs/**"
+        "CHANGELOG.md"
+        "build-scripts/**/*.md"
+        "contrib/Settings-sample.toml"
+        "crates/core/tests/encryption_examples/**"
+        "website/lib/guide/**"
+        "website/scripts/build-epub.mjs"
+        "website/scripts/build-guide-diagrams.mjs"
+        "website/components/guide/media/diagram-id.mjs"
+        "website/package.json"
+        "website/package-lock.json"
+        "package.json"
+        "package-lock.json"
+        "scripts/install-chrome-headless-shell.mjs"
+        "Cargo.lock"
+        "xtask/src/tasks/docs.rs"
+      ];
+      after = [ "root:install" "website:install" ];
     };
 
     # Build for Kobo with cross-compilation
@@ -1235,7 +1210,7 @@ in
 
   # Scripts are simple aliases that invoke cadmuscli commands
   scripts = {
-    # Build complete documentation website (mdBook + Cargo docs + Next.js)
+    # Build complete documentation website (Cargo docs + Next.js)
     cadmus-docs-build.exec = ''
       cadmuscli docs
     '';
@@ -1248,10 +1223,6 @@ in
 
     cadmus-storybook.exec = ''
       exec devenv --profile slim up storybook
-    '';
-
-    cadmus-docs-mdbook.exec = ''
-      exec devenv --profile slim up mdbook
     '';
 
     # `--wait` returns when processes are settled; check phases below to gate
@@ -1284,7 +1255,7 @@ in
       echo "URLs:"
       for name in \
         OTEL_EXPORTER_OTLP_ENDPOINT PYROSCOPE_SERVER_URL LOKI_URL TEMPO_URL \
-        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL MDBOOK_URL STORYBOOK_URL; do
+        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL STORYBOOK_URL; do
         printf '  %-26s %s\n' "$name" "$(printenv "$name" || true)"
       done
       echo ""
@@ -1292,7 +1263,7 @@ in
       echo "Processes:"
       for name in \
         opentelemetry-collector tempo loki prometheus pyroscope grafana \
-        website storybook mdbook; do
+        website storybook; do
         if detail=$(devenv processes status "$name" 2>&1); then
           phase=$(printf '%s\n' "$detail" | sed -n 's/^Phase: *//p')
           printf '  %-26s %s\n' "$name" "$phase"
@@ -1328,7 +1299,6 @@ in
       check grafana "$GRAFANA_URL/api/health"
       check website "$WEBSITE_URL/"
       check storybook "$STORYBOOK_URL/"
-      check mdbook "$MDBOOK_URL/"
 
       if [ "$(manager_pid)" != "''${CADMUS_DEVENV_MANAGER_PID-}" ]; then
         echo "cadmus-process-status: the process manager was replaced while reporting, so the URLs above may be stale; rerun cadmus-process-status" >&2
@@ -1463,15 +1433,6 @@ in
       cadmuscli run-emulator --features telemetry,test
     '';
 
-    # Extract translatable strings from documentation
-    cadmus-translate.exec = ''
-      echo "Extracting translatable strings from documentation..."
-      MDBOOK_OUTPUT='{"xgettext": {}}' mdbook build -d $DEVENV_ROOT/docs/po $DEVENV_ROOT/docs
-      echo ""
-      echo "Updated docs/po/messages.pot"
-      echo "Translate on Crowdin: https://crowdin.com/project/cadmus"
-    '';
-
     # Run instrumented tests; writes target/coverage/lcov.info
     cadmus-test-coverage.exec = ''
       cd "$DEVENV_ROOT"
@@ -1522,7 +1483,6 @@ in
     echo "  cadmus-docs-build     - Build complete documentation portal"
     echo "  cadmus-docs-preview   - wrangler dev for website/out (Workers, matches CI)"
     echo "  cadmus-docs-serve     - Serve website locally ($WEBSITE_URL)"
-    echo "  cadmus-translate      - Regenerate docs/po/messages.pot (translations on Crowdin)"
     echo "  cadmuscli run-emulator - Run the emulator${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
     echo "  cargo test            - Run tests${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
     echo ""
@@ -1593,7 +1553,6 @@ in
     echo "Docs site:"
     echo "  cadmus-docs-serve        - Next dev server ($WEBSITE_URL)"
     echo "  cadmus-storybook         - Storybook ($STORYBOOK_URL)"
-    echo "  cadmus-docs-mdbook       - mdBook preview ($MDBOOK_URL)"
     echo ""
     echo "Build cache (sccache, incremental compilation disabled):"
     echo "  cadmus-sccache        - stats|reset|restart|log"
@@ -1648,6 +1607,7 @@ in
         excludes = [
           ".sqlx/**"
           "doc/**"
+          "docs/i18n/**"
         ];
         formatter = {
           # treefmt-nix supplies -w, -i (via programs.shfmt.indent_size) and

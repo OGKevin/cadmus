@@ -370,6 +370,7 @@ async fn complete_start(
             listener,
             serve::ListenConfig {
                 token: Some(token),
+                locale,
                 site_root: Some(root),
                 scope: serve::Scope::Public,
                 file_root,

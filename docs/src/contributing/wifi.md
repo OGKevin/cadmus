@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # WiFi Leases
 
@@ -68,5 +67,3 @@ up. Block only when the device is offline **and**
 - <a href="/api/cadmus_core/settings/enum.WifiMode.html">`WifiMode`</a>
 - <a href="/api/cadmus_macros/attr.lease.html">`#[lease]`</a>
 - User guide: [WiFi](../wifi.md)
-
-<!-- i18n:skip-end -->

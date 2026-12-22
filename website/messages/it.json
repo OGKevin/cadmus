@@ -30,7 +30,7 @@
     }
   },
   "footer": {
-    "poweredBy": "{year} Camus — realizzato con <nextjs>Next.js</nextjs>, <mdbook>mdBook</mdbook>, <Kumo>Kumo</kumo> e <storybook>storybook.</storybook>"
+    "poweredBy": "{year} Camus — realizzato con <nextjs>Next.js</nextjs>, <fumadocs>Fumadocs</fumadocs>, <kumo>Kumo</kumo> e <storybook>storybook.</storybook>"
   },
   "notFound": {
     "message": "Pagina non trovata.",
@@ -39,5 +39,52 @@
   "language": {
     "name": "Inglese",
     "change": "Cambia lingua"
+  },
+  "guide": {
+    "sections": {
+      "userGuide": "Guida per l'utente",
+      "contributorGuide": "Guida Dei Collaboratori",
+      "architectureDecisions": "Decisioni sull'Architettura",
+      "investigations": "Indagini"
+    },
+    "pageLabels": {
+      "overview": "Sommario",
+      "manuallyInstallPrBuilds": "Installazione manuale builds PR",
+      "usingWithKFMon": "Utilizzo con KFMon",
+      "importing": "Importa",
+      "developmentEnvironment": "Sviluppo dell'ambiente",
+      "patchTiers": "Livelli patch",
+      "ssh": "SSH",
+      "logs": "Logs",
+      "forDevelopers": "Per gli sviluppatori",
+      "index": "Indice",
+      "intro": "Introduzione",
+      "thirdPartyLibraries": "Librerie di terze parti",
+      "sqlite": "SQLite3",
+      "benchmarks": "Parametro di riferimento",
+      "codeStyle": "Regole di scrittura codice e controllo",
+      "eventSystem": "Sistema di Eventi",
+      "inputPipeline": "Sequenza di Input",
+      "wifiLeases": "Assegna Ip WiFi",
+      "device": "Dispositivo",
+      "timeAndRtc": "Ora ed RTC",
+      "suspend": "Sospendi",
+      "suspendOrchestrator": "Sospendi orchestratore",
+      "softSuspend": "Sospensione Soft",
+      "inhibitor": "Inibitore",
+      "koboSuspend": "Sospendi Kobo",
+      "logging": "Accesso",
+      "tracing": "Tracciamento",
+      "profiling": "Profilo",
+      "website": "Sito Web",
+      "userGuide": "Guida Utente",
+      "translations": "Traduzioni",
+      "libraryDatabase": "Database Libreria",
+      "runtimeMigrations": "Migrazioni Runtime",
+      "adr0001": "0001: Dispositivo Async I/O con gestione eventi seriali",
+      "dhcpIpChanges": "Modifiche all'indirizzo IP DHCP su WiFi Toggle",
+      "dhcpcdDbusNetworkInfo": "Lettura IP ed ESSID tramite dhcpcd-dbus",
+      "autosleepWakeLock": "Sospendere in modalità soft tramite autosleep e wake_lock"
+    }
   }
 }

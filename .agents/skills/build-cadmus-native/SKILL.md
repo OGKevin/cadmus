@@ -19,11 +19,11 @@ generate it before any command that compiles `cadmus-core`, including
 `cadmuscli run-emulator` builds a missing EPUB automatically:
 
 ```bash
-cadmuscli docs --mdbook-only
+cadmuscli docs --epub-only
 ```
 
-This uses the devenv-provided documentation tools (see the `docs` skill); it
-does not install them. Rerun it after documentation changes.
+See the `docs` skill for its tools and npm dependencies; it does not install
+them. Rerun it after documentation changes.
 
 ### Custom SQLite
 

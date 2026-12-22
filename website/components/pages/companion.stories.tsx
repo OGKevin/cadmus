@@ -56,25 +56,26 @@ export const Instructions: Story = {
     expect(canvas.getByRole("button", { name: "Home" })).toBeVisible();
     expect(canvas.queryByText("Device name")).toBeNull();
 
-    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
-    await userEvent.click(canvas.getByRole("menuitem", { name: "Settings" }));
-    await waitFor(() => expect(window.location.hash).toBe("#settings"));
-    expect(instruction).toBeVisible();
-
-    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
-    await userEvent.click(canvas.getByRole("menuitem", { name: "Logs" }));
-    await waitFor(() => expect(window.location.hash).toBe("#logs"));
-    expect(instruction).toBeVisible();
-
-    await userEvent.click(canvas.getByRole("button", { name: "Home" }));
-    await waitFor(() => expect(window.location.hash).toBe(""));
-    expect(instruction).toBeVisible();
-
-    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
-    await userEvent.click(canvas.getByRole("menuitem", { name: "Logs" }));
-    await waitFor(() => expect(window.location.hash).toBe("#logs"));
-    window.history.back();
-    await waitFor(() => expect(window.location.hash).toBe(""));
+    const trigger = canvas.getByRole("button", {
+      name: "Companion, switch area",
+    });
+    await userEvent.click(trigger);
+    await waitFor(() =>
+      expect(within(document.body).getByRole("menu")).toBeVisible(),
+    );
+    const menu = within(document.body);
+    expect(menu.queryByRole("menuitem", { name: "Settings" })).toBeNull();
+    expect(menu.queryByRole("menuitem", { name: "Logs" })).toBeNull();
+    expect(menu.queryByRole("menuitem", { name: "OTA update" })).toBeNull();
+    expect(menu.getByRole("menuitem", { name: "Docs" })).toHaveAttribute(
+      "href",
+      "/en/guide/",
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(within(document.body).queryByRole("menu")).toBeNull(),
+    );
+    await waitFor(() => expect(trigger).toHaveFocus());
     expect(instruction).toBeVisible();
     await settle();
   },

@@ -1,0 +1,155 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/ui/dictionary.md
+msgid "Dictionary"
+msgstr "Vocabolario"
+
+#: docs/src/ui/dictionary.md
+msgid "Look up word definitions while you read. Dictionaries are stored on your device and work without an internet connection once downloaded."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "[!IMPORTANT] Download a dictionary first — see [Dictionaries](settings/dictionaries.md) for how to install one."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Looking Up Words While Reading"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Long press on a word"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap and hold a word until it highlights."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Keep holding a moment longer until the dictionary opens with that word."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "From a text selection"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap and hold a word want to define."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "When the word highlights, a menu opens"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap **Define**."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Opening the Dictionary App"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "You can also open the dictionary on its own:"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Main Menu → Applications → Dictionary"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "The search field is focused automatically so you can type a word right away."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Searching for a Word"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap the search bar at the top of the screen."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Type the word you want to look up."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Press **Return**."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "To type accented characters, see the [Keyboard](keyboard.md) guide."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Reading Results"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Definitions may span more than one screen. To move between pages:"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Swipe left or right, or"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap the arrow icons in the bottom bar, or"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap the left or right half of the definition area."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "To look up another word from a definition:"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap a cross-reference link, or"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Long-press a word in the definition text."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Choosing Which Dictionary to Search"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap the label in the bottom bar to pick a specific dictionary or **All**."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "When you open the dictionary from the reader, Cadmus may already pick a dictionary that matches the book's language."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Fuzzy Search"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "If you are not sure how a word is spelled:"
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Tap the search icon."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Toggle **Fuzzy**."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "Cadmus will also match words that differ by one letter."
+msgstr ""

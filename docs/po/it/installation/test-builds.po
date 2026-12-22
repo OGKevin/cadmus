@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/test-builds.md
+msgid "Test builds"
+msgstr "Versioni di test"
+
+#: docs/src/installation/test-builds.md
+msgid "First-time install"
+msgstr "Installazione iniziale"
+
+#: docs/src/installation/test-builds.md
+msgid "Open the [Cadmus GitHub Actions page](https://github.com/OGKevin/cadmus/actions/workflows/cargo.yml)."
+msgstr "Apri la pagina [Cadmus GitHub Action](https://github.com/OGKevin/cadmus/actions/workflows/cargo.yml)."
+
+#: docs/src/installation/test-builds.md
+msgid "Select the run for the change you want to test."
+msgstr "Selezionare l'esecuzione per la modifica che si desidera testare."
+
+#: docs/src/installation/test-builds.md
+msgid "Download the package that matches your setup:"
+msgstr "Scarica il pacchetto che corrisponde alla tua configurazione:"
+
+#: docs/src/installation/test-builds.md
+msgid "`cadmus-kobo-test-<suffix>` — test build only"
+msgstr "`cadmus-kobo-test-<suffix>` — solo build di test"
+
+#: docs/src/installation/test-builds.md
+msgid "`cadmus-kobo-nm-test-<suffix>` — test build + NickelMenu ![Download from GitHub Actions](./screenshots/artifacts.png)"
+msgstr "`cadmus-kobo-nm-test-tracing-<suffix>` — stesso, più NickelMenu ![Scarica da GitHub Actions](./screenshots/artifacts.png)"
+
+#: docs/src/installation/test-builds.md
+msgid "Extract the download if your browser saved it as a zip."
+msgstr "Estrai dal file di download se il tuo browser lo ha salvato come zip."
+
+#: docs/src/installation/test-builds.md
+msgid "Rename the package to `KoboRoot.tgz`."
+msgstr "Rinomina il file scaricato in `KoboRoot.tgz`."
+
+#: docs/src/installation/test-builds.md
+msgid "Copy that renamed file to: `/mnt/onboard/.kobo/KoboRoot.tgz`"
+msgstr "Copia questo file rinominato in `/mnt/onboard/.kobo/KoboRoot.tgz` sul dispositivo"
+
+#: docs/src/installation/test-builds.md
+msgid "Eject the device and reboot."
+msgstr "Espelli il dispositivo e riavvia."
+
+#: docs/src/installation/test-builds.md
+msgid "[!NOTE] Test packages such as `KoboRoot-test.tgz` and `KoboRoot-nm-test.tgz` must be renamed to `KoboRoot.tgz` before you copy them to your Kobo."
+msgstr "[!NOTE] I pacchetti di prova come `KoboRoot-test.tgz` e `KoboRoot-nm-test.tgz` devono essere rinominati in `KoboRoot.tgz` prima di copiarli nel tuo Kobo."
+
+#: docs/src/installation/test-builds.md
+msgid "[!NOTE] Runs also include `cadmus-kobo-test-tracing-<suffix>` (and a NickelMenu variant). That is a debug package with extra diagnostics. Install it the same way over USB. Wireless updates will not install it."
+msgstr "[!NOTE] Le corse includono anche `cadmus-kobo-test-tracing-<suffix>` (e una variante NickelMenu). Questo è un pacchetto di debug con diagnostica extra. Installarlo allo stesso modo su USB. Gli aggiornamenti wireless non lo installeranno."
+
+#: docs/src/installation/test-builds.md
+msgid "Updating an existing test build"
+msgstr "Aggiornamento di una versione di test esistente"
+
+#: docs/src/installation/test-builds.md
+msgid "Use the OTA feature to download updates from a PR number directly on your device. This lets you test changes without connecting to a computer."
+msgstr "Usa la funzione OTA per scaricare gli aggiornamenti da un numero PR direttamente sul tuo dispositivo. Questo ti permette di testare le modifiche senza connetterti a un computer."
+
+#: docs/src/installation/test-builds.md
+msgid "Switching builds"
+msgstr "Cambia build"
+
+#: docs/src/installation/test-builds.md
+msgid "When both the main and test builds are installed, open the Exit menu and choose **Switch to Test** or **Switch to Main**. Cadmus hands off to the other install without going through Nickel. Quit still returns you to Nickel as usual."
+msgstr "Quando sono installate sia le build principali che quelle di test, apri il menu Esci e scegli **Passa a Test** o **Passa a Principale**. Cadmus mani all'altra installazione senza passare attraverso Nickel. Esci ritorna ancora a Nickel come al solito."

@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # kx122 interrupt latch after deep sleep
 
@@ -63,5 +62,3 @@ merely waking while tilted is not.
 - [kx122 driver](https://github.com/RohmSemiconductor/Linux-Kernel-Input-Drivers/blob/master/driver/kx122/kx122.c)
 - [kx122 register map](https://github.com/RohmSemiconductor/Linux-Kernel-Input-Drivers/blob/master/driver/kx122/kx122_registers.h)
 - [KX122-1037 datasheet](https://www.rohm.com/documents/11303/1178431/KX122-1037.pdf)
-
-<!-- i18n:skip-end -->

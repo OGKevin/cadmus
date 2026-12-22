@@ -1,0 +1,71 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/installation/test-builds.md
+msgid "Test builds"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "First-time install"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Open the [Cadmus GitHub Actions page](https://github.com/OGKevin/cadmus/actions/workflows/cargo.yml)."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Select the run for the change you want to test."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Download the package that matches your setup:"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "`cadmus-kobo-test-<suffix>` — test build only"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "`cadmus-kobo-nm-test-<suffix>` — test build + NickelMenu ![Download from GitHub Actions](./screenshots/artifacts.png)"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Extract the download if your browser saved it as a zip."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Rename the package to `KoboRoot.tgz`."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Copy that renamed file to: `/mnt/onboard/.kobo/KoboRoot.tgz`"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Eject the device and reboot."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "[!NOTE] Test packages such as `KoboRoot-test.tgz` and `KoboRoot-nm-test.tgz` must be renamed to `KoboRoot.tgz` before you copy them to your Kobo."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "[!NOTE] Runs also include `cadmus-kobo-test-tracing-<suffix>` (and a NickelMenu variant). That is a debug package with extra diagnostics. Install it the same way over USB. Wireless updates will not install it."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Updating an existing test build"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Use the OTA feature to download updates from a PR number directly on your device. This lets you test changes without connecting to a computer."
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "Switching builds"
+msgstr ""
+
+#: docs/src/installation/test-builds.md
+msgid "When both the main and test builds are installed, open the Exit menu and choose **Switch to Test** or **Switch to Main**. Cadmus hands off to the other install without going through Nickel. Quit still returns you to Nickel as usual."
+msgstr ""

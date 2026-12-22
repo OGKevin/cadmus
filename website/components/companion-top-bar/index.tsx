@@ -1,48 +1,47 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { DocsMenu } from "@/components/docs-menu/index";
+import { AreaSwitcher } from "@/components/area-switcher/index";
 import { LanguageSwitcher } from "@/components/language-switcher/index";
 
+export type CompanionTopBarView = "home" | "settings" | "logs" | "ota";
+
 export function CompanionTopBar({
-  settingsCurrent,
-  logsCurrent,
-  otaCurrent,
+  view,
   version,
   onHome,
   onSettings,
   onLogs,
   onOta,
+  deviceConnected = false,
 }: {
-  settingsCurrent: boolean;
-  logsCurrent: boolean;
-  otaCurrent: boolean;
+  view: CompanionTopBarView;
   version: string;
   onHome: () => void;
   onSettings: () => void;
   onLogs: () => void;
   onOta: () => void;
+  deviceConnected?: boolean;
 }) {
   const t = useTranslations("companion");
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center border-b border-kumo-line bg-kumo-base px-4">
+    <header className="sticky top-0 z-20 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-kumo-line bg-kumo-base px-4">
+      <div className="flex min-w-0 items-center">
+        <AreaSwitcher
+          current={view === "home" ? "companion" : view}
+          onSelect={{ settings: onSettings, logs: onLogs, ota: onOta }}
+          deviceConnected={deviceConnected}
+        />
+      </div>
       <button
         type="button"
-        className="absolute left-1/2 -translate-x-1/2 text-sm font-medium"
+        className="whitespace-nowrap text-sm font-medium"
         onClick={onHome}
       >
         {version ? `Cadmus ${version}` : t("home")}
       </button>
-      <DocsMenu
-        settingsCurrent={settingsCurrent}
-        onSettings={onSettings}
-        logsCurrent={logsCurrent}
-        onLogs={onLogs}
-        otaCurrent={otaCurrent}
-        onOta={onOta}
-      />
-      <div className="ml-auto">
+      <div className="flex min-w-0 items-center justify-end">
         <LanguageSwitcher />
       </div>
     </header>

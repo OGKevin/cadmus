@@ -1,13 +1,11 @@
 [global]
 disable = ["MD013", "MD028", "MD033", "MD041", "MD076"]
+exclude = ["docs/i18n/**"]
 # MD013: long lines in contributor docs
 # MD028: blank line in blockquote
-# MD033: inline HTML (mdBook links, i18n comments)
+# MD033: inline HTML
 # MD041: YAML frontmatter in .agents/skills/*.md
 # MD076: blank lines between list items — conflicts with i18n-nested lists
-
-[per-file-ignores]
-"docs/src/SUMMARY.md" = ["MD025"]
 
 [MD060]
 enabled = true

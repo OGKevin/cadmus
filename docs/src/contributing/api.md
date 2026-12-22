@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # API
 
@@ -68,5 +67,3 @@ gRPC over HTTP/2 with prior knowledge.
 - <a href="/api/cadmus_api_proto/cadmus/api/shared/v1/index.html">`cadmus.api.shared.v1`</a>
 - [mDNS](mdns.md)
 - [WiFi Leases](wifi.md)
-
-<!-- i18n:skip-end -->

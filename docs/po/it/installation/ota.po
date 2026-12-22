@@ -1,0 +1,187 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/ota.md
+msgid "OTA updates"
+msgstr "Aggiornamenti OTA"
+
+#: docs/src/installation/ota.md
+msgid "Once Cadmus is installed, you can update it wirelessly without connecting to a computer. The OTA (Over-The-Air) feature downloads updates directly from GitHub."
+msgstr "Una volta che Cadmus è stato installato, è possibile aggiornarlo in modalità wireless senza connettersi a un computer. La funzione OTA (Over-The-Air) scarica gli aggiornamenti direttamente da GitHub."
+
+#: docs/src/installation/ota.md
+msgid "What you need"
+msgstr "Cosa ti serve"
+
+#: docs/src/installation/ota.md
+msgid "A WiFi connection"
+msgstr "Una connessione WiFi"
+
+#: docs/src/installation/ota.md
+msgid "At least **20% battery** — Cadmus refuses to start an update below this level (the same floor Kobo firmware uses before installing an update package)"
+msgstr "Almeno **20% di batteria** — Cadmus si rifiuta di avviare un aggiornamento al di sotto di questo livello (il firmware Kobo utilizza lo stesso piano prima di installare un pacchetto di aggiornamento)"
+
+#: docs/src/installation/ota.md
+msgid "During an update"
+msgstr "Durante un aggiornamento"
+
+#: docs/src/installation/ota.md
+msgid "While Cadmus downloads and installs an update, the **status LED pulses** when one is available. Sleep, power-off, and reboot are blocked until the update finishes, fails, or you cancel the download. See [Soft Suspend](../soft-suspend.md#status-led-indicator) for how this relates to the steady LED used for soft suspend."
+msgstr "Mentre Cadmus scarica e installa un aggiornamento, i **impulsi LED di stato** quando uno è disponibile. Sospendi, spegnimento e riavvio vengono bloccati fino a quando l'aggiornamento finisce, fallisce, o si annulla il download. Vedi [Soft Suspend](../soft-suspend.md#status-led-indicator) per come questo si riferisce al LED costante utilizzato per la sospensione morbida."
+
+#: docs/src/installation/ota.md
+msgid "Authentication"
+msgstr "Autenticazione"
+
+#: docs/src/installation/ota.md
+msgid "Main branch and PR builds require a GitHub account. Stable releases are public and need no authentication."
+msgstr "Le versioni principali di branch e PR richiedono un account GitHub. Le versioni stabili sono pubbliche e non necessitano di autenticazione."
+
+#: docs/src/installation/ota.md
+msgid "The first time you request a main branch or PR build, Cadmus will show a screen with a URL and a short code:"
+msgstr "La prima volta che si richiede un ramo principale o PR build, Cadmus mostrerà uno schermo con un URL e un breve codice:"
+
+#: docs/src/installation/ota.md
+msgid "Go to the URL shown on screen"
+msgstr "Vai all'URL mostrato sullo schermo"
+
+#: docs/src/installation/ota.md
+msgid "Enter the code shown on your device"
+msgstr "Inserisci il codice mostrato sul tuo dispositivo"
+
+#: docs/src/installation/ota.md
+msgid "Sign in to GitHub and approve the request"
+msgstr "Accedi a GitHub e approva la richiesta"
+
+#: docs/src/installation/ota.md
+msgid "Cadmus detects the approval automatically and starts the download. The token is saved to disk so you won't need to sign in again."
+msgstr "Cadmus rileva automaticamente l'approvazione e avvia il download. Il token viene salvato sul disco in modo che non sarà necessario accedere di nuovo."
+
+#: docs/src/installation/ota.md
+msgid "![ota-pick](./screenshots/ota-pick.png)"
+msgstr "![ota-pick](./screenshots/ota-pick.png)"
+
+#: docs/src/installation/ota.md
+msgid "![auth](./screenshots/device-auth.png)"
+msgstr "![auth](./screenshots/device-auth.png)"
+
+#: docs/src/installation/ota.md
+msgid "How to update"
+msgstr "Come aggiornare"
+
+#: docs/src/installation/ota.md
+msgid "Open **Main Menu → Check for Updates**. You'll see options for where to get the update from:"
+msgstr "Apri **Menù Principale → Controlla gli aggiornamenti**. Vedrai le opzioni da dove ottenere l'aggiornamento:"
+
+#: docs/src/installation/ota.md
+msgid "Source"
+msgstr "Sorgente"
+
+#: docs/src/installation/ota.md
+msgid "Description"
+msgstr "Descrizione"
+
+#: docs/src/installation/ota.md
+msgid "**Stable Release**"
+msgstr "**Versione Stabile**"
+
+#: docs/src/installation/ota.md
+msgid "Latest official release from GitHub"
+msgstr "Ultima versione ufficiale da GitHub"
+
+#: docs/src/installation/ota.md
+msgid "**Main Branch**"
+msgstr "**Ramo Principale**"
+
+#: docs/src/installation/ota.md
+msgid "Latest development build (most recent changes)"
+msgstr "Ultima generazione di sviluppo (cambiamenti più recenti)"
+
+#: docs/src/installation/ota.md
+msgid "**PR Build**"
+msgstr "**PR Build**"
+
+#: docs/src/installation/ota.md
+msgid "Test a specific pull request"
+msgstr "Test e richieste specifiche"
+
+#: docs/src/installation/ota.md
+msgid "[!NOTE] The _Stable Release_ option is not shown in test builds."
+msgstr "[!NOTE] L'opzione _Stable Release_ non è mostrata nelle build di test."
+
+#: docs/src/installation/ota.md
+msgid "From Companion"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "With Companion on, open **OTA update** instead. It lists the recent Pull requests with their Build status and hands the Build you pick to the e-reader, which then downloads and installs it as described below. See [Companion → OTA update](../companion.md#ota-update)."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Updating from the main branch"
+msgstr "Aggiornamento dal ramo principale"
+
+#: docs/src/installation/ota.md
+msgid "Select **Main Branch** to get the most recent development build. This includes changes that have been merged but not yet released officially."
+msgstr "Seleziona Main Branch per ottenere la build di sviluppo più recente. Include le modifiche già integrate ma non ancora rilasciate ufficialmente."
+
+#: docs/src/installation/ota.md
+msgid "If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process. See [Authentication](#authentication) for details."
+msgstr "Se non hai effettuato l'autenticazione prima, Cadmus ti guiderà attraverso il processo di accesso a GitHub. Vedi [Authentication](#authentication) per i dettagli."
+
+#: docs/src/installation/ota.md
+msgid "The update downloads from GitHub, installs automatically, and reboots the device to finish."
+msgstr "L'aggiornamento scarica da GitHub, si installa automaticamente, e riavvia il dispositivo al termine."
+
+#: docs/src/installation/ota.md
+msgid "Before that reboot, Cadmus removes the files it previously installed so the new package can replace them cleanly. Your custom fonts, icons, and other user-added files will be preserved."
+msgstr "Prima di quel riavvio, Cadmus rimuove i file precedentemente installati in modo che il nuovo pacchetto possa sostituirli in modo pulito. I caratteri personalizzati, le icone e gli altri file aggiunti dall'utente verranno conservati."
+
+#: docs/src/installation/ota.md
+msgid "Testing a pull request"
+msgstr "Verifica di una pull request"
+
+#: docs/src/installation/ota.md
+msgid "Select **PR Build** to try out a specific change before it's released. Enter the PR number when prompted. If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process. See [Authentication](#authentication) for details."
+msgstr "Seleziona **PR Build** per provare una modifica specifica prima che venga rilasciata. Inserisci il numero PR quando richiesto. Se non hai effettuato l'autenticazione prima, Cadmus ti guiderà attraverso il processo di accesso a GitHub. Vedi [Authentication](#authentication) per i dettagli."
+
+#: docs/src/installation/ota.md
+msgid "[!TIP] Find the PR number in the GitHub URL. For example, in `github.com/OGKevin/cadmus/pull/42` the PR number is **42**."
+msgstr "[!TIP] Trova il numero PR nell'URL di GitHub. Ad esempio, in `github.com/OGKevin/cadmus/pull/42` il numero PR è **42**."
+
+#: docs/src/installation/ota.md
+msgid "Normal vs test builds"
+msgstr "Versione Normale contro versione di Test"
+
+#: docs/src/installation/ota.md
+msgid "OTA works for both types of builds. The type you're currently using determines what gets installed:"
+msgstr "OTA funziona per entrambi i tipi di costruzioni. Il tipo che stai attualmente usando determina cosa viene installata:"
+
+#: docs/src/installation/ota.md
+msgid "**Normal builds** install `KoboRoot.tgz` into `/mnt/onboard/.adds/cadmus`"
+msgstr "**Normal builds** aggiorna il file `KoboRoot.tgz` in `/mnt/onboard/.adds/cadmus`"
+
+#: docs/src/installation/ota.md
+msgid "**Test builds** install `KoboRoot-test.tgz` into `/mnt/onboard/.adds/cadmus-tst`"
+msgstr "**Test builds** aggiornamento a `KoboRoot-test.tgz` in `/mnt/onboard/.adds/cadmus-tst`"
+
+#: docs/src/installation/ota.md
+msgid "See the [available packages](./index.md#available-packages) table for all options."
+msgstr "Vedi la tabella [pacchetti disponibili](./index.md#available-packages) per tutte le opzioni."
+
+#: docs/src/installation/ota.md
+msgid "First-time setup"
+msgstr "Prima configurazione"
+
+#: docs/src/installation/ota.md
+msgid "OTA only works for updating an existing installation. To install Cadmus for the first time, follow the [installation guide](./index.md) or the [test builds guide](./test-builds.md) to copy a KoboRoot file via USB."
+msgstr "OTA funziona solo per l'aggiornamento di un'installazione esistente. Per installare Cadmus per la prima volta, segui la [guida all'installazione](./index.md) o la [guida alla compilazione del test](./test-builds.md) per copiare un file KoboRoot tramite USB."

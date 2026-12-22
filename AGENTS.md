@@ -26,7 +26,7 @@ For workflows, load the matching skill from [`.agents/skills/`](.agents/skills/)
 | `dependency-updater`  | Fix failed Renovate/Dependabot dependency PRs               |
 | `sqlx`                | Regenerate `.sqlx/` after query macro changes               |
 | `docs`                | Build or preview the documentation site                     |
-| `translations-sync`   | Regenerate the translations POT after user-facing doc edits |
+| `translations-sync`   | Regenerate the guide translation templates after doc edits  |
 | `fetch-cadmus-logs`   | Look up Cadmus logs and traces by run ID                    |
 | `list-cadmus-devices` | Discover Cadmus devices on the LAN via mDNS                 |
 | `kumo-design`         | Design or review Kumo UI in `website/` (devenv installs it) |

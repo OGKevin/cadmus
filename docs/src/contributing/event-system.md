@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Event System
 
@@ -414,5 +413,3 @@ not retried; send it again once the OTA ends or the share is released. Internal
 | Direction        | View → Main loop                      | Child → Parent                  |
 | Unhandled events | Processed by main loop `match`        | Forwarded to hub                |
 | Use for          | Close, Focus, Notifications           | Submit, child-to-parent signals |
-
-<!-- i18n:skip-end -->

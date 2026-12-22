@@ -2,14 +2,16 @@ import type { Decorator, Meta, StoryObj } from "@storybook/nextjs-vite";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import { type ComponentProps, type ReactNode, useEffect } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import enMessages from "../../messages/en.json";
+import { GuideSearchDialog } from "../guide/search/dialog";
+import { fumadocsTranslations } from "@/lib/fumadocs-labels";
+import { guideSearchHotKey } from "@/lib/guide-search-hotkey";
 import { settle } from "@/lib/story-test";
 import "../../app/(explorer)/[locale]/explorer.css";
 import { ApiExplorer, type ApiExplorerApi } from "./index";
 import type { OpenAPISpec } from "./navigation";
 
-type Frame = "phone" | "desktop";
 type Args = ComponentProps<typeof ApiExplorer> & {
-  frame: Frame;
   fragment: string;
 };
 
@@ -131,35 +133,20 @@ function deviceApi(): ApiExplorerApi {
   });
 }
 
+const translations = fumadocsTranslations(
+  enMessages.guide as Parameters<typeof fumadocsTranslations>[0],
+  enMessages.guideSearch as Parameters<typeof fumadocsTranslations>[1],
+);
+
 const withFumadocs: Decorator = (Story) => (
   <RootProvider
-    search={{ enabled: false }}
+    search={{ SearchDialog: GuideSearchDialog, hotKey: guideSearchHotKey }}
+    i18n={{ translations }}
     theme={{ hotKey: false, attribute: ["class", "data-mode"] }}
   >
     <Story />
   </RootProvider>
 );
-
-const withFrame: Decorator = (Story, context) =>
-  context.args.frame === "desktop" ? (
-    <div className="mx-auto max-w-[1280px] overflow-hidden rounded-xl border border-kumo-line">
-      <div className="flex items-center gap-2 border-b border-kumo-line bg-kumo-tint px-4 py-2">
-        <span className="size-3 rounded-full bg-kumo-fill" />
-        <span className="size-3 rounded-full bg-kumo-fill" />
-        <span className="size-3 rounded-full bg-kumo-fill" />
-        <span className="ml-3 flex-1 rounded-md bg-kumo-base px-3 py-1 text-xs text-kumo-subtle">
-          http://cadmus.local/en/api-explorer/
-        </span>
-      </div>
-      <div className="p-8">
-        <Story />
-      </div>
-    </div>
-  ) : (
-    <div className="mx-auto max-w-[400px] rounded-[2.5rem] border-8 border-kumo-fill p-4">
-      <Story />
-    </div>
-  );
 
 function ClearHashOnUnmount({ children }: { children: ReactNode }) {
   useEffect(
@@ -200,22 +187,32 @@ const meta: Meta<Args> = {
   title: "ApiExplorer/Page",
   component: ApiExplorer,
   tags: ["visual"],
-  decorators: [withFumadocs, withFrame, withFragment],
+  decorators: [withFumadocs, withFragment],
   parameters: {
     layout: "fullscreen",
     pageChrome: true,
     siteHeader: false,
+    viewport: {
+      options: {
+        phone: {
+          name: "Phone",
+          styles: { width: "390px", height: "844px" },
+          type: "mobile",
+        },
+      },
+    },
   },
-  render: ({ frame, fragment, ...props }) => (
-    <ApiExplorer key={`${frame}-${fragment}`} api={props.api} />
+  beforeEach: () => {
+    window.localStorage.removeItem("cadmus-docs-sidebar");
+  },
+  render: ({ fragment, ...props }) => (
+    <ApiExplorer key={fragment} api={props.api} />
   ),
   args: {
-    frame: "desktop",
     fragment: "",
     api: apiWith({}),
   },
   argTypes: {
-    frame: { control: "inline-radio", options: ["phone", "desktop"] },
     fragment: { control: "text" },
     api: { control: false },
   },
@@ -225,15 +222,44 @@ export default meta;
 type Story = StoryObj<Args>;
 type Play = NonNullable<Story["play"]>;
 
-const phone = { frame: "phone" } as const;
+const phone = {
+  viewport: { value: "phone", isRotated: false },
+};
+
+function sidebarIn(canvasElement: HTMLElement) {
+  return canvasElement.querySelector<HTMLElement>('[data-sidebar="sidebar"]')!;
+}
 
 function operationLink(
   canvasElement: HTMLElement,
   fragment: string,
 ): HTMLElement | undefined {
-  return within(canvasElement)
-    .getAllByRole("link")
-    .find((link) => link.getAttribute("href") === `#${fragment}`);
+  const href = `#${fragment}`;
+  const sidebar = canvasElement.querySelector<HTMLElement>(
+    '[data-sidebar="sidebar"]',
+  );
+  return Array.from(
+    sidebar?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [],
+  ).find((link) => link.getAttribute("href") === href);
+}
+
+async function openNavigation(canvasElement: HTMLElement) {
+  if (!window.matchMedia("(max-width: 767px)").matches) return;
+  await waitFor(() => {
+    expect(sidebarIn(canvasElement)).toHaveAttribute("data-mobile", "true");
+  });
+  const sidebar = sidebarIn(canvasElement);
+  if (sidebar.getAttribute("data-state") === "expanded") return;
+  const topbar =
+    canvasElement.querySelector<HTMLElement>("header.docs-topbar")!;
+  await userEvent.click(
+    within(topbar).getByRole("button", {
+      name: enMessages.guide.openNavigation,
+    }),
+  );
+  await waitFor(() => {
+    expect(sidebarIn(canvasElement)).toHaveAttribute("data-state", "expanded");
+  });
 }
 
 async function findOperationLink(canvasElement: HTMLElement, fragment: string) {
@@ -243,6 +269,22 @@ async function findOperationLink(canvasElement: HTMLElement, fragment: string) {
     expect(found).toBeDefined();
   });
   return found!;
+}
+
+/** Code samples render plain first and are coloured once Shiki has loaded. */
+async function codeHighlighted(canvasElement: HTMLElement) {
+  await waitFor(
+    () => {
+      const samples = Array.from(
+        canvasElement.querySelectorAll<HTMLElement>("figure code"),
+      );
+      expect(samples.length).toBeGreaterThan(0);
+      for (const sample of samples) {
+        expect(sample.querySelector('[style*="--shiki"]')).not.toBeNull();
+      }
+    },
+    { timeout: 5000 },
+  );
 }
 
 const loadingPlay: Play = async ({ canvasElement }) => {
@@ -271,6 +313,55 @@ const overviewPlay: Play = async ({ canvasElement }) => {
   expect(
     await canvas.findByRole("heading", { level: 1, name: "Cadmus API" }),
   ).toBeVisible();
+  const isPhone = window.matchMedia("(max-width: 767px)").matches;
+  await waitFor(() => {
+    const sidebar = sidebarIn(canvasElement);
+    expect(sidebar).toBeTruthy();
+    if (isPhone) {
+      expect(sidebar).toHaveAttribute("data-mobile", "true");
+      expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    } else {
+      expect(sidebar).not.toHaveAttribute("data-mobile");
+      expect(sidebar).toHaveAttribute("data-state", "expanded");
+    }
+  });
+  const sidebar = sidebarIn(canvasElement);
+  expect(
+    within(canvasElement).getByRole("button", {
+      name: "API explorer, switch area",
+    }),
+  ).toBeVisible();
+  if (!isPhone) {
+    const layout = canvasElement.querySelector<HTMLElement>("#nd-docs-layout")!;
+    expect(
+      Math.abs(
+        sidebar.getBoundingClientRect().left -
+          layout.getBoundingClientRect().left,
+      ),
+    ).toBeLessThanOrEqual(1);
+  }
+  if (isPhone) {
+    const topbar =
+      canvasElement.querySelector<HTMLElement>("header.docs-topbar")!;
+    expect(
+      Math.abs(
+        topbar.getBoundingClientRect().width -
+          document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+  }
+  const column = canvasElement.querySelector<HTMLElement>(
+    "[class*='grid-area:main']",
+  );
+  expect(column).not.toBeNull();
+  expect(column!.getBoundingClientRect().width).toBeLessThanOrEqual(900);
+  const rootStyle = getComputedStyle(document.documentElement);
+  expect(rootStyle.getPropertyValue("--color-fd-background").trim()).toBe(
+    rootStyle.getPropertyValue("--color-kumo-base").trim(),
+  );
+  expect(rootStyle.getPropertyValue("--color-fd-foreground").trim()).toBe(
+    rootStyle.getPropertyValue("--text-color-kumo-default").trim(),
+  );
   expect(canvas.getByText("Version v0.12.0")).toBeVisible();
   expect(
     canvas.getByText(
@@ -299,16 +390,51 @@ const overviewPlay: Play = async ({ canvasElement }) => {
   expect(
     canvas.getByText("Reports the version and state of the running device."),
   ).toBeVisible();
+  const hrefs = Array.from(
+    sidebar.querySelectorAll<HTMLAnchorElement>("a[href]"),
+  ).map((link) => link.getAttribute("href"));
+  expect(hrefs).toContain(`#${PING_FRAGMENT}`);
+  expect(hrefs).toContain(`#${STATUS_FRAGMENT}`);
+  const overviewLink = sidebar.querySelector<HTMLAnchorElement>(
+    'a[aria-current="page"]',
+  );
+  expect(overviewLink).not.toBeNull();
+  expect(overviewLink).toHaveAttribute("href", "#");
+  expect(overviewLink).toHaveTextContent("Overview");
+  await settle();
+};
+
+const collapsedPlay: Play = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
   expect(
-    canvas
-      .getAllByRole("link", { name: /Ping/ })
-      .map((link) => link.getAttribute("href")),
-  ).toContain(`#${PING_FRAGMENT}`);
+    await canvas.findByRole("heading", { level: 1, name: "Cadmus API" }),
+  ).toBeVisible();
+  const sidebar = sidebarIn(canvasElement);
+  const box = canvasElement.querySelector<HTMLElement>(
+    '[data-sidebar="content-container"]',
+  )!;
+  await waitFor(() => {
+    expect(sidebar).toHaveAttribute("data-state", "expanded");
+    expect(box.getBoundingClientRect().width).toBeGreaterThan(200);
+  });
+  const topbar =
+    canvasElement.querySelector<HTMLElement>("header.docs-topbar")!;
+  await userEvent.click(
+    within(topbar).getByRole("button", {
+      name: enMessages.guide.collapseNavigation,
+    }),
+  );
+  await waitFor(() => {
+    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    expect(
+      Math.abs(box.getBoundingClientRect().width - 57),
+    ).toBeLessThanOrEqual(1);
+  });
   expect(
-    canvas
-      .getAllByRole("link", { name: /Get status/ })
-      .map((link) => link.getAttribute("href")),
-  ).toContain(`#${STATUS_FRAGMENT}`);
+    within(topbar).getByRole("button", {
+      name: enMessages.guide.expandNavigation,
+    }),
+  ).toBeVisible();
   await settle();
 };
 
@@ -341,6 +467,7 @@ const hostedOperationPlay: Play = async ({ canvasElement }) => {
     },
     { once: true },
   );
+  await openNavigation(canvasElement);
   await userEvent.click(statusLink);
   await waitFor(() => expect(window.location.hash).toBe(`#${STATUS_FRAGMENT}`));
   expect(
@@ -360,6 +487,31 @@ const hostedOperationPlay: Play = async ({ canvasElement }) => {
   expect(
     await findOperationLink(canvasElement, PING_FRAGMENT),
   ).not.toHaveAttribute("aria-current");
+  await codeHighlighted(canvasElement);
+  await settle();
+};
+
+const backToOverviewPlay: Play = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  expect(
+    await canvas.findByRole("heading", { level: 2, name: /Ping/ }),
+  ).toBeVisible();
+  const overviewLink = await findOperationLink(canvasElement, "");
+  const overviewHref = overviewLink.getAttribute("href");
+  overviewLink.addEventListener(
+    "click",
+    (event) => {
+      event.preventDefault();
+      if (overviewHref === "#") window.location.hash = "";
+      else if (overviewHref) window.location.hash = overviewHref;
+    },
+    { once: true },
+  );
+  await userEvent.click(overviewLink);
+  await waitFor(() => expect(window.location.hash).toBe(""));
+  expect(
+    await canvas.findByRole("heading", { level: 1, name: "Cadmus API" }),
+  ).toBeVisible();
   await settle();
 };
 
@@ -379,6 +531,7 @@ const checkRunningPlay: Play = async ({ canvasElement }) => {
     canvas.queryByRole("button", { name: /Try in Playground/i }),
   ).toBeNull();
   expect(canvas.queryByText("Could not load the API document.")).toBeNull();
+  await codeHighlighted(canvasElement);
   await settle();
 };
 
@@ -405,6 +558,7 @@ const deviceOperationPlay: Play = async ({ args, canvasElement }) => {
   expect(api.isServedByDevice).toHaveBeenCalledOnce();
   expect(api.loadSpec).toHaveBeenCalledWith(expect.any(AbortSignal));
   expect(api.isServedByDevice).toHaveBeenCalledWith(expect.any(AbortSignal));
+  await codeHighlighted(canvasElement);
   await settle();
 };
 
@@ -417,7 +571,8 @@ export const Loading: Story = {
   play: loadingPlay,
 };
 export const PhoneLoading: Story = {
-  args: { ...phone, ...Loading.args },
+  args: { ...Loading.args },
+  globals: phone,
   play: loadingPlay,
 };
 
@@ -432,7 +587,8 @@ export const LoadError: Story = {
   play: loadErrorPlay,
 };
 export const PhoneLoadError: Story = {
-  args: { ...phone, ...LoadError.args },
+  args: { ...LoadError.args },
+  globals: phone,
   play: loadErrorPlay,
 };
 
@@ -440,8 +596,12 @@ export const Overview: Story = {
   play: overviewPlay,
 };
 export const PhoneOverview: Story = {
-  args: { ...phone, ...Overview.args },
+  globals: phone,
   play: overviewPlay,
+};
+
+export const Collapsed: Story = {
+  play: collapsedPlay,
 };
 
 export const HostedOperation: Story = {
@@ -452,8 +612,15 @@ export const HostedOperation: Story = {
   play: hostedOperationPlay,
 };
 export const PhoneHostedOperation: Story = {
-  args: { ...phone, ...HostedOperation.args },
+  args: { ...HostedOperation.args },
+  globals: phone,
   play: hostedOperationPlay,
+};
+
+export const BackToOverview: Story = {
+  args: { ...HostedOperation.args },
+  tags: ["!visual"],
+  play: backToOverviewPlay,
 };
 
 export const CheckRunning: Story = {
@@ -466,7 +633,8 @@ export const CheckRunning: Story = {
   play: checkRunningPlay,
 };
 export const PhoneCheckRunning: Story = {
-  args: { ...phone, ...CheckRunning.args },
+  args: { ...CheckRunning.args },
+  globals: phone,
   play: checkRunningPlay,
 };
 
@@ -478,6 +646,7 @@ export const DeviceOperation: Story = {
   play: deviceOperationPlay,
 };
 export const PhoneDeviceOperation: Story = {
-  args: { ...phone, ...DeviceOperation.args, api: deviceApi() },
+  args: { ...DeviceOperation.args, api: deviceApi() },
+  globals: phone,
   play: deviceOperationPlay,
 };

@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Connection watch
 
@@ -58,5 +57,3 @@ fires the cancel token that drops the connections. The Goodbye is best effort: a
 stream that cannot write in time is dropped, and the page falls back to the
 end-of-stream or 15-second rule. Sleep, PIN lockout, USB share, an OTA hand-off
 and a plain stop each send their own reason.
-
-<!-- i18n:skip-end -->

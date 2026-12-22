@@ -22,7 +22,7 @@ pub(crate) async fn run(args: DeployArgs) -> Result<()> {
     let root = blocking(workspace::root).await?;
 
     println!("Building the docs site…");
-    blocking(|| docs::run(DocsArgs { mdbook_only: false })).await?;
+    blocking(|| docs::run(DocsArgs { epub_only: false })).await?;
 
     println!("Building {features} for ARM…");
     blocking(move || {

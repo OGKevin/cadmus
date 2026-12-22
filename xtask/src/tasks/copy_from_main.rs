@@ -66,7 +66,6 @@ use super::util::workspace;
 const UNCONDITIONAL_ARTIFACTS: &[&str] = &[
     "fonts",
     ".cache",
-    "docs/mermaid.min.js",
     "website/node_modules",
     ".agents/plugins/node_modules",
 ];
@@ -922,7 +921,7 @@ mod tests {
         let main = tempfile::tempdir().unwrap();
         write_file(&main.path().join("fonts/cadmus.ttf"), b"font");
         write_file(&main.path().join("bin/unversioned"), b"binary");
-        write_file(&main.path().join("docs/mermaid.min.js"), b"js");
+        write_file(&main.path().join(".cache/release.zip"), b"zip");
 
         let outcome = run_simple(linked.path(), main.path());
 
@@ -933,15 +932,11 @@ mod tests {
         );
         assert!(!linked.path().join("bin").exists());
         assert_eq!(
-            fs::read(linked.path().join("docs/mermaid.min.js")).unwrap(),
-            b"js"
+            fs::read(linked.path().join(".cache/release.zip")).unwrap(),
+            b"zip"
         );
         assert!(outcome.copied.contains(&PathBuf::from("fonts")));
-        assert!(
-            outcome
-                .copied
-                .contains(&PathBuf::from("docs/mermaid.min.js"))
-        );
+        assert!(outcome.copied.contains(&PathBuf::from(".cache")));
     }
 
     #[test]

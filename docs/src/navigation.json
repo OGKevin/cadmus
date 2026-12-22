@@ -1,0 +1,250 @@
+{
+  "overview": { "page": "index.md", "label": "overview" },
+  "sections": [
+    {
+      "id": "userGuide",
+      "pages": [
+        {
+          "page": "installation/index.md",
+          "children": [
+            "installation/test-builds.md",
+            "installation/ota.md",
+            "installation/data-encryption.md",
+            {
+              "page": "installation/manual-pr-install.md",
+              "label": "manuallyInstallPrBuilds"
+            },
+            {
+              "page": "installation/migration.md",
+              "children": [
+                {
+                  "page": "installation/kfmon.md",
+                  "label": "usingWithKFMon"
+                }
+              ]
+            },
+            "installation/uninstall.md"
+          ]
+        },
+        "settings/index.md",
+        "fonts.md",
+        {
+          "page": "ui/index.md",
+          "children": [
+            "ui/filechooser.md",
+            "ui/keyboard.md",
+            "ui/dictionary.md",
+            {
+              "page": "ui/settings/index.md",
+              "children": ["ui/settings/dictionaries.md"]
+            }
+          ]
+        },
+        {
+          "page": "library/index.md",
+          "children": [
+            { "page": "library/importing.md", "label": "importing" }
+          ]
+        },
+        {
+          "page": "reader/index.md",
+          "children": ["reader/reflowable.md", "reader/paged.md"]
+        },
+        "wifi.md",
+        "companion.md",
+        "time-sync.md",
+        "auto-frontlight.md",
+        "soft-suspend.md",
+        "database-backup.md",
+        "troubleshooting/index.md"
+      ]
+    },
+    {
+      "id": "contributorGuide",
+      "pages": [
+        {
+          "page": "contributing/devenv-setup.md",
+          "label": "developmentEnvironment"
+        },
+        {
+          "page": "contributing/thirdparty/index.md",
+          "label": "thirdPartyLibraries",
+          "children": [
+            {
+              "page": "contributing/thirdparty/patches.md",
+              "label": "patchTiers"
+            },
+            "contributing/thirdparty/mupdf.md",
+            "contributing/thirdparty/harfbuzz.md",
+            "contributing/thirdparty/gumbo.md",
+            "contributing/thirdparty/djvulibre.md",
+            {
+              "page": "contributing/thirdparty/sqlite.md",
+              "label": "sqlite"
+            },
+            "contributing/thirdparty/ffi-bindings.md"
+          ]
+        },
+        { "page": "contributing/ssh.md", "label": "ssh" },
+        {
+          "page": "contributing/benchmarks.md",
+          "label": "benchmarks",
+          "children": [
+            {
+              "page": "contributing/benchmarks/results.md",
+              "children": [
+                "contributing/benchmarks/results/eink-update-libra-colour.md"
+              ]
+            }
+          ]
+        },
+        {
+          "page": "contributing/code-style.md",
+          "label": "codeStyle"
+        },
+        {
+          "page": "contributing/event-system.md",
+          "label": "eventSystem"
+        },
+        {
+          "page": "contributing/input.md",
+          "label": "inputPipeline"
+        },
+        {
+          "page": "contributing/wifi.md",
+          "label": "wifiLeases"
+        },
+        "contributing/mdns.md",
+        "contributing/api.md",
+        {
+          "page": "contributing/companion/index.md",
+          "children": [
+            { "page": "contributing/companion/logs.md", "label": "logs" },
+            "contributing/companion/connection-watch.md",
+            "contributing/companion/ota.md"
+          ]
+        },
+        {
+          "page": "contributing/device/index.md",
+          "label": "device",
+          "children": [
+            {
+              "page": "contributing/device/time.md",
+              "label": "timeAndRtc"
+            },
+            {
+              "page": "contributing/device/suspend/index.md",
+              "label": "suspend",
+              "children": [
+                {
+                  "page": "contributing/device/suspend/orchestrator.md",
+                  "label": "suspendOrchestrator"
+                },
+                {
+                  "page": "contributing/device/suspend/soft-suspend.md",
+                  "label": "softSuspend"
+                },
+                {
+                  "page": "contributing/device/suspend/inhibitor.md",
+                  "label": "inhibitor"
+                },
+                {
+                  "page": "contributing/device/suspend/kobo/suspend.md",
+                  "label": "koboSuspend"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "page": "contributing/telemetry/index.md",
+          "children": [
+            {
+              "page": "contributing/telemetry/logging.md",
+              "label": "logging"
+            },
+            {
+              "page": "contributing/telemetry/tracing.md",
+              "label": "tracing"
+            },
+            {
+              "page": "contributing/telemetry/profiling.md",
+              "label": "profiling"
+            }
+          ]
+        },
+        {
+          "page": "contributing/website/index.md",
+          "label": "website",
+          "children": [
+            {
+              "page": "contributing/website/user-guide.md",
+              "label": "userGuide"
+            },
+            "contributing/website/storybook-tests.md"
+          ]
+        },
+        {
+          "page": "contributing/translations/index.md",
+          "label": "translations",
+          "children": [
+            {
+              "page": "contributing/translations/developers.md",
+              "label": "forDevelopers"
+            }
+          ]
+        },
+        {
+          "page": "contributing/sqlite-sqlx.md",
+          "children": [
+            {
+              "page": "contributing/library-database.md",
+              "label": "libraryDatabase"
+            },
+            {
+              "page": "contributing/runtime-migrations.md",
+              "label": "runtimeMigrations"
+            },
+            "contributing/sensitive-data.md"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "architectureDecisions",
+      "pages": [
+        { "page": "contributing/adr/index.md", "label": "index" },
+        {
+          "page": "contributing/adr/0001-async-device-io-serial-event-handling.md",
+          "label": "adr0001"
+        },
+        "contributing/adr/0002-companion-connection-watch.md"
+      ]
+    },
+    {
+      "id": "investigations",
+      "pages": [
+        {
+          "page": "investigations/index.md",
+          "label": "intro",
+          "children": [
+            {
+              "page": "investigations/kobo/issue-51-dhcp-investigation.md",
+              "label": "dhcpIpChanges"
+            },
+            {
+              "page": "investigations/kobo/issue-261-dhcpcd-dbus-network-info.md",
+              "label": "dhcpcdDbusNetworkInfo"
+            },
+            {
+              "page": "investigations/kobo/issue-361-autosleep-wake-lock.md",
+              "label": "autosleepWakeLock"
+            },
+            "investigations/kobo/issue-440-kx122-interrupt-latch.md",
+            "investigations/kobo/mtk-suspend-on-external-power.md"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # E-ink update latency on the Kobo Libra Colour
 
@@ -129,5 +128,3 @@ xychart-beta
   the device froze and rebooted itself with no kernel log left. With every
   sample drained, the full ~37 min run completed without a reboot. The exact
   mechanism was not proven.
-
-<!-- i18n:skip-end -->

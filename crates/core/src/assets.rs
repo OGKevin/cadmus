@@ -19,7 +19,7 @@ static DOCUMENTATION_CACHE: OnceLock<&'static [u8]> = OnceLock::new();
 
 /// Embedded documentation EPUB file.
 ///
-/// Contains the Cadmus documentation EPUB file generated from mdbook.
+/// Contains the Cadmus documentation EPUB file generated from the documentation sources.
 /// Only the EPUB file is embedded, not the entire folder.
 ///
 /// # Example

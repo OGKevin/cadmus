@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # SSH-ing into your Kobo
 
@@ -76,5 +75,3 @@ Cargo features on top of the pinned `test,kobo` pair. The first connect needs
 `restart` sends `SIGUSR1` to the Cadmus process whose working directory is the
 test install, then waits up to 30 seconds for a new pid. It reports a clear
 error when Cadmus is not running or when the relaunch does not happen.
-
-<!-- i18n:skip-end -->

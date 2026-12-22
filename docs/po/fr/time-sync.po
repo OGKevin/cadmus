@@ -1,0 +1,99 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: fr\n"
+
+#: docs/src/time-sync.md
+msgid "Automatic Time Syncing"
+msgstr "Synchronisation automatique de l'horloge"
+
+#: docs/src/time-sync.md
+msgid "Cadmus can keep your Kobo's clock accurate by syncing it automatically whenever WiFi connects."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "How it works"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "When enabled, Cadmus will:"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Detect your timezone based on your IP address."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Fetch the current time from an internet time server."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Update the system clock and hardware clock on your Kobo."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "After syncing, the clock in the status bar updates immediately."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Enabling automatic sync"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Open **Main Menu → Settings → General** and turn on **Auto Time**."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "You can also enable it manually in your settings file:"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Choosing an NTP server"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "By default Cadmus uses `time.cloudflare.com`. You can change this under **Settings → General → NTP Server**, or in your settings file:"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "The value is a hostname or IP address. NTP always uses port 123. If the saved value is not valid, Cadmus uses `time.cloudflare.com`."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Manual sync"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "You can trigger a one-time sync without enabling the automatic option:"
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Tap the clock in the top bar."
+msgstr "Touchez l'horloge dans la barre du haut."
+
+#: docs/src/time-sync.md
+msgid "Select **Sync Time**."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "If the sync fails (for example, WiFi is not connected), a notification will let you know."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "Privacy"
+msgstr "Confidentialité"
+
+#: docs/src/time-sync.md
+msgid "[!NOTE] Time syncing sends a request to `ipapi.co` to determine your timezone based on your IP address. No personal data is sent — only your device's public IP address is visible to that service as part of the network request."
+msgstr ""
+
+#: docs/src/time-sync.md
+msgid "The actual time is fetched from the configured NTP server using the standard NTP protocol."
+msgstr ""

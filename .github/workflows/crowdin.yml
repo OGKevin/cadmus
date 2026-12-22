@@ -34,12 +34,20 @@ jobs:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
+          predicate-quantifier: some-with-excludes
           filters: |
             i18n:
               - 'crates/core/i18n/**'
               - 'docs/po/**'
               - 'website/messages/**'
               - '.github/workflows/crowdin.yml'
+            translations:
+              - 'docs/po/**/*.po'
+              - '!docs/po/templates/**'
+              - 'crates/core/i18n/**/*.ftl'
+              - '!crates/core/i18n/en-GB/**'
+              - 'website/messages/**/*.json'
+              - '!website/messages/en.json'
 
       - name: Upload sources and existing translations, download new translations
         if: steps.filter.outputs.i18n == 'true' || github.event_name == 'push'
@@ -50,8 +58,8 @@ jobs:
 
           upload_sources: true
 
-          upload_translations: true
-          auto_approve_imported: true
+          upload_translations: ${{ github.event_name == 'pull_request' || steps.filter.outputs.translations == 'true' }}
+          auto_approve_imported: ${{ github.event_name == 'pull_request' || steps.filter.outputs.translations == 'true' }}
 
           download_translations: true
           skip_untranslated_strings: true

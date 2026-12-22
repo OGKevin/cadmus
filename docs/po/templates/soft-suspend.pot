@@ -1,0 +1,167 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/soft-suspend.md
+msgid "Soft Suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Soft suspend lets Cadmus save battery between interactions by asking the system to sleep when nothing important is running. It is optional and off by default."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "This is separate from Auto Suspend (the timed “put the device to sleep” setting) and from pressing the power button or closing a sleep cover. Auto Suspend still applies when soft suspend is on: after the idle timeout Cadmus prepares the touchscreen and other peripherals, then enters a deeper sleep than the light nap used between taps."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "How it works"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "When soft suspend is enabled, Cadmus tells the system which sleep target to use (**Freeze** or **Memory**). While Cadmus is busy — handling a tap, using the network, or running background work — it holds a wake lock so the device stays awake. When that work finishes and nothing else needs attention, the system can sleep."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Enabling soft suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Soft Suspend, the LED indicator, and release grace appear under **Settings → Power** only when your device supports soft suspend. If those rows are missing, Cadmus cannot soft-suspend on this hardware (for example the desktop emulator)."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "When the Soft Suspend setting is available, open **Main Menu → Settings → Power** and set it to one of:"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Option"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Meaning"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Off"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Soft suspend disabled (default)"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Freeze"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Lighter sleep (when your device supports it)"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Memory"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Deeper sleep to RAM (when your device supports it)"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Only sleep targets your device supports appear in the list. If Cadmus cannot switch to the mode you choose, it shows a message and the setting stays on the mode the device is actually using. You can also set this in your settings file:"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Status LED indicator"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "When soft suspend is available, under **Settings → Power** turn on **Use LED to Indicate Soft Suspend** if you want the status LED on while soft suspend is armed and the device is awake. The LED turns off when the device sleeps."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "During **critical work** (for example a wireless update), the status LED may **pulse** instead (long on, brief off). While it pulses, Cadmus blocks sleep, power-off, and reboot until that work finishes or is cancelled."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Release grace"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "When soft suspend is available, **Soft Suspend Release Grace** under **Settings → Power** is how many seconds Cadmus keeps the wake lock after the last busy activity ends. That avoids rapid sleep/wake when short gaps fall between taps or background work. Set it to `0` to unlock immediately. The default is five seconds."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "On a charger or computer"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "On Kobo Libra Colour, Clara BW and Clara Colour, pressing the power button or reaching Auto Suspend while connected to a charger or computer shows the sleep screen, turns off the front light and Wi-Fi, and leaves the status LED on, but the device does not actually sleep. Sleeping on external power can freeze the screen on these models until a restart. Unplugging makes the device sleep with the sleep screen still showing; the power button wakes it as usual, and Auto Power Off still applies. This happens whether or not soft suspend is on. While connected, soft suspend also stops sleeping between taps on these models. Other models sleep as before."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "While Cadmus shares its storage with a computer, the power button does nothing and Auto Suspend waits until sharing ends, so the sleep screen does not appear."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Soft suspend vs Auto Suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Feature"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Auto Suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Purpose"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Opportunistic battery saving"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Timed sleep after inactivity"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Default"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "On by default (30 minutes)"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Settings tab"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Power → Soft Suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Power → Auto Suspend"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "User action"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Opt-in"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "Happens after idle timeout"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "You can use both together. Soft suspend naps between events; after the idle timeout, Auto Suspend still puts the device into a deeper sleep."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "If the kernel refuses that deep sleep, Cadmus falls back to the normal suspend cycle instead of repeatedly asking the kernel to autosleep."
+msgstr ""

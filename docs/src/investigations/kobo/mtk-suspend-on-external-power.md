@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Display stops updating after suspend on external power (MTK)
 
 Research into a Kobo Libra Colour that kept showing the sleep screen after a
@@ -182,5 +180,3 @@ cat /sys/class/power_supply/bd71827_ac/online
 
 - [KOReader Kobo device support](https://github.com/koreader/koreader/blob/master/frontend/device/kobo/device.lua)
 - [Linux `wakeup_count` and autosleep ABI](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-power)
-
-<!-- i18n:skip-end -->

@@ -135,27 +135,6 @@
       "groupSlug": "thirdparty-c-libs"
     },
     {
-      "description": "Keep mdbook-i18n-helpers submodule and devenv.nix pin in sync",
-      "matchManagers": ["git-submodules", "custom.regex"],
-      "matchDepNames": [
-        "thirdparty/mdbook-i18n-helpers",
-        "ogkevin/mdbook-i18n-helpers"
-      ],
-      "groupName": "mdbook-i18n-helpers",
-      "groupSlug": "mdbook-i18n-helpers"
-    },
-    {
-      "description": "Keep mdbook tool pins in sync across CI action",
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": [
-        "rust-lang/mdBook",
-        "Michael-F-Bryan/mdbook-epub",
-        "badboy/mdbook-mermaid"
-      ],
-      "groupName": "mdbook",
-      "groupSlug": "mdbook"
-    },
-    {
       "description": "Keep cargo-nextest pins in sync across CI workflow",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["nextest-rs/nextest"],
@@ -170,7 +149,7 @@
       "groupSlug": "node"
     },
     {
-      "description": "Group non-major CI tool version pins across workflows, actions and devenv.nix; overrides mdbook, cargo-nextest and node groups",
+      "description": "Group non-major CI tool version pins across workflows, actions and devenv.nix; overrides cargo-nextest and node groups",
       "matchManagers": ["custom.regex"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "matchDepNames": [
@@ -179,9 +158,6 @@
         "mvdan/sh",
         "rhysd/actionlint",
         "reviewdog/reviewdog",
-        "rust-lang/mdBook",
-        "Michael-F-Bryan/mdbook-epub",
-        "badboy/mdbook-mermaid",
         "getzola/zola",
         "sudorandom/protoc-gen-connect-openapi"
       ],
@@ -247,10 +223,18 @@
         "fumadocs-core",
         "fumadocs-ui",
         "fumadocs-openapi",
+        "fumadocs-epub",
         "fuma-nama/fumadocs"
       ],
       "groupName": "fumadocs",
       "groupSlug": "fumadocs"
+    },
+    {
+      "description": "Keep devenv.nix and the CI pip install script translation tool versions in sync",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["translate-toolkit", "markdown-it-py"],
+      "groupName": "translate-toolkit",
+      "groupSlug": "translate-toolkit"
     },
     {
       "description": "Storybook visual baselines are generated in the Playwright image matching the playwright npm version; bump both together",
@@ -317,72 +301,10 @@
       "managerFilePatterns": [
         "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
       ],
-      "matchStrings": [
-        "MDBOOK_VERSION=(?<currentValue>[^\"]+)",
-        "MDBOOK_VERSION:-(?<currentValue>[0-9.]+)"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "rust-lang/mdBook",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
-      ],
-      "matchStrings": [
-        "MDBOOK_EPUB_REV=(?<currentValue>[a-f0-9]{40})",
-        "MDBOOK_EPUB_REV:-(?<currentValue>[a-f0-9]{40})"
-      ],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "Michael-F-Bryan/mdbook-epub",
-      "packageNameTemplate": "https://github.com/Michael-F-Bryan/mdbook-epub",
-      "versioningTemplate": "git"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
-      ],
-      "matchStrings": [
-        "MDBOOK_MERMAID_VERSION=(?<currentValue>[^\"]+)",
-        "MDBOOK_MERMAID_VERSION:-(?<currentValue>[0-9.]+)"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "badboy/mdbook-mermaid",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/actions\\/install-doc-tools\\/action\\.yml$/"
-      ],
       "matchStrings": ["ZOLA_VERSION=(?<currentValue>[^\"]+)"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "getzola/zola",
       "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^devenv\\.nix$/"],
-      "matchStrings": [
-        "owner = \"Michael-F-Bryan\";\\s*\\n\\s*repo = \"mdbook-epub\";\\s*\\n\\s*rev = \\\"(?<currentValue>[a-f0-9]{40})\\\""
-      ],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "Michael-F-Bryan/mdbook-epub",
-      "packageNameTemplate": "https://github.com/Michael-F-Bryan/mdbook-epub",
-      "versioningTemplate": "git"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^devenv\\.nix$/"],
-      "matchStrings": [
-        "owner = \"ogkevin\";\\s*\\n\\s*repo = \"mdbook-i18n-helpers\";\\s*\\n\\s*rev = \\\"(?<currentValue>[a-f0-9]{40})\\\""
-      ],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "ogkevin/mdbook-i18n-helpers",
-      "packageNameTemplate": "https://github.com/ogkevin/mdbook-i18n-helpers",
-      "versioningTemplate": "git"
     },
     {
       "description": "Keep the protoc-gen-connect-openapi pin in devenv and CI in sync",
@@ -419,6 +341,36 @@
       "depNameTemplate": "fuma-nama/fumadocs",
       "packageNameTemplate": "fuma-nama/fumadocs",
       "extractVersionTemplate": "^fumadocs@(?<version>.+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Translate Toolkit pin shared by devenv.nix and the CI pip install script",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^devenv\\.nix$/",
+        "/^website\\/scripts\\/install-translate-toolkit\\.sh$/"
+      ],
+      "matchStrings": [
+        "translateToolkitVersion = \"(?<currentValue>[^\"]+)\"",
+        "translate_toolkit_version=\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "translate-toolkit",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "markdown-it-py pin shared by devenv.nix and the CI pip install script",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^devenv\\.nix$/",
+        "/^website\\/scripts\\/install-translate-toolkit\\.sh$/"
+      ],
+      "matchStrings": [
+        "markdownItPyVersion = \"(?<currentValue>[^\"]+)\"",
+        "markdown_it_py_version=\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "markdown-it-py",
       "versioningTemplate": "semver"
     },
     {

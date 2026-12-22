@@ -165,7 +165,8 @@ fn copy_assets(root: &Path, dist_dir: &Path) -> Result<()> {
 ///
 /// `cadmuscli kobo deploy` rsyncs `dist/`, so this copy is what makes the
 /// companion site reachable on the device. Test and release distributions both
-/// require the site. The Rust API docs are stored gzipped, see [`gzip_tree`].
+/// require the site. Documentation pages, their text assets, the search index
+/// and the Rust API docs are stored gzipped, see [`gzip_website`].
 fn copy_website(root: &Path, dist_dir: &Path) -> Result<()> {
     let src = root.join("website/out");
     if !src.exists() {
@@ -177,15 +178,63 @@ fn copy_website(root: &Path, dist_dir: &Path) -> Result<()> {
     }
     let website = dist_dir.join("website");
     fs::copy_site(&src, &website)?;
-    gzip_tree(&website.join("_shared/api"))
+    gzip_website(&website)
+}
+/// Compresses the site files the device serves from stored `.gz` siblings.
+///
+/// The redirect map stays plain for the server to read, and files already
+/// compressed (PNG, WOFF2, and similar) are left alone.
+fn gzip_website(website: &Path) -> Result<()> {
+    gzip_tree(&website.join("_shared/api"))?;
+    gzip_text_tree(&website.join("_next/static"))?;
+
+    for entry in std::fs::read_dir(website)
+        .with_context(|| format!("failed to read website directory {}", website.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() && path.join("guide").is_dir() {
+            gzip_text_tree(&path.join("guide"))?;
+        }
+    }
+
+    let search = website.join("_shared/docs-search.json");
+    if search.is_file() {
+        gzip_file(&search)?;
+    }
+    Ok(())
 }
 
-/// Replaces every file under `dir` with a gzip copy named `<file>.gz`.
+/// Text extensions the documentation pages load from the static export.
+const TEXT_ASSET_EXTENSIONS: &[&str] = &[
+    "cjs",
+    "css",
+    "html",
+    "htm",
+    "js",
+    "json",
+    "map",
+    "md",
+    "mjs",
+    "svg",
+    "txt",
+    "webmanifest",
+    "xml",
+];
+
+/// Replaces compressible text files under `dir` with `.gz` siblings.
+fn gzip_text_tree(dir: &Path) -> Result<()> {
+    gzip_tree_if(dir, |path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| TEXT_ASSET_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+    })
+}
+
+/// Replaces every file under `dir` accepted by `keep` with a gzip copy.
 ///
-/// The shared Rust API docs are about 131 MB raw and 22 MB gzipped, and the
-/// device serves them to browsers that accept gzip. Files already ending in
-/// `.gz` are left alone. A missing `dir` is not an error.
-fn gzip_tree(dir: &Path) -> Result<()> {
+/// A missing `dir` is not an error.
+fn gzip_tree_if(dir: &Path, keep: impl Fn(&Path) -> bool) -> Result<()> {
     if !dir.exists() {
         return Ok(());
     }
@@ -197,12 +246,24 @@ fn gzip_tree(dir: &Path) -> Result<()> {
         .iter()
         .filter(|entry| entry.file_type().is_file())
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_none_or(|ext| ext != "gz"))
+        .filter(|path| path.extension().is_none_or(|ext| ext != "gz") && keep(path))
         .try_for_each(gzip_file)
 }
 
+/// Maximum file size the device server will serve, before or after inflation.
+const MAX_GZIP_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Writes `<path>.gz` at the best compression level, then removes `path`.
 fn gzip_file(path: &Path) -> Result<()> {
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if meta.len() > MAX_GZIP_FILE_BYTES {
+        bail!(
+            "{} is {} bytes, over the 32 MiB server file limit",
+            path.display(),
+            meta.len()
+        );
+    }
     let mut gz = path.as_os_str().to_owned();
     gz.push(".gz");
     let gz = PathBuf::from(gz);
@@ -217,6 +278,13 @@ fn gzip_file(path: &Path) -> Result<()> {
         .finish()
         .with_context(|| format!("failed to finish {}", gz.display()))?;
     std::fs::remove_file(path).with_context(|| format!("failed to remove {}", path.display()))
+}
+
+/// Replaces every file under `dir` with a gzip copy named `<file>.gz`.
+///
+/// A missing `dir` is not an error.
+fn gzip_tree(dir: &Path) -> Result<()> {
+    gzip_tree_if(dir, |_| true)
 }
 
 /// Copies the compiled ARM binary into `dist/`.
@@ -346,5 +414,85 @@ mod tests {
     fn gzip_tree_accepts_a_missing_directory() {
         let tmp = tempfile::tempdir().unwrap();
         gzip_tree(&tmp.path().join("absent")).unwrap();
+    }
+
+    #[test]
+    fn gzip_website_compresses_docs_and_text_assets_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let website = tmp.path().join("website");
+        for dir in [
+            "_shared/api",
+            "_next/static",
+            "en/guide/nested",
+            "fr/guide",
+            "en/companion",
+        ] {
+            fs::create_dir_all(website.join(dir)).unwrap();
+        }
+        for file in [
+            "_shared/api/index.html",
+            "_shared/docs-search.json",
+            "_next/static/app.js",
+            "_next/static/logo.png",
+            "en/guide/index.html",
+            "en/guide/nested/page.html",
+            "en/guide/diagram.svg",
+            "en/guide/diagram.png",
+            "en/guide/font.woff2",
+            "fr/guide/index.html",
+            "en/companion/index.html",
+        ] {
+            fs::write(website.join(file), b"text").unwrap();
+        }
+
+        gzip_website(&website).unwrap();
+
+        for file in [
+            "_shared/api/index.html",
+            "_shared/docs-search.json",
+            "_next/static/app.js",
+            "en/guide/index.html",
+            "en/guide/nested/page.html",
+            "en/guide/diagram.svg",
+            "fr/guide/index.html",
+        ] {
+            let path = website.join(file);
+            assert!(!path.exists(), "{file} should be compressed");
+            assert!(
+                path.with_extension(format!(
+                    "{}.gz",
+                    path.extension().unwrap().to_string_lossy()
+                ))
+                .exists()
+            );
+        }
+        for file in [
+            "_next/static/logo.png",
+            "en/guide/diagram.png",
+            "en/guide/font.woff2",
+            "en/companion/index.html",
+        ] {
+            assert!(website.join(file).exists(), "{file} should be left alone");
+        }
+    }
+
+    #[test]
+    fn gzip_website_accepts_a_partial_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        gzip_website(tmp.path()).unwrap();
+    }
+
+    #[test]
+    fn gzip_file_rejects_an_oversize_file_and_names_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("huge.json");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_GZIP_FILE_BYTES + 1).unwrap();
+        drop(file);
+
+        let error = gzip_file(&path).unwrap_err().to_string();
+        assert!(error.contains("huge.json"), "{error}");
+        assert!(path.exists());
+        assert!(!tmp.path().join("huge.json.gz").exists());
     }
 }

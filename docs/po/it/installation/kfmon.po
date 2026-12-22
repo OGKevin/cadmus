@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/kfmon.md
+msgid "Using Cadmus with KFMon"
+msgstr "Usa Cadmus con KFMon"
+
+#: docs/src/installation/kfmon.md
+msgid "[KFMon](https://github.com/NiLuJe/kfmon) is a launcher that starts apps when you open certain icon files on your Kobo. If you already use KFMon with readers like Plato or KOReader, you may run into a conflict when you install Cadmus."
+msgstr "[KFMon](https://github.com/NiLuJe/kfmon) è un launcher che avvia le applicazioni quando apri alcuni file di icone sul tuo Kobo. Se si utilizza già KFMon con lettori come Platone o KOReader, si può correre in un conflitto quando si installa Cadmus."
+
+#: docs/src/installation/kfmon.md
+msgid "The problem"
+msgstr "Il problema"
+
+#: docs/src/installation/kfmon.md
+msgid "KFMon watches PNG files in the library. When Cadmus opens one of those watched PNG files — for example, while showing a cover or importing a book — KFMon thinks you tapped the icon and launches the matching reader. This can leave you with two readers running at the same time, such as both Plato and Cadmus."
+msgstr "KFMon guarda i file PNG nella libreria. Quando Cadmus apre uno di quei file PNG guardati — per esempio, durante la visualizzazione di una copertina o l'importazione di un libro — KFMon pensa di aver toccato l'icona e lancia il lettore corrispondente. Questo può lasciare con due lettori in esecuzione allo stesso tempo, come ad esempio Platone e Cadmus."
+
+#: docs/src/installation/kfmon.md
+msgid "The fix: add a Cadmus KFMon watch"
+msgstr "La correzione: aggiunge un orologio Cadmus KFMon"
+
+#: docs/src/installation/kfmon.md
+msgid "Add a KFMon watch that points to Cadmus. This tells KFMon about Cadmus, so it blocks other launches while Cadmus is already running."
+msgstr "Aggiungi un orologio KFMon che punta a Cadmus. Questo dice a KFMon di Cadmus, quindi blocca altri lanci mentre Cadmus è già in esecuzione."
+
+#: docs/src/installation/kfmon.md
+msgid "Place the Cadmus icon somewhere on your Kobo, for example:"
+msgstr "Posiziona l'icona Cadmus da qualche parte sul tuo Kobo, per esempio:"
+
+#: docs/src/installation/kfmon.md
+msgid "If you don't have an icon, create or copy a PNG image to use as the launcher icon."
+msgstr "Se non si dispone di un'icona, creare o copiare un'immagine PNG da usare come icona del lanciatore."
+
+#: docs/src/installation/kfmon.md
+msgid "Create a new file on your Kobo:"
+msgstr "Crea un nuovo file sul tuo Kobo:"
+
+#: docs/src/installation/kfmon.md
+msgid "Paste this into the file, changing the `filename` value to match your icon path:"
+msgstr "Incolla questo nel file, cambiando il valore `nome file` per abbinare il percorso delle icone:"
+
+#: docs/src/installation/kfmon.md
+msgid "Reboot your Kobo."
+msgstr "Riavvia il tuo Kobo."
+
+#: docs/src/installation/kfmon.md
+msgid "[!IMPORTANT] The `block_spawns = 1` line is the key setting. It stops KFMon from launching another reader while Cadmus is already open."
+msgstr "[!IMPORTANT] La linea `block_spawns = 1` è l'impostazione della chiave. Ferma KFMon dal lanciare un altro lettore mentre Cadmus è già aperto."
+
+#: docs/src/installation/kfmon.md
+msgid "Pick one launcher method"
+msgstr "Scegli un metodo di avvio"
+
+#: docs/src/installation/kfmon.md
+msgid "Cadmus can be launched by either NickelMenu or KFMon, but try to avoid both at once. If you use KFMon, install a non-NickelMenu package from the [Installation page](./index.md) (`KoboRoot.tgz` or `KoboRoot-test.tgz`) instead of the `KoboRoot-nm.tgz` or `KoboRoot-nm-test.tgz` packages. Using both can create duplicate icons and make conflicts harder to diagnose."
+msgstr "Cadmus può essere lanciato da NickelMenu o KFMon, ma cercare di evitare entrambi contemporaneamente. Se usi KFMon, installa un pacchetto non-NickelMenu dalla [pagina di installazione](./index.md) (`KoboRoot. gz` o `KoboRoot-test.tgz`) invece di `KoboRoot-nm.tgz` o `KoboRoot-nm-test.tgz`. Utilizzando entrambi è possibile creare icone duplicate e rendere i conflitti più difficili da diagnosticare."
+
+#: docs/src/installation/kfmon.md
+msgid "Temporarily disable KFMon"
+msgstr "Disabilita temporaneamente KFMon"
+
+#: docs/src/installation/kfmon.md
+msgid "If you need to stop KFMon from launching anything for a short time — for example, while troubleshooting — you can create a blank `BLOCK` file:"
+msgstr "Se ha bisogno di fermare KFMon dal lancio di qualcosa per un breve periodo di tempo — per esempio, durante la risoluzione dei problemi, puoi creare un file `BLOCK` vuoto:"
+
+#: docs/src/installation/kfmon.md
+msgid "Remove the file when you want KFMon to work again:"
+msgstr "Rimuovere il file quando si desidera che KFMon lavori di nuovo:"

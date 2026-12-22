@@ -430,6 +430,8 @@ pub(super) struct ListenConfig {
     pub token: Option<SecretString>,
     /// Install-directory site. `None` serves RPCs only.
     pub site_root: Option<PathBuf>,
+    /// Locale chosen for this listener, used for locale-less legacy URLs.
+    pub locale: Locale,
     /// Which listener this is, for access-log labels.
     pub scope: Scope,
     /// Uppermost directory `FileOps` may read. `None` is unrestricted.
@@ -482,6 +484,7 @@ pub(super) async fn listen(
     let app = AppService {
         rpc,
         root: config.site_root.map(Arc::new),
+        locale: config.locale,
         activity: Arc::new(ConnectionActivity::new()),
         peer: None,
     };
@@ -974,6 +977,8 @@ struct AppService {
     /// Install-directory site served for non-RPC paths; `None` serves RPCs
     /// only.
     root: Option<Arc<PathBuf>>,
+    /// Locale chosen when the public listener started.
+    locale: Locale,
     /// Idle/silence tracker for this connection, shared with
     /// `serve_connection`'s sweep.
     activity: Arc<ConnectionActivity>,
@@ -993,6 +998,7 @@ impl AppService {
         AppService {
             rpc: self.rpc.clone(),
             root: self.root.clone(),
+            locale: self.locale,
             activity: Arc::new(ConnectionActivity::new()),
             peer: peer.map(|addr| addr.ip().to_canonical()),
         }
@@ -1012,9 +1018,17 @@ impl Service<Request<Incoming>> for AppService {
         let in_flight = InFlight::new(Arc::clone(&self.activity));
         let rpc = self.rpc.clone();
         let root = self.root.clone();
+        let locale = self.locale;
         let peer = self.peer;
         Box::pin(async move {
-            let response = respond(rpc, root.as_deref().map(PathBuf::as_path), peer, req).await?;
+            let response = respond(
+                rpc,
+                root.as_deref().map(PathBuf::as_path),
+                locale,
+                peer,
+                req,
+            )
+            .await?;
             let (parts, body) = response.into_parts();
             Ok(Response::from_parts(
                 parts,
@@ -1057,6 +1071,7 @@ impl hyper::service::Service<Request<Incoming>> for ConnectionService {
 async fn respond(
     mut rpc: Auth,
     root: Option<&Path>,
+    locale: Locale,
     peer: Option<IpAddr>,
     req: Request<Incoming>,
 ) -> Result<Response<InnerBody>, Infallible> {
@@ -1072,7 +1087,7 @@ async fn respond(
         let (parts, body) = response.into_parts();
         Response::from_parts(parts, boxed_body(body))
     } else if let Some(root) = root {
-        static_file(root, req).await
+        static_file(root, locale, req).await
     } else {
         empty(StatusCode::NOT_FOUND)
     };
@@ -1115,7 +1130,7 @@ fn openapi(method: &http::Method) -> Response<InnerBody> {
 /// accepts gzip, and inflated in memory when it does not. Stored files stream
 /// in [`FILE_CHUNK_BYTES`] frames.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-async fn static_file(root: &Path, req: Request<Incoming>) -> Response<InnerBody> {
+async fn static_file(root: &Path, locale: Locale, req: Request<Incoming>) -> Response<InnerBody> {
     let method = req.method().clone();
     if method != http::Method::GET && method != http::Method::HEAD {
         return empty(StatusCode::METHOD_NOT_ALLOWED);
@@ -1127,6 +1142,11 @@ async fn static_file(root: &Path, req: Request<Incoming>) -> Response<InnerBody>
             .header(http::header::LOCATION, location)
             .body(boxed_body(Full::new(Bytes::new())))
             .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR));
+    }
+    if let Some((status, location)) =
+        guide_redirect(root, locale, req.uri().path(), req.uri().query()).await
+    {
+        return redirect(status, location);
     }
     let Some(file) = resolve(root, req.uri().path(), accepts_gzip(req.headers())).await else {
         return empty(StatusCode::NOT_FOUND);
@@ -1281,6 +1301,82 @@ async fn companion_redirect(root: &Path, url_path: &str) -> Option<String> {
     is_dir(&root.join(locale).join("companion"))
         .await
         .then(|| format!("/{locale}/companion/"))
+}
+/// Where an old guide URL redirects, keeping the locale and query string.
+///
+/// A locale-less URL uses the locale chosen when the listener started and gets
+/// a temporary redirect so a device language change is picked up on the next
+/// visit. An old URL that already contains a locale is permanent.
+async fn guide_redirect(
+    root: &Path,
+    locale: Locale,
+    url_path: &str,
+    query: Option<&str>,
+) -> Option<(StatusCode, String)> {
+    let segments = safe_segments(url_path)?;
+    let (dir, rest, legacy) = match segments.as_slice() {
+        [locale, guide, rest @ ..] if guide.as_str() == "guide" => {
+            let known = locale_from_dir(locale)?;
+            let dir = locale_dir(known);
+            if dir != *locale {
+                return None;
+            }
+            (dir, rest, false)
+        }
+        [guide, rest @ ..] if guide.as_str() == "guide" => (locale_dir(locale), rest, true),
+        _ => return None,
+    };
+    let old_path = rest.join("/");
+    if !legacy && old_path.is_empty() {
+        return None;
+    }
+    let target = if old_path.is_empty() {
+        String::new()
+    } else if let Some(prefix) = old_path.strip_suffix("/index.html") {
+        format!("{prefix}/")
+    } else if old_path == "index.html" || old_path == "print.html" || old_path == "toc.html" {
+        String::new()
+    } else if old_path == "CHANGELOG.html" {
+        "changelog/".to_string()
+    } else if let Some(stem) = old_path.strip_suffix(".html") {
+        format!("{stem}/")
+    } else if legacy {
+        format!("{old_path}/")
+    } else {
+        return None;
+    };
+    let guide_root = root.join(&dir).join("guide");
+    let mut location_target = target.as_str();
+    if !is_dir(&guide_root.join(&target)).await {
+        if !legacy {
+            return None;
+        }
+        let Ok(canonical) = tokio::fs::canonicalize(&guide_root).await else {
+            return None;
+        };
+        contained(&canonical, &guide_root.join(&old_path)).await?;
+        location_target = old_path.as_str();
+    }
+    let mut location = format!("/{dir}/guide/{location_target}");
+    if let Some(query) = query.filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    let status = if legacy {
+        StatusCode::FOUND
+    } else {
+        StatusCode::MOVED_PERMANENTLY
+    };
+    Some((status, location))
+}
+
+/// Response with an empty body and a `Location` header.
+fn redirect(status: StatusCode, location: String) -> Response<InnerBody> {
+    Response::builder()
+        .status(status)
+        .header(http::header::LOCATION, location)
+        .body(boxed_body(Full::new(Bytes::new())))
+        .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 /// Resolve a URL path under `root`. Rejects `..`, storybook, and escapes.
@@ -1451,12 +1547,13 @@ mod tests {
     use bytes::Bytes;
     use connectrpc::{ConnectRpcService, Router};
     use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
-    use http_body_util::Full;
+    use http_body_util::{BodyExt, Full};
     use hyper::body::Incoming;
     use hyper_util::rt::{TokioExecutor, TokioIo};
     use hyper_util::server::conn::auto::Builder;
     use std::convert::Infallible;
     use std::io::{Error, ErrorKind};
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
@@ -1658,6 +1755,332 @@ mod tests {
         }
     }
 
+    async fn incoming_request(raw: &str) -> Request<Incoming> {
+        let (mut client, server) = tokio::io::duplex(8 * 1024);
+        let (requests_tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server_task = tokio::spawn(async move {
+            Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(server), HoldRequests(requests_tx))
+                .await
+        });
+        client.write_all(raw.as_bytes()).await.unwrap();
+        let req = requests.recv().await.unwrap();
+        server_task.abort();
+        req
+    }
+
+    fn guide_tree(root: &Path) {
+        for dir in [
+            "en/guide",
+            "en/guide/changelog",
+            "en/guide/installation",
+            "en/guide/installation/ota",
+            "en/guide/nested/page",
+            "en/guide/page",
+            "fr/guide",
+            "fr/guide/changelog",
+            "fr/guide/installation/ota",
+            "fr/guide/nested/page",
+            "it/guide/changelog",
+            "it/guide/reader/paged",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("en/guide/installation/ota/index.html"), b"ota").unwrap();
+        std::fs::write(root.join("en/guide/page/index.html"), b"page").unwrap();
+    }
+
+    async fn get(
+        root: &Path,
+        locale: Locale,
+        target: &str,
+        accept: &str,
+    ) -> Response<super::InnerBody> {
+        static_file(
+            root,
+            locale,
+            incoming_request(&format!(
+                "GET {target} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {accept}\r\n\r\n"
+            ))
+            .await,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn guide_redirects_compute_every_rule_and_keep_the_locale_and_query() {
+        let root = tempfile::tempdir().unwrap();
+        guide_tree(root.path());
+
+        for (target, expected) in [
+            (
+                "/en/guide/installation/ota.html",
+                "/en/guide/installation/ota/",
+            ),
+            ("/fr/guide/nested/page.html", "/fr/guide/nested/page/"),
+            ("/it/guide/reader/paged.html", "/it/guide/reader/paged/"),
+            (
+                "/en/guide/installation/index.html",
+                "/en/guide/installation/",
+            ),
+            ("/en/guide/index.html", "/en/guide/"),
+            ("/en/guide/print.html?from=menu", "/en/guide/?from=menu"),
+            ("/en/guide/toc.html", "/en/guide/"),
+            ("/en/guide/CHANGELOG.html", "/en/guide/changelog/"),
+        ] {
+            let response = get(root.path(), Locale::LOCALE_EN, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY, "{target}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                expected,
+                "{target}"
+            );
+        }
+
+        let current = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/en/guide/installation/ota/?q=1",
+            "identity",
+        )
+        .await;
+        assert_eq!(
+            current.status(),
+            StatusCode::OK,
+            "redirect target must be a real page"
+        );
+
+        let served = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/en/guide/installation/ota/",
+            "identity",
+        )
+        .await;
+        assert_eq!(served.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn guide_redirects_ignore_an_unknown_locale() {
+        let root = tempfile::tempdir().unwrap();
+        guide_tree(root.path());
+        let response = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/zz/guide/installation/ota.html",
+            "identity",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn legacy_guide_urls_use_the_listener_locale_and_are_temporary() {
+        let root = tempfile::tempdir().unwrap();
+        guide_tree(root.path());
+
+        for (locale, target, expected) in [
+            (Locale::LOCALE_EN, "/guide", "/en/guide/"),
+            (
+                Locale::LOCALE_FR,
+                "/guide/installation/ota.html",
+                "/fr/guide/installation/ota/",
+            ),
+            (Locale::LOCALE_EN, "/guide/print.html", "/en/guide/"),
+            (
+                Locale::LOCALE_FR,
+                "/guide/installation/ota.html?q=1",
+                "/fr/guide/installation/ota/?q=1",
+            ),
+            (
+                Locale::LOCALE_IT,
+                "/guide/CHANGELOG.html",
+                "/it/guide/changelog/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/guide/installation/ota/",
+                "/en/guide/installation/ota/",
+            ),
+            (
+                Locale::LOCALE_FR,
+                "/guide/installation/ota?q=1",
+                "/fr/guide/installation/ota/?q=1",
+            ),
+        ] {
+            let response = get(root.path(), locale, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::FOUND, "{target}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                expected,
+                "{target}"
+            );
+        }
+
+        let absent_target = get(root.path(), Locale::LOCALE_EN, "/guide/missing", "identity").await;
+        assert_eq!(absent_target.status(), StatusCode::NOT_FOUND);
+
+        let absent: unic_langid::LanguageIdentifier = "pt-BR".parse().unwrap();
+        let fallback = site_locale(root.path(), Some(&absent)).await;
+        assert_eq!(fallback, Locale::LOCALE_EN);
+        let response = get(
+            root.path(),
+            fallback,
+            "/guide/installation/ota.html",
+            "identity",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "/en/guide/installation/ota/"
+        );
+
+        let permanent = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/fr/guide/installation/ota.html",
+            "identity",
+        )
+        .await;
+        assert_eq!(permanent.status(), StatusCode::MOVED_PERMANENTLY);
+    }
+
+    #[tokio::test]
+    async fn a_real_guide_file_is_served_when_no_rule_matches() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("en/guide")).unwrap();
+        std::fs::write(root.path().join("en/guide/current.html"), b"current").unwrap();
+
+        let response = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/en/guide/current.html",
+            "identity",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            Bytes::from_static(b"current")
+        );
+
+        let legacy = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/guide/current.html?q=1",
+            "identity",
+        )
+        .await;
+        assert_eq!(legacy.status(), StatusCode::FOUND);
+        assert_eq!(
+            legacy
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "/en/guide/current.html?q=1"
+        );
+    }
+
+    #[tokio::test]
+    async fn guide_redirects_reject_unsafe_paths() {
+        let root = tempfile::tempdir().unwrap();
+        guide_tree(root.path());
+        for target in [
+            "/en/guide/%2e%2e/secret.html",
+            "/en/guide/foo%5cbar.html",
+            "/en/guide/foo%00bar.html",
+            "/storybook/index.html",
+            "/en/storybook/index.html",
+            "/%2e%2e/guide/installation/ota.html",
+        ] {
+            let response = get(root.path(), Locale::LOCALE_EN, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{target:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn directory_url_with_only_a_gzip_index_serves_both_clients() {
+        use std::io::Write;
+
+        let root = tempfile::tempdir().unwrap();
+        let page = "<h1>guide</h1>".repeat(20);
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(page.as_bytes()).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let dir = root.path().join("en/guide/page");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html.gz"), &compressed).unwrap();
+
+        let gzipped = get(root.path(), Locale::LOCALE_EN, "/en/guide/page/", "gzip").await;
+        assert_eq!(gzipped.status(), StatusCode::OK);
+        assert_eq!(
+            gzipped
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "gzip"
+        );
+        assert_eq!(
+            gzipped
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            gzipped
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            compressed.as_slice()
+        );
+
+        let plain = get(
+            root.path(),
+            Locale::LOCALE_EN,
+            "/en/guide/page/",
+            "identity",
+        )
+        .await;
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(
+            plain
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            page.as_bytes()
+        );
+    }
+
     fn test_app_service() -> AppService {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (hub, _hub_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1673,6 +2096,7 @@ mod tests {
                 local_port: None,
             },
             root: None,
+            locale: Locale::LOCALE_EN,
             activity: Arc::new(ConnectionActivity::new()),
             peer: None,
         }
@@ -1722,9 +2146,12 @@ mod tests {
             .await
             .unwrap();
         let req = requests.recv().await.unwrap();
-        let response = tokio::time::timeout(Duration::from_secs(5), static_file(root.path(), req))
-            .await
-            .expect("static_file must not wait on a FIFO");
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            static_file(root.path(), Locale::LOCALE_EN, req),
+        )
+        .await
+        .expect("static_file must not wait on a FIFO");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         server_task.abort();
     }

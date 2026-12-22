@@ -1,28 +1,25 @@
 //! `cadmuscli docs` — build the Cadmus documentation website.
 //!
-//! 1. Installs mdbook-mermaid JavaScript assets into `docs/`.
-//! 2. Builds the mdBook user guide (`docs/book/html/`).
-//! 3. Builds translated mdBook books for each locale found in `docs/po/`.
-//! 4. Generates Rust API documentation (`target/doc/`).
-//! 5. Optionally injects the git version string into the generated HTML.
-//! 6. Writes `website/public/_shared/locales.json` with available locales.
-//! 7. Writes `website/public/_shared/openapi.json`, the API contract that the
+//! 1. Removes leftover guide symlinks from earlier builds.
+//! 2. Builds the English EPUB (`docs/book/epub/Cadmus Documentation.epub`).
+//! 3. Generates Rust API documentation (`target/doc/`).
+//! 4. Optionally injects the git version string into the generated HTML.
+//! 5. Writes `website/public/_shared/locales.json` with available locales.
+//! 6. Writes `website/public/_shared/openapi.json`, the API contract that the
 //!    hosted API explorer loads.
-//! 8. Runs website prebuild scripts (`generate-version.mjs`, `generate-locales.mjs`).
-//! 9. Builds Storybook (`website/storybook-static/`).
-//! 10. Creates symlinks in `website/public/` so Next.js includes mdBook,
-//!    cargo-doc, and Storybook outputs in the static export under locale-first
-//!    paths.
-//! 11. Builds the Next.js website (`website/out/`).
-//! 12. Deduplicates API and Storybook copies in `website/out/`: keeps one copy
-//!     in `_shared/`, removes the locale and top-level copies, and appends
-//!     `200` proxy rules for them to `website/out/_redirects`. The output
-//!     contains no symlinks.
+//! 7. Runs the single website preparation script (`npm run prepare:site`).
+//! 8. Builds Storybook (`website/storybook-static/`).
+//! 9. Creates symlinks in `website/public/` so Next.js includes cargo-doc and
+//!    Storybook outputs in the static export under locale-first paths.
+//! 10. Builds the Next.js website (`website/out/`).
+//! 11. Deduplicates API and Storybook copies in `website/out/`, validates the
+//!     required generated outputs, and appends `200` proxy rules for them to
+//!     `website/out/_redirects`. The output contains no symlinks.
 //!
 //! ## Redirects for legacy paths (`/guide/`, `/api/`, …)
 //!
 //! `website/public/_redirects` holds server-side 302 rules for Cloudflare
-//! Workers Static Assets (and `wrangler dev`).  Committed to git.  Step 12
+//! Workers Static Assets (and `wrangler dev`).  Committed to git.  Step 11
 //! appends the per-locale proxy rules that serve `/<locale>/api/*` and
 //! `/<locale>/storybook/*` from `/_shared/` in the generated copy only.
 //!
@@ -31,9 +28,10 @@
 //! The final website is written to `website/out/` and is ready to be deployed
 //! with `wrangler deploy`.
 
-use std::path::Path;
+use std::{fs, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use build_deps::api_codegen::locale_codes;
 use clap::Args;
 use serde::Deserialize;
 use walkdir::WalkDir;
@@ -50,10 +48,9 @@ struct LocaleEntry {
 /// Arguments for `cadmuscli docs`.
 #[derive(Debug, Args)]
 pub struct DocsArgs {
-    /// Skip the website build (useful when only the mdBook output is
-    /// needed, e.g. for embedding the EPUB in the binary).
+    /// Skip the website build (useful when only the embedded EPUB is needed).
     #[arg(long)]
-    pub mdbook_only: bool,
+    pub epub_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,11 +65,11 @@ struct CargoPackage {
     version: String,
 }
 
-/// Builds the Cadmus documentation website.
+/// Builds the Cadmus documentation EPUB and website.
 ///
 /// # Errors
 ///
-/// Returns an error if any build tool (`mdbook`, `cargo doc`, `npm`) is not
+/// Returns an error if any build tool (`node`, `cargo doc`, `npm`) is not
 /// on `PATH` or exits with a non-zero status.
 pub fn run(args: DocsArgs) -> Result<()> {
     let root = workspace::root()?;
@@ -82,11 +79,10 @@ pub fn run(args: DocsArgs) -> Result<()> {
     let _docs_lock = build_deps::lock::exclusive(&target_dir.join(".docs-build.lock"))
         .context("failed to acquire docs build lock")?;
 
-    install_mermaid_assets(&root)?;
-    build_mdbook(&root)?;
-    build_translated_books(&root)?;
+    remove_stale_guide_symlinks(&root)?;
+    build_epub(&root)?;
 
-    if args.mdbook_only {
+    if args.epub_only {
         return Ok(());
     }
 
@@ -105,18 +101,15 @@ pub fn run(args: DocsArgs) -> Result<()> {
     Ok(())
 }
 
-/// Installs the Mermaid JavaScript assets required by mdbook-mermaid.
-///
-/// This only needs to run once (or after updating the mdbook-mermaid version).
-fn install_mermaid_assets(root: &Path) -> Result<()> {
-    println!("Installing mdbook-mermaid assets…");
-    cmd::run("mdbook-mermaid", &["install", "docs"], root, &[])
-}
-
-/// Builds the mdBook user guide.
-fn build_mdbook(root: &Path) -> Result<()> {
-    println!("Building mdBook documentation…");
-    cmd::run("mdbook", &["build"], &root.join("docs"), &[])
+/// Builds the English EPUB embedded by `cadmus-core`.
+fn build_epub(root: &Path) -> Result<()> {
+    println!("Building the documentation EPUB…");
+    cmd::run(
+        "node",
+        &["scripts/build-epub.mjs"],
+        &root.join("website"),
+        &[],
+    )
 }
 
 /// Generates Rust API documentation for all workspace crates.
@@ -232,11 +225,10 @@ fn build_storybook(root: &Path) -> Result<()> {
     )
 }
 
-/// Runs the website prebuild scripts that generate version and locale files.
+/// Runs the one website preparation script that generates every static asset.
 fn run_website_prebuild(root: &Path) -> Result<()> {
     let website = root.join("website");
-    cmd::run("node", &["scripts/generate-version.mjs"], &website, &[])?;
-    cmd::run("node", &["scripts/generate-locales.mjs"], &website, &[])
+    cmd::run("npm", &["run", "prepare:site"], &website, &[])
 }
 
 /// Writes the API contract to `website/public/_shared/openapi.json`.
@@ -260,7 +252,7 @@ fn write_openapi_document(root: &Path) -> Result<()> {
 /// Builds the Next.js website.
 ///
 /// Runs `next build` inside `website/`.  The static export lands in
-/// `website/out/` and includes the mdBook, cargo-doc, and Storybook outputs
+/// `website/out/` and includes the cargo-doc and Storybook outputs
 /// via the symlinks created by [`create_website_symlinks`].
 ///
 /// Callers treat an existing `website/out/` as a finished site, so a failed
@@ -273,7 +265,7 @@ fn build_website(root: &Path) -> Result<()> {
         &root.join("website"),
         &[("NEXT_PUBLIC_OPENAPI_URL", "/_shared/openapi.json")],
     )
-    .and_then(|()| deduplicate_website_out(root));
+    .and_then(|()| finalize_website_out(root));
     if built.is_err() {
         remove_path_all(&root.join("website/out"))?;
     }
@@ -337,42 +329,46 @@ fn symlink_relative(target: &str, link: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Builds translated mdBook books for each locale found in `docs/po/`.
-fn build_translated_books(root: &Path) -> Result<()> {
-    let po_dir = root.join("docs/po");
-    if !po_dir.exists() {
-        println!("No PO directory found, skipping translated books.");
-        return Ok(());
+/// Removes leftover guide symlinks from earlier documentation builds.
+///
+/// Only symlinks are removed: a real `guide/` directory may hold user files
+/// or another build's output and must be left alone.
+fn remove_stale_guide_symlinks(root: &Path) -> Result<()> {
+    let public_dir = root.join("website/public");
+    let guide_link = public_dir.join("guide");
+    if let Ok(metadata) = guide_link.symlink_metadata()
+        && metadata.file_type().is_symlink()
+    {
+        fs::remove_file(&guide_link)
+            .with_context(|| format!("failed to remove symlink {}", guide_link.display()))?;
     }
 
-    println!("Building translated books…");
-    for entry in WalkDir::new(&po_dir)
-        .min_depth(1)
-        .max_depth(1)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "po") {
-            let lang = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .context("Invalid locale filename")?;
-
-            println!("Building {lang} translation…");
-            cmd::run(
-                "mdbook",
-                &["build", "-d", &format!("book/{lang}")],
-                &root.join("docs"),
-                &[("MDBOOK_BOOK__LANGUAGE", lang)],
-            )?;
+    let entries = match fs::read_dir(&public_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", public_dir.display()));
+        }
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("failed to read {}", public_dir.display()))?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let guide = entry.path().join("guide");
+        let Ok(metadata) = guide.symlink_metadata() else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() {
+            fs::remove_file(&guide)
+                .with_context(|| format!("failed to remove symlink {}", guide.display()))?;
         }
     }
 
     Ok(())
 }
 
-/// Writes `website/public/_shared/locales.json` for the mdBook language picker.
+/// Writes `website/public/_shared/locales.json` for the documentation site.
 ///
 /// Locale codes come from [`scan_website_locales`].  Labels are the codes
 /// themselves (e.g. `"fr"`), not translated display names.
@@ -403,38 +399,14 @@ fn write_locales_json(root: &Path) -> Result<()> {
 
 /// Returns locale codes for the static website export.
 ///
-/// Always includes `en`.  Additional codes are derived from `docs/po/*.po`,
-/// matching the mdBook translation set and `website/scripts/generate-locales.mjs`.
+/// Codes are the `*.json` stems in `website/messages`, including `en`,
+/// matching `website/scripts/generate-locales.mjs`.
 fn scan_website_locales(root: &Path) -> Result<Vec<String>> {
-    let mut locales = vec!["en".to_string()];
-    let po_dir = root.join("docs/po");
-
-    if po_dir.exists() {
-        for entry in WalkDir::new(&po_dir)
-            .min_depth(1)
-            .max_depth(1)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            let path = entry.path();
-            if let Some(code) = path
-                .extension()
-                .filter(|ext| *ext == "po")
-                .and_then(|_| path.file_stem())
-                .and_then(|s| s.to_str())
-                .filter(|code| *code != "en" && !locales.iter().any(|locale| locale == code))
-            {
-                locales.push(code.to_string());
-            }
-        }
-    }
-
-    locales.sort();
-    Ok(locales)
+    locale_codes(&root.join("website/messages")).context("scan website locales")
 }
 
-/// Creates symlinks in `website/public/` so Next.js includes the mdBook and
-/// cargo-doc outputs in the static export under locale-first paths.
+/// Creates symlinks in `website/public/` so Next.js includes the cargo-doc
+/// and Storybook outputs in the static export under locale-first paths.
 ///
 /// These paths are gitignored in `website/.gitignore` — they are generated at
 /// build time and must not be committed.
@@ -445,7 +417,7 @@ fn create_website_symlinks(root: &Path) -> Result<()> {
     let shared_dir = public_dir.join("_shared");
     std::fs::create_dir_all(&shared_dir)?;
 
-    for legacy in ["api", "guide", "storybook"] {
+    for legacy in ["api", "storybook"] {
         let legacy_path = public_dir.join(legacy);
         if legacy_path.exists() || legacy_path.symlink_metadata().is_ok() {
             remove_path_all(&legacy_path)?;
@@ -465,16 +437,6 @@ fn create_website_symlinks(root: &Path) -> Result<()> {
     for locale in &website_locales {
         let locale_dir = public_dir.join(locale);
         std::fs::create_dir_all(&locale_dir)?;
-
-        let guide_target = if locale == "en" {
-            root.join("docs/book/html")
-        } else {
-            root.join("docs/book").join(locale).join("html")
-        };
-
-        if guide_target.exists() {
-            symlink_force(&guide_target, &locale_dir.join("guide"))?;
-        }
 
         symlink_relative("../_shared/api", &locale_dir.join("api"))?;
         if storybook_shared.exists() {
@@ -534,6 +496,75 @@ fn deduplicate_website_out(root: &Path) -> Result<()> {
     remove_path_all(&out_dir.join("api"))?;
 
     write_shared_proxy_rules(&out_dir, &website_locales)
+}
+
+/// Checks that the static export contains the generated site assets.
+///
+/// `next build` skips npm's `prebuild` hook, so the generators must have run
+/// earlier; a missing file here means the deployed site would be broken.
+fn validate_website_out(root: &Path) -> Result<()> {
+    let out_dir = root.join("website/out");
+    let search = out_dir.join("_shared/docs-search.json");
+    if !search.is_file() {
+        bail!("missing generated website file: {}", search.display());
+    }
+    for relative in ["_shared/guide-assets", "_shared/guide-diagrams"] {
+        let path = out_dir.join(relative);
+        if !path.is_dir() {
+            bail!("missing generated website directory: {}", path.display());
+        }
+    }
+
+    let locales = scan_website_locales(root)?;
+    for locale in &locales {
+        for relative in [
+            format!("{locale}/guide/index.html"),
+            format!("{locale}/guide/changelog/index.html"),
+        ] {
+            let path = out_dir.join(relative);
+            if !path.is_file() {
+                bail!("missing generated website page: {}", path.display());
+            }
+        }
+        for asset in SHARED_ASSETS {
+            let path = out_dir.join(locale).join(asset);
+            if path.symlink_metadata().is_ok() {
+                bail!("stale per-locale copy remains: {}", path.display());
+            }
+        }
+    }
+    for asset in SHARED_ASSETS {
+        let path = out_dir.join(asset);
+        if path.symlink_metadata().is_ok() {
+            bail!("stale top-level copy remains: {}", path.display());
+        }
+    }
+
+    let redirects = fs::read_to_string(out_dir.join("_redirects"))
+        .with_context(|| format!("failed to read {}", out_dir.join("_redirects").display()))?;
+    for locale in &locales {
+        for asset in SHARED_ASSETS {
+            if !out_dir.join("_shared").join(asset).exists() {
+                continue;
+            }
+            for rule in shared_asset_rules(locale, asset) {
+                if !redirects.lines().any(|line| line == rule) {
+                    bail!(
+                        "missing proxy rule in {}: {rule}",
+                        out_dir.join("_redirects").display()
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Deduplicates the export and validates it in the one step used after export.
+fn finalize_website_out(root: &Path) -> Result<()> {
+    deduplicate_website_out(root)?;
+    validate_website_out(root)
 }
 
 /// Returns the page a bare `/<locale>/<asset>` URL should land on, relative to
@@ -620,17 +651,11 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
 
-    fn setup_po_locales(root: &Path, locales: &[&str]) {
-        fs::create_dir_all(root.join("docs/po")).unwrap();
+    fn setup_message_locales(root: &Path, locales: &[&str]) {
+        let messages_dir = root.join("website/messages");
+        fs::create_dir_all(&messages_dir).unwrap();
         for locale in locales {
-            if *locale == "en" {
-                continue;
-            }
-            fs::write(
-                root.join("docs/po").join(format!("{locale}.po")),
-                "msgid \"\"\nmsgstr \"\"\n",
-            )
-            .unwrap();
+            fs::write(messages_dir.join(format!("{locale}.json")), "{}").unwrap();
         }
     }
 
@@ -639,6 +664,19 @@ mod tests {
             let asset_dir = root.join("website/out").join(locale).join(asset);
             fs::create_dir_all(&asset_dir).unwrap();
             fs::write(asset_dir.join("index.html"), format!("{locale}-{asset}")).unwrap();
+        }
+    }
+
+    fn setup_generated_website(root: &Path, locales: &[&str]) {
+        let out_dir = root.join("website/out");
+        fs::create_dir_all(out_dir.join("_shared/guide-assets")).unwrap();
+        fs::create_dir_all(out_dir.join("_shared/guide-diagrams")).unwrap();
+        fs::write(out_dir.join("_shared/docs-search.json"), "{}").unwrap();
+        for locale in locales {
+            let guide = out_dir.join(locale).join("guide");
+            fs::create_dir_all(guide.join("changelog")).unwrap();
+            fs::write(guide.join("index.html"), "guide").unwrap();
+            fs::write(guide.join("changelog/index.html"), "changelog").unwrap();
         }
     }
 
@@ -660,22 +698,25 @@ mod tests {
     }
 
     #[test]
-    fn scan_website_locales_includes_po_locales() {
+    fn scan_website_locales_uses_message_files() {
         let temp_dir = TempDir::new().unwrap();
         let root = temp_dir.path();
 
-        fs::create_dir_all(root.join("docs/po")).unwrap();
-        fs::write(root.join("docs/po/fr.po"), "msgid \"\"\nmsgstr \"\"\n").unwrap();
+        let messages_dir = root.join("website/messages");
+        fs::create_dir_all(&messages_dir).unwrap();
+        fs::write(messages_dir.join("en.json"), "{}").unwrap();
+        fs::write(messages_dir.join("fr.json"), "{}").unwrap();
 
         let locales = scan_website_locales(root).unwrap();
         assert_eq!(locales, vec!["en".to_string(), "fr".to_string()]);
     }
 
     #[test]
-    fn deduplicate_website_out_removes_locale_copies() {
+    fn finalize_website_out_removes_locale_copies_and_validates() {
         let temp_dir = TempDir::new().unwrap();
         let root = temp_dir.path();
-        setup_po_locales(root, &["en", "fr"]);
+        setup_message_locales(root, &["en", "fr"]);
+        setup_generated_website(root, &["en", "fr"]);
         setup_duplicate_asset_trees(root, &["en", "fr"], "api");
         setup_duplicate_asset_trees(root, &["en", "fr"], "storybook");
         let out_dir = root.join("website/out");
@@ -683,7 +724,7 @@ mod tests {
         fs::write(out_dir.join("api/index.html"), "legacy-api").unwrap();
         fs::write(out_dir.join("_redirects"), "/guide /en/guide/ 302").unwrap();
 
-        deduplicate_website_out(root).unwrap();
+        finalize_website_out(root).unwrap();
 
         assert_eq!(
             fs::read_to_string(out_dir.join("_shared/api/index.html")).unwrap(),
@@ -721,14 +762,15 @@ mod tests {
     }
 
     #[test]
-    fn deduplicate_website_out_is_idempotent() {
+    fn finalize_website_out_is_idempotent() {
         let temp_dir = TempDir::new().unwrap();
         let root = temp_dir.path();
-        setup_po_locales(root, &["en", "fr"]);
+        setup_message_locales(root, &["en", "fr"]);
+        setup_generated_website(root, &["en", "fr"]);
         setup_duplicate_asset_trees(root, &["en", "fr"], "api");
 
-        deduplicate_website_out(root).unwrap();
-        deduplicate_website_out(root).unwrap();
+        finalize_website_out(root).unwrap();
+        finalize_website_out(root).unwrap();
 
         let out_dir = root.join("website/out");
         assert_eq!(
@@ -812,5 +854,63 @@ mod tests {
         std::os::unix::fs::symlink(root.join("missing"), &broken_symlink).unwrap();
         remove_path_all(&broken_symlink).unwrap();
         assert!(broken_symlink.symlink_metadata().is_err());
+    }
+    #[test]
+    fn remove_stale_guide_symlinks_only_removes_symlinks() {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+        let public_dir = root.join("website/public");
+        fs::create_dir_all(public_dir.join("en")).unwrap();
+        fs::create_dir_all(public_dir.join("fr/guide")).unwrap();
+        fs::write(public_dir.join("fr/guide/index.html"), "keep").unwrap();
+        std::os::unix::fs::symlink(root.join("old-guide"), public_dir.join("en/guide")).unwrap();
+        std::os::unix::fs::symlink(root.join("old-top-guide"), public_dir.join("guide")).unwrap();
+
+        remove_stale_guide_symlinks(root).unwrap();
+
+        assert!(public_dir.join("en/guide").symlink_metadata().is_err());
+        assert!(public_dir.join("guide").symlink_metadata().is_err());
+        assert!(public_dir.join("fr/guide/index.html").exists());
+    }
+    #[test]
+    fn validate_website_out_names_missing_files_stale_copies_and_rules() {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+        setup_message_locales(root, &["en", "fr"]);
+        let out_dir = root.join("website/out");
+        setup_generated_website(root, &["en", "fr"]);
+        setup_duplicate_asset_trees(root, &["en", "fr"], "api");
+        setup_duplicate_asset_trees(root, &["en", "fr"], "storybook");
+
+        finalize_website_out(root).unwrap();
+
+        fs::remove_file(out_dir.join("fr/guide/changelog/index.html")).unwrap();
+        let error = validate_website_out(root).unwrap_err().to_string();
+        assert!(
+            error.contains("fr/guide/changelog/index.html"),
+            "error must name the missing path: {error}"
+        );
+
+        fs::write(out_dir.join("fr/guide/changelog/index.html"), "changelog").unwrap();
+        fs::create_dir_all(out_dir.join("en/api")).unwrap();
+        let error = validate_website_out(root).unwrap_err().to_string();
+        assert!(
+            error.contains("en/api"),
+            "error must name the stale copy: {error}"
+        );
+
+        fs::remove_dir_all(out_dir.join("en/api")).unwrap();
+        let redirects_path = out_dir.join("_redirects");
+        let redirects = fs::read_to_string(&redirects_path).unwrap();
+        fs::write(
+            &redirects_path,
+            redirects.replace("/en/api/* /_shared/api/:splat 200\n", ""),
+        )
+        .unwrap();
+        let error = validate_website_out(root).unwrap_err().to_string();
+        assert!(
+            error.contains("missing proxy rule"),
+            "error must name the missing rule: {error}"
+        );
     }
 }

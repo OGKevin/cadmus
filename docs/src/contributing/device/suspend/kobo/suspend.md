@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Kobo suspend
 
 Kobo hardware behaviour that affects the shared
@@ -23,5 +21,3 @@ undoes it.
 
 The touchscreen controller sends an empty frame after every resume. It is not
 User activity, and neither is connecting a cable.
-
-<!-- i18n:skip-end -->

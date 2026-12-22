@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # OTA
 
@@ -74,5 +73,3 @@ The RPCs and their messages are defined in
 and generated into the
 <a href="/api/cadmus_api_proto/cadmus/api/public/v1/index.html">`cadmus_api_proto::cadmus::api::public::v1`</a>
 module.
-
-<!-- i18n:skip-end -->

@@ -1,0 +1,99 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/database-backup.md
+msgid "Database Backup"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Cadmus automatically backs up its SQLite database every time it starts."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "How it works"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "When Cadmus starts up it runs through these steps in order:"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "**Integrity check** — Cadmus checks the database file for corruption."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "**Version check** — Cadmus compares the version stamp stored in the database against the app version and database layout used by the version that is currently running."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "**Restore (if needed)** — If the database is corrupted, or if it was last written by a _newer_ version of Cadmus than the one running now, Cadmus restores the best available backup before continuing."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "**Migrations** — Schema and data migrations run against the (possibly restored) database."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "**Backup** — A fresh backup of the now-migrated database is saved to disk."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Where backups are stored"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Backups live in a `backups/` folder inside the directory that contains `cadmus.sqlite`. A small index file called `.cadmus-db-index.toml` in that same folder tracks every backup."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Each backup file is named after the Cadmus version that created it, for example `cadmus-v1.2.3.sqlite`."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Downgrade protection"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "When you install an older version of Cadmus on top of a newer one, the database already on disk was written by the newer version."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Cadmus checks whether the older version uses the same database layout as the newer version. If it does, Cadmus keeps using the database normally."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "If the database layout changed, Cadmus automatically restores the most recent backup that is compatible with the older version. Data such as reading progress that was only written on the newer version will be lost."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Before the restore happens, the current database file is renamed to `cadmus-<newer-version>-demoted.sqlite` in the `backups/` folder. This demoted file is kept on disk indefinitely as a safety net — Cadmus never deletes it automatically, so you can recover it manually if you ever need to."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Corruption recovery"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "If the database file fails its integrity check, Cadmus restores the most recent backup and re-runs migrations. The corrupt file is replaced and Cadmus continues normally."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "[!WARNING] If the database is corrupted _and_ no backup exists (for example on a fresh install), Cadmus cannot start. You would have to manually delete the database file to allow Cadmus to start."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Controlling how many backups to keep"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Use the `db-backup-retention` setting to control how many backup files are kept on disk. When a new backup is created and the total number of backups would exceed this limit, the oldest backups are deleted automatically."
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Default: `2`"
+msgstr ""
+
+#: docs/src/database-backup.md
+msgid "Set to `0` to disable backups entirely."
+msgstr ""

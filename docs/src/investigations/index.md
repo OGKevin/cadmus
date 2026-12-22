@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Investigations
 
 When something needs investigating, the investigation and its results are
@@ -13,5 +11,3 @@ referred to in the future if needed.
 | 2026-08-04 | Kobo     | [Soft suspend via autosleep and wake_lock](./kobo/issue-361-autosleep-wake-lock.md)                     |
 | 2026-12-12 | Kobo     | [kx122 interrupt latch after deep sleep](./kobo/issue-440-kx122-interrupt-latch.md)                     |
 | 2026-12-15 | Kobo     | [Display stops updating after suspend on external power (MTK)](./kobo/mtk-suspend-on-external-power.md) |
-
-<!-- i18n:skip-end -->

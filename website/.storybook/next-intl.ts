@@ -1,29 +1,10 @@
 /// <reference types="vite/client" />
 
 import enMessages from "../messages/en.json";
+import { mergeMessages } from "../i18n/merge.ts";
 import { defaultLocale, locales } from "../i18n/locales.generated";
 
 type Messages = Record<string, unknown>;
-
-function mergeMessages(base: Messages, override: Messages): Messages {
-  const result: Messages = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    const baseValue = base[key];
-    if (
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      baseValue !== null &&
-      typeof baseValue === "object" &&
-      !Array.isArray(baseValue)
-    ) {
-      result[key] = mergeMessages(baseValue as Messages, value as Messages);
-    } else {
-      result[key] = value;
-    }
-  }
-  return result;
-}
 
 const messageModules = import.meta.glob("../messages/*.json", {
   eager: true,

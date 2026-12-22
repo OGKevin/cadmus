@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Sensitive data
 
@@ -36,5 +35,3 @@ encryption is what keeps a copy of it from leaking secrets. Signatures are in th
 ```rust
 {{#include ../../../crates/core/tests/encryption_examples/secret_store.rs:3:}}
 ```
-
-<!-- i18n:skip-end -->

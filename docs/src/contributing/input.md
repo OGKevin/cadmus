@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Input Pipeline
 
@@ -76,5 +75,3 @@ After startup the loop reacts to changes:
 
 Readers are owned by a `JoinSet` so the loop can observe exits and release the
 device's identity, which is what lets a replug be re-detected.
-
-<!-- i18n:skip-end -->

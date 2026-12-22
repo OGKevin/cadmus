@@ -1,0 +1,47 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: fr\n"
+
+#: docs/src/wifi.md
+msgid "WiFi"
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "Cadmus can turn WiFi on when something needs the network, then turn it off again when it is idle."
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "Modes"
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "Open the **WiFi** control in the top menu and choose one of:"
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "**Off** — WiFi stays off. Features that need the network cannot turn it on automatically; you must turn WiFi on yourself beforehand."
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "**Always On** — WiFi stays on."
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "**Auto** — Cadmus turns WiFi on when something needs the network, then powers it down after a period of inactivity."
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "Idle timeout"
+msgstr ""
+
+#: docs/src/wifi.md
+msgid "When WiFi is set to **Auto**, Cadmus waits a short time after the last network use before powering the radio down. Change that delay in the [settings editor](ui/settings/index.md)."
+msgstr ""

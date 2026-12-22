@@ -15,13 +15,9 @@ Settings can be changed via **Main Menu → Settings**, which opens the built-in
 <details>
 <summary>Expand Me</summary>
 
-<!-- i18n:skip-start -->
-
 ```toml
 {{ #include ../../../contrib/Settings-sample.toml}}
 ```
-
-<!-- i18n:skip-end -->
 
 </details>
 
@@ -35,13 +31,9 @@ Keyboard layout to use for text input.
 
 - Possible values: `"English"`, `"Russian"`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 keyboard-layout = "English"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `sleep-cover`
 
@@ -49,13 +41,9 @@ keyboard-layout = "English"
 
 Handle the magnetic sleep cover event.
 
-<!-- i18n:skip-start -->
-
 ```toml
 sleep-cover = true
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-share`
 
@@ -68,13 +56,9 @@ Automatically enter shared mode when connected to a computer, skipping the
 > Turn this on if you update Cadmus via USB often — you won't have to
 > confirm the sharing dialog each time you plug in.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-share = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-time`
 
@@ -83,13 +67,9 @@ auto-share = false
 Automatically synchronize the device time via NTP when WiFi connects. This will also set the correct timezone. Uses
 the configured `ntp-server` and ipapi.co.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-time = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `ntp-server`
 
@@ -100,13 +80,9 @@ Hostname or IP of the NTP server used for automatic and manual time sync. Port
 uses `time.cloudflare.com` instead. Clearing the field in the settings editor
 also restores `time.cloudflare.com`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 ntp-server = "time.cloudflare.com"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-frontlight`
 
@@ -122,13 +98,9 @@ Automatically adjust the frontlight warmth and brightness based on the sun's pos
 Coordinates are auto-detected during each time sync (via ipapi.co) and stored in `auto-frontlight-last-coordinates`. Set
 `auto-frontlight-manual-coordinates` to override the detected location.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-frontlight = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-frontlight-night-brightness`
 
@@ -138,13 +110,9 @@ Frontlight brightness level (0.0–100.0) applied when the sun is below the hori
 
 This setting is optional. When not set, a default of `1.0` is used.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-frontlight-night-brightness = 10.0
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-frontlight-manual-coordinates`
 
@@ -155,13 +123,9 @@ Takes priority over `auto-frontlight-last-coordinates`.
 
 This setting is optional.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-frontlight-manual-coordinates = [51.5074, -0.1278]
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-frontlight-last-coordinates`
 
@@ -170,13 +134,9 @@ hand; set `auto-frontlight-manual-coordinates` to override the location instead.
 
 This setting is optional and managed automatically.
 
-<!-- i18n:skip-start -->
-
 ```toml
 # auto-frontlight-last-coordinates = [48.8566, 2.3522]
 ```
-
-<!-- i18n:skip-end -->
 
 ### `wifi`
 
@@ -190,13 +150,9 @@ WiFi operating mode:
 
 Legacy boolean values still load: `true` becomes `always-on`, `false` becomes `off`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 wifi = "off"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `wifi-idle-timeout`
 
@@ -210,13 +166,9 @@ Number of minutes after the last Auto-mode WiFi use before the radio is powered 
   30 seconds, so shorter positive timeouts are raised to `0.5` when settings
   are loaded or edited.
 
-<!-- i18n:skip-start -->
-
 ```toml
 wifi-idle-timeout = 5.0
 ```
-
-<!-- i18n:skip-end -->
 
 ### `autosleep-mode`
 
@@ -229,13 +181,9 @@ when the device supports it; on unsupported hosts this key has no effect.
 - Possible values: `"off"` (default), `"freeze"`, `"mem"`.
 - Unsupported values for your device fall back to `"off"`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 autosleep-mode = "off"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `indicate-autosleep-led`
 
@@ -246,13 +194,9 @@ Hidden in the settings editor when soft suspend is unsupported.
 
 - Default: `false`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 indicate-autosleep-led = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `autosleep-grace`
 
@@ -265,13 +209,9 @@ suspend is unsupported.
 - Default: `5.0`.
 - Zero unlocks immediately.
 
-<!-- i18n:skip-start -->
-
 ```toml
 autosleep-grace = 5.0
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-suspend`
 
@@ -281,13 +221,9 @@ Number of minutes of inactivity after which the device will automatically go to 
 
 - Zero means never.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-suspend = 30.0
 ```
-
-<!-- i18n:skip-end -->
 
 ### `auto-power-off`
 
@@ -297,13 +233,9 @@ Delay in days after which a suspended device will power off.
 
 - Zero means never.
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-power-off = 3.0
 ```
-
-<!-- i18n:skip-end -->
 
 ### `button-scheme`
 
@@ -313,13 +245,9 @@ Defines how the back and forward buttons are mapped to page forward and page bac
 
 - Possible values: `"natural"`, `"inverted"`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 button-scheme = "natural"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `locale`
 
@@ -329,13 +257,9 @@ The preferred language for the user interface, using BCP 47 format (e.g., `"en-U
 
 This setting is optional. When not set, `en-GB` is used.
 
-<!-- i18n:skip-start -->
-
 ```toml
 locale = "en-GB"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `startup-mode`
 
@@ -347,13 +271,9 @@ What to show when Cadmus starts.
 - `"last-file"` — re-open the last book you were reading. If there is no
   unfinished book in the selected library, the home screen is shown instead.
 
-<!-- i18n:skip-start -->
-
 ```toml
 startup-mode = "home"
 ```
-
-<!-- i18n:skip-end -->
 
 ## Reader
 
@@ -373,14 +293,10 @@ Possible values:
 - `"close"` (close the book and go back)
 - `"go-to-next"` (open the next book in the library).
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 finished = "close"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.south-east-corner`
 
@@ -391,14 +307,10 @@ Possible values:
 - `"go-to-page"`
 - `"next-page"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 south-east-corner = "go-to-page"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.bottom-right-gesture`
 
@@ -409,14 +321,10 @@ Possible values:
 - `"toggle-dithered"`
 - `"toggle-inverted"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 bottom-right-gesture = "toggle-dithered"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.south-strip`
 
@@ -427,14 +335,10 @@ Possible values:
 - `"toggle-bars"`
 - `"next-page"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 south-strip = "toggle-bars"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.west-strip`
 
@@ -446,14 +350,10 @@ Possible values:
 - `"next-page"`
 - `"none"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 west-strip = "previous-page"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.east-strip`
 
@@ -465,41 +365,29 @@ Possible values:
 - `"next-page"`
 - `"none"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 east-strip = "next-page"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.strip-width`
 
 Width ratio of the side and bottom strip touch regions, relative to
 `min(W, H) / 2`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 strip-width = 0.6
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.corner-width`
 
 Width ratio of the corner touch regions, relative to `min(W, H) / 2`.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [reader]
 corner-width = 0.4
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.font-path`
 
@@ -507,14 +395,10 @@ The directory Cadmus scans for additional reading fonts. Bundled Cadmus fonts
 are always available regardless of this setting. See [Fonts](../fonts.md) for
 details on installing custom fonts.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 font-path = "/mnt/onboard/fonts"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.font-family`
 
@@ -524,21 +408,15 @@ The default reading font family name. New installs default to `Libron`.
 Existing configurations using `Libertinus Serif` continue to work because
 Libertinus remains bundled.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 font-family = "Libron"
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.font-size`
 
 The default font size in points, plus the minimum and maximum sizes available
 while reading.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [reader]
@@ -546,8 +424,6 @@ font-size = 11.0
 min-font-size = 5.5
 max-font-size = 16.5
 ```
-
-<!-- i18n:skip-end -->
 
 See [Fonts](../fonts.md) for more info.
 
@@ -562,21 +438,15 @@ Possible values:
 - `"center"`
 - `"justify"`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 text-align = "left"
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.margin-width`
 
 Default page margin width in millimeters, plus the minimum and maximum values
 available while reading.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [reader]
@@ -585,47 +455,33 @@ min-margin-width = 0
 max-margin-width = 10
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.line-height`
 
 Default line height for reflowable books, in ems.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [reader]
 line-height = 1.2
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.continuous-fit-to-width`
 
 Scroll mode used for fit-to-width zoom when a document is first opened.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [reader]
 continuous-fit-to-width = true
 ```
 
-<!-- i18n:skip-end -->
-
 ### `reader.ignore-document-css`
 
 When `true`, Cadmus ignores stylesheets embedded in reflowable documents and
 uses Cadmus viewer styles only.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 ignore-document-css = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.dithered-kinds`
 
@@ -634,14 +490,10 @@ ignore-document-css = false
 File extensions rendered with dithering by default when opened for the first
 time.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader]
 dithered-kinds = ["cbz", "png", "jpg", "jpeg", "webp"]
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.paragraph-breaker`
 
@@ -655,15 +507,11 @@ Penalty for hyphenated lines. The maximum value is `10000`.
 
 How much inter-word spacing may stretch or shrink when justifying lines.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader.paragraph-breaker]
 hyphen-penalty = 50
 stretch-tolerance = 1.26
 ```
-
-<!-- i18n:skip-end -->
 
 ### `reader.refresh-rate`
 
@@ -676,8 +524,6 @@ applies when colors are not inverted; `inverted` applies when they are. Use
 Optional `by-kind` entries override the global pair for specific file
 extensions.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [reader.refresh-rate]
 regular = 8
@@ -687,15 +533,11 @@ inverted = 2
 # cbz = { regular = 1, inverted = 1 }
 ```
 
-<!-- i18n:skip-end -->
-
 ## Libraries
 
 ✏️
 
 Document library configuration. Each library has a name, path, and mode.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [[libraries]]
@@ -703,8 +545,6 @@ name = "On Board"
 path = "/mnt/onboard"
 mode = "database"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `libraries.name`
 
@@ -740,8 +580,6 @@ Possible values:
 - `"go-to-next"`.
 - Leave unset to inherit the global `reader.finished` setting.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [[libraries]]
 name = "KePub"
@@ -749,15 +587,11 @@ path = "/mnt/onboard/.kobo/kepub"
 finished = "go-to-next"
 ```
 
-<!-- i18n:skip-end -->
-
 ## Intermissions
 
 ✏️
 
 Defines the images displayed when entering an intermission state.
-
-<!-- i18n:skip-start -->
 
 ```toml
 [intermissions]
@@ -766,8 +600,6 @@ power-off = "logo:"
 share = "logo:"
 fill-color = { gray = 255 }
 ```
-
-<!-- i18n:skip-end -->
 
 ### `intermissions.suspend`
 
@@ -828,14 +660,10 @@ Import settings category.
 
 Re-extract metadata (title, author, etc.) whenever a document changes.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [import]
 sync-metadata = true
 ```
-
-<!-- i18n:skip-end -->
 
 ### `import.metadata-kinds`
 
@@ -843,14 +671,10 @@ sync-metadata = true
 
 File extensions of documents whose metadata is extracted during import.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [import]
 metadata-kinds = ["epub", "pdf", "djvu", "cbz", "cbr"]
 ```
-
-<!-- i18n:skip-end -->
 
 ### `import.allowed-kinds`
 
@@ -858,14 +682,10 @@ metadata-kinds = ["epub", "pdf", "djvu", "cbz", "cbr"]
 
 File extensions of documents considered during the import process.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [import]
 allowed-kinds = ["djvu", "xps", "fb2", "txt", "pdf", "oxps", "cbz", "epub"]
 ```
-
-<!-- i18n:skip-end -->
 
 ## OTA
 
@@ -896,8 +716,6 @@ These settings are available in the **Settings → Telemetry** menu.
 
 ### `logging`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 enabled = true
@@ -907,22 +725,16 @@ directory = "logs"
 # otlp-endpoint = "https://otel.example.com:4318"
 ```
 
-<!-- i18n:skip-end -->
-
 ### `logging.enabled`
 
 ✏️
 
 Enable or disable structured JSON logging.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 enabled = true
 ```
-
-<!-- i18n:skip-end -->
 
 ### `logging.level`
 
@@ -939,14 +751,10 @@ enabled.
   crates you do not name, or `info` if it has none. It never turns dependency
   logs back on.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 level = "info"
 ```
-
-<!-- i18n:skip-end -->
 
 ### `logging.max-files`
 
@@ -956,14 +764,10 @@ are deleted automatically when Cadmus starts.
 - Default: `3`
 - Set to `0` to keep all log files.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 max-files = 3
 ```
-
-<!-- i18n:skip-end -->
 
 ### `logging.otlp-endpoint`
 
@@ -971,14 +775,10 @@ max-files = 3
 
 Optional OTLP endpoint for exporting logs to an OpenTelemetry collector.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 otlp-endpoint = "https://otel.example.com:4318"
 ```
-
-<!-- i18n:skip-end -->
 
 Environment override:
 
@@ -992,14 +792,10 @@ Optional Pyroscope server URL for continuous profiling. When set, Cadmus starts
 both a heap profiling agent (via jemalloc) and a CPU profiling agent (via
 pprof) that push profiles to this endpoint.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 pyroscope-endpoint = "http://localhost:4040"
 ```
-
-<!-- i18n:skip-end -->
 
 Environment override:
 
@@ -1012,14 +808,10 @@ Environment override:
 Captures kernel logs via `logread -F` and forwards them to structured logging
 with the target `cadmus_core::logging:kern`.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 enable-kern-log = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `logging.enable-dbus-log`
 
@@ -1028,14 +820,10 @@ enable-kern-log = false
 Captures D-Bus signals via the built-in zbus-based DbusMonitorTask and forwards
 them to structured logging.
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 enable-dbus-log = false
 ```
-
-<!-- i18n:skip-end -->
 
 ### `logging.enable-third-party-log`
 
@@ -1048,14 +836,10 @@ problem that involves a dependency.
 
 - Default: `false`
 
-<!-- i18n:skip-start -->
-
 ```toml
 [logging]
 enable-third-party-log = false
 ```
-
-<!-- i18n:skip-end -->
 
 ## Settings Retention
 
@@ -1071,13 +855,9 @@ saved, older versions beyond this limit are deleted automatically.
 - Default: `3`
 - Set to `0` to keep all version files
 
-<!-- i18n:skip-start -->
-
 ```toml
 settings-retention = 3
 ```
-
-<!-- i18n:skip-end -->
 
 ### `db-backup-retention`
 
@@ -1089,10 +869,6 @@ would exceed this limit, the oldest backups are deleted automatically.
 
 See [Database Backup](../database-backup.md) for more details.
 
-<!-- i18n:skip-start -->
-
 ```toml
 db-backup-retention = 2
 ```
-
-<!-- i18n:skip-end -->

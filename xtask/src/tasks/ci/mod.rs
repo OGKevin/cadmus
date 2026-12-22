@@ -1,26 +1,22 @@
 //! `cadmuscli ci` — tasks that run exclusively in CI environments.
 //!
-//! These tasks handle CI-specific setup that would be awkward to express as
-//! GitHub Actions YAML steps, such as installing and caching external tools
-//! with version pinning.
+//! These tasks handle CI-specific work that would be awkward to express as
+//! GitHub Actions YAML steps.
 //!
 //! ## Subcommands
 //!
 //! | Subcommand | Description |
 //! |------------|-------------|
-//! | `install-doc-tools` | Install mdBook, mdbook-epub, mdbook-mermaid, and optionally Zola |
 //! | `matrix` | Emit a GitHub Actions dynamic feature matrix JSON |
 //! | `clippy-report` | Deduplicate clippy JSON artifacts for reviewdog posting |
 
 pub mod clippy_report;
-pub mod install_doc_tools;
 pub mod matrix;
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
 
 use clippy_report::ClippyReportArgs;
-use install_doc_tools::InstallDocToolsArgs;
 
 /// Arguments for `cadmuscli ci`.
 #[derive(Debug, Args)]
@@ -40,14 +36,6 @@ pub enum CiCommand {
     /// `github-pr-review` reporter.
     ClippyReport(ClippyReportArgs),
 
-    /// Install and cache mdBook, mdbook-epub, mdbook-mermaid, and optionally Zola.
-    ///
-    /// Reads from the GitHub Actions cache (populated by `actions/cache` before
-    /// this step) and installs any tools not already present.  Appends the
-    /// install directory to `$GITHUB_PATH` so subsequent steps can invoke the
-    /// tools directly.
-    InstallDocTools(InstallDocToolsArgs),
-
     /// Scan workspace Cargo.toml files and emit a GitHub Actions dynamic matrix JSON.
     ///
     /// Writes `matrix=<json>` to `$GITHUB_OUTPUT` (or stdout when run locally).
@@ -63,7 +51,6 @@ pub enum CiCommand {
 pub fn run(args: CiArgs) -> Result<()> {
     match args.command {
         CiCommand::ClippyReport(args) => clippy_report::run(args),
-        CiCommand::InstallDocTools(args) => install_doc_tools::run(args),
         CiCommand::Matrix => matrix::run(),
     }
 }

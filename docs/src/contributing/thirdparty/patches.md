@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Third-party patch tiers
 
@@ -99,5 +98,3 @@ module (source copy and recipes).
   context and conventions.
 - [`thirdparty/AGENTS.md`](../../../../thirdparty/AGENTS.md) — submodule
   upgrade notes and build order.
-
-<!-- i18n:skip-end -->

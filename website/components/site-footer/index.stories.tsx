@@ -20,12 +20,12 @@ export const Default: Story = {
     const year = new Date().getFullYear();
     const footer = canvas.getByRole("contentinfo");
     expect(footer.textContent?.replace(/\s+/g, " ")).toContain(
-      `${year} Cadmus — powered by Next.js, mdBook, kumo and storybook.`,
+      `${year} Cadmus — powered by Next.js, Fumadocs, kumo and storybook.`,
     );
 
     const links = [
       ["Next.js", "https://nextjs.org/"],
-      ["mdBook", "https://rust-lang.github.io/mdBook/"],
+      ["Fumadocs", "https://fumadocs.dev/"],
       ["kumo", "https://github.com/cloudflare/kumo"],
       ["storybook.", "https://github.com/storybookjs/storybook"],
     ] as const;

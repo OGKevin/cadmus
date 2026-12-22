@@ -22,9 +22,9 @@ export function SiteFooter() {
               {chunks}
             </a>
           ),
-          mdbook: (chunks) => (
+          fumadocs: (chunks) => (
             <a
-              href="https://rust-lang.github.io/mdBook/"
+              href="https://fumadocs.dev/"
               target="_blank"
               rel="noopener noreferrer"
               className="text-kumo-link hover:underline"

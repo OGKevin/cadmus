@@ -1,0 +1,911 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/settings/index.md
+msgid "Settings"
+msgstr "Impostazioni"
+
+#: docs/src/settings/index.md
+msgid "Cadmus reads settings from `Settings/Settings-*.toml`. Settings can be changed via **Main Menu → Settings**, which opens the built-in settings editor."
+msgstr "Cadmus legge le impostazioni da `Settings/Settings-*.toml`. Le impostazioni possono essere modificate tramite **Menu principale → Impostazioni**, che apre l'editor delle impostazioni integrato."
+
+#: docs/src/settings/index.md
+msgid "**Legend:**"
+msgstr "**Legenda**"
+
+#: docs/src/settings/index.md
+msgid "✏️ Editable in the settings editor"
+msgstr "✏️ Modificabile nell'editor delle impostazioni"
+
+#: docs/src/settings/index.md
+msgid "🔑 Required for feature to work"
+msgstr "🔑 Obbligatorio per funzionare"
+
+#: docs/src/settings/index.md
+msgid "🧪 Only available in test builds"
+msgstr "Disponibile solo nelle versioni di prova"
+
+#: docs/src/settings/index.md
+msgid "📱 Kobo"
+msgstr "📱 Kobo"
+
+#: docs/src/settings/index.md
+msgid "Example Full Config"
+msgstr "Esempio Di Configurazione Completa"
+
+#: docs/src/settings/index.md
+msgid "General Settings"
+msgstr "Impostazioni Generali"
+
+#: docs/src/settings/index.md
+msgid "`keyboard-layout`"
+msgstr "`layout di tastiera`"
+
+#: docs/src/settings/index.md
+msgid "✏️"
+msgstr "✏️"
+
+#: docs/src/settings/index.md
+msgid "Keyboard layout to use for text input."
+msgstr "Layout della tastiera da usare per inserire testo."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"English\"`, `\"Russian\"`."
+msgstr "Valori possibili: `\"Italiano\"`, `\"Russo\"`."
+
+#: docs/src/settings/index.md
+msgid "`sleep-cover`"
+msgstr "`sleep-cover`"
+
+#: docs/src/settings/index.md
+msgid "Handle the magnetic sleep cover event."
+msgstr "Gestire l'evento magnetico sleep-cover."
+
+#: docs/src/settings/index.md
+msgid "`auto-share`"
+msgstr "`auto-share`"
+
+#: docs/src/settings/index.md
+msgid "Automatically enter shared mode when connected to a computer, skipping the \"Share storage via USB?\" prompt."
+msgstr "Inserisci automaticamente la modalità condividi quando connesso al computer, salta il prompt \"Condividi memoria tramite USB?\""
+
+#: docs/src/settings/index.md
+msgid "[!TIP] Turn this on if you update Cadmus via USB often — you won't have to confirm the sharing dialog each time you plug in."
+msgstr "[!TIP] Attiva questa opzione se aggiorni spesso Cadmus tramite USB — non dovrai confermare la finestra di condivisione ogni volta che ti colleghi."
+
+#: docs/src/settings/index.md
+msgid "`auto-time`"
+msgstr "`auto-time`"
+
+#: docs/src/settings/index.md
+msgid "Automatically synchronize the device time via NTP when WiFi connects. This will also set the correct timezone. Uses the configured `ntp-server` and ipapi.co."
+msgstr "Sincronizza automaticamente l'ora del dispositivo tramite NTP quando il WiFi si connette. Questo imposterà anche il fuso orario corretto. Utilizza il `ntp-server` configurato e ipapi.co."
+
+#: docs/src/settings/index.md
+msgid "`ntp-server`"
+msgstr "`ntp-server`"
+
+#: docs/src/settings/index.md
+msgid "Hostname or IP of the NTP server used for automatic and manual time sync. Port 123 is fixed. If the saved value is not a valid hostname or IP address, Cadmus uses `time.cloudflare.com` instead. Clearing the field in the settings editor also restores `time.cloudflare.com`."
+msgstr ""
+
+#: docs/src/settings/index.md
+msgid "`auto-frontlight`"
+msgstr "`auto-frontlight`"
+
+#: docs/src/settings/index.md
+msgid "Automatically adjust the frontlight warmth and brightness based on the sun's position at the device's location."
+msgstr "Regola automaticamente colore e luminosità della luce frontale in funzione della posizione del sole sul dispositivo."
+
+#: docs/src/settings/index.md
+msgid "During the day warmth is at its minimum."
+msgstr "Durante il giorno la luce calda è al minimo."
+
+#: docs/src/settings/index.md
+msgid "Around sunrise and sunset warmth ramps gradually between zero and full."
+msgstr "Intorno all'alba e al tramonto la luce calda sale gradualmente tra zero e pieno."
+
+#: docs/src/settings/index.md
+msgid "After sunset brightness is reduced to `auto-frontlight-night-brightness` and warmth stays at its maximum until sunrise."
+msgstr "Dopo la luminosità del tramonto si riduce a `auto-frontlight-night-luminosità` e il calore rimane al suo massimo fino all'alba."
+
+#: docs/src/settings/index.md
+msgid "Coordinates are auto-detected during each time sync (via ipapi.co) and stored in `auto-frontlight-last-coordinates`. Set `auto-frontlight-manual-coordinates` to override the detected location."
+msgstr "Le coordinate vengono rilevate automaticamente durante ogni sincronizzazione (via ipapi.co) e memorizzate in `auto-frontlight-last-coordinates`. Impostare `auto-frontlight-manual-coordinates` per sovrascrivere la posizione rilevata."
+
+#: docs/src/settings/index.md
+msgid "`auto-frontlight-night-brightness`"
+msgstr "`auto-frontlight-night-brightness`"
+
+#: docs/src/settings/index.md
+msgid "Frontlight brightness level (0.0–100.0) applied when the sun is below the horizon."
+msgstr "Livello di luminosità front-light (0.0–100.0) applicato quando il sole è sotto l'orizzonte."
+
+#: docs/src/settings/index.md
+msgid "This setting is optional. When not set, a default of `1.0` is used."
+msgstr "Questa impostazione è opzionale. Quando non è impostata, viene utilizzato un valore predefinito di `1.0`."
+
+#: docs/src/settings/index.md
+msgid "`auto-frontlight-manual-coordinates`"
+msgstr "`auto-frontlight-manual-coordinates`"
+
+#: docs/src/settings/index.md
+msgid "GPS coordinates `[latitude, longitude]` to use for sun-position calculations instead of the auto-detected location. Takes priority over `auto-frontlight-last-coordinates`."
+msgstr "Le coordinate GPS `[latitudine, longitudine]` da usare per i calcoli della posizione del sole invece della posizione rilevata automaticamente. Ha priorità su `auto-frontlight-last-coordinates`."
+
+#: docs/src/settings/index.md
+msgid "This setting is optional."
+msgstr "Questa opzione è facoltativa."
+
+#: docs/src/settings/index.md
+msgid "`auto-frontlight-last-coordinates`"
+msgstr "`auto-frontlight-manual-coordinates`"
+
+#: docs/src/settings/index.md
+msgid "GPS coordinates `[latitude, longitude]` last detected during a time sync. Written automatically — do not edit this by hand; set `auto-frontlight-manual-coordinates` to override the location instead."
+msgstr "Le coordinate GPS `[latitudine, longitudine]` sono state rilevate durante una sincronizzazione temporale. Impostato automaticamente — non modificare a mano; imposta `auto-frontlight-manual-coordinates` per sovrascrivere invece la posizione."
+
+#: docs/src/settings/index.md
+msgid "This setting is optional and managed automatically."
+msgstr "Questa impostazione è opzionale e gestita automaticamente."
+
+#: docs/src/settings/index.md
+msgid "`wifi`"
+msgstr "`wifi`"
+
+#: docs/src/settings/index.md
+msgid "Radio button in the top menu."
+msgstr "Pulsante di scelta rapida nel menu superiore."
+
+#: docs/src/settings/index.md
+msgid "WiFi operating mode:"
+msgstr "Modalità di funzionamento WiFi:"
+
+#: docs/src/settings/index.md
+msgid "`off` — radio stays powered down; on-demand features cannot enable it"
+msgstr "`off` — la radio rimane spenta; le funzionalità a richiesta non possono attivate"
+
+#: docs/src/settings/index.md
+msgid "`always-on` — radio stays enabled (legacy `wifi = true`)"
+msgstr "`always-on` — Radio accesa (legacy `wifi = true`)"
+
+#: docs/src/settings/index.md
+msgid "`auto` — enable when a feature needs the network, then power down after idle"
+msgstr "`auto` — abilita quando una funzione ha bisogno della rete, quindi spegnere dopo l'inattività"
+
+#: docs/src/settings/index.md
+msgid "Legacy boolean values still load: `true` becomes `always-on`, `false` becomes `off`."
+msgstr "I valori booleani legacy continuano a caricare: `true` diventa `always-on`, `false` diventa `off`."
+
+#: docs/src/settings/index.md
+msgid "`wifi-idle-timeout`"
+msgstr "`wiFi Idle Timeout`"
+
+#: docs/src/settings/index.md
+msgid "Number of minutes after the last Auto-mode WiFi use before the radio is powered down."
+msgstr "Numero di minuti dopo l'ultimo utilizzo WiFi in modalità automatica prima che la radio venga spenta."
+
+#: docs/src/settings/index.md
+msgid "Zero means disable as soon as the last WiFi lease is released."
+msgstr "Zero significa disabilitare non appena viene rilasciato l'ultimo leale Wi-Fi."
+
+#: docs/src/settings/index.md
+msgid "Only applies when `wifi = \"auto\"`."
+msgstr "Si applica solo quando `wifi = \"auto\"`."
+
+#: docs/src/settings/index.md
+msgid "Minimum non-zero value is `0.5` (30 seconds). The idle poller checks every 30 seconds, so shorter positive timeouts are raised to `0.5` when settings are loaded or edited."
+msgstr "Il valore minimo ponzerò è `0.5` (30 secondi). Il sistema di pollina esegue un controllo ogni 30 secondi, pertanto i timeout positivi più brevi vengono aumentati a `0.5` quando le impostazioni vengono caricate o modificate."
+
+#: docs/src/settings/index.md
+msgid "`autosleep-mode`"
+msgstr "`autosleep-Mode`"
+
+#: docs/src/settings/index.md
+msgid "✏️ 📱"
+msgstr "✏️ 📱"
+
+#: docs/src/settings/index.md
+msgid "Soft-suspend target written to the kernel autosleep interface. See [Soft Suspend](../soft-suspend.md). The settings editor shows Soft Suspend only when the device supports it; on unsupported hosts this key has no effect."
+msgstr "Obiettivo Soft-suspend scritto sull'interfaccia autosleep del kernel. Vedi [Soft Suspend](../soft-suspend.md). L'editor delle impostazioni mostra Soft Suspend solo quando il dispositivo lo supporta; su host non supportati questa chiave non ha effetto."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"off\"` (default), `\"freeze\"`, `\"mem\"`."
+msgstr "Valori possibili: `\"off\"` (predefinito), `\"freeze\"`, `\"mem\"`."
+
+#: docs/src/settings/index.md
+msgid "Unsupported values for your device fall back to `\"off\"`."
+msgstr "I valori non supportati per il tuo dispositivo ritornano a `\"off\"`."
+
+#: docs/src/settings/index.md
+msgid "`indicate-autosleep-led`"
+msgstr "`indicate-autosleep-led`"
+
+#: docs/src/settings/index.md
+msgid "When soft suspend is armed, keep the status LED on while the device is awake. Hidden in the settings editor when soft suspend is unsupported."
+msgstr "Quando la sospensione soft è abilitata, tiene acceso il LED di stato mentre il dispositivo è attivo. Nascosto nell'editor delle impostazioni quando la sospensione soft non è supportata."
+
+#: docs/src/settings/index.md
+msgid "Default: `false`."
+msgstr "Predefinito: `false`."
+
+#: docs/src/settings/index.md
+msgid "`autosleep-grace`"
+msgstr "`autosleep-grace`"
+
+#: docs/src/settings/index.md
+msgid "Seconds to keep the soft-suspend wake lock after the last Cadmus lease drops. See [Soft Suspend](../soft-suspend.md). Hidden in the settings editor when soft suspend is unsupported."
+msgstr "Secondi per mantenere sveglio il soft-suspend dopo l'ultimo lease Cadmus. Vedi [Soft Suspend](../soft-suspend.md). Nascosto nell'editor delle impostazioni quando la sospensione non è supportata."
+
+#: docs/src/settings/index.md
+msgid "Default: `5.0`."
+msgstr "Predefinito: `5.0`."
+
+#: docs/src/settings/index.md
+msgid "Zero unlocks immediately."
+msgstr "Zero si sblocca immediatamente."
+
+#: docs/src/settings/index.md
+msgid "`auto-suspend`"
+msgstr "`auto-suspend`"
+
+#: docs/src/settings/index.md
+msgid "Number of minutes of inactivity after which the device will automatically go to sleep."
+msgstr "Minuti di inattività dopo i quali il dispositivo andrà automaticamente in sleep."
+
+#: docs/src/settings/index.md
+msgid "Zero means never."
+msgstr "Zero significa mai."
+
+#: docs/src/settings/index.md
+msgid "`auto-power-off`"
+msgstr "`auto-power-off`"
+
+#: docs/src/settings/index.md
+msgid "Delay in days after which a suspended device will power off."
+msgstr "Giorni di ritardo dopo i quali il dispositivo sospeso si spegnerà."
+
+#: docs/src/settings/index.md
+msgid "`button-scheme`"
+msgstr "`schema-pulsanti`"
+
+#: docs/src/settings/index.md
+msgid "Defines how the back and forward buttons are mapped to page forward and page backward actions."
+msgstr "Definisce come i pulsanti indietro e avanti sono mappati alle azioni della pagina di avanti e indietro."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"natural\"`, `\"inverted\"`."
+msgstr "Valori possibili: `\"naturale\"`, `\"invertito\"`."
+
+#: docs/src/settings/index.md
+msgid "`locale`"
+msgstr "`locale`"
+
+#: docs/src/settings/index.md
+msgid "The preferred language for the user interface, using BCP 47 format (e.g., `\"en-US\"`, `\"de-DE\"`)."
+msgstr "La lingua preferita per l'interfaccia utente, usando il formato BCP 47 (ad esempio, `\"it-US\"`, `\"de-DE\"`)."
+
+#: docs/src/settings/index.md
+msgid "This setting is optional. When not set, `en-GB` is used."
+msgstr "Questa impostazione è opzionale. Quando non è impostata, viene utilizzato `en-GB`."
+
+#: docs/src/settings/index.md
+msgid "`startup-mode`"
+msgstr "`startup-mode`"
+
+#: docs/src/settings/index.md
+msgid "What to show when Cadmus starts."
+msgstr "Cosa mostrare quando si avvia Cadmus."
+
+#: docs/src/settings/index.md
+msgid "`\"home\"` — open the home screen (default)."
+msgstr "`\"home\"` — apre la schermata iniziale (predefinito)."
+
+#: docs/src/settings/index.md
+msgid "`\"last-file\"` — re-open the last book you were reading. If there is no unfinished book in the selected library, the home screen is shown instead."
+msgstr "`\"last-file\"` — riapri l'ultimo libro che stavi leggendo. Se non c'è nessun libro, viene mostrata la schermata iniziale."
+
+#: docs/src/settings/index.md
+msgid "Reader"
+msgstr "Lettore"
+
+#: docs/src/settings/index.md
+msgid "Settings that control the reading experience. How Cadmus loads [reflowable](../reader/reflowable.md) and [paged](../reader/paged.md) books is described in the [Reader](../reader/index.md) section."
+msgstr "Impostazioni che controllano l'esperienza di lettura. Come Cadmus carica [reflowable](../reader/reflowable.md) e [paged](../reader/paged.md) libri è descritto nella sezione [Reader](../reader/index.md)."
+
+#: docs/src/settings/index.md
+msgid "`reader.finished`"
+msgstr "`reader.finished`"
+
+#: docs/src/settings/index.md
+msgid "What to do when you finish reading a book."
+msgstr "Cosa fare quando finisci di leggere un libro."
+
+#: docs/src/settings/index.md
+msgid "Possible values:"
+msgstr "Possibili Valori:"
+
+#: docs/src/settings/index.md
+msgid "`\"notify\"` (show a notification)"
+msgstr "`\"notifica\"` (mostra una notifica)"
+
+#: docs/src/settings/index.md
+msgid "`\"close\"` (close the book and go back)"
+msgstr "`\"chiudi\"` (chiudi il libro e torna indietro)"
+
+#: docs/src/settings/index.md
+msgid "`\"go-to-next\"` (open the next book in the library)."
+msgstr "`\"go-to-next\"` (apri il prossimo libro nella libreria)."
+
+#: docs/src/settings/index.md
+msgid "`reader.south-east-corner`"
+msgstr "`reader.south-east-corner`"
+
+#: docs/src/settings/index.md
+msgid "Action when you tap the south-east corner of the screen."
+msgstr "Azione quando tocchi l’angolo in basso a destra dello schermo."
+
+#: docs/src/settings/index.md
+msgid "`\"go-to-page\"`"
+msgstr "`\"go-to-page\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"next-page\"`"
+msgstr "`\"next-page\"`"
+
+#: docs/src/settings/index.md
+msgid "`reader.bottom-right-gesture`"
+msgstr "`reader.bottom-right-gesture`"
+
+#: docs/src/settings/index.md
+msgid "Action for the bottom-right corner gesture."
+msgstr "Azione per il gesto in basso a destra."
+
+#: docs/src/settings/index.md
+msgid "`\"toggle-dithered\"`"
+msgstr "`\"toggle-dithered\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"toggle-inverted\"`"
+msgstr "`\"toggle-inverted\"`"
+
+#: docs/src/settings/index.md
+msgid "`reader.south-strip`"
+msgstr "`reader.south-strip`"
+
+#: docs/src/settings/index.md
+msgid "Action when you tap the south strip."
+msgstr "Azione quando tocchi la fascia inferiore."
+
+#: docs/src/settings/index.md
+msgid "`\"toggle-bars\"`"
+msgstr "`\"toggle-bars\"`"
+
+#: docs/src/settings/index.md
+msgid "`reader.west-strip`"
+msgstr "`reader.west-strip`"
+
+#: docs/src/settings/index.md
+msgid "Action when you tap the west strip."
+msgstr "Azione quando tocchi la fascia destra."
+
+#: docs/src/settings/index.md
+msgid "`\"previous-page\"`"
+msgstr "`\"pagina precedente\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"none\"`"
+msgstr "`\"nessuno\"`"
+
+#: docs/src/settings/index.md
+msgid "`reader.east-strip`"
+msgstr "`reader.east-strip`"
+
+#: docs/src/settings/index.md
+msgid "Action when you tap the east strip."
+msgstr "Azione quando tocchi la fascia destra."
+
+#: docs/src/settings/index.md
+msgid "`reader.strip-width`"
+msgstr "`reader.strip-width`"
+
+#: docs/src/settings/index.md
+msgid "Width ratio of the side and bottom strip touch regions, relative to `min(W, H) / 2`."
+msgstr "Rapporto larghezza delle fasce laterali e inferiori della striscia, relativo a `min(W, H) / 2`."
+
+#: docs/src/settings/index.md
+msgid "`reader.corner-width`"
+msgstr "`reader.corner-width`"
+
+#: docs/src/settings/index.md
+msgid "Width ratio of the corner touch regions, relative to `min(W, H) / 2`."
+msgstr "Rapporto larghezza delle fasce laterali e inferiori della striscia, relativo a `min(W, H) / 2`."
+
+#: docs/src/settings/index.md
+msgid "`reader.font-path`"
+msgstr "`reader.font-path`"
+
+#: docs/src/settings/index.md
+msgid "The directory Cadmus scans for additional reading fonts. Bundled Cadmus fonts are always available regardless of this setting. See [Fonts](../fonts.md) for details on installing custom fonts."
+msgstr "La directory Scansioni Cadmus per ulteriori font di lettura. I caratteri Cadmus sono sempre disponibili indipendentemente da questa impostazione. Vedi [Fonts](../fonts.md) per i dettagli sull'installazione di caratteri personalizzati."
+
+#: docs/src/settings/index.md
+msgid "`reader.font-family`"
+msgstr "`reader.font-family`"
+
+#: docs/src/settings/index.md
+msgid "The default reading font family name. New installs default to `Libron`. Existing configurations using `Libertinus Serif` continue to work because Libertinus remains bundled."
+msgstr "Il nome predefinito della famiglia dei caratteri di lettura. Nuova installazione predefinita per `Libron`. Le configurazioni esistenti che usano `Libertinus Serif` continuano a funzionare perché Libertinus rimane in bundle."
+
+#: docs/src/settings/index.md
+msgid "`reader.font-size`"
+msgstr "`reader.font-size`"
+
+#: docs/src/settings/index.md
+msgid "The default font size in points, plus the minimum and maximum sizes available while reading."
+msgstr "La dimensione predefinita del carattere in punti, più le dimensioni minime e massime disponibili durante la lettura."
+
+#: docs/src/settings/index.md
+msgid "See [Fonts](../fonts.md) for more info."
+msgstr "Vedi [Fonts](../fonts.md) per ulteriori informazioni."
+
+#: docs/src/settings/index.md
+msgid "`reader.text-align`"
+msgstr "`reader.text-align`"
+
+#: docs/src/settings/index.md
+msgid "Default text alignment for reflowable books."
+msgstr "Allineamento del testo predefinito per i libri riflessibili."
+
+#: docs/src/settings/index.md
+msgid "`\"left\"`"
+msgstr "`\"sinistra\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"right\"`"
+msgstr "`\"destra\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"center\"`"
+msgstr "`\"centro\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"justify\"`"
+msgstr "`\"giustificato\"`"
+
+#: docs/src/settings/index.md
+msgid "`reader.margin-width`"
+msgstr "`reader.margin-width`"
+
+#: docs/src/settings/index.md
+msgid "Default page margin width in millimeters, plus the minimum and maximum values available while reading."
+msgstr "Larghezza predefinita del margine pagina in millimetri, più i valori minimi e massimi disponibili durante la lettura."
+
+#: docs/src/settings/index.md
+msgid "`reader.line-height`"
+msgstr "`reader.line-height`"
+
+#: docs/src/settings/index.md
+msgid "Default line height for reflowable books, in ems."
+msgstr "Altezza predefinita della linea per i libri, in ems."
+
+#: docs/src/settings/index.md
+msgid "`reader.continuous-fit-to-width`"
+msgstr "`reader.continuous-fit-to-width`"
+
+#: docs/src/settings/index.md
+msgid "Scroll mode used for fit-to-width zoom when a document is first opened."
+msgstr "Modalità di scorrimento usata per lo zoom di larghezza quando un documento viene aperto per la prima volta."
+
+#: docs/src/settings/index.md
+msgid "`reader.ignore-document-css`"
+msgstr "`reader.ignore-document-css`"
+
+#: docs/src/settings/index.md
+msgid "When `true`, Cadmus ignores stylesheets embedded in reflowable documents and uses Cadmus viewer styles only."
+msgstr "Quando `true`, Cadmus ignora fogli di stile incorporati in documenti e utilizza solo stili di visualizzatore Cadmus."
+
+#: docs/src/settings/index.md
+msgid "`reader.dithered-kinds`"
+msgstr "`reader.dithered-kinds`"
+
+#: docs/src/settings/index.md
+msgid "File extensions rendered with dithering by default when opened for the first time."
+msgstr "Estensioni di file renderizzate con il dithering di default quando aperto per la prima volta."
+
+#: docs/src/settings/index.md
+msgid "`reader.paragraph-breaker`"
+msgstr "`reader.paragraph-breaker`"
+
+#: docs/src/settings/index.md
+msgid "Controls how Cadmus breaks paragraphs in reflowable text."
+msgstr "Controlla come Cadmus interrompe i paragrafi nel testo."
+
+#: docs/src/settings/index.md
+msgid "`hyphen-penalty`"
+msgstr "`hyphen-penaly`"
+
+#: docs/src/settings/index.md
+msgid "Penalty for hyphenated lines. The maximum value is `10000`."
+msgstr "Penalità per linee trattate. Il valore massimo è `10000`."
+
+#: docs/src/settings/index.md
+msgid "`stretch-tolerance`"
+msgstr "`stretch-tolerance`"
+
+#: docs/src/settings/index.md
+msgid "How much inter-word spacing may stretch or shrink when justifying lines."
+msgstr "Quanto spazio interparola può allungare o restringere quando si giustificano le linee."
+
+#: docs/src/settings/index.md
+msgid "`reader.refresh-rate`"
+msgstr "`reader.refresh-rate`"
+
+#: docs/src/settings/index.md
+msgid "How often Cadmus fully refreshes the screen while you turn pages. `regular` applies when colors are not inverted; `inverted` applies when they are. Use `0` to never force a full refresh on that schedule."
+msgstr "Quante volte Cadmus aggiorna completamente lo schermo mentre accendi le pagine. `regular` si applica quando i colori non sono invertiti; `inverted` si applica quando sono. Usa `0` per non forzare mai un aggiornamento completo su quella pianificazione."
+
+#: docs/src/settings/index.md
+msgid "Optional `by-kind` entries override the global pair for specific file extensions."
+msgstr "Voci `by-kind` opzionali sovrascrivono la coppia globale per specifiche estensioni di file."
+
+#: docs/src/settings/index.md
+msgid "Libraries"
+msgstr "Libreria"
+
+#: docs/src/settings/index.md
+msgid "Document library configuration. Each library has a name, path, and mode."
+msgstr "Configurazione libreria documenti. Ogni libreria ha un nome, percorso e modalità."
+
+#: docs/src/settings/index.md
+msgid "`libraries.name`"
+msgstr "`libraries.name`"
+
+#: docs/src/settings/index.md
+msgid "Display name for the library."
+msgstr "Mostra il nome della libreria."
+
+#: docs/src/settings/index.md
+msgid "`libraries.path`"
+msgstr "`libraries.path`"
+
+#: docs/src/settings/index.md
+msgid "Directory path containing documents."
+msgstr "Percorso directory contenente documenti."
+
+#: docs/src/settings/index.md
+msgid "`libraries.mode`"
+msgstr "`libraries.mode`"
+
+#: docs/src/settings/index.md
+msgid "Library indexing mode."
+msgstr "Modalità indicizzazione libreria."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"database\"`, `\"filesystem\"`."
+msgstr "Valori possibili: `\"database\"`, `\"filesystem\"`."
+
+#: docs/src/settings/index.md
+msgid "`libraries.finished`"
+msgstr "`libraries.finished`"
+
+#: docs/src/settings/index.md
+msgid "Override the `reader.finished` setting for this specific library. When set, this takes precedence over the global reader setting."
+msgstr "Ignora l'impostazione `reader.finished` per questa libreria specifica. Quando impostata, questa ha la precedenza sull'impostazione globale del lettore."
+
+#: docs/src/settings/index.md
+msgid "`\"notify\"`"
+msgstr "`\"notify\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"close\"`"
+msgstr "`\"close\"`"
+
+#: docs/src/settings/index.md
+msgid "`\"go-to-next\"`."
+msgstr "`\"go-to-next\"`."
+
+#: docs/src/settings/index.md
+msgid "Leave unset to inherit the global `reader.finished` setting."
+msgstr "Eredita impostazione globale `reader.finished`."
+
+#: docs/src/settings/index.md
+msgid "Intermissions"
+msgstr "Pausa"
+
+#: docs/src/settings/index.md
+msgid "Defines the images displayed when entering an intermission state."
+msgstr "Definisce le immagini visualizzate quando si entra in uno stato di intermissione."
+
+#: docs/src/settings/index.md
+msgid "`intermissions.suspend`"
+msgstr "`intermissions.sospenda`"
+
+#: docs/src/settings/index.md
+msgid "Image displayed when the device enters sleep mode."
+msgstr "Immagine visualizzata quando il dispositivo entra in modalità sospensione."
+
+#: docs/src/settings/index.md
+msgid "Setting this to `\"calendar:\"` also enables the calendar refresh: every 5 minutes, the device wakes, shows the calendar, and then goes back to sleep automatically."
+msgstr "Impostando questo su `\"calendar:\"` abilita anche l'aggiornamento del calendario: ogni 5 minuti, il dispositivo si sveglia, mostra il calendario, quindi torna a dormire automaticamente."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"logo:\"` (built-in logo), `\"cover:\"` (current book cover), `\"calendar:\"` (built-in calendar), or a path to a custom image file."
+msgstr "Valori possibili: `\"logo:\"` (logo incorporato), `\"cover:\"` (copertina del libro corrente), `\"calendar:\"` (calendario incorporato) o un percorso a un file immagine personalizzato."
+
+#: docs/src/settings/index.md
+msgid "`intermissions.power-off`"
+msgstr "`intermissions.power-off`"
+
+#: docs/src/settings/index.md
+msgid "Image displayed when the device powers off."
+msgstr "Immagine visualizzata quando il dispositivo entra in modalità sospensione."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"logo:\"` (built-in logo), `\"cover:\"` (current book cover), or a path to a custom image file."
+msgstr "Valori possibili: `\"logo:\"` (logo integrato), `\"cover:\"` (copertina del libro corrente) o un percorso a un file immagine personalizzato."
+
+#: docs/src/settings/index.md
+msgid "`intermissions.share`"
+msgstr "`intermissions.share`"
+
+#: docs/src/settings/index.md
+msgid "Image displayed when entering USB sharing mode."
+msgstr "Immagine visualizzata quando si entra in modalità di condivisione USB."
+
+#: docs/src/settings/index.md
+msgid "`intermissions.fill-color`"
+msgstr "`intermissions.fill-color`"
+
+#: docs/src/settings/index.md
+msgid "Background color for unused screen area when the suspend, power-off, or share screen uses the built-in logo, the current book cover, or a custom image. This does not affect blank, inverted-blank, or calendar intermission screens."
+msgstr "Colore di sfondo per l'area dello schermo inutilizzata quando la sospensione, spegnimento o condivisione dello schermo utilizza il logo incorporato, la copertina del libro corrente o un'immagine personalizzata. Questo non influisce sugli schermi di intermissione vuoti, invertiti-vuoti o calendari."
+
+#: docs/src/settings/index.md
+msgid "Default: `{ gray = 255 }` (white)"
+msgstr "Predefinito: `{ gray = 255 }` (bianco)"
+
+#: docs/src/settings/index.md
+msgid "In **Settings → Intermissions → Fill Color**, choose **White** or **Black**"
+msgstr "In **Impostazioni → Intermissioni → Colore di riempimento**, scegli **Bianco** o **Nero**"
+
+#: docs/src/settings/index.md
+msgid "Advanced: any valid color value accepted elsewhere in settings, for example `{ rgb = [128, 64, 32] }` (no color picker in the UI)"
+msgstr "Avanzate: qualsiasi valore di colore valido accettato altrove nelle impostazioni, ad esempio `{ rgb = [128, 64, 32] }` (nessun selettore di colore nell'UI)"
+
+#: docs/src/settings/index.md
+msgid "Import"
+msgstr "Importa"
+
+#: docs/src/settings/index.md
+msgid "These settings control how Cadmus imports documents from your device. They are available in the **Settings → Import** menu."
+msgstr "Queste impostazioni controllano come Cadmus importa documenti dal tuo dispositivo. Sono disponibili nel menu **Impostazioni → Importa**."
+
+#: docs/src/settings/index.md
+msgid "Import scanning happens automatically on startup using incremental file checking — files are only re-scanned if their modification time or size has changed since the last import."
+msgstr "Importa la scansione avviene automaticamente all'avvio usando il controllo incrementale dei file — i file vengono ri-scansionati solo se il loro tempo di modifica o la loro dimensione è cambiata dall'ultima importazione."
+
+#: docs/src/settings/index.md
+msgid "To trigger a full re-scan of all files regardless of cached values, use the **Force Full Import** action button in the Import settings category."
+msgstr "Per attivare una nuova scansione completa di tutti i file indipendentemente dai valori memorizzati nella cache, utilizzare il pulsante azione **Forza importazione completa** nella categoria Impostazioni importazione."
+
+#: docs/src/settings/index.md
+msgid "`import.sync-metadata`"
+msgstr "`import.sync-metadata`"
+
+#: docs/src/settings/index.md
+msgid "Re-extract metadata (title, author, etc.) whenever a document changes."
+msgstr "Riestrarre i meta dati (titolo, autore, ecc.) ogni volta che un documento cambia."
+
+#: docs/src/settings/index.md
+msgid "`import.metadata-kinds`"
+msgstr "`import.metadata-kinds`"
+
+#: docs/src/settings/index.md
+msgid "File extensions of documents whose metadata is extracted during import."
+msgstr "Estensioni di file di documenti i cui metadati vengono estratti durante l'importazione."
+
+#: docs/src/settings/index.md
+msgid "`import.allowed-kinds`"
+msgstr "`import.allowed-kinds`"
+
+#: docs/src/settings/index.md
+msgid "File extensions of documents considered during the import process."
+msgstr "Estensioni di file di documenti considerati durante il processo di importazione."
+
+#: docs/src/settings/index.md
+msgid "OTA"
+msgstr "OTA"
+
+#: docs/src/settings/index.md
+msgid "The OTA feature downloads builds from GitHub."
+msgstr "La funzione OTA scarica costruisce da GitHub."
+
+#: docs/src/settings/index.md
+msgid "Authentication for main branch and PR builds uses **GitHub device auth flow**. When you select a build that requires authentication, Cadmus will display a short code and a URL. Visit `github.com/login/device` on any device, enter the code, and Cadmus will automatically continue the download once you authorize."
+msgstr "Autenticazione per il ramo principale e PR build utilizza **GitHub device auth flow**. Quando selezioni una build che richiede l'autenticazione, Cadmus mostrerà un codice breve e un URL. Visita `github.com/login/device` su qualsiasi dispositivo, inserisci il codice e Cadmus continuerà automaticamente il download una volta autorizzata."
+
+#: docs/src/settings/index.md
+msgid "The token is saved to disk after the first authorization so you will not be prompted again on subsequent downloads."
+msgstr "Il token viene salvato sul disco dopo la prima autorizzazione in modo che non verrà richiesto di nuovo nei download successivi."
+
+#: docs/src/settings/index.md
+msgid "For step-by-step instructions with screenshots, see the [OTA updates](../installation/ota.md) guide."
+msgstr "Per le istruzioni passo-passo con gli screenshot, vedere la guida [OTA updates](../installation/ota.md)."
+
+#: docs/src/settings/index.md
+msgid "Telemetry"
+msgstr "Telemetria"
+
+#: docs/src/settings/index.md
+msgid "Cadmus writes JSON logs to disk. When the build enables the `tracing` feature, it can also export logs to an OpenTelemetry endpoint."
+msgstr "Cadmus scrive i log JSON su disco. Quando la build abilita la funzione `tracing`, può anche esportare i log in un endpoint OpenTelemetry."
+
+#: docs/src/settings/index.md
+msgid "These settings are available in the **Settings → Telemetry** menu."
+msgstr "Queste impostazioni sono disponibili nel menu **Impostazioni → Telemetria**."
+
+#: docs/src/settings/index.md
+msgid "[!IMPORTANT] Changes to these settings only take effect after restarting Cadmus. The application initializes telemetry on startup."
+msgstr "[!IMPORTANT] Le modifiche a queste impostazioni hanno effetto solo dopo aver riavviato Cadmus. L'applicazione inizializza la telemetria all'avvio."
+
+#: docs/src/settings/index.md
+msgid "`logging`"
+msgstr "`logging`"
+
+#: docs/src/settings/index.md
+msgid "`logging.enabled`"
+msgstr "`logging.enabled`"
+
+#: docs/src/settings/index.md
+msgid "Enable or disable structured JSON logging."
+msgstr "Abilita o disabilita il login JSON strutturato."
+
+#: docs/src/settings/index.md
+msgid "`logging.level`"
+msgstr "`logging.level`"
+
+#: docs/src/settings/index.md
+msgid "Minimum log level to record for Cadmus crates. Dependency logs are dropped unless [`logging.enable-third-party-log`](#loggingenable-third-party-log) is enabled."
+msgstr "Livello minimo di log da registrare per Cadmus crates. I log delle dipendenze vengono lasciati a meno che [`logging.enable-third party-log`](#loggingenable-third-party-log) non sia abilitato."
+
+#: docs/src/settings/index.md
+msgid "Possible values: `\"trace\"`, `\"debug\"`, `\"info\"`, `\"warn\"`, `\"error\"`."
+msgstr "Valori possibili: `\"traccia\"`, `\"debug\"`, `\"info\"`, `\"warn\"`, `\"error\"`."
+
+#: docs/src/settings/index.md
+msgid "A full filter directive (for example `\"warn,cadmus::view=trace\"`) is also accepted. Its targeted directives are applied after the Cadmus defaults, so they win. Its plain level (`warn` in the example) applies to the Cadmus crates you do not name, or `info` if it has none. It never turns dependency logs back on."
+msgstr "Viene accettata anche una direttiva completa sul filtro (ad esempio `\"warn,cadmus::view=trace\"). Le sue direttive mirate vengono applicate dopo i valori predefiniti di Cadmus, quindi vincono. Il suo livello normale (`warn` nell'esempio) si applica alle casse di Cadmus che non hai nome, o `info` se non ne ha. Non riaccende mai i log delle dipendenze."
+
+#: docs/src/settings/index.md
+msgid "`logging.max-files`"
+msgstr "`logging.max-files`"
+
+#: docs/src/settings/index.md
+msgid "Number of log files to keep. Only the most recent N files are kept — older ones are deleted automatically when Cadmus starts."
+msgstr "Numero di file di registro da mantenere. Solo i file N più recenti sono mantenuti: quelli più vecchi vengono eliminati automaticamente all'avvio di Cadmus."
+
+#: docs/src/settings/index.md
+msgid "Default: `3`"
+msgstr "Predefinito: `3`"
+
+#: docs/src/settings/index.md
+msgid "Set to `0` to keep all log files."
+msgstr "Impostare su `0` per mantenere tutti i file di log."
+
+#: docs/src/settings/index.md
+msgid "`logging.otlp-endpoint`"
+msgstr "`logging.otlp-endpoint`"
+
+#: docs/src/settings/index.md
+msgid "✏️ (only when the `tracing` feature is enabled)"
+msgstr "✏️ (solo quando la funzione `tracing` è abilitata)"
+
+#: docs/src/settings/index.md
+msgid "Optional OTLP endpoint for exporting logs to an OpenTelemetry collector."
+msgstr "Endpoint OTLP opzionale per l'esportazione dei registri in un raccoglitore OpenTelemetry."
+
+#: docs/src/settings/index.md
+msgid "Environment override:"
+msgstr "Sovrapposizione ambiente:"
+
+#: docs/src/settings/index.md
+msgid "`OTEL_EXPORTER_OTLP_ENDPOINT` takes precedence over `logging.otlp-endpoint`."
+msgstr "`OTEL_EXPORTER_OTLP_ENDPOINT` ha la precedenza su `logging.otlp-endpoint`."
+
+#: docs/src/settings/index.md
+msgid "`logging.pyroscope-endpoint`"
+msgstr "`logging.pyroscope-endpoint`"
+
+#: docs/src/settings/index.md
+msgid "✏️ (only when the `profiling` feature is enabled)"
+msgstr "✏️ (solo quando la funzione `tracing` è abilitata)"
+
+#: docs/src/settings/index.md
+msgid "Optional Pyroscope server URL for continuous profiling. When set, Cadmus starts both a heap profiling agent (via jemalloc) and a CPU profiling agent (via pprof) that push profiles to this endpoint."
+msgstr "URL del server Pyroscope opzionale per la profilazione continua. Quando impostato, Cadmus avvia sia un agente di profilazione heap (tramite jemalloc) che un agente di profilazione della CPU (tramite pprof) che spingono i profili a questo endpoint."
+
+#: docs/src/settings/index.md
+msgid "`PYROSCOPE_SERVER_URL` takes precedence over `logging.pyroscope-endpoint`."
+msgstr "`PYROSCOPE_SERVER_URL` ha la precedenza su `logging.pyroscope-endpoint`."
+
+#: docs/src/settings/index.md
+msgid "`logging.enable-kern-log`"
+msgstr "`logging.enable-kern-log`"
+
+#: docs/src/settings/index.md
+msgid "🧪 📱 ✏️"
+msgstr "🧪 📱 ✏️"
+
+#: docs/src/settings/index.md
+msgid "Captures kernel logs via `logread -F` and forwards them to structured logging with the target `cadmus_core::logging:kern`."
+msgstr "Cattura i log del kernel tramite `logread -F` e li inoltra alla registrazione strutturata con il target `cadmus_core::logging:kern`."
+
+#: docs/src/settings/index.md
+msgid "`logging.enable-dbus-log`"
+msgstr "`logging.enable-dbus-log`"
+
+#: docs/src/settings/index.md
+msgid "Captures D-Bus signals via the built-in zbus-based DbusMonitorTask and forwards them to structured logging."
+msgstr "Cattura i segnali D-Bus tramite il DbusMonitorTask basato su zbus e li inoltra alla registrazione strutturata."
+
+#: docs/src/settings/index.md
+msgid "`logging.enable-third-party-log`"
+msgstr "`logging.enable-third-party-log`"
+
+#: docs/src/settings/index.md
+msgid "Records log output from dependencies (for example `xml5ever` or `reqwest`), not only from Cadmus crates. With the default of `false`, `logging.level` applies to Cadmus crates only, which keeps log files small. Enable it when debugging a problem that involves a dependency."
+msgstr "Records log output from dependencies (ad esempio `xml5ever` or `reqwest`), not only from Cadmus crates. With the default of `false`, `logging. evel` si applica solo alle casse di Cadmus, che mantiene i file di log piccoli. Abilitarlo quando si debug un problema che comporta una dipendenza."
+
+#: docs/src/settings/index.md
+msgid "Default: `false`"
+msgstr "Predefinito: `false`"
+
+#: docs/src/settings/index.md
+msgid "Settings Retention"
+msgstr "Ritenzione Impostazioni"
+
+#: docs/src/settings/index.md
+msgid "Cadmus stores each version's settings in a separate file in the `Settings/` directory (for example, `Settings-v1.2.3.toml`). This ensures backward and forward compatibility when you upgrade."
+msgstr "Cadmus memorizza le impostazioni di ogni versione in un file separato nella directory `Settings/` (ad esempio, `Settings-v1.2.3.toml`). Ciò garantisce la compatibilità indietro e avanti quando si aggiorna."
+
+#: docs/src/settings/index.md
+msgid "`settings-retention`"
+msgstr "`settings-retention`"
+
+#: docs/src/settings/index.md
+msgid "Number of recent version settings files to keep. Only the most recent N version files are kept. When a new version is saved, older versions beyond this limit are deleted automatically."
+msgstr "Numero di file di impostazioni di versione recenti da mantenere. Solo i file di versione N più recenti sono conservati. Quando viene salvata una nuova versione, le versioni precedenti oltre questo limite vengono eliminate automaticamente."
+
+#: docs/src/settings/index.md
+msgid "Set to `0` to keep all version files"
+msgstr "Impostare su `0` per mantenere tutti i file di log"
+
+#: docs/src/settings/index.md
+msgid "`db-backup-retention`"
+msgstr "`db-backup-retention`"
+
+#: docs/src/settings/index.md
+msgid "Number of database backups to keep. When a new backup is created and the total would exceed this limit, the oldest backups are deleted automatically."
+msgstr "Numero di backup del database da mantenere. Quando viene creato un nuovo backup e il totale supererebbe questo limite, i backup più vecchi vengono eliminati automaticamente."
+
+#: docs/src/settings/index.md
+msgid "Default: `2`"
+msgstr "Predefinito: `2`"
+
+#: docs/src/settings/index.md
+msgid "Set to `0` to disable backups entirely."
+msgstr "Impostare su `0` per disabilitare completamente i backup."
+
+#: docs/src/settings/index.md
+msgid "See [Database Backup](../database-backup.md) for more details."
+msgstr "Vedi [Database Backup](../database-backup.md) per maggiori dettagli."

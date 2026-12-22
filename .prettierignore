@@ -1,4 +1,5 @@
 docs/**
+docs/i18n/**
 .agents/skills/**
 **/AGENTS.md
 **/REVIEW.md

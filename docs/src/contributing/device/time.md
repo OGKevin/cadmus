@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Time and RTC
 
@@ -194,5 +193,3 @@ or `RTC has no known alarm limit`; an unreadable name logs
 - [Suspend](suspend/index.md) (RTC as wake source)
 - <a href="/api/cadmus_core/device/rtc/struct.AlarmManager.html">`AlarmManager`</a>
 - <a href="/api/cadmus_core/time_manager/struct.TimeManager.html">`TimeManager`</a>
-
-<!-- i18n:skip-end -->

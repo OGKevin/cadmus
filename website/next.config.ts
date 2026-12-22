@@ -32,14 +32,6 @@ const nextConfig: NextConfig = {
         async rewrites() {
           return [
             {
-              source: "/:locale/guide",
-              destination: "/:locale/guide/index.html",
-            },
-            {
-              source: "/:locale/guide/",
-              destination: "/:locale/guide/index.html",
-            },
-            {
               source: "/:locale/api/cadmus_core",
               destination: "/:locale/api/cadmus_core/index.html",
             },

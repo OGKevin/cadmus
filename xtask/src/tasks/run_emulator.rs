@@ -33,9 +33,9 @@ fn site_built(root: &Path) -> bool {
 
 /// Returns `true` when the documentation guide embedded by the debug build exists.
 ///
-/// The guide EPUB is a separate mdBook output from the website export: the
-/// export can remain while the guide is missing, and the debug build reads the
-/// guide from disk on the first open.
+/// The guide EPUB is built from the Markdown by `cadmuscli docs` and is a
+/// separate output from the website export: the export can remain while the
+/// EPUB is missing.
 fn guide_built(root: &Path) -> bool {
     root.join("docs/book/epub/Cadmus Documentation.epub")
         .exists()
@@ -62,10 +62,10 @@ pub fn run(args: RunEmulatorArgs) -> Result<()> {
 
     if !site_built(&root) {
         println!("Documentation site not found — building it…");
-        docs::run(DocsArgs { mdbook_only: false })?;
+        docs::run(DocsArgs { epub_only: false })?;
     } else if !guide_built(&root) {
-        println!("Documentation guide not found — building the mdBook…");
-        docs::run(DocsArgs { mdbook_only: true })?;
+        println!("Documentation EPUB not found — building it…");
+        docs::run(DocsArgs { epub_only: true })?;
     }
 
     let features = emulator_features(args.features.as_deref());

@@ -1,0 +1,71 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/reader/index.md
+msgid "Reader"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "When you open a book, Cadmus shows it in the **Reader**. How a book is loaded depends on its type:"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "[Reflowable books](reflowable.md) — EPUB and HTML. Text is laid out to fit your screen, font size, and margins."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "[Paged books](paged.md) — comics (CBZ) and other page-based files such as PDF. Each page is a fixed image or sheet."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "What stays in memory while you read"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Cadmus uses two kinds of memory, depending on the book type:"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "**Screen pages (all books)** — Cadmus draws a page only when it needs to show it (or to prepare a neighbor). It does **not** pre-draw the whole book. At most **three** of those finished screen images stay in memory at once."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "**HTML file layouts (reflowable only)** — the laid-out pages of each EPUB HTML file you have already opened. See [Reflowable books](reflowable.md)."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Screen pages in memory"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Only the page you are on is required. Cadmus usually also keeps the previous and next pages when they exist — **up to three** finished screen images total. Pages outside that window are discarded from memory and drawn again if you return to them."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "In **fit-to-page** and **fit-to-width** zoom modes, Cadmus prepares the previous and next pages in the background after a turn, so they are ready when you move again."
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "How Cadmus first opens the file still differs by mode:"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Details:"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "[Reflowable books](reflowable.md)"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "[Paged books](paged.md)"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Related settings"
+msgstr ""
+
+#: docs/src/reader/index.md
+msgid "Shared reader options live under `[reader]` in [Settings](../settings/index.md#reader), including what happens when you finish a book, touch gestures, and screen refresh rates."
+msgstr ""
