@@ -49,7 +49,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use cadmus_core::device::AppDevice;
@@ -400,6 +400,24 @@ struct StageSample {
     finished: Option<Duration>,
 }
 
+/// Parses the marker field of a driver record line.
+fn record_marker(line: &str) -> Option<u32> {
+    line.split_whitespace()
+        .filter_map(|token| token.strip_prefix("marker:"))
+        .find_map(|value| value.parse().ok())
+}
+
+/// Returns a per-invocation marker base with room for marker increments.
+fn invocation_marker() -> u32 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok())
+        .unwrap_or(0);
+    let base = 1_000_000u64 + (nanos % 1_000_000_000u64);
+    u32::try_from(base).unwrap_or(1_000_000)
+}
+
 /// Benchmark state: runtime, panel framebuffer, report metadata, and update markers.
 struct Session {
     runtime: tokio::runtime::Runtime,
@@ -417,11 +435,12 @@ impl Session {
             .enable_all()
             .build()
             .context("starting the runtime")?;
-        let panel = runtime
+        let mut panel = runtime
             .block_on(AppDevice::bench_panel())
             .map_err(|error| {
                 anyhow!("eink_update only runs on a Kobo e-ink framebuffer: {error:#}")
             })?;
+        panel.framebuffer.set_next_marker(invocation_marker());
         let colour = panel.color_samples > 1;
         let (width, height) = panel.framebuffer.dims();
         let report = json!({
@@ -552,9 +571,7 @@ impl Session {
                     let lines: Vec<&str> = text
                         .lines()
                         .filter(|line| {
-                            line.split(|c: char| !c.is_ascii_digit())
-                                .filter_map(|digits| digits.parse::<u32>().ok())
-                                .any(|number| self.markers.contains(&number))
+                            record_marker(line).is_some_and(|marker| self.markers.contains(&marker))
                         })
                         .collect();
                     json!({ "available": true, "markers": self.markers, "lines": lines })
@@ -655,9 +672,30 @@ fn is_offline_report(args: &[String]) -> bool {
 }
 
 /// Renders Criterion's report from copied samples without touching the panel.
+///
+/// `CRITERION_HOME` must be set: the run manifest is read from
+/// `report/eink_update_stages.json` beside that directory, and only cases
+/// listed in its `cases` object are registered with Criterion.
 fn offline_report() -> Result<()> {
+    let criterion_home = std::env::var("CRITERION_HOME")
+        .context("set CRITERION_HOME to the Criterion output directory")?;
+    let manifest_path = Path::new(&criterion_home)
+        .parent()
+        .context("CRITERION_HOME has no parent directory")?
+        .join("report/eink_update_stages.json");
+    let text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("reading {}", manifest_path.display()))?;
+    let manifest: Value = serde_json::from_str(&text)
+        .with_context(|| format!("parsing {}", manifest_path.display()))?;
+    let cases = manifest
+        .get("cases")
+        .and_then(Value::as_object)
+        .with_context(|| format!("{} has no cases object", manifest_path.display()))?;
     let mut criterion = Criterion::default().with_plots().configure_from_args();
-    for case in matrix() {
+    for case in matrix().into_iter().filter(|case| {
+        let name = case.name();
+        cases.contains_key(&name)
+    }) {
         let name = case.name();
         criterion.bench_function(&name, |bencher| {
             bencher.iter_custom(|_| Duration::ZERO);

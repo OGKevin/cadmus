@@ -336,7 +336,10 @@ fn with_noplot(bench_args: &[String]) -> Vec<String> {
 /// and starts the benchmark; the numbers stay the Kobo's. Criterion panics for
 /// a benchmark that has no stored sample, so the arguments of the device run
 /// (filters) are repeated to select exactly the benchmarks that were measured.
-/// `--noplot`/`-n` is dropped: it would also suppress the HTML report.
+/// Live-only options (`--force`, `--list`, and the ignored `--bench`) and
+/// noplot options (`--noplot`/`-n`) are dropped: the live-only flags would be
+/// rejected by criterion's `configure_from_args` and noplot would suppress the
+/// HTML report.
 fn view_hint(results: &Path, target: &BenchTarget, bench_args: &[String]) -> String {
     let criterion = results.join("criterion");
     let features = bench_features(target);
@@ -347,10 +350,12 @@ fn view_hint(results: &Path, target: &BenchTarget, bench_args: &[String]) -> Str
         package = target.package,
         name = target.name,
     );
-    for arg in bench_args
-        .iter()
-        .filter(|arg| *arg != "--noplot" && *arg != "-n")
-    {
+    for arg in bench_args.iter().filter(|arg| {
+        !matches!(
+            arg.as_str(),
+            "--noplot" | "-n" | "--force" | "--list" | "--bench"
+        )
+    }) {
         command.push(' ');
         command.push_str(&shell_quote(arg));
     }
@@ -621,6 +626,9 @@ mod tests {
                 "--noplot".to_owned(),
                 "normalize/sorted 10k".to_owned(),
                 "-n".to_owned(),
+                "--force".to_owned(),
+                "--list".to_owned(),
+                "--bench".to_owned(),
             ],
         );
         assert!(hint.contains(
@@ -629,6 +637,9 @@ mod tests {
              --load-baseline new --baseline base 'normalize/sorted 10k'\n"
         ));
         assert!(hint.contains("/w/it's/target/kobo-bench/parse/criterion/report/index.html"));
+        for flag in ["'--noplot'", "'-n'", "'--force'", "'--list'", "'--bench'"] {
+            assert!(!hint.contains(flag), "{flag} was forwarded: {hint}");
+        }
 
         let unfiltered = view_hint(Path::new("/w"), &parse, &[]);
         assert!(unfiltered.contains("--baseline base\n"));

@@ -142,6 +142,15 @@ impl KoboFramebuffer1 {
         }
     }
 
+    /// Seeds the next update marker with a per-invocation baseline for benchmarks.
+    ///
+    /// Using a fresh baseline keeps markers from earlier runs or other writers
+    /// from colliding with the records produced by the current benchmark run.
+    #[cfg(feature = "bench")]
+    pub fn set_next_marker(&mut self, token: u32) {
+        self.token = token;
+    }
+
     fn as_bytes(&self) -> &[u8] {
         unsafe { slice::from_raw_parts(self.frame as *const u8, self.frame_size) }
     }
