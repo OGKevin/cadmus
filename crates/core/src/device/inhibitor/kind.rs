@@ -1,15 +1,17 @@
 //! Inhibitor lease kinds.
 //!
-//! Cadmus exposes three kinds, modelled after systemd inhibitors but scoped
+//! Cadmus exposes four kinds, modelled after systemd inhibitors but scoped
 //! to e-reader constraints. [`Kind::SoftSuspend`] keeps the kernel awake during
 //! background work; [`Kind::Sleep`] also defers Auto Suspend; [`Kind::Full`]
 //! additionally blocks all Cadmus suspend and user-initiated exits until the
-//! last holder releases.
+//! last holder releases; [`Kind::KernelSleep`] blocks only the step where the
+//! system actually sleeps.
 //!
-//! Acquire all three through [`Inhibitor::acquire`](super::Inhibitor::acquire).
+//! Acquire all four through [`Inhibitor::acquire`](super::Inhibitor::acquire).
 //! Full holder tracking and the nested `"full-inhibit"` wake lock live in the
 //! `full` implementation module. Sleep tracking and `"sleep-inhibit"` live in
-//! `sleep`.
+//! `sleep`. KernelSleep tracking and `"kernel-sleep-inhibit"` live in
+//! `kernel_sleep`.
 
 /// Kind of inhibitor lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,4 +56,27 @@ pub enum Kind {
     /// kind, which flushes a Deferred Auto Suspend and leaves a deferred
     /// Explicit suspend for the Full release.
     Sleep,
+    /// Blocks only the step where the system actually sleeps.
+    ///
+    /// Blocks deep-idle arming and the Classic `/sys/power/state` write. Does
+    /// not block the sleep screen, frontlight off, settings save, Wi-Fi
+    /// handling, user exits, Auto Suspend start, or Auto Power Off.
+    ///
+    /// Holds a nested [`Kind::SoftSuspend`] wake lock named
+    /// `"kernel-sleep-inhibit"` while any holder exists, so Soft suspend cannot
+    /// sleep the system either. No status LED.
+    ///
+    /// Acquire skips the [`Kind::Sleep`] / [`Kind::Full`] battery gate
+    /// ([`INHIBIT_MIN_CAPACITY_PERCENT`](crate::device::inhibitor::INHIBIT_MIN_CAPACITY_PERCENT)):
+    /// refusing on a low battery would cause the unsafe system sleep this lease
+    /// exists to prevent, and on External power the battery is charging.
+    ///
+    /// Acquire does not wait for a Classic suspend that is already past its last
+    /// lease check, so a holder on another thread can still see one system
+    /// sleep. The main loop cannot hit this: it waits for that write.
+    ///
+    /// On Kobo the last drop posts
+    /// [`Event::InhibitCleared`](crate::view::Event::InhibitCleared) with this
+    /// kind.
+    KernelSleep,
 }

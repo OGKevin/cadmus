@@ -4,9 +4,11 @@
 //! [`Inhibitor::set_full_release_notifier`](crate::device::inhibitor::Inhibitor::set_full_release_notifier)
 //! and
 //! [`Inhibitor::set_sleep_release_notifier`](crate::device::inhibitor::Inhibitor::set_sleep_release_notifier)
-//! so the last [`Kind::Full`] and [`Kind::Sleep`] drops post
-//! [`Event::InhibitCleared`] naming their kind. Power and exit paths consult
-//! [`Inhibitor::full_active`](crate::device::inhibitor::Inhibitor::full_active).
+//! and
+//! [`Inhibitor::set_kernel_sleep_release_notifier`](crate::device::inhibitor::Inhibitor::set_kernel_sleep_release_notifier)
+//! so the last [`Kind::Full`], [`Kind::Sleep`], and [`Kind::KernelSleep`] drops
+//! post [`Event::InhibitCleared`] naming their kind. Power and exit paths
+//! consult [`Inhibitor::full_active`](crate::device::inhibitor::Inhibitor::full_active).
 
 mod battery;
 mod device_events;
@@ -21,7 +23,6 @@ use crate::device::DeviceCapabilities as _;
 use crate::device::DeviceHardware as _;
 use crate::device::DeviceLifecycle;
 use crate::device::DeviceRotation as _;
-use crate::device::battery::Battery as _;
 use crate::device::inhibitor::{Kind, SoftSuspendName};
 use crate::device::power::PowerManager;
 use crate::device::reschedule_auto_suspend_alarm;
@@ -242,17 +243,23 @@ impl DeviceLifecycle for Device {
                     .send(Event::InhibitCleared(Kind::Sleep).into())
                     .ok();
             }));
+        let hub_kernel_sleep = hub.clone();
+        context
+            .inhibitor
+            .set_kernel_sleep_release_notifier(Arc::new(move || {
+                hub_kernel_sleep
+                    .send(Event::InhibitCleared(Kind::KernelSleep).into())
+                    .ok();
+            }));
         if !wants_on {
             context.online = false;
         }
         crate::device::spawn_wifi_reconcile(hub, &context.wifi_session, wants_on, runtime.tasks);
 
-        context.plugged = context
-            .device
-            .battery()
-            .status()
-            .await
-            .is_ok_and(|v| v[0].is_wired());
+        context.plugged = crate::device::suspend::external_power_at_startup(context).await;
+        if context.plugged {
+            crate::device::suspend::hold_external_power_lease(context).await;
+        }
         context
             .device
             .framebuffer_mut()
@@ -515,6 +522,46 @@ mod tests {
         assert!(
             events.iter().any(|e| matches!(e, Event::WifiReconciled(_))),
             "expected a tagged association completion for AlwaysOn, got {events:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn kernel_sleep_last_release_posts_inhibit_cleared_once() {
+        let mut harness = DeviceRuntimeHarness::new().await;
+        crate::poll_parts!(harness, |hub, _bus, _rq, context, runtime| {
+            Device::on_startup(context, hub, runtime)
+        })
+        .unwrap();
+        harness.drain_hub();
+        let first = harness
+            .context
+            .inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .unwrap();
+        let second = harness
+            .context
+            .inhibitor
+            .acquire(Kind::KernelSleep, "test")
+            .await
+            .unwrap();
+        drop(first);
+        assert!(
+            !harness
+                .drain_hub()
+                .iter()
+                .any(|event| matches!(event, Event::InhibitCleared(Kind::KernelSleep))),
+            "a non-last KernelSleep drop must not post InhibitCleared"
+        );
+        drop(second);
+        let events = harness.drain_hub();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, Event::InhibitCleared(Kind::KernelSleep)))
+                .count(),
+            1,
+            "the last KernelSleep drop must post one InhibitCleared, got {events:?}"
         );
     }
 

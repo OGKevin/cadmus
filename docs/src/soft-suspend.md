@@ -79,6 +79,21 @@ autosleep-grace = 5.0
 
 <!-- i18n:skip-end -->
 
+## On a charger or computer
+
+On Kobo Libra Colour, Clara BW and Clara Colour, pressing the power button or
+reaching Auto Suspend while connected to a charger or computer shows the sleep
+screen, turns off the front light and Wi-Fi, and leaves the status LED on, but
+the device does not actually sleep. Sleeping on external power can freeze the
+screen on these models until a restart. Unplugging makes the device sleep with
+the sleep screen still showing; the power button wakes it as usual, and Auto
+Power Off still applies. This happens whether or not soft suspend is on. While
+connected, soft suspend also stops sleeping between taps on these models. Other
+models sleep as before.
+
+While Cadmus shares its storage with a computer, the power button does nothing
+and Auto Suspend waits until sharing ends, so the sleep screen does not appear.
+
 ## Soft suspend vs Auto Suspend
 
 | Feature        | Soft Suspend                         | Auto Suspend                          |

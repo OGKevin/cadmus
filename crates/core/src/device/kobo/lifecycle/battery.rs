@@ -4,7 +4,9 @@ use super::super::input::BATTERY_REFRESH_INTERVAL;
 use crate::device::DeviceHardware as _;
 use crate::device::battery::Battery as _;
 use crate::device::schedule_device_task;
-use crate::device::suspend::{is_suspend_active, show_power_off_intermission};
+use crate::device::suspend::{
+    is_suspend_active, recheck_external_power_lease, show_power_off_intermission,
+};
 use crate::device::{AppContext, DeviceRuntime, DeviceTaskId, EventOutcome, ExitStatus};
 use crate::fl;
 use crate::framebuffer::UpdateMode;
@@ -33,9 +35,11 @@ fn battery_level_outcome(capacity: f32, settings: &BatterySettings) -> BatteryLe
 
 /// Handles [`Event::CheckBattery`]: reschedules the check and reacts to low capacity.
 ///
-/// Always schedules the next check. Skips capacity evaluation while suspend is
-/// active. Below the power-off threshold triggers [`ExitStatus::PowerOff`]; below
-/// the warn threshold shows a transient notification.
+/// Always schedules the next check and matches the External power lease to the
+/// power state when cable events do not say plugged. Skips capacity evaluation
+/// while suspend is active. Below the power-off threshold triggers
+/// [`ExitStatus::PowerOff`]; below the warn threshold shows a transient
+/// notification.
 pub(super) async fn handle_event(
     hub: &Hub,
     rq: &mut RenderQueue,
@@ -49,6 +53,7 @@ pub(super) async fn handle_event(
         hub,
         runtime.tasks,
     );
+    recheck_external_power_lease(context).await;
 
     if is_suspend_active(context, runtime.tasks).await {
         return EventOutcome::Handled;

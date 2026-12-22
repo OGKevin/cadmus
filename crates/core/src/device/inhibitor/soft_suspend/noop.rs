@@ -19,6 +19,8 @@ pub(crate) struct NoOpSoftSuspendKind {
     tracker: LeaseTracker,
     /// Watches Full holders so suppression follows the real backend's gate.
     full_tracker: OnceLock<WeakLeaseTracker>,
+    /// Watches KernelSleep holders so suppression follows the real backend's gate.
+    kernel_sleep_tracker: OnceLock<WeakLeaseTracker>,
     /// Identifies the simulated suppression window.
     suppression: Mutex<Suppression>,
 }
@@ -28,6 +30,7 @@ impl NoOpSoftSuspendKind {
         Arc::new(Self {
             tracker: LeaseTracker::new(),
             full_tracker: OnceLock::new(),
+            kernel_sleep_tracker: OnceLock::new(),
             suppression: Mutex::new(Suppression::default()),
         })
     }
@@ -83,11 +86,25 @@ impl SoftSuspendKind for NoOpSoftSuspendKind {
     }
 
     async fn confirm_leases(&self) -> Result<(), crate::device::inhibitor::InhibitorError> {
+        if self
+            .kernel_sleep_tracker
+            .get()
+            .is_some_and(|tracker| !tracker.is_empty())
+        {
+            self.suppression
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .end();
+        }
         Ok(())
     }
 
     fn set_full_tracker(&self, tracker: WeakLeaseTracker) {
         let _ = self.full_tracker.set(tracker);
+    }
+
+    fn set_kernel_sleep_tracker(&self, tracker: WeakLeaseTracker) {
+        let _ = self.kernel_sleep_tracker.set(tracker);
     }
 
     async fn pause_wake_lock(&self) -> WakeLockPauseOutcome {
@@ -98,12 +115,15 @@ impl SoftSuspendKind for NoOpSoftSuspendKind {
         {
             return WakeLockPauseOutcome::BlockedByFull;
         }
-        WakeLockPauseOutcome::Paused(
-            self.suppression
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .begin(),
-        )
+        let mut suppression = self.suppression.lock().unwrap_or_else(|e| e.into_inner());
+        if self
+            .kernel_sleep_tracker
+            .get()
+            .is_some_and(|tracker| !tracker.is_empty())
+        {
+            return WakeLockPauseOutcome::BlockedByKernelSleep;
+        }
+        WakeLockPauseOutcome::Paused(suppression.begin())
     }
 
     async fn resume_wake_lock(&self) -> WakeLockResumeOutcome {

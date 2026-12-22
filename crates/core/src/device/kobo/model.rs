@@ -384,6 +384,37 @@ impl DeviceIdentity for Model {
             Model::TouchAB => 3,
         }
     }
+
+    fn sleeps_safely_on_external_power(&self) -> bool {
+        match self {
+            Model::LibraColour | Model::ClaraBW | Model::ClaraColour => false,
+            Model::Aura
+            | Model::AuraEd2V1
+            | Model::AuraEd2V2
+            | Model::AuraH2O
+            | Model::AuraH2OEd2V1
+            | Model::AuraH2OEd2V2
+            | Model::AuraHD
+            | Model::AuraONE
+            | Model::AuraONELimEd
+            | Model::Clara2E
+            | Model::ClaraHD
+            | Model::Elipsa
+            | Model::Elipsa2E
+            | Model::Forma
+            | Model::Forma32GB
+            | Model::Glo
+            | Model::GloHD
+            | Model::Libra2
+            | Model::LibraH2O
+            | Model::Mini
+            | Model::Nia
+            | Model::Sage
+            | Model::Touch2
+            | Model::TouchAB
+            | Model::TouchC => true,
+        }
+    }
 }
 
 impl DeviceCapabilities for Model {
@@ -662,6 +693,51 @@ mod tests {
         fn libra_2() {
             assert_eq!(DeviceIdentity::dims(&Model::Libra2), (1264, 1680));
             assert_eq!(DeviceIdentity::dpi(&Model::Libra2), 300);
+        }
+
+        #[test]
+        fn sleeps_safely_on_external_power() {
+            let models = [
+                Model::Aura,
+                Model::AuraEd2V1,
+                Model::AuraEd2V2,
+                Model::AuraH2O,
+                Model::AuraH2OEd2V1,
+                Model::AuraH2OEd2V2,
+                Model::AuraHD,
+                Model::AuraONE,
+                Model::AuraONELimEd,
+                Model::Clara2E,
+                Model::ClaraBW,
+                Model::ClaraColour,
+                Model::ClaraHD,
+                Model::Elipsa,
+                Model::Elipsa2E,
+                Model::Forma,
+                Model::Forma32GB,
+                Model::Glo,
+                Model::GloHD,
+                Model::Libra2,
+                Model::LibraColour,
+                Model::LibraH2O,
+                Model::Mini,
+                Model::Nia,
+                Model::Sage,
+                Model::Touch2,
+                Model::TouchAB,
+                Model::TouchC,
+            ];
+            for model in models {
+                let expected = !matches!(
+                    model,
+                    Model::LibraColour | Model::ClaraBW | Model::ClaraColour
+                );
+                assert_eq!(
+                    DeviceIdentity::sleeps_safely_on_external_power(&model),
+                    expected,
+                    "unexpected External power sleep capability for {model:?}"
+                );
+            }
         }
     }
 

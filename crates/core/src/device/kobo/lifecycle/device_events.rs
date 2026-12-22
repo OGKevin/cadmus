@@ -8,7 +8,8 @@ use crate::device::DeviceRotation as _;
 use crate::device::reschedule_auto_suspend_alarm;
 use crate::device::schedule_device_task;
 use crate::device::suspend::{
-    cancel_suspend_if_pending, is_suspend_active, is_suspend_rtc_pending, start_cycle,
+    cancel_suspend_if_pending, hold_external_power_lease, is_suspend_active,
+    is_suspend_rtc_pending, release_external_power_lease, start_cycle,
 };
 use crate::device::wifi::WifiManager;
 use crate::device::{AppContext, DeviceRuntime, DeviceTaskId, EventOutcome, Orientation};
@@ -256,6 +257,7 @@ async fn handle_plug(
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) -> EventOutcome {
+    hold_external_power_lease(context).await;
     if context.plugged {
         return EventOutcome::Handled;
     }
@@ -319,6 +321,11 @@ async fn handle_unplug(
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) -> EventOutcome {
+    let parked = context
+        .suspend
+        .as_ref()
+        .is_some_and(|cycle| cycle.is_parked());
+    release_external_power_lease(context);
     if !context.plugged {
         return EventOutcome::Handled;
     }
@@ -343,7 +350,7 @@ async fn handle_unplug(
         runtime.tasks,
     );
     if is_suspend_rtc_pending(context).await {
-        if !context.covered {
+        if !context.covered && !parked {
             crate::device::suspend::cancel_suspend_if_pending(
                 context,
                 runtime.tasks,

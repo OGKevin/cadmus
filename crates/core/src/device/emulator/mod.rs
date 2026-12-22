@@ -483,6 +483,7 @@ pub struct EmulatorDevice {
     rtc: Arc<EmulatorRtc>,
     time_manager: crate::time_manager::TimeManager<EmulatorRtc>,
     input: EmulatorInputSource,
+    sleeps_safely_on_external_power: bool,
 }
 
 impl Default for EmulatorDevice {
@@ -516,7 +517,13 @@ impl EmulatorDevice {
             rtc,
             time_manager,
             input: EmulatorInputSource::new(dpi),
+            sleeps_safely_on_external_power: true,
         }
+    }
+
+    /// Sets whether the emulated device can enter kernel sleep on External power.
+    pub fn set_sleeps_safely_on_external_power(&mut self, sleeps_safely: bool) {
+        self.sleeps_safely_on_external_power = sleeps_safely;
     }
 
     pub fn from_sdl_canvas(canvas: WindowCanvas, sdl_context: Sdl) -> Self {
@@ -548,6 +555,9 @@ impl DeviceIdentity for EmulatorDevice {
     }
     fn mark(&self) -> u8 {
         7
+    }
+    fn sleeps_safely_on_external_power(&self) -> bool {
+        self.sleeps_safely_on_external_power
     }
 }
 

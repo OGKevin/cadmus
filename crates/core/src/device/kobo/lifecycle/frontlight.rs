@@ -2,7 +2,8 @@
 
 use crate::chrono::Local;
 use crate::device::DeviceHardware as _;
-use crate::device::{AppContext, DeviceRuntime, EventOutcome};
+use crate::device::suspend::is_suspend_active;
+use crate::device::{AppContext, DeviceRuntime, DeviceTask, EventOutcome};
 use crate::frontlight::Frontlight as _;
 use crate::frontlight::LightLevels;
 use crate::task::{TaskError, TaskId};
@@ -27,7 +28,7 @@ pub(super) async fn handle_event(
             EventOutcome::Handled
         }
         Event::UpdateAutoFrontlight => {
-            handle_update_auto_frontlight(context).await;
+            handle_update_auto_frontlight(context, runtime.tasks).await;
             EventOutcome::Handled
         }
         _ => EventOutcome::Unhandled,
@@ -69,8 +70,17 @@ async fn handle_set_frontlight_levels(
     context.settings.frontlight_levels = *levels;
 }
 
-async fn handle_update_auto_frontlight(context: &mut AppContext) {
+/// Applies the automatic levels for the current time.
+///
+/// Skipped during a suspend cycle: the light is off under the sleep screen, so
+/// an update would turn it on at night, or save the off level as the user's
+/// brightness by day. Ending the cycle computes the levels again.
+async fn handle_update_auto_frontlight(context: &mut AppContext, tasks: &[DeviceTask]) {
     if !(context.settings.auto_frontlight && context.settings.frontlight) {
+        return;
+    }
+    if is_suspend_active(context, tasks).await {
+        tracing::debug!("skipping auto frontlight update during a suspend cycle");
         return;
     }
 

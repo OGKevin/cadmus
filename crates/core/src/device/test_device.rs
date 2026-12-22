@@ -571,6 +571,7 @@ pub struct TestDevice {
     dpi: u16,
     gyroscope: bool,
     page_turn_buttons: bool,
+    sleeps_safely_on_external_power: bool,
     framebuffer: Pixmap,
     battery: Arc<FakeBattery>,
     frontlight: LightLevels,
@@ -594,6 +595,7 @@ impl TestDevice {
             dpi: 300,
             gyroscope: false,
             page_turn_buttons: false,
+            sleeps_safely_on_external_power: true,
             framebuffer: Pixmap::new(600, 800, 1),
             battery: Arc::new(FakeBattery::new()),
             frontlight: LightLevels::default(),
@@ -620,6 +622,11 @@ impl TestDevice {
 
     fn install_root(&self) -> PathBuf {
         self.install_root.clone().unwrap_or_else(test_install_root)
+    }
+
+    /// Returns the battery test double for lifecycle assertion helpers.
+    pub fn battery_for_test(&self) -> &Arc<FakeBattery> {
+        &self.battery
     }
 
     /// Returns the WiFi test double for lifecycle assertion helpers.
@@ -650,6 +657,11 @@ impl TestDevice {
     /// Simulates the presence of dedicated page-turn buttons.
     pub fn set_has_page_turn_buttons(&mut self, present: bool) {
         self.page_turn_buttons = present;
+    }
+
+    /// Sets whether the device can enter kernel sleep on External power.
+    pub fn set_sleeps_safely_on_external_power(&mut self, sleeps_safely: bool) {
+        self.sleeps_safely_on_external_power = sleeps_safely;
     }
 
     /// Builds the test device.
@@ -683,6 +695,10 @@ impl DeviceIdentity for TestDevice {
 
     fn mark(&self) -> u8 {
         3
+    }
+
+    fn sleeps_safely_on_external_power(&self) -> bool {
+        self.sleeps_safely_on_external_power
     }
 }
 
@@ -828,5 +844,20 @@ impl DeviceLifecycle for TestDevice {
         _runtime: &mut DeviceRuntime<'_>,
     ) -> EventOutcome {
         EventOutcome::Unhandled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleeps_safely_on_external_power_switch() {
+        let mut device = TestDevice::new();
+        assert!(DeviceIdentity::sleeps_safely_on_external_power(&device));
+        device.set_sleeps_safely_on_external_power(false);
+        assert!(!DeviceIdentity::sleeps_safely_on_external_power(&device));
+        device.set_sleeps_safely_on_external_power(true);
+        assert!(DeviceIdentity::sleeps_safely_on_external_power(&device));
     }
 }

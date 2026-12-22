@@ -76,6 +76,7 @@ impl Model {
 
         let battery = Arc::new(crate::device::kobo::battery::KoboBattery::new(
             has_power_cover,
+            !self.sleeps_safely_on_external_power(),
         )?) as Arc<dyn crate::device::battery::Battery>;
         let lightsensor = if has_lightsensor {
             Box::new(crate::lightsensor::KoboLightSensor::new()?)

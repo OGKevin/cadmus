@@ -2771,15 +2771,7 @@ async fn inhibit_cleared_full_flushes_deferred_suspend() {
     assert!(harness.context.deferred_suspend.is_some());
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -2875,15 +2867,7 @@ async fn clear_deferred_suspend_before_full_release_prevents_flush() {
     handle_clear_deferred_suspend(&mut harness.context);
     assert!(harness.context.deferred_suspend.is_none());
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
 }
@@ -2953,15 +2937,7 @@ async fn inhibit_cleared_sleep_flushes_deferred_auto() {
         "the intent waits for the release event, not the lease drop"
     );
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Sleep,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Sleep, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -2988,15 +2964,7 @@ async fn inhibit_cleared_sleep_after_touch_starts_no_cycle() {
     assert!(harness.context.deferred_suspend.is_none());
     drop(sleep);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Sleep,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Sleep, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(harness.context.suspend.is_none());
@@ -3034,15 +3002,7 @@ async fn inhibit_cleared_sleep_with_full_held_redefers_then_full_flushes() {
     );
     drop(sleep);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Sleep,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Sleep, context, hub, bus, rq, runtime)
     });
     assert_eq!(
         harness.context.deferred_suspend,
@@ -3052,15 +3012,7 @@ async fn inhibit_cleared_sleep_with_full_held_redefers_then_full_flushes() {
     assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -3090,15 +3042,7 @@ async fn inhibit_cleared_sleep_keeps_deferred_explicit_for_full() {
     );
     drop(sleep);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Sleep,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Sleep, context, hub, bus, rq, runtime)
     });
     assert_eq!(
         harness.context.deferred_suspend,
@@ -3108,15 +3052,7 @@ async fn inhibit_cleared_sleep_keeps_deferred_explicit_for_full() {
     assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -3165,15 +3101,7 @@ async fn inhibit_cleared_sleep_during_cycle_starts_no_second_cycle() {
 
     drop(sleep);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Sleep,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Sleep, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(
@@ -3581,15 +3509,7 @@ async fn full_held_across_deep_idle_poll_replays_explicit_suspend_after_release(
 
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
 
     assert!(harness.context.deferred_suspend.is_none());
@@ -3638,15 +3558,7 @@ async fn inhibit_cleared_full_does_not_flush_auto_while_sleep_held() {
     assert!(harness.context.deferred_suspend.is_some());
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_some());
     assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -3675,15 +3587,7 @@ async fn transient_full_before_first_poll_restarts_explicit_suspend() {
         .unwrap();
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
 
@@ -3710,6 +3614,208 @@ async fn transient_full_before_first_poll_restarts_explicit_suspend() {
     );
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
+}
+
+/// Starts a deep-idle wait, then takes and drops a KernelSleep lease before the
+/// first poll sees it.
+async fn bounce_kernel_lease_during_deep_idle(harness: &mut DeviceRuntimeHarness) {
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    pump_event(harness, &Event::PrepareSuspend).await;
+    drop(kernel_lease(harness, "usb-power").await);
+    pump_event(harness, &Event::InhibitCleared(Kind::KernelSleep)).await;
+    let epoch = harness
+        .context
+        .suspend
+        .as_ref()
+        .and_then(|cycle| cycle.wake_lock_epoch)
+        .expect("deep-idle wait armed");
+    assert!(!harness.context.inhibitor.wake_lock_epoch_is_current(epoch));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_kernel_lease_before_poll_rearms_the_same_cycle() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, _paths) = install_armed_soft_suspend(&mut harness).await;
+    bounce_kernel_lease_during_deep_idle(&mut harness).await;
+
+    harness
+        .context
+        .deep_idle_poll_inject
+        .push_back(PollResult::StillWaiting);
+    pump_event(&mut harness, &Event::PollDeepIdleWait).await;
+
+    let cycle = harness.context.suspend.as_ref().expect("cycle survives");
+    assert!(cycle.deep_idle_wait().is_some());
+    assert_eq!(cycle.consecutive_deep_idle_timeouts, 0);
+    let epoch = cycle.wake_lock_epoch.expect("suppression re-armed");
+    assert!(harness.context.inhibitor.wake_lock_epoch_is_current(epoch));
+    assert_eq!(intermission_count(harness.view.as_ref()), 1);
+    assert!(harness.context.deferred_suspend.is_none());
+    assert!(has_task(&harness.tasks, DeviceTaskId::PollDeepIdleWait));
+    assert!(!has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_kernel_lease_does_not_hide_a_wake() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, _paths) = install_armed_soft_suspend(&mut harness).await;
+    bounce_kernel_lease_during_deep_idle(&mut harness).await;
+
+    harness
+        .context
+        .deep_idle_poll_inject
+        .push_back(PollResult::Woke);
+    pump_event(&mut harness, &Event::PollDeepIdleWait).await;
+
+    let cycle = harness.context.suspend.as_ref().expect("cycle survives");
+    assert!(matches!(cycle.phase, SuspendPhase::PostWakeDebounce));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deep_idle_retry_after_released_kernel_lease_keeps_cycle_lease() {
+    use crate::device::battery::FakeBattery;
+    use crate::device::inhibitor::Inhibitor;
+    use crate::device::linux::soft_suspend::paths::{SoftSuspendPaths, write_sysfs_blocking};
+    use crate::device::soft_suspend::SoftSuspendBackend as _;
+    use std::pin::Pin;
+    use std::sync::{Mutex, OnceLock, Weak};
+    use std::task::{Context, Waker};
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, paths) = SoftSuspendPaths::test_fixture();
+    let target = Arc::new(OnceLock::<Weak<Inhibitor>>::new());
+    let hook_target = Arc::clone(&target);
+    let pending = Mutex::new(None::<Pin<Box<dyn Future<Output = ()> + Send>>>);
+    let held_at_unlock = Arc::new(Mutex::new(Vec::new()));
+    let hook_held = Arc::clone(&held_at_unlock);
+    let inhibitor = Inhibitor::with_paths_and_writer(
+        paths,
+        None,
+        Arc::new(FakeBattery::new()),
+        Some(Arc::new(move |path, value| {
+            let result = write_sysfs_blocking(path, value);
+            let Some(inhibitor) = hook_target.get().and_then(Weak::upgrade) else {
+                return result;
+            };
+            if !path.ends_with("wake_unlock") {
+                drop(pending.lock().unwrap().take());
+                return result;
+            }
+            let mut held = hook_held.lock().unwrap();
+            held.push(
+                inhibitor
+                    .holders()
+                    .iter()
+                    .any(|name| name.to_string() == SoftSuspendName::DeepIdle.to_string()),
+            );
+            if held.len() == 1 {
+                let mut acquire: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(async move {
+                    let _lease = inhibitor.acquire(Kind::KernelSleep, "usb-power").await;
+                });
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(acquire.as_mut().poll(&mut cx).is_pending());
+                *pending.lock().unwrap() = Some(acquire);
+            }
+            result
+        })),
+    );
+    inhibitor
+        .set_mode(AutosleepMode::Freeze)
+        .await
+        .expect("arm freeze autosleep");
+    harness
+        .context
+        .wifi_session
+        .set_inhibitor(Arc::clone(&inhibitor))
+        .await;
+    harness.context.inhibitor = Arc::clone(&inhibitor);
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    target
+        .set(Arc::downgrade(&inhibitor))
+        .expect("hook target set once");
+    pump_event(&mut harness, &Event::PrepareSuspend).await;
+
+    assert_eq!(
+        *held_at_unlock.lock().unwrap(),
+        [true, true],
+        "both attempts must hold the cycle lease until suppression starts"
+    );
+    assert!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .is_some_and(|cycle| cycle.deep_idle_wait().is_some())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_kernel_lease_rearm_takes_wake_lock_before_restoring_autosleep() {
+    use crate::device::battery::FakeBattery;
+    use crate::device::inhibitor::Inhibitor;
+    use crate::device::linux::soft_suspend::paths::{SoftSuspendPaths, write_sysfs_blocking};
+    use crate::device::soft_suspend::SoftSuspendBackend as _;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, paths) = SoftSuspendPaths::test_fixture();
+    let autosleep = paths.autosleep.clone();
+    let unlocks = Arc::new(AtomicUsize::new(0));
+    let hook_unlocks = Arc::clone(&unlocks);
+    let modes_at_lock = Arc::new(Mutex::new(Vec::new()));
+    let hook_modes = Arc::clone(&modes_at_lock);
+    let inhibitor = Inhibitor::with_paths_and_writer(
+        paths,
+        None,
+        Arc::new(FakeBattery::new()),
+        Some(Arc::new(move |path, value| {
+            let result = write_sysfs_blocking(path, value);
+            if path.ends_with("wake_unlock") {
+                hook_unlocks.fetch_add(1, Ordering::SeqCst);
+            } else {
+                let mode = std::fs::read_to_string(&autosleep).unwrap_or_default();
+                hook_modes.lock().unwrap().push(mode.trim().to_owned());
+            }
+            result
+        })),
+    );
+    inhibitor
+        .set_mode(AutosleepMode::Freeze)
+        .await
+        .expect("arm freeze autosleep");
+    harness
+        .context
+        .wifi_session
+        .set_inhibitor(Arc::clone(&inhibitor))
+        .await;
+    harness.context.inhibitor = inhibitor;
+
+    bounce_kernel_lease_during_deep_idle(&mut harness).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while unlocks.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the released lease must unlock the wake lock");
+    modes_at_lock.lock().unwrap().clear();
+
+    harness
+        .context
+        .deep_idle_poll_inject
+        .push_back(PollResult::StillWaiting);
+    pump_event(&mut harness, &Event::PollDeepIdleWait).await;
+
+    assert_eq!(
+        *modes_at_lock.lock().unwrap(),
+        ["mem"],
+        "the wake lock must be held before the freeze mode is restored"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3981,15 +4087,7 @@ async fn full_request_during_classic_pause_backs_off_mem_write() {
 
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(
@@ -4311,15 +4409,7 @@ async fn full_abort_keeps_auto_origin_deferred_while_sleep_held() {
         .unwrap();
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert_eq!(
         harness.context.deferred_suspend,
@@ -4366,15 +4456,7 @@ async fn newer_explicit_request_wins_after_auto_full_abort() {
     );
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(
         harness.context.suspend.is_some(),
@@ -4405,15 +4487,7 @@ async fn inhibit_cleared_full_flushes_explicit_while_sleep_held() {
     assert!(harness.context.deferred_suspend.is_some());
     drop(full);
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
-        handle_inhibit_cleared(
-            Kind::Full,
-            context,
-            runtime.view.as_mut(),
-            hub,
-            bus,
-            rq,
-            runtime.tasks,
-        )
+        handle_inhibit_cleared(Kind::Full, context, hub, bus, rq, runtime)
     });
     assert!(harness.context.deferred_suspend.is_none());
     assert!(has_task(&harness.tasks, DeviceTaskId::PrepareSuspend));
@@ -4494,5 +4568,588 @@ async fn finish_cycle_emits_api_resume_only_while_the_companion_is_on() {
     assert!(
         events.iter().any(|event| matches!(event, Event::ApiResume)),
         "the companion resumes after the cycle"
+    );
+}
+
+async fn kernel_lease(
+    harness: &mut DeviceRuntimeHarness,
+    name: &'static str,
+) -> crate::device::inhibitor::InhibitorGuard {
+    harness
+        .context
+        .inhibitor
+        .acquire(Kind::KernelSleep, name)
+        .await
+        .expect("KernelSleep lease")
+}
+
+async fn pump_event(harness: &mut DeviceRuntimeHarness, event: &Event) -> EventOutcome {
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        handle_event(event, hub, bus, rq, context, runtime)
+    })
+}
+
+fn assert_parked(harness: &DeviceRuntimeHarness) {
+    let cycle = harness.context.suspend.as_ref().expect("parked cycle");
+    assert!(cycle.is_parked(), "cycle must be Parked");
+    assert!(
+        cycle.parked_led.is_some(),
+        "parked cycle must own the LED guard"
+    );
+    assert_eq!(intermission_count(harness.view.as_ref()), 1);
+    assert!(has_task(&harness.tasks, DeviceTaskId::PollDeepIdleWait));
+}
+
+async fn wait_for_led(harness: &DeviceRuntimeHarness, on: bool, why: &str) {
+    let leds = harness.context.device.leds_for_test().clone();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while leds.is_on() != on {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{why}"));
+}
+
+async fn start_classic_cycle(harness: &mut DeviceRuntimeHarness, auto: bool) {
+    if auto {
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            start_cycle_from_auto(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+        });
+    } else {
+        crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+            start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+        });
+    }
+    assert_eq!(
+        pump_event(harness, &Event::PrepareSuspend).await,
+        EventOutcome::Handled
+    );
+    assert_eq!(
+        pump_event(harness, &Event::Suspend).await,
+        EventOutcome::Handled
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_suspend_parks_with_sleep_screen_and_no_suspend() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+
+    assert_parked(&harness);
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+    assert_eq!(
+        harness.context.suspend.as_ref().map(|c| c.kind),
+        Some(SuspendKind::Classic)
+    );
+    wait_for_led(&harness, true, "parked suspend must turn the status LED on").await;
+    let alarms = lock_alarms(&mut harness).await;
+    assert!(!alarms.has_alarm(AlarmType::Suspend));
+    assert!(!alarms.has_alarm(AlarmType::WakeDebounce));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_suspend_parks_with_sleep_screen_and_no_suspend() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, true).await;
+
+    assert_parked(&harness);
+    assert_eq!(
+        harness.context.suspend.as_ref().map(|c| c.origin),
+        Some(DeferredSuspend::Auto)
+    );
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+    wait_for_led(
+        &harness,
+        true,
+        "auto parked suspend must turn the status LED on",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_during_deep_idle_wait_parks_without_timeout_or_fallback() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, _paths) = install_armed_soft_suspend(&mut harness).await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    assert_eq!(
+        pump_event(&mut harness, &Event::PrepareSuspend).await,
+        EventOutcome::Handled
+    );
+    assert!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .and_then(|c| c.deep_idle_wait())
+            .is_some()
+    );
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+
+    assert_eq!(
+        pump_event(&mut harness, &Event::PollDeepIdleWait).await,
+        EventOutcome::Handled
+    );
+
+    assert_parked(&harness);
+    assert_eq!(
+        harness.context.suspend.as_ref().map(|c| c.kind),
+        Some(SuspendKind::DeepIdle)
+    );
+    assert_eq!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .map(|c| c.consecutive_deep_idle_timeouts),
+        Some(0),
+        "parking must not count a deep-idle timeout"
+    );
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called(),
+        "parking must not fall back to Classic suspend"
+    );
+    assert_eq!(harness.context.inhibitor.mode(), AutosleepMode::Freeze);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_during_classic_run_up_parks_before_suspend() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    assert_eq!(
+        pump_event(&mut harness, &Event::PrepareSuspend).await,
+        EventOutcome::Handled
+    );
+    assert_eq!(
+        pump_event(&mut harness, &Event::Suspend).await,
+        EventOutcome::Handled
+    );
+
+    assert_parked(&harness);
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_during_classic_pause_parks_and_restores_wake_lock() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, paths) = install_armed_soft_suspend(&mut harness).await;
+    harness
+        .context
+        .inhibitor
+        .set_mode(AutosleepMode::Off)
+        .await
+        .expect("disarm autosleep for Classic suspend");
+    let power = harness.context.device.power_manager_for_test().clone();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    power.set_on_prepare_suspend(move || {
+        started_tx.send(()).expect("signal prepare start");
+        release_rx.recv().expect("release preparation");
+    });
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+
+    let inhibitor = Arc::clone(&harness.context.inhibitor);
+    let lease_task = crate::runtime::spawn(async move {
+        crate::runtime::spawn_blocking(move || started_rx.recv())
+            .await
+            .expect("prepare wait join")
+            .expect("prepare started");
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .expect("KernelSleep lease");
+        release_tx.send(()).expect("release preparation");
+        guard
+    });
+    let outcome = pump_event(&mut harness, &Event::Suspend).await;
+    let _lease = lease_task.await.expect("lease task join");
+
+    assert_eq!(outcome, EventOutcome::Handled);
+    assert_parked(&harness);
+    assert_eq!(power.suspend_call_count(), 0);
+    assert!(
+        wake_lock_held(&paths).await,
+        "the kernel lease must keep cadmus restored after the pause backs off"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_after_classic_pause_parks_before_mem_write() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, paths) = install_armed_soft_suspend(&mut harness).await;
+    harness
+        .context
+        .inhibitor
+        .set_mode(AutosleepMode::Off)
+        .await
+        .expect("disarm autosleep for Classic suspend");
+    let power = harness.context.device.power_manager_for_test().clone();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
+    let inhibitor = Arc::clone(&harness.context.inhibitor);
+    let lease_task = crate::runtime::spawn(async move {
+        crate::runtime::spawn_blocking(move || go_rx.recv())
+            .await
+            .expect("pause wait join")
+            .expect("pause reached");
+        let guard = inhibitor
+            .acquire(Kind::KernelSleep, "usb-power")
+            .await
+            .expect("KernelSleep lease after pause");
+        acquired_tx.send(()).expect("signal lease acquired");
+        guard
+    });
+    harness.context.after_classic_pause_hook = Some(Box::new(move || {
+        go_tx.send(()).expect("signal pause reached");
+        acquired_rx.recv().expect("wait for lease acquisition");
+    }));
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+
+    let outcome = pump_event(&mut harness, &Event::Suspend).await;
+    let _lease = lease_task.await.expect("lease task join");
+
+    assert_eq!(outcome, EventOutcome::Handled);
+    assert_parked(&harness);
+    assert_eq!(power.suspend_call_count(), 0);
+    assert!(
+        wake_lock_held(&paths).await,
+        "backing off after pause must restore cadmus for the kernel lease"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_release_reenters_deep_idle_when_armed() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, _paths) = install_armed_soft_suspend(&mut harness).await;
+    let lease = kernel_lease(&mut harness, "usb-power").await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    assert_eq!(
+        pump_event(&mut harness, &Event::PrepareSuspend).await,
+        EventOutcome::Handled
+    );
+    assert_parked(&harness);
+    wait_for_led(&harness, true, "parked LED must be on").await;
+
+    drop(lease);
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+
+    assert!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .and_then(|c| c.deep_idle_wait())
+            .is_some(),
+        "release must re-enter the deep-idle wait"
+    );
+    assert!(!harness.context.suspend.as_ref().unwrap().is_parked());
+    wait_for_led(&harness, false, "release must turn the parked LED off").await;
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_release_reenters_classic_when_disarmed() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+    wait_for_led(&harness, true, "parked LED must be on").await;
+
+    drop(lease);
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+
+    assert!(
+        harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called(),
+        "release without soft suspend must enter Classic sleep"
+    );
+    assert!(!harness.context.suspend.as_ref().unwrap().is_parked());
+    wait_for_led(&harness, false, "release must turn the parked LED off").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parking_after_classic_fallback_reenters_deep_idle_on_release() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let (_dir, _paths) = install_armed_soft_suspend(&mut harness).await;
+    let power = harness.context.device.power_manager_for_test().clone();
+    power.set_suspend_fails(true);
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    assert_eq!(
+        pump_event(&mut harness, &Event::PrepareSuspend).await,
+        EventOutcome::Handled
+    );
+    for _ in 0..3 {
+        harness
+            .context
+            .deep_idle_poll_inject
+            .push_back(PollResult::TimedOut);
+        assert_eq!(
+            pump_event(&mut harness, &Event::PollDeepIdleWait).await,
+            EventOutcome::Handled
+        );
+    }
+    assert_eq!(
+        harness.context.suspend.as_ref().map(|c| c.kind),
+        Some(SuspendKind::Classic)
+    );
+    assert_eq!(power.suspend_call_count(), 1);
+
+    let lease = kernel_lease(&mut harness, "usb-power").await;
+    assert_eq!(
+        pump_event(&mut harness, &Event::RtcAlarmFired(AlarmType::WakeDebounce)).await,
+        EventOutcome::Handled
+    );
+    assert_parked(&harness);
+    assert_eq!(
+        harness.context.suspend.as_ref().map(|c| c.kind),
+        Some(SuspendKind::DeepIdle),
+        "parking must restore the stashed armed mode and re-pick DeepIdle"
+    );
+    assert_eq!(harness.context.inhibitor.mode(), AutosleepMode::Freeze);
+    assert_eq!(power.suspend_call_count(), 1);
+
+    drop(lease);
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+    assert!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .and_then(|c| c.deep_idle_wait())
+            .is_some()
+    );
+    assert_eq!(power.suspend_call_count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kernel_lease_release_without_cycle_is_a_noop() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+
+    assert!(harness.context.suspend.is_none());
+    assert!(harness.tasks.is_empty());
+    assert_eq!(intermission_count(harness.view.as_ref()), 0);
+    assert!(!harness.context.device.leds_for_test().is_on());
+    assert!(harness.context.inhibitor.kernel_sleep_active());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parked_release_event_waits_for_the_last_lease() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let lease = kernel_lease(&mut harness, "usb-power").await;
+    let other = kernel_lease(&mut harness, "second-holder").await;
+    start_classic_cycle(&mut harness, false).await;
+    wait_for_led(&harness, true, "parked LED must be on").await;
+
+    drop(lease);
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+    assert_parked(&harness);
+    assert!(harness.context.inhibitor.kernel_sleep_active());
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+
+    drop(other);
+    assert_eq!(
+        pump_event(&mut harness, &Event::InhibitCleared(Kind::KernelSleep)).await,
+        EventOutcome::Handled
+    );
+    assert!(
+        harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+    wait_for_led(&harness, false, "last release must turn the parked LED off").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_while_parked_removes_screen_and_led_then_later_suspend_parks_again() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+    wait_for_led(&harness, true, "parked LED must be on").await;
+
+    cancel_suspend_if_pending(
+        &mut harness.context,
+        &mut harness.tasks,
+        harness.view.as_mut(),
+        &harness.hub_tx,
+        &mut harness.rq,
+    )
+    .await;
+
+    assert!(harness.context.suspend.is_none());
+    assert_eq!(intermission_count(harness.view.as_ref()), 0);
+    wait_for_led(&harness, false, "cancel must turn the parked LED off").await;
+    assert!(harness.context.inhibitor.kernel_sleep_active());
+    assert!(!has_task(&harness.tasks, DeviceTaskId::PollDeepIdleWait));
+
+    start_classic_cycle(&mut harness, false).await;
+    assert_parked(&harness);
+    wait_for_led(&harness, true, "a later suspend must park again").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_acquired_while_parked_aborts_on_poll_and_keeps_deferred() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+    assert_parked(&harness);
+    let _full = harness
+        .context
+        .inhibitor
+        .acquire(Kind::Full, "ota")
+        .await
+        .expect("Full lease");
+
+    assert_eq!(
+        pump_event(&mut harness, &Event::PollDeepIdleWait).await,
+        EventOutcome::Handled
+    );
+
+    assert!(harness.context.suspend.is_none());
+    assert_eq!(intermission_count(harness.view.as_ref()), 0);
+    assert_eq!(
+        harness.context.deferred_suspend,
+        Some(DeferredSuspend::Explicit)
+    );
+    wait_for_led(&harness, false, "Full abort must turn the parked LED off").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_power_off_while_parked_exits() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+    assert_parked(&harness);
+
+    let outcome = pump_event(&mut harness, &Event::RtcAlarmFired(AlarmType::AutoPowerOff)).await;
+
+    assert_eq!(outcome, EventOutcome::Exit(ExitStatus::PowerOff));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calendar_update_while_parked_stays_parked_without_stacking_guards() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    harness.context.settings.intermissions[IntermKind::Suspend] = IntermissionDisplay::Calendar;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+    wait_for_led(&harness, true, "parked LED must be on").await;
+
+    assert_eq!(
+        pump_event(
+            &mut harness,
+            &Event::RtcAlarmFired(AlarmType::CalendarUpdate)
+        )
+        .await,
+        EventOutcome::Handled
+    );
+
+    assert_parked(&harness);
+    assert!(
+        harness
+            .context
+            .suspend
+            .as_ref()
+            .unwrap()
+            .parked_led
+            .is_some()
+    );
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
+    );
+    wait_for_led(&harness, true, "re-parking must keep the LED on").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stray_suspend_while_parked_stays_parked() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let _lease = kernel_lease(&mut harness, "usb-power").await;
+    start_classic_cycle(&mut harness, false).await;
+
+    assert_eq!(
+        pump_event(&mut harness, &Event::Suspend).await,
+        EventOutcome::Handled
+    );
+
+    assert_parked(&harness);
+    assert!(
+        !harness
+            .context
+            .device
+            .power_manager_for_test()
+            .was_suspend_called()
     );
 }

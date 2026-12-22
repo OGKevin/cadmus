@@ -31,6 +31,9 @@ pub enum WakeLockPauseOutcome {
     Paused(SuppressionEpoch),
     /// A Full inhibit holder is active; the lock remains in normal operation.
     BlockedByFull,
+    /// A KernelSleep inhibit holder is active; the lock remains in normal
+    /// operation so autosleep cannot sleep the device on its own.
+    BlockedByKernelSleep,
     /// Suppression could not be confirmed because the unlock worker failed.
     /// Callers must not enter a sleep leg assuming the lock was released.
     UnlockFailed,
@@ -59,8 +62,11 @@ pub trait SoftSuspendKind: SoftSuspendBackend {
 
     /// Confirms Linux wake-lock demand after registration.
     ///
-    /// Suppression remains respected. Full uses [`Self::resume_wake_lock`]
-    /// instead to invalidate the previous suspension epoch deliberately.
+    /// Suppression remains respected unless a KernelSleep holder is active:
+    /// that holder ends the suppression window and re-takes the kernel lock so
+    /// the device cannot sleep during its lease. Full uses
+    /// [`Self::resume_wake_lock`] instead to invalidate the previous suspension
+    /// epoch deliberately.
     ///
     /// # Errors
     ///
@@ -81,12 +87,18 @@ pub trait SoftSuspendKind: SoftSuspendBackend {
     /// Wires the Full-holder tracker used to gate suppression.
     fn set_full_tracker(&self, tracker: WeakLeaseTracker);
 
+    /// Wires the KernelSleep-holder tracker used to gate suppression and end
+    /// a suppression window taken before the holder appeared.
+    fn set_kernel_sleep_tracker(&self, tracker: WeakLeaseTracker);
+
     /// Releases the kernel wake lock for a Cadmus suspend sleep window.
     ///
     /// Holder accounting stays intact: leases acquired or dropped while paused
     /// still update the tracker, but do not write the kernel wake-lock nodes.
     /// Returns [`WakeLockPauseOutcome::BlockedByFull`] when a Full holder is
-    /// active. NoOp backends have no kernel lock but report the same gate.
+    /// active, or [`WakeLockPauseOutcome::BlockedByKernelSleep`] when a
+    /// KernelSleep holder is active; Full wins when both are held. NoOp
+    /// backends have no kernel lock but report the same gates.
     async fn pause_wake_lock(&self) -> WakeLockPauseOutcome;
 
     /// Ends a Cadmus suspend sleep window.
@@ -106,4 +118,13 @@ pub trait SoftSuspendKind: SoftSuspendBackend {
     /// This reads only in-memory state, never sysfs, so polling does not need
     /// to offload a check onto the blocking pool.
     fn wake_lock_epoch_is_current(&self, epoch: SuppressionEpoch) -> bool;
+
+    /// Whether only a KernelSleep holder ended the last suppression window.
+    ///
+    /// Stays true after that holder is gone, until the next
+    /// [`Self::pause_wake_lock`]. A Full interruption of the same window wins and
+    /// reports false. NoOp never runs a deep-idle wait, so it keeps the default.
+    fn interrupted_by_kernel_sleep(&self) -> bool {
+        false
+    }
 }

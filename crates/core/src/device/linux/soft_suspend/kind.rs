@@ -139,6 +139,10 @@ impl SoftSuspendKind for LinuxSoftSuspendKind {
         self.wake.set_full_tracker(tracker);
     }
 
+    fn set_kernel_sleep_tracker(&self, tracker: WeakLeaseTracker) {
+        self.wake.set_kernel_sleep_tracker(tracker);
+    }
+
     async fn pause_wake_lock(&self) -> WakeLockPauseOutcome {
         self.wake.pause().await
     }
@@ -153,5 +157,9 @@ impl SoftSuspendKind for LinuxSoftSuspendKind {
 
     fn wake_lock_epoch_is_current(&self, epoch: SuppressionEpoch) -> bool {
         self.wake.wake_lock_epoch_is_current(epoch)
+    }
+
+    fn interrupted_by_kernel_sleep(&self) -> bool {
+        self.wake.interrupted_by_kernel_sleep()
     }
 }
