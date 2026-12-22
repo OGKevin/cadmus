@@ -7,7 +7,7 @@
 //! does not fit between them.
 //!
 //! ```ignore
-//! let bar = TitleBar::new("Frontlight", dpi);
+//! let bar = TitleBar::new(fl!("frontlight-title"), dpi);
 //! let window = Stack::column([node(&bar), body]);
 //! ```
 

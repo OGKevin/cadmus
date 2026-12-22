@@ -15,6 +15,7 @@
 use crate::device::{
     AppContext, DeviceCapabilities as _, DeviceHardware as _, DeviceIdentity as _,
 };
+use crate::fl;
 use crate::font::{NORMAL_STYLE, font_from_style};
 use crate::framebuffer::UpdateMode;
 use crate::frontlight::{Frontlight as _, LightLevels};
@@ -24,9 +25,10 @@ use crate::lightsensor::LightSensor as _;
 use crate::settings::{LightPreset, guess_frontlight};
 use crate::unit::scale_by_dpi;
 use crate::view::component::LegacyAdapter;
+use crate::view::menu::{Menu, MenuKind};
 use crate::view::{
-    Bus, EntryId, Event, Hub, Id, RenderData, RenderQueue, SMALL_BAR_HEIGHT, THICKNESS_LARGE, View,
-    ViewId,
+    Bus, EntryId, EntryKind, Event, Hub, Id, RenderData, RenderQueue, SMALL_BAR_HEIGHT,
+    THICKNESS_LARGE, View, ViewId,
 };
 
 mod panel;
@@ -61,15 +63,15 @@ impl Metrics {
     fn new(context: &mut AppContext) -> Metrics {
         let dpi = context.device.dpi();
         let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
-        let mut widest = |texts: &[&str]| {
+        let mut widest = |texts: &[String]| {
             texts
                 .iter()
                 .map(|text| font.plan(text, None, None).width)
                 .max()
                 .unwrap_or(0)
         };
-        let label_width = widest(&["Intensity", "Warmth"]);
-        let button_label_width = widest(&["Save", "Guess"]);
+        let label_width = widest(&[fl!("frontlight-intensity"), fl!("frontlight-warmth")]);
+        let button_label_width = widest(&[fl!("frontlight-save"), fl!("frontlight-guess")]);
         Metrics {
             dpi,
             em: font.em() as i32,
@@ -226,6 +228,21 @@ impl FrontlightView {
             }
         }
     }
+}
+
+/// Builds the menu of the preset at `index`, anchored to `target`. The app opens
+/// it for [`Event::TogglePresetMenu`].
+pub fn preset_menu(target: Rectangle, index: usize, context: &mut AppContext) -> Menu {
+    Menu::new(
+        target,
+        ViewId::PresetMenu,
+        MenuKind::Contextual,
+        vec![EntryKind::Command(
+            fl!("frontlight-preset-remove"),
+            EntryId::RemovePreset(index),
+        )],
+        context,
+    )
 }
 
 /// Returns the rectangle of the whole display, the layout bounds of the window.
