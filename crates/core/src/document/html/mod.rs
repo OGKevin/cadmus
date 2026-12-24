@@ -726,6 +726,7 @@ impl Document for HtmlDocument {
 mod tests {
     use super::*;
     use crate::document::html::layout::DrawCommand;
+    use crate::unit::mm_to_px;
     use std::path::PathBuf;
 
     fn setup_doc(html: &str) -> HtmlDocument {
@@ -871,10 +872,14 @@ mod tests {
     }
 
     fn inline_image(css_width: u32) -> String {
+        aligned_image(css_width, "baseline")
+    }
+
+    fn aligned_image(css_width: u32, vertical_align: &str) -> String {
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/document/tests/fixtures/test.webp");
         format!(
-            r#"<img style="width: {css_width}px" src="{}"/>"#,
+            r#"<img style="width: {css_width}px; vertical-align: {vertical_align}" src="{}"/>"#,
             path.display()
         )
     }
@@ -982,6 +987,81 @@ mod tests {
             assert!(!image_baselines(&auto[1]).is_empty());
             let after = find_text(&auto, "after").expect("text after the images");
             assert_eq!(find_text(&fixed, "after"), Some(after));
+        }
+    }
+
+    /// Sweeps the line with the images down the page, so that it meets the
+    /// bottom margin at every offset, and checks that nothing crosses a margin.
+    #[test]
+    fn raised_and_lowered_images_stay_between_the_page_margins() {
+        let margin = mm_to_px(8.0, 300).round() as i32;
+        let small = inline_image(30);
+        let tall = inline_image(90);
+        let lowered = aligned_image(40, "-30px");
+        let raised = aligned_image(40, "30px");
+        let mut failures = Vec::new();
+
+        for (name, images) in [
+            ("small, lowered", [&small, &lowered]),
+            ("tall, lowered", [&tall, &lowered]),
+            ("lowered, tall", [&lowered, &tall]),
+            ("raised, small", [&raised, &small]),
+            ("small, raised", [&small, &raised]),
+            ("raised, lowered", [&raised, &lowered]),
+        ] {
+            for words in (196..=256).step_by(6) {
+                let html = format!(
+                    "<p>{}</p><p>go {}{}</p>",
+                    vec!["abc"; words].join(" "),
+                    images[0],
+                    images[1]
+                );
+                let pages = libra2_pages(&html);
+                let outside = pages
+                    .iter()
+                    .flatten()
+                    .filter_map(DrawCommand::rect)
+                    .find(|rect| rect.min.y < margin || rect.max.y > 1680 - margin);
+                if let Some(rect) = outside {
+                    failures.push(format!("{name} after {words} words: {rect}"));
+                }
+                assert_rects_match_positions(&pages);
+            }
+        }
+
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A CSS height is filled up from the space the content takes after its
+    /// line has moved down for an image, not from where the line started.
+    #[test]
+    fn css_height_is_filled_from_the_final_place_of_a_moved_line() {
+        let image = inline_image(90);
+        let css_height = 900;
+
+        for text in ["start", r#"<span style="vertical-align: 20px">up</span>"#] {
+            let auto = libra2_pages(&format!("<p>{text} {image}</p><p>after</p>"));
+            let fixed = libra2_pages(&format!(
+                r#"<p style="height: 3in">{text} {image}</p><p>after</p>"#
+            ));
+
+            let content_height = auto[0]
+                .iter()
+                .take_while(|cmd| !matches!(cmd, DrawCommand::Text(text) if text.text == "after"))
+                .filter_map(DrawCommand::rect)
+                .reduce(|mut all, rect| {
+                    all.absorb(&rect);
+                    all
+                })
+                .expect("content before the second paragraph")
+                .height() as i32;
+            let (_, auto_after) = find_text(&auto, "after").expect("text after the image");
+            let (_, fixed_after) = find_text(&fixed, "after").expect("text after the image");
+            assert_eq!(
+                fixed_after - auto_after,
+                css_height - content_height,
+                "{text}"
+            );
         }
     }
 }

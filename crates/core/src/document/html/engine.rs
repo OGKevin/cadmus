@@ -1839,8 +1839,9 @@ impl Engine {
             }
 
             let mut start_command_index = page.len();
+            let mut line_rect = None;
             let mut line_ascent = ascender;
-            let mut rect_before_line = page_rect;
+            let mut line_descent = 0;
 
             for i in last_index..index {
                 match items[i] {
@@ -1852,11 +1853,7 @@ impl Engine {
                                     pt + pt!(0, -ascender),
                                     pt + pt!(element.plan.width, -descender)
                                 ];
-                                if let Some(pr) = page_rect.as_mut() {
-                                    pr.absorb(&rect);
-                                } else {
-                                    page_rect = Some(rect);
-                                }
+                                absorb_rect(&mut line_rect, Some(rect));
                                 while let Some(offset) = markers.get(markers_index) {
                                     if *offset < element.offset {
                                         page.push(DrawCommand::Marker(
@@ -1916,6 +1913,7 @@ impl Engine {
                                                 as f32
                                                 / height as f32;
                                         if ratio < 0.33 {
+                                            absorb_rect(&mut page_rect, line_rect.take());
                                             rects.push(page_rect.take());
                                             display_list.push(page);
                                             position.y = root_data.rect.min.y;
@@ -1962,59 +1960,42 @@ impl Engine {
                                     }
                                     (width, height, pt, scale)
                                 } else {
-                                    let mut pt = pt!(
-                                        position.x,
-                                        position.y - element.height - element.vertical_align
-                                    );
+                                    let ascent = element.height + element.vertical_align;
+                                    let delta = (ascent - line_ascent).max(0);
+                                    line_ascent += delta;
+                                    line_descent = line_descent.max(-element.vertical_align);
 
-                                    let y_min = position.y - line_ascent;
-                                    let delta = y_min - pt.y;
-                                    if delta > 0 {
-                                        line_ascent += delta;
-                                        pt.y += delta;
-                                        let y_max = root_data.rect.max.y - space_bottom;
-                                        if pt.y + element.height > y_max {
-                                            let mut start_commands = page
-                                                .drain(start_command_index..)
-                                                .collect::<Vec<DrawCommand>>();
-                                            rects.push(rect_before_line.take());
-                                            page_rect = None;
-                                            display_list.push(page);
-                                            let next_baseline = (root_data.rect.min.y + space_top
-                                                - ascender
-                                                + element.height)
-                                                .min(y_max);
-                                            shift_line(
-                                                &mut start_commands,
-                                                next_baseline - position.y,
-                                                &mut page_rect,
-                                            );
-                                            pt.y = next_baseline
-                                                - element.height
-                                                - element.vertical_align;
-                                            position.y = next_baseline;
-                                            page = start_commands;
-                                            start_command_index = 0;
-                                        } else {
-                                            shift_line(
-                                                &mut page[start_command_index..],
-                                                delta,
-                                                &mut page_rect,
-                                            );
-                                            position.y += delta;
-                                        }
+                                    let lowest_baseline =
+                                        root_data.rect.max.y - space_bottom - line_descent;
+                                    let dy = if position.y + delta > lowest_baseline {
+                                        let line_commands = page.split_off(start_command_index);
+                                        rects.push(page_rect.take());
+                                        display_list.push(page);
+                                        page = line_commands;
+                                        start_command_index = 0;
+                                        let first_baseline = root_data.rect.min.y + space_top
+                                            - ascender
+                                            + line_ascent;
+                                        first_baseline.min(lowest_baseline) - position.y
+                                    } else {
+                                        delta
+                                    };
+
+                                    for command in &mut page[start_command_index..] {
+                                        command.shift_y(dy);
                                     }
+                                    if let Some(rect) = line_rect.as_mut() {
+                                        *rect += pt!(0, dy);
+                                    }
+                                    position.y += dy;
+                                    let pt = pt!(position.x, position.y - ascent);
 
                                     (element.width, element.height, pt, element.scale)
                                 };
 
                                 let rect = rect![pt, pt + pt!(w, h)];
 
-                                if let Some(pr) = page_rect.as_mut() {
-                                    pr.absorb(&rect);
-                                } else {
-                                    page_rect = Some(rect);
-                                }
+                                absorb_rect(&mut line_rect, Some(rect));
 
                                 page.push(DrawCommand::Image(ImageCommand {
                                     offset: element.offset + root_data.start_offset,
@@ -2053,11 +2034,7 @@ impl Engine {
                                 *position + pt!(0, -ascender),
                                 *position + pt!(approx_width, -descender)
                             ];
-                            if let Some(pr) = page_rect.as_mut() {
-                                pr.absorb(&rect);
-                            } else {
-                                page_rect = Some(rect);
-                            }
+                            absorb_rect(&mut line_rect, Some(rect));
                         }
                         epsilon += approx_width as f32 - exact_width;
                         position.x += approx_width;
@@ -2084,6 +2061,8 @@ impl Engine {
                     }
                 }
             }
+
+            absorb_rect(&mut page_rect, line_rect);
 
             last_index = index;
             is_first_line = false;
@@ -2508,14 +2487,10 @@ impl Engine {
     }
 }
 
-/// Moves the commands of one line down by `dy` and grows `page_rect` to cover
-/// where they end up.
-fn shift_line(commands: &mut [DrawCommand], dy: i32, page_rect: &mut Option<Rectangle>) {
-    for command in commands {
-        command.shift_y(dy);
-        if let Some(rect) = command.rect() {
-            page_rect.get_or_insert(rect).absorb(&rect);
-        }
+/// Grows `bounds` to cover `rect`.
+fn absorb_rect(bounds: &mut Option<Rectangle>, rect: Option<Rectangle>) {
+    if let Some(rect) = rect {
+        bounds.get_or_insert(rect).absorb(&rect);
     }
 }
 
