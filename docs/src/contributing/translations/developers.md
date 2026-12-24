@@ -51,8 +51,7 @@ only; Crowdin handles `website/messages/<lang>.json`.
 
 ```bash
 cd website && bun run dev              # guide at /en/guide/
-cadmuscli docs                         # full export in website/out/
-cadmus-docs-preview                    # Workers preview of website/out
+devenv up docs-preview                 # full export, built and served
 ```
 
 See [User guide](../website/user-guide.md) for build details.

@@ -2,23 +2,29 @@
 
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import {
+  ArrowSquareOutIcon,
   ArrowsClockwiseIcon,
   BookOpenIcon,
   BracketsCurlyIcon,
-  CaretUpDownIcon,
+  CaretDownIcon,
   CheckIcon,
   CodeIcon,
   GearIcon,
+  HouseIcon,
+  InfoIcon,
   ListBulletsIcon,
+  type Icon,
 } from "@phosphor-icons/react";
 import { useLocale, useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   apiHref,
+  companionHref,
   companionLogsHref,
   companionOtaHref,
   companionSettingsHref,
   guideHref,
+  homeHref,
   rustApiHref,
 } from "@/lib/doc-hrefs";
 import {
@@ -28,6 +34,7 @@ import {
 } from "@/lib/device-menu";
 
 export type SiteArea =
+  | "home"
   | "docs"
   | "api"
   | "companion"
@@ -38,7 +45,9 @@ export type SiteArea =
 export type AreaSwitcherProps = {
   current: SiteArea;
   /** Opens a Companion page in place instead of following its link. */
-  onSelect?: Partial<Record<"settings" | "logs" | "ota", () => void>>;
+  onSelect?: Partial<
+    Record<"companion" | "settings" | "logs" | "ota", () => void>
+  >;
   deviceConnected?: boolean;
   /** Replaces the live device check, for stories and tests. */
   deviceCheck?: DeviceMenuCheck;
@@ -68,6 +77,43 @@ function activateInPlace(event: ItemClick, onSelect?: () => void) {
   onSelect();
 }
 
+function MenuEntry({
+  icon,
+  label,
+  href,
+  active = false,
+  external = false,
+  onSelect,
+}: {
+  icon: Icon;
+  label: string;
+  href: string;
+  active?: boolean;
+  external?: boolean;
+  onSelect?: () => void;
+}) {
+  return (
+    <DropdownMenu.LinkItem
+      href={href}
+      icon={icon}
+      closeOnClick
+      aria-current={active ? "page" : undefined}
+      className="text-sm"
+      onClick={(event) => activateInPlace(event, onSelect)}
+    >
+      <span>{label}</span>
+      {active ? <CheckIcon size={16} className="ml-auto" aria-hidden /> : null}
+      {external ? (
+        <ArrowSquareOutIcon
+          size={14}
+          className="ml-auto text-kumo-subtle"
+          aria-hidden
+        />
+      ) : null}
+    </DropdownMenu.LinkItem>
+  );
+}
+
 export function AreaSwitcher({
   current,
   onSelect,
@@ -80,44 +126,51 @@ export function AreaSwitcher({
   const companion = useTranslations("companion");
   const ota = useTranslations("companion.ota");
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
   const [deviceServed, setDeviceServed] = useState(false);
   const localCheckRef = useRef<(() => Promise<boolean>) | null>(null);
+  const connectedAtMountRef = useRef(deviceConnected);
   const showCompanion = deviceServed || deviceConnected;
 
   const labels: Record<SiteArea, string> = {
+    home: t("menu"),
     docs: t("docs"),
     api: api("title"),
-    companion: t("companion"),
+    companion: t("overview"),
     settings: companion("settings"),
     logs: companion("logs"),
     ota: ota("title"),
   };
   const currentLabel = labels[current];
 
-  function startDeviceCheck() {
-    const check = deviceCheck
-      ? (localCheckRef.current ??= createOneShotDeviceCheck(deviceCheck))
-      : checkDeviceForMenu;
+  useEffect(() => {
+    if (connectedAtMountRef.current) return;
+    const check = (localCheckRef.current ??=
+      deviceCheck !== undefined
+        ? createOneShotDeviceCheck(deviceCheck)
+        : checkDeviceForMenu);
+    let active = true;
     void check().then((served) => {
-      if (served) setDeviceServed(true);
+      if (active && served) setDeviceServed(true);
     });
-  }
-
-  function handleOpenChange(next: boolean) {
-    setOpen(next);
-    if (next && !showCompanion) startDeviceCheck();
-  }
+    return () => {
+      active = false;
+    };
+  }, [deviceCheck]);
 
   return (
-    <DropdownMenu open={open} onOpenChange={handleOpenChange}>
+    <DropdownMenu>
       <DropdownMenu.Trigger
+        openOnHover
+        delay={80}
+        closeDelay={200}
         render={<button type="button" />}
-        aria-label={t("label", { area: currentLabel })}
+        aria-label={
+          current === "home" ? currentLabel : t("label", { area: currentLabel })
+        }
         className="group flex h-8.5 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-kumo-default hover:bg-kumo-tint data-popup-open:bg-kumo-tint focus:outline-hidden focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:ring-inset"
       >
         <span className="min-w-0 truncate">{currentLabel}</span>
-        <CaretUpDownIcon
+        <CaretDownIcon
           size={14}
           className="shrink-0 text-kumo-subtle"
           aria-hidden
@@ -126,38 +179,34 @@ export function AreaSwitcher({
       <DropdownMenu.Portal>
         <DropdownMenu.Positioner align="start" className="z-50">
           <DropdownMenu.Popup className="min-w-52">
-            <DropdownMenu.LinkItem
-              href={guideHref(locale)}
+            {current !== "home" && !showCompanion ? (
+              <>
+                <MenuEntry
+                  icon={HouseIcon}
+                  label={t("home")}
+                  href={homeHref(locale)}
+                />
+                <DropdownMenu.Separator />
+              </>
+            ) : null}
+            <MenuEntry
               icon={BookOpenIcon}
-              closeOnClick
-              aria-current={current === "docs" ? "page" : undefined}
-              className="text-sm"
-            >
-              <span>{t("docs")}</span>
-              {current === "docs" ? (
-                <CheckIcon size={16} className="ml-auto" aria-hidden />
-              ) : null}
-            </DropdownMenu.LinkItem>
-            <DropdownMenu.LinkItem
-              href={apiHref(locale)}
+              label={t("docs")}
+              href={guideHref(locale)}
+              active={current === "docs"}
+            />
+            <MenuEntry
               icon={BracketsCurlyIcon}
-              closeOnClick
-              aria-current={current === "api" ? "page" : undefined}
-              className="text-sm"
-            >
-              <span>{api("title")}</span>
-              {current === "api" ? (
-                <CheckIcon size={16} className="ml-auto" aria-hidden />
-              ) : null}
-            </DropdownMenu.LinkItem>
-            <DropdownMenu.LinkItem
-              href={rustApiHref(locale)}
+              label={api("title")}
+              href={apiHref(locale)}
+              active={current === "api"}
+            />
+            <MenuEntry
               icon={CodeIcon}
-              closeOnClick
-              className="text-sm"
-            >
-              <span>{docs("rustApi.label")}</span>
-            </DropdownMenu.LinkItem>
+              label={docs("rustApi.label")}
+              href={rustApiHref(locale)}
+              external
+            />
             {showCompanion ? (
               <>
                 <DropdownMenu.Separator />
@@ -165,47 +214,34 @@ export function AreaSwitcher({
                   <DropdownMenu.Label className="text-sm font-medium text-kumo-subtle">
                     {t("device")}
                   </DropdownMenu.Label>
-                  <DropdownMenu.LinkItem
-                    href={companionSettingsHref(locale)}
+                  <MenuEntry
+                    icon={InfoIcon}
+                    label={t("overview")}
+                    href={companionHref(locale)}
+                    active={current === "companion"}
+                    onSelect={onSelect?.companion}
+                  />
+                  <MenuEntry
                     icon={GearIcon}
-                    closeOnClick
-                    aria-current={current === "settings" ? "page" : undefined}
-                    className="text-sm"
-                    onClick={(event) =>
-                      activateInPlace(event, onSelect?.settings)
-                    }
-                  >
-                    <span>{companion("settings")}</span>
-                    {current === "settings" ? (
-                      <CheckIcon size={16} className="ml-auto" aria-hidden />
-                    ) : null}
-                  </DropdownMenu.LinkItem>
-                  <DropdownMenu.LinkItem
-                    href={companionLogsHref(locale)}
+                    label={companion("settings")}
+                    href={companionSettingsHref(locale)}
+                    active={current === "settings"}
+                    onSelect={onSelect?.settings}
+                  />
+                  <MenuEntry
                     icon={ListBulletsIcon}
-                    closeOnClick
-                    aria-current={current === "logs" ? "page" : undefined}
-                    className="text-sm"
-                    onClick={(event) => activateInPlace(event, onSelect?.logs)}
-                  >
-                    <span>{companion("logs")}</span>
-                    {current === "logs" ? (
-                      <CheckIcon size={16} className="ml-auto" aria-hidden />
-                    ) : null}
-                  </DropdownMenu.LinkItem>
-                  <DropdownMenu.LinkItem
-                    href={companionOtaHref(locale)}
+                    label={companion("logs")}
+                    href={companionLogsHref(locale)}
+                    active={current === "logs"}
+                    onSelect={onSelect?.logs}
+                  />
+                  <MenuEntry
                     icon={ArrowsClockwiseIcon}
-                    closeOnClick
-                    aria-current={current === "ota" ? "page" : undefined}
-                    className="text-sm"
-                    onClick={(event) => activateInPlace(event, onSelect?.ota)}
-                  >
-                    <span>{ota("title")}</span>
-                    {current === "ota" ? (
-                      <CheckIcon size={16} className="ml-auto" aria-hidden />
-                    ) : null}
-                  </DropdownMenu.LinkItem>
+                    label={ota("title")}
+                    href={companionOtaHref(locale)}
+                    active={current === "ota"}
+                    onSelect={onSelect?.ota}
+                  />
                 </DropdownMenu.Group>
               </>
             ) : null}

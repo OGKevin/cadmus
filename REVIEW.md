@@ -34,6 +34,17 @@ Internal-only refactors, invisible bug fixes, or pure test/CI churn with no
 user or contributor surface may skip docs updates. Silence is not a
 justification — say why in the PR.
 
+## Website device demo
+
+When a change alters the look or wording of the library (Home view), the
+reader's top or bottom bar, the default reader font, the page-turn buttons or
+their hold behaviour, the home page demo may need to match. Check that
+`website/components/device-demo/` still matches Cadmus, and update it in the
+same pull request or say why not.
+
+- [ ] Checked the demo against the changed Cadmus view or wording.
+- [ ] Updated the demo in this pull request, or explained why it stays as it is.
+
 ## DeepWiki Configuration (`.devin/wiki.json`)
 
 Review `wiki.json` when a change introduces or removes a **significant system,

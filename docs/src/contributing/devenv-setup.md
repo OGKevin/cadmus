@@ -114,7 +114,7 @@ Once inside the devenv shell, these commands are available:
 | `cadmuscli docs --epub-only` | Build only the embedded EPUB                                                    |
 | `cadmus-docs-serve`          | Next dev server through `devenv up website`                                     |
 | `cadmus-storybook`           | Storybook through `devenv up storybook`                                         |
-| `cadmus-docs-preview`        | `wrangler dev` for `website/out` (Workers, matches CI)                          |
+| `cadmus-docs-preview`        | Full site, built first, through `devenv up docs-preview`                        |
 | `cadmus-test-coverage`       | Run tests with coverage instrumentation                                         |
 | `cadmus-coverage-show`       | Open project-wide HTML coverage report                                          |
 | `cadmus-coverage-diff`       | Open patch coverage HTML vs `origin/$CADMUS_DEFAULT_BRANCH`                     |
@@ -367,12 +367,17 @@ other consumers follow the refresh recipe in
 The documentation site tools are supervised processes too, so they restart on
 crash and report readiness:
 
-| Process     | Base port | Start it with                              |
-| ----------- | --------- | ------------------------------------------ |
-| `website`   | 3001      | `devenv up website` / `cadmus-docs-serve`  |
-| `storybook` | 6006      | `devenv up storybook` / `cadmus-storybook` |
+| Process        | Base port | Start it with                                    |
+| -------------- | --------- | ------------------------------------------------ |
+| `website`      | 3001      | `devenv up website` / `cadmus-docs-serve`        |
+| `storybook`    | 6006      | `devenv up storybook` / `cadmus-storybook`       |
+| `docs-preview` | 8787      | `devenv up docs-preview` / `cadmus-docs-preview` |
 
-`devenv up` (no argument) starts these alongside the observability stack.
+`devenv up` (no argument) starts `website` and `storybook` alongside the
+observability stack. `docs-preview` starts only by name, because it first
+builds the full site with `cadmuscli docs`. It then serves `website/out/` with
+Wrangler, as Cloudflare does.
+
 `devenv up <name>` starts just that process and follows its output; add `-d`
 to run detached.
 

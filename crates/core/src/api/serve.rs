@@ -1289,19 +1289,23 @@ enum Delivery {
     Inflate,
 }
 
-/// Where a bare locale path such as `/en/` redirects: that locale's companion.
+/// Where a home page address such as `/en/`, `/en` or `/en/index.html`
+/// redirects: that locale's companion.
 ///
 /// A redirect, not a rewrite, so the page's client router sees the companion
 /// path and drops the site header the companion does not want.
 async fn companion_redirect(root: &Path, url_path: &str) -> Option<String> {
     let segments = safe_segments(url_path)?;
-    let [locale] = segments.as_slice() else {
-        return None;
+    let locale = match segments.as_slice() {
+        [locale] => locale,
+        [locale, index] if index == "index.html" => locale,
+        _ => return None,
     };
     is_dir(&root.join(locale).join("companion"))
         .await
         .then(|| format!("/{locale}/companion/"))
 }
+
 /// Where an old guide URL redirects, keeping the locale and query string.
 ///
 /// A locale-less URL uses the locale chosen when the listener started and gets
@@ -1686,14 +1690,24 @@ mod tests {
         std::fs::create_dir_all(root.path().join("en/guide")).unwrap();
         std::fs::create_dir_all(root.path().join("_next")).unwrap();
 
-        for url in ["/en/", "/en"] {
+        for url in ["/en/", "/en", "/en/index.html"] {
             assert_eq!(
                 companion_redirect(root.path(), url).await.as_deref(),
                 Some("/en/companion/"),
                 "{url}"
             );
         }
-        for url in ["/", "/en/guide/", "/en/companion/", "/_next/", "/fr/"] {
+        for url in [
+            "/",
+            "/index.html",
+            "/en/guide/",
+            "/en/guide/index.html",
+            "/en/companion/",
+            "/en/companion/index.html",
+            "/_next/",
+            "/fr/",
+            "/fr/index.html",
+        ] {
             assert_eq!(companion_redirect(root.path(), url).await, None, "{url}");
         }
     }

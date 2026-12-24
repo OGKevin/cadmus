@@ -292,6 +292,7 @@ let
   otelPorts = config.processes.opentelemetry-collector.ports;
   websitePorts = config.processes.website.ports;
   storybookPorts = config.processes.storybook.ports;
+  docsPreviewPorts = config.processes.docs-preview.ports;
 
   # The native manager publishes its pid here; a different pid means the
   # stack was replaced and every allocated port may have moved.
@@ -520,6 +521,7 @@ in
     GRAFANA_URL = "http://127.0.0.1:${toString grafanaPorts.http.value}";
     WEBSITE_URL = "http://127.0.0.1:${toString websitePorts.http.value}";
     STORYBOOK_URL = "http://127.0.0.1:${toString storybookPorts.http.value}";
+    DOCS_PREVIEW_URL = "http://127.0.0.1:${toString docsPreviewPorts.http.value}";
     NEXTEST_NO_TESTS = "pass";
 
     # Biome's launcher cannot execute its prebuilt binary on NixOS; point it
@@ -1066,6 +1068,34 @@ in
       '';
     };
 
+    # The full export as Cloudflare serves it, started only by name. The build
+    # is part of `exec` because devenv also runs the `after` tasks of disabled
+    # processes, so a build task would run on every plain `devenv up`.
+    docs-preview = {
+      start.enable = false;
+      cwd = config.devenv.root;
+      ports.http.allocate = 8787;
+
+      # Allows 30 minutes for a first build without a Cargo cache.
+      ready = {
+        failure_threshold = 180;
+        http.get = {
+          port = docsPreviewPorts.http.value;
+          path = "/en/";
+        };
+      };
+
+      # A restart would repeat a failed build.
+      restart.on = "never";
+
+      after = [ "root:install" "website:install" "cadmuscli:install" ];
+
+      exec = ''
+        cadmuscli docs &&
+          exec wrangler dev --ip 127.0.0.1 --port ${toString docsPreviewPorts.http.value} --show-interactive-dev-session=false
+      '';
+    };
+
   };
 
   # Tasks for building components with proper dependencies
@@ -1259,7 +1289,7 @@ in
       echo "URLs:"
       for name in \
         OTEL_EXPORTER_OTLP_ENDPOINT PYROSCOPE_SERVER_URL LOKI_URL TEMPO_URL \
-        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL STORYBOOK_URL; do
+        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL STORYBOOK_URL DOCS_PREVIEW_URL; do
         printf '  %-26s %s\n' "$name" "$(printenv "$name" || true)"
       done
       echo ""
@@ -1312,12 +1342,8 @@ in
       exit "$status"
     '';
 
-    # Full static export via Workers (matches CI). Run cadmuscli docs first.
     cadmus-docs-preview.exec = ''
-      echo "Starting wrangler dev for website/out (Workers Static Assets)..."
-      echo "Note: run 'cadmuscli docs' first so website/out exists."
-      echo ""
-      wrangler dev
+      exec devenv --profile slim up docs-preview
     '';
 
     # Build for Kobo device
@@ -1485,7 +1511,7 @@ in
     echo ""
     echo "Available commands:"
     echo "  cadmus-docs-build     - Build complete documentation portal"
-    echo "  cadmus-docs-preview   - wrangler dev for website/out (Workers, matches CI)"
+    echo "  cadmus-docs-preview   - Build the full site and serve it like production"
     echo "  cadmus-docs-serve     - Serve website locally ($WEBSITE_URL)"
     echo "  cadmuscli run-emulator - Run the emulator${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
     echo "  cargo test            - Run tests${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
@@ -1557,6 +1583,7 @@ in
     echo "Docs site:"
     echo "  cadmus-docs-serve        - Next dev server ($WEBSITE_URL)"
     echo "  cadmus-storybook         - Storybook ($STORYBOOK_URL)"
+    echo "  cadmus-docs-preview      - Full site, built first ($DOCS_PREVIEW_URL)"
     echo ""
     echo "Build cache (sccache, incremental compilation disabled):"
     echo "  cadmus-sccache        - stats|reset|restart|log"

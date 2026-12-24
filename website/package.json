@@ -24,7 +24,7 @@
     "typecheck": "bun check --no-script",
     "lint": "biome lint . && oxlint .",
     "lint:fix": "biome lint --write . && oxlint --fix .",
-    "test": "bun test --timeout 60000 --parallel lib/*.test.mts lib/changelog/*.test.mts lib/search/*.test.mts scripts/*.test.mjs && bun scripts/companion-dev-proxy.mjs --check",
+    "test": "bun test --timeout 60000 --parallel lib/*.test.mts lib/changelog/*.test.mts lib/search/*.test.mts components/device-demo/*.test.mts scripts/*.test.mjs && bun scripts/companion-dev-proxy.mjs --check",
     "test:epub": "bun test --timeout 60000 --parallel lib/epub/*.test.mts",
     "pretest-storybook": "bun run prepare:base",
     "test-storybook": "vitest run --project=storybook",

@@ -7,6 +7,7 @@ import type {
   OtaOverview,
   OtaPullRequest,
 } from "@/lib/companion";
+import type { CompanionConnectionApi } from "@/components/companion-connection/index";
 import type { CompanionOtaApi } from "@/components/companion-ota/index";
 import { settle } from "@/lib/story-test";
 import { CompanionPage } from "./companion";
@@ -53,11 +54,10 @@ export const Instructions: Story = {
     const canvas = within(canvasElement);
     const instruction = canvas.getByText(instructionsText);
     expect(instruction).toBeVisible();
-    expect(canvas.getByRole("button", { name: "Home" })).toBeVisible();
     expect(canvas.queryByText("Device name")).toBeNull();
 
     const trigger = canvas.getByRole("button", {
-      name: "Companion, switch area",
+      name: "Overview, switch area",
     });
     await userEvent.click(trigger);
     await waitFor(() =>
@@ -95,8 +95,6 @@ export const Home: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const home = canvas.getByRole("button", { name: "Cadmus v0.12.0" });
-    expect(home).toBeVisible();
     expect(canvas.getByText("Device name")).toBeVisible();
     expect(canvas.getByText(hostname)).toBeVisible();
     expect(canvas.getByText("Device language")).toBeVisible();
@@ -118,10 +116,58 @@ export const Home: Story = {
     expect(canvas.getByRole("button", { name: "Settings" })).toBeVisible();
     expect(canvas.getByRole("button", { name: "Logs" })).toBeVisible();
     expect(canvas.getByRole("button", { name: "OTA update" })).toBeVisible();
+    expect(canvas.queryByRole("button", { name: /^Cadmus/ })).toBeNull();
+    await settle();
+  },
+};
 
-    await userEvent.click(home);
+const connectedConnection: CompanionConnectionApi = {
+  watch: (onEvent, signal) => {
+    onEvent({
+      kind: "status",
+      status: { version: "v0.12.0", hostname, locale: "en" },
+    });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    signal?.addEventListener("abort", () => resolve());
+    return promise;
+  },
+  checkPin: async () => {},
+};
+
+export const OverviewReturnsHome: Story = {
+  args: {
+    token: "123456",
+    settings: settingsFixture,
+    view: "settings",
+    status: {
+      version: "v0.12.0",
+      hostname,
+      locale: "en",
+    },
+    connection: connectedConnection,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Settings, switch area" }),
+    );
+    await waitFor(() =>
+      expect(within(document.body).getByRole("menu")).toBeVisible(),
+    );
+    await waitFor(() =>
+      expect(
+        within(document.body).getByRole("menuitem", { name: "Overview" }),
+      ).toBeVisible(),
+    );
+    await userEvent.click(
+      within(document.body).getByRole("menuitem", { name: "Overview" }),
+    );
     await waitFor(() => expect(window.location.hash).toBe(""));
-    expect(canvas.getByText(hostname)).toBeVisible();
+    expect(canvas.getByText("Version")).toBeVisible();
+    expect(canvas.getByText("v0.12.0")).toBeVisible();
+    await waitFor(() =>
+      expect(within(document.body).queryByRole("menu")).toBeNull(),
+    );
     await settle();
   },
 };

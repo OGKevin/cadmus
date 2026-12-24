@@ -1,0 +1,80 @@
+/* "auto" follows the data-mode that the theme script sets on <html> before
+   paint, so the demo has the right colors before React hydrates. */
+.device-demo-body {
+  --demo-surface: linear-gradient(
+    152deg,
+    #f5f4f0 0%,
+    #ecebe7 42%,
+    #dfddd7 100%
+  );
+  --demo-shadow:
+    0 1.7cqw 3.2cqw -0.6cqw rgba(40, 36, 28, 0.38),
+    0 0.35cqw 0.9cqw rgba(40, 36, 28, 0.18),
+    0 0 0 0.12cqw rgba(40, 36, 28, 0.14),
+    inset 0 0.12cqw 0.2cqw rgba(255, 255, 255, 0.7);
+  --demo-grip: linear-gradient(
+    90deg,
+    rgba(40, 36, 28, 0.16) 0%,
+    rgba(40, 36, 28, 0.07) 30%,
+    rgba(255, 255, 255, 0.65) 62%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  --demo-mark: rgba(29, 30, 32, 0.24);
+  --demo-pill: #d8d5cf;
+  --demo-pill-hover: #cdcac3;
+  --demo-pill-pressed: #b3b0a8;
+  --demo-pill-shadow:
+    inset 0 0.16cqw 0.28cqw rgba(255, 255, 255, 0.65),
+    0 0.16cqw 0.32cqw rgba(40, 36, 28, 0.22);
+}
+
+.device-demo-body[data-device-body="black"],
+:root[data-mode="dark"] .device-demo-body[data-device-body="auto"] {
+  --demo-surface: linear-gradient(
+    152deg,
+    #2c2d30 0%,
+    #1d1e20 40%,
+    #17181a 100%
+  );
+  --demo-shadow:
+    0 1.7cqw 3.2cqw -0.6cqw rgba(0, 0, 0, 0.55),
+    0 0.35cqw 0.9cqw rgba(0, 0, 0, 0.35),
+    inset 0 0.12cqw 0.2cqw rgba(255, 255, 255, 0.08);
+  --demo-grip: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.42) 0%,
+    rgba(0, 0, 0, 0.18) 28%,
+    rgba(255, 255, 255, 0.07) 62%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  --demo-mark: rgba(244, 244, 240, 0.22);
+  --demo-pill: #3a3c40;
+  --demo-pill-hover: #484b51;
+  --demo-pill-pressed: #151618;
+  --demo-pill-shadow:
+    inset 0 0.16cqw 0.28cqw rgba(255, 255, 255, 0.14),
+    0 0.16cqw 0.32cqw rgba(0, 0, 0, 0.55);
+}
+
+.device-demo-screen[data-inverted="true"],
+:root[data-mode="dark"] .device-demo-screen[data-inverted="auto"] {
+  filter: invert(1);
+}
+
+.device-demo-invert-icon > :last-child {
+  display: none;
+}
+
+.device-demo-invert-icon[data-inverted="true"] > :first-child,
+:root[data-mode="dark"]
+  .device-demo-invert-icon[data-inverted="auto"]
+  > :first-child {
+  display: none;
+}
+
+.device-demo-invert-icon[data-inverted="true"] > :last-child,
+:root[data-mode="dark"]
+  .device-demo-invert-icon[data-inverted="auto"]
+  > :last-child {
+  display: block;
+}

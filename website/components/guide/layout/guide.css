@@ -78,20 +78,6 @@
   margin-inline: auto;
 }
 
-@media (width < 768px) {
-  .docs-topbar-language > div > button {
-    width: 2.25rem;
-    height: 2.25rem;
-    justify-content: center;
-    gap: 0;
-    padding: 0;
-  }
-
-  .docs-topbar-language > div > button span {
-    display: none;
-  }
-}
-
 /* Start the table of contents level with the article's breadcrumb. */
 #nd-toc {
   padding-top: 3.5rem;
