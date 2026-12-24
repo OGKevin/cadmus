@@ -1,8 +1,0 @@
-.next/
-out/
-node_modules/
-storybook-static/
-generated/
-public/_shared/
-public/*/
-AGENTS.md

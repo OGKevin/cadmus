@@ -53,7 +53,7 @@ if (check) {
   }
   if (problems.length > 0) {
     throw new Error(
-      `Translation templates are out of date or orphaned POs exist:\n${problems.join("\n")}\nRun: cd website && npm run translations:extract`,
+      `Translation templates are out of date or orphaned POs exist:\n${problems.join("\n")}\nRun: cd website && bun run translations:extract`,
     );
   }
   console.log(

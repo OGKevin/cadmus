@@ -28,7 +28,7 @@ For a user-facing page (see [User guide](../website/user-guide.md)):
 
    ```bash
    cd website
-   npm run translations:extract
+   bun run translations:extract
    ```
 
    The tools are in devenv; outside devenv run
@@ -37,7 +37,7 @@ For a user-facing page (see [User guide](../website/user-guide.md)):
 3. Commit the English Markdown and changed `docs/po/templates/**` files; commit
    PO changes only when translations change, and do not commit `docs/i18n/**`.
 
-CI runs `cd website && npm run translations:check` and fails the pull request
+CI runs `cd website && bun run translations:check` and fails the pull request
 when a template is missing, outdated, or orphaned, or when a PO has no matching
 English page.
 
@@ -50,7 +50,7 @@ only; Crowdin handles `website/messages/<lang>.json`.
 ## Previewing
 
 ```bash
-cd website && npm run dev              # guide at /en/guide/
+cd website && bun run dev              # guide at /en/guide/
 cadmuscli docs                         # full export in website/out/
 cadmus-docs-preview                    # Workers preview of website/out
 ```

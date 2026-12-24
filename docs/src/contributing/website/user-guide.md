@@ -42,7 +42,7 @@ listed in `navigation.json` is not part of the guide.
 4. Add a hand-written redirect to
    [`website/public/_redirects`](https://github.com/ogkevin/cadmus/blob/master/website/public/_redirects)
    when you move a shipped page.
-5. For a user-facing page, run `cd website && npm run translations:extract`
+5. For a user-facing page, run `cd website && bun run translations:extract`
    to regenerate the POT templates only; it never creates or rewrites PO files.
    Commit the changed `docs/po/templates/**` files; do not commit
    `docs/i18n/**`. A new page without a PO is published in English until
@@ -121,8 +121,9 @@ flowchart LR
 a dark PNG. The images keep the guide readable with JavaScript off and supply
 the EPUB. Rendering uses `@mermaid-js/mermaid-cli` from the root `package.json`
 and Chrome headless shell or system Chromium. Install the root dependencies
-with `npm ci`; the root `postinstall` script installs Chrome. A diagram that
-fails to render fails the build.
+with `bun install --frozen-lockfile`; the root `postinstall` script installs Chrome. A diagram that
+fails to render fails the build. `bunfig.toml` refuses packages younger than
+7 days, matching Renovate.
 
 Mermaid fences are code blocks. Code blocks are not extracted for translation,
 so on a translated page every fence comes from the English source unchanged.
@@ -135,14 +136,14 @@ HTML anchors to `/api/...` pages. Other raw HTML is shown as text.
 ## Preview locally
 
 ```bash
-cd website && npm run dev              # guide at /en/guide/
-cd website && node scripts/build-docs-search.mjs
+cd website && bun run dev              # guide at /en/guide/
+cd website && bun scripts/build-docs-search.mjs
 cadmuscli docs                         # full export in website/out/
 cadmuscli docs --epub-only             # EPUB only
 ```
 
 The `predev` hook builds the locale list, generates translated Markdown from
-the guide POs, and builds the search index before `npm run dev`.
+the guide POs, and builds the search index before `bun run dev`.
 `build-docs-search.mjs` reads every page and fails on a missing include or a
 broken page or heading link. Use `cadmuscli docs` and `wrangler dev` (or
 `cadmus-docs-preview`) to preview the complete export as CI builds it; see
@@ -175,7 +176,7 @@ runs `po2md` from the POs into the gitignored `docs/i18n/<locale>/` directory
 before the website, search index, or tests read translations. Untranslated
 paragraphs show English in place, and fuzzy entries are never published.
 
-After an English edit, run `cd website && npm run translations:extract` to
+After an English edit, run `cd website && bun run translations:extract` to
 update the templates. CI fails the pull request when a template is stale. The
 edited string shows English until its translation is updated; code blocks
 always come from the English page.

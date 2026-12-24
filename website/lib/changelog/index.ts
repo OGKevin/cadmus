@@ -44,10 +44,7 @@ function defaultRepoRoot(): string {
 const cache = new Map<string, ChangelogDocument>();
 
 export function getChangelogDocument(
-  options: {
-    repoRoot?: string;
-    path?: string;
-  } = {},
+  options: { repoRoot?: string; path?: string } = {},
 ): ChangelogDocument {
   const path =
     options.path ?? join(options.repoRoot ?? defaultRepoRoot(), "CHANGELOG.md");

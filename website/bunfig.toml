@@ -1,0 +1,5 @@
+[run]
+bun = true
+
+[install]
+minimumReleaseAge = 604800

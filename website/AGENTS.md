@@ -15,7 +15,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   tag matching `kumoVersion` in `devenv.nix` (task `kumo-skill:install`), so it only exists after
   entering the devenv shell.
 - Component API and tokens come from the installed package, so they always match the version in
-  `package-lock.json`: read `node_modules/@cloudflare/kumo/ai/USAGE.md` first. Look props up in
+  `bun.lock`: read `node_modules/@cloudflare/kumo/ai/USAGE.md` first. Look props up in
   `node_modules/@cloudflare/kumo/ai/component-registry.md` (or `.json`) per component with grep;
   both files are far too large to read whole.
 - `USAGE.md` and the registry can lag the skill. Where they disagree, the skill wins.
@@ -156,7 +156,7 @@ A reviewer must be able to click through the whole workflow.
 
 Storybook tests run through `@storybook/addon-vitest` (Vitest browser mode with Chromium). Every
 story is a smoke test that must render without error; stories with a `play` function also run it
-and check its assertions. The existing `npm test` script is unrelated (Node unit tests).
+and check its assertions. The existing `bun run test` script is unrelated (Bun unit tests).
 
 Add assertions inside `play` with `expect`, `within`, `userEvent`, `waitFor` and `fn` from
 `storybook/test`. Create handler spies with `fn()` in `args` and assert on them in `play`:
@@ -179,14 +179,14 @@ Run the smoke and interaction tests natively (no screenshots):
 
 ```bash
 cd website
-npm run test-storybook
+bun run test-storybook
 ```
 
 When Playwright's own Chromium is not installed, the config uses one found on `PATH`, or
 `CHROMIUM_PATH` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` when set.
 
 Visual comparisons run only in the pinned Playwright container (`mcr.microsoft.com/playwright` at
-the installed `playwright` version), because pixel output differs between hosts. Opt a story in by
+the `playwright` version in `bun.lock`), because pixel output differs between hosts. Opt a story in by
 adding the `visual` tag to its meta or story (`tags: ["visual"]`). After render and `play`, the
 story root is compared with the committed baseline at
 `website/__screenshots__/<story-id>.png`. Visual checks are skipped in native runs. Run
@@ -194,14 +194,14 @@ everything, including visual comparisons:
 
 ```bash
 cd website
-npm run test-storybook:docker
+bun run test-storybook:docker
 ```
 
 Rewrite baselines in the same container, only when the visual change is intentional:
 
 ```bash
 cd website
-npm run test-storybook:update
+bun run test-storybook:update
 ```
 
 Commit the changed PNGs in `website/__screenshots__/`.
@@ -217,10 +217,10 @@ Avoid excluding stories from the suite. If a story genuinely cannot run, mark it
 ### Run it and look at it
 
 Run from `website/`. `next.config.ts` refuses to load without `COMPANION_PROXY_ORIGIN` unless the
-process is `npm run dev`, so give Storybook a dummy one:
+process is `bun run dev`, so give Storybook a dummy one:
 
 ```bash
-COMPANION_PROXY_ORIGIN=http://127.0.0.1:1 npm run storybook -- --ci --no-open
+COMPANION_PROXY_ORIGIN=http://127.0.0.1:1 bun run storybook -- --ci --no-open
 ```
 
 It listens on port 6006. Open each story in a real browser through its iframe URL,
@@ -231,9 +231,9 @@ phone frame and a 1440x1000 desktop viewport, every state the reviewer will see,
 Before handing over, from `website/`:
 
 ```bash
-npx prettier --write components/<name>
-npx eslint components/<name>
-npx tsc --noEmit -p . 2>&1 | grep <name>   # expect no output
+bun run format:fix
+bun run lint
+bun run typecheck 2>&1 | grep <name>   # expect no output
 ```
 
 The full type check may report errors in unrelated files. Only errors in the changed directory count.

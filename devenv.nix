@@ -30,7 +30,7 @@ let
   # Fumadocs release whose upstream `fumadocs` agent skill is installed on shell
   # enter. Renovate bumps it with the website's fumadocs packages (renovate.jsonc,
   # group `fumadocs`). The skill first shipped in this release, so it can be
-  # ahead of website/package-lock.json.
+  # ahead of website/bun.lock.
   fumadocsVersion = "17.0.4";
 
   # Guide translation tool versions; Renovate keeps these in sync with
@@ -475,9 +475,9 @@ in
   languages = {
     javascript = {
       enable = true;
-      npm = {
+      bun = {
         enable = true;
-        install.enable = true;
+        install.enable = false;
       };
     };
     rust = {
@@ -521,6 +521,10 @@ in
     WEBSITE_URL = "http://127.0.0.1:${toString websitePorts.http.value}";
     STORYBOOK_URL = "http://127.0.0.1:${toString storybookPorts.http.value}";
     NEXTEST_NO_TESTS = "pass";
+
+    # Biome's launcher cannot execute its prebuilt binary on NixOS; point it
+    # at the nixpkgs build instead.
+    BIOME_BINARY = "${pkgs.biome}/bin/biome";
 
     # Default branch for patch coverage (cadmus-coverage-diff). Override in devenv.local.nix.
     CADMUS_DEFAULT_BRANCH = "master";
@@ -1035,10 +1039,10 @@ in
 
       after = [ "website:install" ];
 
-      exec = "exec npm run dev -- --port ${toString websitePorts.http.value}";
+      exec = "exec bun run dev -- --port ${toString websitePorts.http.value}";
     };
 
-    # `npm run storybook` pins `-p 6006`, so pass the allocated port to the
+    # `bun run storybook` pins `-p 6006`, so pass the allocated port to the
     # binary directly after running its locale prerequisite.
     storybook = {
       cwd = "${config.devenv.root}/website";
@@ -1057,8 +1061,8 @@ in
       after = [ "website:install" ];
 
       exec = ''
-        npm run prestorybook &&
-          exec ./node_modules/.bin/storybook dev -p ${toString storybookPorts.http.value}
+        bun run prestorybook &&
+          exec bun --bun ./node_modules/.bin/storybook dev -p ${toString storybookPorts.http.value}
       '';
     };
 
@@ -1066,12 +1070,12 @@ in
 
   # Tasks for building components with proper dependencies
   tasks = {
-    # Install root npm dependencies (mmdc/puppeteer for guide diagrams)
+    # Install root dependencies (mmdc/puppeteer for guide diagrams)
     "root:install" = {
-      exec = "cd ${config.devenv.root} && npm install";
+      exec = "cd ${config.devenv.root} && bun install";
       execIfModified = [
         "package.json"
-        "package-lock.json"
+        "bun.lock"
       ];
       before = [ "devenv:enterShell" ];
     };
@@ -1091,9 +1095,9 @@ in
         "website/scripts/build-guide-diagrams.mjs"
         "website/components/guide/media/diagram-id.mjs"
         "website/package.json"
-        "website/package-lock.json"
+        "website/bun.lock"
         "package.json"
-        "package-lock.json"
+        "bun.lock"
         "scripts/install-chrome-headless-shell.mjs"
         "Cargo.lock"
         "xtask/src/tasks/docs.rs"
@@ -1107,28 +1111,28 @@ in
       after = [ "docs:build" ];
     };
 
-    # Install website npm dependencies (only when package files change)
+    # Install website dependencies (only when package files change)
     "website:install" = {
-      exec = "cd ${config.devenv.root}/website && npm install";
+      exec = "cd ${config.devenv.root}/website && bun install";
       execIfModified = [
         "website/package.json"
-        "website/package-lock.json"
+        "website/bun.lock"
       ];
       before = [ "devenv:enterShell" ];
     };
 
     # Install shared agent plugin dependencies when package files or node_modules change.
     "agent-plugins:install" = {
-      exec = "cd ${config.devenv.root}/.agents/plugins && npm install";
+      exec = "cd ${config.devenv.root}/.agents/plugins && bun install";
       execIfModified = [
         ".agents/plugins/package.json"
-        ".agents/plugins/package-lock.json"
+        ".agents/plugins/bun.lock"
         ".agents/plugins/node_modules"
       ];
       before = [ "devenv:enterShell" ];
     };
 
-    # Install the upstream `kumo-design` skill (not shipped in the npm package)
+    # Install the upstream `kumo-design` skill (not shipped in the `@cloudflare/kumo` package)
     # from the Kumo release tag matching the website's Kumo version. Output is
     # gitignored. A fetch failure warns instead of blocking shell entry.
     "kumo-skill:install" = {
@@ -1327,9 +1331,9 @@ in
     # OpenCode/OMP adapters.
     cadmus-agent-plugins-check.exec = ''
       cd ${config.devenv.root}/.agents/plugins
-      npm run typecheck
-      npm test
-      npm run format
+      bun run typecheck
+      bun run test
+      bun run format
     '';
 
     # Inspect and recover the sccache daemon. `restart` clears a server left
@@ -1580,7 +1584,6 @@ in
     enable = true;
     config = {
       programs = {
-        prettier.enable = true;
         rustfmt.enable = true;
         shellcheck.enable = true;
         # treefmt-nix sets no shfmt flags by default (tabs, no -s); match CI's
@@ -1610,6 +1613,34 @@ in
           "docs/i18n/**"
         ];
         formatter = {
+          # Biome uses the repo's own biome.json; treefmt-nix's module would
+          # pass a generated config instead. Markdown belongs to rumdl.
+          biome = {
+            command = "${pkgs.biome}/bin/biome";
+            options = [
+              "check"
+              "--write"
+              "--no-errors-on-unmatched"
+              "--config-path"
+              "biome.json"
+            ];
+            includes = [
+              "*.ts"
+              "*.tsx"
+              "*.mts"
+              "*.cts"
+              "*.js"
+              "*.jsx"
+              "*.mjs"
+              "*.cjs"
+              "*.json"
+              "*.jsonc"
+              "*.yaml"
+              "*.yml"
+              "*.css"
+            ];
+          };
+
           # treefmt-nix supplies -w, -i (via programs.shfmt.indent_size) and
           # the file globs. Formatter settings are open submodules that merge
           # rather than replace, so this only adds what the module has no
@@ -1648,19 +1679,21 @@ in
       entry = "${pkgs.check-jsonschema}/bin/check-jsonschema --schemafile https://coderabbit.ai/integrations/schema.v2.json .coderabbit.yaml";
       pass_filenames = false;
     };
-    eslint = {
+    biome = {
       enable = true;
-      name = "eslint";
-      entry = "sh -c 'cd website && ./node_modules/.bin/eslint .'";
-      files = "^website/.*\\.(ts|tsx|mjs)$";
+      name = "biome";
+      entry = "sh -c 'cd ${config.devenv.root} && bun --bun ./node_modules/.bin/biome lint .'";
+      files = "^.*\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json|jsonc|yaml|yml|css)$";
+      types_or = pkgs.lib.mkForce [ ];
       language = "system";
       pass_filenames = false;
     };
-    stylelint = {
+    oxlint = {
       enable = true;
-      name = "stylelint";
-      entry = "sh -c 'cd website && ./node_modules/.bin/stylelint \"**/*.css\"'";
-      files = "^website/.*\\.css$";
+      name = "oxlint";
+      entry = "sh -c 'cd ${config.devenv.root} && bun --bun ./node_modules/.bin/oxlint --config website/.oxlintrc.json website'";
+      files = "^website/(.*\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)|\\.oxlintrc\\.json)$";
+      types_or = pkgs.lib.mkForce [ ];
       language = "system";
       pass_filenames = false;
     };

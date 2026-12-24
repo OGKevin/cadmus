@@ -1,8 +1,5 @@
 name: Root scripts
 
-env:
-  NODE_VERSION: "24"
-
 on:
   pull_request:
 
@@ -31,12 +28,15 @@ jobs:
           filters: |
             scripts:
               - 'scripts/**'
-              - '.prettierignore'
-              - '.prettierrc.json'
+              - 'package.json'
+              - 'bun.lock'
+              - 'bunfig.toml'
+              - '.bun-version'
+              - 'biome.json'
               - '.github/workflows/scripts.yml'
               - '.github/workflows/scripts-report.yml'
 
-  prettier:
+  biome:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
@@ -47,53 +47,48 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: .github/lint/package-lock.json
+          bun-version-file: .bun-version
 
-      - name: Install dependencies
-        run: npm ci
-        working-directory: .github/lint
+      - name: Install lint dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Collect prettier diagnostics
+      - name: Collect Biome format diagnostics
         id: collect
         run: |
           set -euo pipefail
-          shopt -s globstar nullglob
-          mkdir -p prettier-scripts-reviewdog-input
-          files=(scripts/**/*.mjs)
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No scripts to format"
-            : > prettier-scripts-reviewdog-input/diagnostics.diff
-            echo "upload=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          mkdir -p biome-scripts-reviewdog-input
+          set +e
+          bun x biome format --write scripts/
+          biome_exit=$?
+          set -e
+          if [ "$biome_exit" -ne 0 ]; then
+            exit "$biome_exit"
           fi
-          npx --prefix .github/lint prettier --write "${files[@]}"
           if ! git diff --quiet; then
-            git diff > prettier-scripts-reviewdog-input/diagnostics.diff
+            git diff > biome-scripts-reviewdog-input/diagnostics.diff
             echo "upload=true" >> "$GITHUB_OUTPUT"
-            echo "::error::Prettier found formatting issues"
+            echo "::error::Biome found formatting issues"
             exit 1
           fi
-          : > prettier-scripts-reviewdog-input/diagnostics.diff
+          : > biome-scripts-reviewdog-input/diagnostics.diff
           echo "upload=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload reviewdog input artifact
         if: ${{ !cancelled() && steps.collect.outputs.upload == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: prettier-scripts-reviewdog-input
-          path: prettier-scripts-reviewdog-input/
+          name: biome-scripts-reviewdog-input
+          path: biome-scripts-reviewdog-input/
           if-no-files-found: error
           retention-days: 1
 
   required-scripts:
     name: required-scripts
     permissions: {}
-    needs: [changes, prettier]
+    needs: [changes, biome]
     if: ${{ always() && (cancelled() || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     steps:

@@ -127,6 +127,7 @@
 }
 
 .guide-scrollbar {
+  /* biome-ignore lint/nursery/noZeroLengthUnit: keeps px for scrollbar.tsx */
   --guide-scroll-top: 0px;
   --guide-scroll-height: 32px;
 

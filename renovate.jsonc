@@ -2,8 +2,9 @@
 // - git-submodules sets depName to the submodule path and packageName to the clone URL.
 //   Use matchDepNames for path-based rules (e.g. bundled fonts, thirdparty C libraries); matchPackageNames alone won't match the path.
 // - custom.regex pins match on matchDepNames (depNameTemplate); use matchPackageNames when packageNameTemplate is set.
+// - Packages next to a bun.lock are handled by the bun manager, not npm; match matchManagers: ["bun"].
+//   .bun-version is handled by the bun-version manager.
 // - Schedules use UTC cron syntax.
-// - npmrc is merged into repo .npmrc (npmrcMerge) so npm 12 allows registry tarball URLs during artifact updates; see npm/cli#9800.
 {
   "extends": [
     "config:recommended",
@@ -14,10 +15,11 @@
   ],
   "prHourlyLimit": 0,
   "minimumReleaseAge": "7 days",
-  // Pass minimumReleaseAge to npm (--before) and cargo (CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE)
-  // so lock file maintenance only resolves releases older than 7 days instead of staying
-  // pending on renovate/stability-days. Cargo honours the age from Rust 1.100.0, so the
-  // rust constraint must stay >= 1.100.0; the rust toolchain group bumps it.
+  // Pass minimumReleaseAge to cargo (CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE);
+  // Renovate's bun manager does not pass it on, so every bunfig.toml sets
+  // [install] minimumReleaseAge = 604800 to match the 7-day value above and must move with it.
+  // Cargo honours the age from Rust 1.100.0, so the rust constraint must stay
+  // >= 1.100.0; the rust toolchain group bumps it.
   "minimumReleaseAgePackageManagerSync": true,
   "constraints": {
     "rust": "1.100.1"
@@ -31,9 +33,6 @@
     "addLabels": ["security"]
   },
   "labels": ["automated", "dependencies"],
-  "postUpdateOptions": ["npmInstallTwice"],
-  "npmrc": "allow-remote=all",
-  "npmrcMerge": true,
   "reviewers": ["OGKevin"],
   "git-submodules": {
     "enabled": true
@@ -89,19 +88,11 @@
       "groupSlug": "ci-tooling-non-major"
     },
     {
-      "description": "stylelint and stylelint-config-standard must stay in sync via peer dependencies",
-      "matchManagers": ["npm"],
-      "matchPackageNames": ["stylelint", "stylelint-config-standard"],
-      "groupName": "stylelint",
-      "groupSlug": "stylelint"
-    },
-    {
-      "description": "Group non-major npm tooling updates in root and agent/CI manifests",
-      "matchManagers": ["npm"],
+      "description": "Group non-major Bun tooling updates in the root, agent plugin and CI manifests",
+      "matchManagers": ["bun"],
       "matchFileNames": [
         "package.json",
         ".agents/plugins/**",
-        ".github/lint/**",
         ".github/wrangler/**"
       ],
       "matchUpdateTypes": ["minor", "patch"],
@@ -142,18 +133,10 @@
       "groupSlug": "cargo-nextest"
     },
     {
-      "description": "Keep Node.js version pins in sync across workflows",
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["node"],
-      "groupName": "node",
-      "groupSlug": "node"
-    },
-    {
-      "description": "Group non-major CI tool version pins across workflows, actions and devenv.nix; overrides cargo-nextest and node groups",
+      "description": "Group non-major CI tool version pins across workflows, actions and devenv.nix; overrides cargo-nextest group",
       "matchManagers": ["custom.regex"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "matchDepNames": [
-        "node",
         "nextest-rs/nextest",
         "mvdan/sh",
         "rhysd/actionlint",
@@ -202,8 +185,8 @@
       "groupSlug": "bundled-fonts"
     },
     {
-      "description": "Group non-major website npm dependencies",
-      "matchManagers": ["npm"],
+      "description": "Group non-major website Bun dependencies",
+      "matchManagers": ["bun"],
       "matchFileNames": ["website/**"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "website non-major dependencies",
@@ -211,14 +194,14 @@
     },
     {
       "description": "devenv.nix kumoVersion (upstream kumo-design skill tag) must move with the @cloudflare/kumo npm package; overrides the website non-major group",
-      "matchManagers": ["npm", "custom.regex"],
+      "matchManagers": ["bun", "custom.regex"],
       "matchDepNames": ["@cloudflare/kumo", "cloudflare/kumo"],
       "groupName": "kumo",
       "groupSlug": "kumo"
     },
     {
       "description": "devenv.nix fumadocsVersion (upstream fumadocs skill tag) must move with the website fumadocs npm packages; overrides the website non-major group",
-      "matchManagers": ["npm", "custom.regex"],
+      "matchManagers": ["bun", "custom.regex"],
       "matchDepNames": [
         "fumadocs-core",
         "fumadocs-ui",
@@ -238,7 +221,7 @@
     },
     {
       "description": "Storybook visual baselines are generated in the Playwright image matching the playwright npm version; bump both together",
-      "matchManagers": ["npm", "github-actions"],
+      "matchManagers": ["bun", "github-actions"],
       "matchPackageNames": ["playwright", "mcr.microsoft.com/playwright"],
       "groupName": "playwright",
       "groupSlug": "playwright"
@@ -375,28 +358,7 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/cadmus-docs\\.yml$/",
-        "/^\\.github\\/workflows\\/cadmus-docs-preview-cleanup\\.yml$/",
-        "/^\\.github\\/workflows\\/cargo\\.yml$/",
-        "/^\\.github\\/workflows\\/agent-plugins\\.yml$/",
-        "/^\\.github\\/workflows\\/release\\.yml$/",
-        "/^\\.github\\/workflows\\/actions-lint\\.yml$/",
-        "/^\\.github\\/workflows\\/website\\.yml$/"
-      ],
-      "matchStrings": [
-        "NODE_VERSION:\\s+\\\"(?<currentValue>[^\\\"]+)\\\"",
-        "ENV NODE_VERSION=(?<currentValue>[^\"\\s]+)"
-      ],
-      "datasourceTemplate": "node-version",
-      "depNameTemplate": "node",
-      "versioningTemplate": "node"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/cargo\\.yml$/"
-      ],
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/cargo\\.yml$/"],
       "matchStrings": [
         "NEXTEST_VERSION:\\s+\\\"(?<currentValue>[^\\\"]+)\\\"",
         "ENV NEXTEST_VERSION=(?<currentValue>[^\"\\s]+)"

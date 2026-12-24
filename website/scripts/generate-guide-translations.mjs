@@ -21,7 +21,7 @@ const outputRoot = join(repoRoot, "docs", "i18n");
 const templates = walkFiles(templatesRoot, ".pot");
 if (templates.length === 0) {
   throw new Error(
-    `No translation templates found in ${templatesRoot}. Run: cd website && npm run translations:extract`,
+    `No translation templates found in ${templatesRoot}. Run: cd website && bun run translations:extract`,
   );
 }
 

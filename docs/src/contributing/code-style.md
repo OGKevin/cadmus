@@ -2,26 +2,28 @@
 # Code Style and Linting
 
 Cadmus enforces a consistent code style across all languages using
-[treefmt](https://treefmt.com/) for formatting and several linters for static
-analysis. The pre-commit hooks run all checks automatically, and CI enforces the
-same rules on every pull request.
+[treefmt](https://treefmt.com/), Biome, and oxlint for formatting and several
+linters for static analysis. The pre-commit hooks run all checks automatically,
+and CI enforces the same rules on every pull request.
 
 ## Formatters and Linters
 
-| Tool         | Languages / Files                     | Key Configuration                          |
-| ------------ | ------------------------------------- | ------------------------------------------ |
-| `rustfmt`    | Rust (`*.rs`)                         | Workspace `rustfmt.toml`                   |
-| `prettier`   | JSON, YAML, CSS, JS (not docs `*.md`) | `.prettierrc.json`, `.prettierignore`      |
-| `shfmt`      | Shell (`*.sh`, `*.bash`)              | `-i 2 -ci` (2-space, case-indent)          |
-| `shellcheck` | Shell (`*.sh`, `*.bash`)              | `.editorconfig`                            |
-| `yamllint`   | YAML                                  | `extends: default`, several rules disabled |
-| `rumdl`      | Markdown (`*.md`)                     | `.rumdl.toml` (lint + format via `--fix`)  |
-| `actionlint` | GitHub Actions workflows              | `-ignore "rust-toolchain"`                 |
-| `clippy`     | Rust                                  | `-D warnings`                              |
+| Tool         | Languages / Files        | Key Configuration                                    |
+| ------------ | ------------------------ | ---------------------------------------------------- |
+| `rustfmt`    | Rust (`*.rs`)            | Workspace `rustfmt.toml`                             |
+| `biome`      | JSON, YAML, CSS, JS, TS  | `biome.json` (format and lint)                       |
+| `oxlint`     | `website/` React code    | `website/.oxlintrc.json` (React Compiler rules only) |
+| `shfmt`      | Shell (`*.sh`, `*.bash`) | `-i 2 -ci` (2-space, case-indent)                    |
+| `shellcheck` | Shell (`*.sh`, `*.bash`) | `.editorconfig`                                      |
+| `yamllint`   | YAML                     | `extends: default`, several rules disabled           |
+| `rumdl`      | Markdown (`*.md`)        | `.rumdl.toml` (lint + format via `--fix`)            |
+| `actionlint` | GitHub Actions workflows | `-ignore "rust-toolchain"`                           |
+| `clippy`     | Rust                     | `-D warnings`                                        |
 
 ## Running treefmt
 
-All formatters run through `treefmt`. Inside the devenv shell:
+Biome, Rust, shell, YAML, and Markdown tools run through `treefmt`. Inside the
+devenv shell:
 
 ```bash
 # Format all files tracked by treefmt
@@ -33,10 +35,12 @@ treefmt --fail-on-change
 
 The pre-commit hook (`git-hooks.hooks.treefmt`) runs `treefmt --fail-on-change`
 automatically on every commit, so format issues are caught before they reach CI.
+Biome and oxlint also run as git hooks and from the root scripts
+(`bun run format`, `bun run lint`); `bun run lint` runs oxlint on `website/`.
 
-Markdown is formatted by rumdl (`rumdl check --fix` via treefmt). Docs paths in
-`.prettierignore` are excluded from Prettier so i18n list nesting is preserved.
-CI runs `rumdl check` (lint only) via reviewdog in `docs-lint.yml`.
+Markdown is formatted by rumdl (`rumdl check --fix` via treefmt). Biome ignores
+Markdown (`biome.json`) so rumdl owns it and i18n list nesting is preserved. CI
+runs `rumdl check` (lint only) via reviewdog in `docs-lint.yml`.
 
 ## Rust Style
 
@@ -135,13 +139,15 @@ Public API items must have doc comments.
 
 The following CI workflows enforce style:
 
-| Workflow          | What it checks                                    |
-| ----------------- | ------------------------------------------------- |
-| `cargo.yml`       | `rustfmt`, `clippy` (full feature matrix), tests  |
-| `actions-lint.yml`| `actionlint`, prettier for workflow YAML          |
-| `shell.yml`       | `shellcheck`, `shfmt`                             |
-| `website.yml`     | prettier, eslint, stylelint (plus typecheck/build)|
-| `docs-lint.yml`   | `rumdl` (docs and markdown files)                 |
+| Workflow            | What it checks                                      |
+| ------------------- | --------------------------------------------------- |
+| `cargo.yml`         | `rustfmt`, `clippy` (full feature matrix), tests    |
+| `actions-lint.yml`  | `actionlint`, Biome format for workflow YAML        |
+| `scripts.yml`       | Biome format for root scripts                       |
+| `shell.yml`         | `shellcheck`, `shfmt`                               |
+| `website.yml`       | Biome lint and format, oxlint (plus typecheck/build)|
+| `agent-plugins.yml` | Biome format (plus typecheck and tests)             |
+| `docs-lint.yml`     | `rumdl` (docs and markdown files)                   |
 
 Inline review comments are posted by matching `*-report.yml` workflows on
 `workflow_run` (see `.github/workflows/AGENTS.md`). Collect jobs fail the PR

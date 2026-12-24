@@ -69,7 +69,7 @@ export function FileThumb({
     );
   }
   return (
-    // eslint-disable-next-line @next/next/no-img-element
+    /* biome-ignore lint/performance/noImgElement: previews a local file blob */
     <img alt="" className="h-24 w-full rounded-md object-contain" src={src} />
   );
 }

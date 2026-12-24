@@ -46,9 +46,9 @@ jobs:
           commit: ${{ github.event.workflow_run.head_sha }}
           branch: ${{ github.event.workflow_run.head_branch }}
           run_id: ${{ github.event.workflow_run.id }}
-          artifact_name: prettier-website-reviewdog-input
-          diagnostics_path: prettier-website-reviewdog-input/diagnostics.diff
-          name: prettier
+          artifact_name: website-lint-reviewdog-input
+          diagnostics_path: website-lint-reviewdog-input/biome-format.diff
+          name: biome format
           workdir: pr
           format: diff
           reviewdog_flags: -f.diff.strip=1
@@ -60,11 +60,11 @@ jobs:
           commit: ${{ github.event.workflow_run.head_sha }}
           branch: ${{ github.event.workflow_run.head_branch }}
           run_id: ${{ github.event.workflow_run.id }}
-          artifact_name: eslint-reviewdog-input
-          diagnostics_path: eslint-reviewdog-input/diagnostics.txt
-          name: eslint
+          artifact_name: website-lint-reviewdog-input
+          diagnostics_path: website-lint-reviewdog-input/biome-lint.rdjson
+          name: biome lint
           workdir: pr
-          format: eslint
+          format: rdjson
 
       - uses: ./ci/.github/actions/reviewdog-post
         if: steps.identify-pr.outputs.number
@@ -73,8 +73,8 @@ jobs:
           commit: ${{ github.event.workflow_run.head_sha }}
           branch: ${{ github.event.workflow_run.head_branch }}
           run_id: ${{ github.event.workflow_run.id }}
-          artifact_name: stylelint-reviewdog-input
-          diagnostics_path: stylelint-reviewdog-input/diagnostics.txt
-          name: stylelint
+          artifact_name: website-lint-reviewdog-input
+          diagnostics_path: website-lint-reviewdog-input/oxlint.checkstyle.xml
+          name: oxlint
           workdir: pr
-          format: stylelint
+          format: checkstyle

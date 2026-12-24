@@ -2,10 +2,16 @@
   "name": "cadmus",
   "private": true,
   "scripts": {
-    "postinstall": "node scripts/install-chrome-headless-shell.mjs"
+    "lint": "biome lint . && oxlint --config=website/.oxlintrc.json website",
+    "lint:fix": "biome lint --write . && oxlint --fix --config=website/.oxlintrc.json website",
+    "format": "biome format .",
+    "format:fix": "biome format --write .",
+    "postinstall": "bun scripts/install-chrome-headless-shell.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.8",
     "@mermaid-js/mermaid-cli": "^12.2.0",
+    "oxlint": "1.97.0",
     "puppeteer": "^26.1.0"
   },
   "overrides": {

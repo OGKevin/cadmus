@@ -11,9 +11,9 @@ is gitignored.
 
 Contributor pages, ADRs, and investigations are English only and have no
 templates or POs. English edits must regenerate the POT templates with
-`cd website && npm run translations:extract`; extraction writes POT templates
+`cd website && bun run translations:extract`; extraction writes POT templates
 only and never creates, rewrites or deletes POs. CI runs
-`npm run translations:check` and fails when a template is out of date or a PO
+`bun run translations:check` and fails when a template is out of date or a PO
 is orphaned. Changed or untranslated strings show English in place, so an
 English edit does not hide the rest of a page. A page with no PO is published
 in English for that locale and generation logs it. When text moves to another
@@ -34,9 +34,9 @@ translations.
 - [ ] Contributor pages stay under `docs/src/contributing/**` and are not sent
       for translation.
 - [ ] English edits update `docs/po/templates/**` with
-      `npm run translations:extract` and commit the changed templates.
+      `bun run translations:extract` and commit the changed templates.
 - [ ] New user-facing pages without POs render English until Crowdin adds
-      them; `npm run translations:extract` never creates or rewrites POs.
+      them; `bun run translations:extract` never creates or rewrites POs.
 - [ ] Hand edits to translation files merged in the PR are expected to reach
       Crowdin on the push to `main` or `master`.
 - [ ] Callout markers in a translation match the English string; the build
@@ -64,6 +64,6 @@ When `devenv.nix` changes, update `docs/src/contributing/devenv-setup.md`:
 ## Formatting
 
 - [ ] Markdown formatted and linted with rumdl via treefmt (`.rumdl.toml`).
-- [ ] Docs Markdown stays excluded from Prettier (`.prettierignore`) so list
-      nesting is preserved.
+- [ ] Docs Markdown stays excluded from Biome (`biome.json`) so list nesting is
+      preserved.
 - [ ] Generated `docs/i18n/**` stays excluded from Markdown lint.

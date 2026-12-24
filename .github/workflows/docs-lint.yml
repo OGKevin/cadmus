@@ -28,7 +28,6 @@ jobs:
               - '**/REVIEW.md'
               - 'build-scripts/**/*.md'
               - '.rumdl.toml'
-              - '.prettierignore'
               - 'thirdparty/**/*-kobo.md'
               - 'thirdparty/**/*-cadmus.md'
               - '.github/actions/rumdl-lint/**'

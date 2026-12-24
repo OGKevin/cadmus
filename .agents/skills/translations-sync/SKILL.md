@@ -16,7 +16,7 @@ require a template update.
 
 ```bash
 cd website
-npm run translations:extract
+bun run translations:extract
 ```
 
 This regenerates `docs/po/templates/<page>.pot` in document order and never
@@ -33,7 +33,7 @@ outside devenv run `bash website/scripts/install-translate-toolkit.sh` first.
 
 ```bash
 cd website
-npm run translations:check
+bun run translations:check
 ```
 
 CI runs the same check and fails when a POT template is missing, outdated, or

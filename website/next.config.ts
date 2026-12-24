@@ -14,7 +14,7 @@ const devProxy =
 const proxyOrigin = process.env.COMPANION_PROXY_ORIGIN;
 if (devProxy && !proxyOrigin) {
   throw new Error(
-    "COMPANION_PROXY_ORIGIN is not set; run the website with `npm run dev`, which starts scripts/companion-dev-proxy.mjs",
+    "COMPANION_PROXY_ORIGIN is not set; run the website with `bun run dev`, which starts scripts/companion-dev-proxy.mjs",
   );
 }
 

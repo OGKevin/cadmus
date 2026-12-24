@@ -7,7 +7,7 @@
 //! 5. Writes `website/public/_shared/locales.json` with available locales.
 //! 6. Writes `website/public/_shared/openapi.json`, the API contract that the
 //!    hosted API explorer loads.
-//! 7. Runs the single website preparation script (`npm run prepare:site`).
+//! 7. Runs the single website preparation script (`bun run prepare:site`).
 //! 8. Builds Storybook (`website/storybook-static/`).
 //! 9. Creates symlinks in `website/public/` so Next.js includes cargo-doc and
 //!    Storybook outputs in the static export under locale-first paths.
@@ -69,8 +69,8 @@ struct CargoPackage {
 ///
 /// # Errors
 ///
-/// Returns an error if any build tool (`node`, `cargo doc`, `npm`) is not
-/// on `PATH` or exits with a non-zero status.
+/// Returns an error if any build tool (`bun`, `cargo doc`) is not on `PATH`
+/// or exits with a non-zero status.
 pub fn run(args: DocsArgs) -> Result<()> {
     let root = workspace::root()?;
     let target_dir = root.join("target");
@@ -104,12 +104,7 @@ pub fn run(args: DocsArgs) -> Result<()> {
 /// Builds the English EPUB embedded by `cadmus-core`.
 fn build_epub(root: &Path) -> Result<()> {
     println!("Building the documentation EPUB…");
-    cmd::run(
-        "node",
-        &["scripts/build-epub.mjs"],
-        &root.join("website"),
-        &[],
-    )
+    cmd::run("bun", &["run", "build:epub"], &root.join("website"), &[])
 }
 
 /// Generates Rust API documentation for all workspace crates.
@@ -218,7 +213,7 @@ fn replace_version_in_html(
 fn build_storybook(root: &Path) -> Result<()> {
     println!("Building Storybook…");
     cmd::run(
-        "npm",
+        "bun",
         &["run", "build-storybook"],
         &root.join("website"),
         &[],
@@ -228,7 +223,7 @@ fn build_storybook(root: &Path) -> Result<()> {
 /// Runs the one website preparation script that generates every static asset.
 fn run_website_prebuild(root: &Path) -> Result<()> {
     let website = root.join("website");
-    cmd::run("npm", &["run", "prepare:site"], &website, &[])
+    cmd::run("bun", &["run", "prepare:site"], &website, &[])
 }
 
 /// Writes the API contract to `website/public/_shared/openapi.json`.
@@ -251,7 +246,7 @@ fn write_openapi_document(root: &Path) -> Result<()> {
 
 /// Builds the Next.js website.
 ///
-/// Runs `next build` inside `website/`.  The static export lands in
+/// Runs `bun --bun next build` inside `website/`.  The static export lands in
 /// `website/out/` and includes the cargo-doc and Storybook outputs
 /// via the symlinks created by [`create_website_symlinks`].
 ///
@@ -260,8 +255,8 @@ fn write_openapi_document(root: &Path) -> Result<()> {
 fn build_website(root: &Path) -> Result<()> {
     println!("Building Next.js website…");
     let built = cmd::run(
-        "npx",
-        &["next", "build"],
+        "bun",
+        &["--bun", "next", "build"],
         &root.join("website"),
         &[("NEXT_PUBLIC_OPENAPI_URL", "/_shared/openapi.json")],
     )
@@ -500,8 +495,9 @@ fn deduplicate_website_out(root: &Path) -> Result<()> {
 
 /// Checks that the static export contains the generated site assets.
 ///
-/// `next build` skips npm's `prebuild` hook, so the generators must have run
-/// earlier; a missing file here means the deployed site would be broken.
+/// Running `next build` directly skips the `prebuild` hook, so the generators
+/// must have run earlier; a missing file here means the deployed site would be
+/// broken.
 fn validate_website_out(root: &Path) -> Result<()> {
     let out_dir = root.join("website/out");
     let search = out_dir.join("_shared/docs-search.json");

@@ -314,7 +314,12 @@ export type JsonRow = {
 };
 
 export type JsonTokenKind =
-  "key" | "string" | "number" | "literal" | "punctuation" | "plain";
+  | "key"
+  | "string"
+  | "number"
+  | "literal"
+  | "punctuation"
+  | "plain";
 
 export type JsonToken = { kind: JsonTokenKind; text: string };
 

@@ -2,7 +2,6 @@ name: Cargo
 
 env:
   NEXTEST_VERSION: "0.9.152"
-  NODE_VERSION: "26"
   SQLX_OFFLINE: true
   PKG_CONFIG_PATH_x86_64_unknown_linux_gnu: ${{ github.workspace }}/target/cadmus-build-deps/x86_64-unknown-linux-gnu/sqlite/lib/pkgconfig
   PKG_CONFIG_PATH_arm_unknown_linux_gnueabihf: ${{ github.workspace }}/target/cadmus-build-deps/arm-unknown-linux-gnueabihf/sqlite/lib/pkgconfig
@@ -64,7 +63,9 @@ jobs:
               - 'contrib/Settings-sample.toml'
               - 'crates/core/tests/encryption_examples/**'
               - 'package.json'
-              - 'package-lock.json'
+              - 'bun.lock'
+              - 'bunfig.toml'
+              - '.bun-version'
               - '.github/actions/build-docs-epub/**'
               - '.github/actions/install-doc-tools/**'
               - '.github/actions/install-cadmuscli/**'
@@ -176,10 +177,9 @@ jobs:
       - name: Build documentation EPUB
         uses: ./.github/actions/build-docs-epub
         with:
-          node-version: ${{ env.NODE_VERSION }}
           rust-cachekey: ${{ steps.rust-toolchain.outputs.cachekey }}
       - name: Test documentation EPUB
-        run: npm run test:epub
+        run: bun run test:epub
         working-directory: website
 
   cache-warmup:

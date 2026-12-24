@@ -482,12 +482,14 @@ export function createGuideData(options: GuideDataOptions = {}): GuideData {
       };
     };
 
-    const sections = navigation.sections.map((section): GuideSection => ({
-      id: section.id,
-      items: section.pages
-        .map(makeNode)
-        .filter((node): node is GuideNode => node !== null),
-    }));
+    const sections = navigation.sections.map(
+      (section): GuideSection => ({
+        id: section.id,
+        items: section.pages
+          .map(makeNode)
+          .filter((node): node is GuideNode => node !== null),
+      }),
+    );
     const userGuide = sections.find((section) => section.id === "userGuide");
     if (userGuide) {
       const url = `${basePath}/${locale}/guide/changelog/`;

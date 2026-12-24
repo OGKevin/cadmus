@@ -123,7 +123,8 @@ export type ReaderSettings = {
 };
 
 export type IntermissionImage =
-  { kind: "builtin"; builtin: BuiltinImage } | { kind: "path"; path: string };
+  | { kind: "builtin"; builtin: BuiltinImage }
+  | { kind: "path"; path: string };
 
 export type IntermissionSettings = {
   suspend: IntermissionImage;
@@ -955,7 +956,8 @@ export function isUnauthorized(error: unknown): boolean {
 }
 
 export type CompanionFailure =
-  { kind: "unauthorized" } | { kind: "visible"; message: string };
+  | { kind: "unauthorized" }
+  | { kind: "visible"; message: string };
 
 export function classifyCompanionFailure(error: unknown): CompanionFailure {
   if (isUnauthorized(error)) return { kind: "unauthorized" };
@@ -1577,14 +1579,30 @@ export async function downloadLogs(
 }
 
 export type OtaBuildState =
-  "ready" | "building" | "failed" | "none" | "unspecified";
+  | "ready"
+  | "building"
+  | "failed"
+  | "none"
+  | "unspecified";
 export type OtaNoBuildReason =
-  "skipped" | "expired" | "waiting" | "unspecified";
+  | "skipped"
+  | "expired"
+  | "waiting"
+  | "unspecified";
 export type OtaComparison =
-  "newer" | "equal" | "older" | "incomparable" | "unspecified";
+  | "newer"
+  | "equal"
+  | "older"
+  | "incomparable"
+  | "unspecified";
 export type OtaPullRequestState = "open" | "closed" | "merged" | "unspecified";
 export type OtaSignInState =
-  "signedOut" | "pending" | "signedIn" | "expired" | "failed" | "unspecified";
+  | "signedOut"
+  | "pending"
+  | "signedIn"
+  | "expired"
+  | "failed"
+  | "unspecified";
 export type OtaInstallResult =
   | "ok"
   | "batteryTooLow"

@@ -1,7 +1,6 @@
 name: Release
 
 env:
-  NODE_VERSION: "26"
   SQLX_OFFLINE: true
 
 on:
@@ -135,7 +134,6 @@ jobs:
       - name: Build documentation EPUB
         uses: ./.github/actions/build-docs-epub
         with:
-          node-version: ${{ env.NODE_VERSION }}
           rust-cachekey: ${{ steps.rust-toolchain.outputs.cachekey }}
 
       - name: Build Kobo artifacts

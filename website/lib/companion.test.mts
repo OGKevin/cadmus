@@ -381,7 +381,7 @@ test("getFile decodes framed connect streaming chunks", async () => {
     async (calls) => {
       const blob = await getFile("1234", "notes.txt");
       assert.equal(await blob.text(), "Hello!");
-      assert.equal(blob.type, "text/plain");
+      assert.match(blob.type, /^text\/plain(?:;charset=utf-8)?$/);
       const [call] = calls;
       assert.ok(call);
       assert.equal(

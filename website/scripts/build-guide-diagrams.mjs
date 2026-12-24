@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Renders every guide diagram once for both the site's JavaScript-off fallback
 // and the EPUB. The exported helpers are also imported by the EPUB build.
 
@@ -116,7 +116,7 @@ export async function renderDiagramPng(code, theme = "light") {
   const normalized = normalizeMermaid(code);
   if (!existsSync(mmdc)) {
     throw new Error(
-      `Mermaid CLI not found at ${mmdc}. Run \`npm ci\` in the repository root (or \`devenv tasks run root:install\`) and retry.`,
+      `Mermaid CLI not found at ${mmdc}. Run \`bun install\` in the repository root (or \`devenv tasks run root:install\`) and retry.`,
     );
   }
   const tempDir = mkdtempSync(join(tmpdir(), "cadmus-diagram-"));

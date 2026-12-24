@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Repairs an interrupted chrome-headless-shell download before installing it.
 //
 // @puppeteer/browsers extracts archives in place into

@@ -1,7 +1,0 @@
-docs/**
-docs/i18n/**
-.agents/skills/**
-**/AGENTS.md
-**/REVIEW.md
-thirdparty/**/*-kobo.md
-thirdparty/**/*-cadmus.md

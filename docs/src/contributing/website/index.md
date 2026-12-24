@@ -86,9 +86,9 @@ allocated ports.
 **Fast iteration** (without devenv supervision; each command prints the URL it
 binds):
 
-- Website UI and guide: `cd website && npm run dev`
-- Storybook: `cd website && npm run storybook`
-- Search index and link check: `cd website && node scripts/build-docs-search.mjs`
+- Website UI and guide: `cd website && bun run dev`
+- Storybook: `cd website && bun run storybook`
+- Search index and link check: `cd website && bun scripts/build-docs-search.mjs`
 
 Run `cadmuscli docs` before `wrangler dev` or `cadmus-docs-preview`. The full
 export includes the Rust API, Storybook, the search index, redirects, and the
@@ -97,13 +97,15 @@ guide diagrams.
 Inside devenv, prefer `cadmus-docs-serve` and `cadmus-storybook`. The supervised
 processes wait for `website:install`, start on allocated ports (so they can run
 alongside Grafana on 3000), and generate the website locales first — as does a
-bare `npm run dev`, through its `predev` hook.
+bare `bun run dev`, through its `predev` hook.
 
-Prerequisites: devenv provides `node`, `npm`, `cargo`, `git`, and the pinned
-Translate Toolkit used for guide PO translations. The `website:install` devenv
-task handles website dependencies. Run `npm ci` at the repository root to
-install the Mermaid CLI and Chrome headless shell used for guide diagrams and
-the EPUB; the root `postinstall` script downloads Chrome.
+Prerequisites: devenv provides `cargo`, `git`, Bun, and the pinned Translate
+Toolkit used for guide PO translations. Bun is the only JS runtime needed, and
+`.bun-version` at the repository root holds the version. The `website:install`
+devenv task handles website dependencies. Run `bun install --frozen-lockfile` at
+the repository root to install the Mermaid CLI and Chrome headless shell used
+for guide diagrams and the EPUB; the root `postinstall` script downloads Chrome.
+`bunfig.toml` refuses packages younger than 7 days, matching Renovate.
 
 ### Guide assets, diagrams, and search
 
@@ -119,17 +121,17 @@ the EPUB; the root `postinstall` script downloads Chrome.
   guide page, so it also fails on a missing include or a broken internal page or
   heading link.
 
-The `predev` and `prebuild` npm hooks run the scripts each development or
-production build needs. `npm run dev` handles the guide through the Next.js dev
+The `predev` and `prebuild` hooks run the scripts each development or
+production build needs. `bun run dev` handles the guide through the Next.js dev
 server; open `/{locale}/guide/`.
 
 ### Companion dev proxy
 
-`npm run dev` starts `scripts/companion-dev-proxy.mjs` on a random `127.0.0.1`
+`bun run dev` starts `scripts/companion-dev-proxy.mjs` on a random `127.0.0.1`
 port and passes its origin to the Next dev server as `COMPANION_PROXY_ORIGIN`;
 `next.config.ts` rewrites to that origin and refuses to start without it. Next
 itself binds `127.0.0.1` unless you pass `-H` or `--hostname`. Start the dev
-server through `npm run dev`, not a bare `next dev`, or the rewrites have no
+server through `bun run dev`, not a bare `next dev`, or the rewrites have no
 origin. The proxy forwards only the RPCs the Companion page uses and refuses
 anything else loudly: an unknown procedure logs the expected list and answers
 404, and a request whose `content-type` does not match the procedure (JSON for
@@ -170,10 +172,10 @@ Preview components locally:
 
 ```bash
 cadmus-storybook                  # devenv process, port 6006 base ($STORYBOOK_URL)
-cd website && npm run storybook   # without devenv: http://localhost:6006
+cd website && bun run storybook   # without devenv: http://localhost:6006
 ```
 
-Run `cd website && npm run lint` before opening a PR. See [Storybook
+Run `cd website && bun run lint` before opening a PR. See [Storybook
 tests](storybook-tests.md) for the Storybook smoke, interaction, and visual test
 suite.
 
@@ -199,7 +201,7 @@ website strings.
 | ---------------- | ------------------------------------- | ---------------------------------------- |
 | UI copy          | `website/messages/en.json`            | [Translations](../translations/index.md) |
 | Guide page       | `docs/src/**/*.md`, `navigation.json` | [User guide](user-guide.md)              |
-| Component markup | `website/components/**`               | `index.stories.tsx`, `npm run lint`      |
+| Component markup | `website/components/**`               | `index.stories.tsx`, `bun run lint`      |
 | Page layout      | `website/components/pages/**`         | Compose existing components              |
 
 ## Build pipeline
@@ -214,7 +216,7 @@ runs:
 3. Stop here when `--epub-only` is passed
 4. Generate `cargo doc` → `target/doc/` and inject the git version into API HTML
 5. Write `website/public/_shared/locales.json` and `openapi.json`
-6. Run `npm run prepare:site` (version, locales, guide assets, redirects,
+6. Run `bun run prepare:site` (version, locales, guide assets, redirects,
    search index and diagram PNGs)
 7. Build Storybook → `website/storybook-static/`
 8. Link API and Storybook into `website/public/{locale}/` and `_shared/`
@@ -235,7 +237,8 @@ builds and deploys the site:
   `build-scripts/**/*.md`, `contrib/Settings-sample.toml`,
   `crates/core/tests/encryption_examples/**`, `crates/**/*.rs`, `proto/**`,
   the doc-tools/proto-tools/cadmuscli/submodule actions, `.github/wrangler/**`,
-  `wrangler.toml`, `package.json`, `package-lock.json`, and the workflow file
+  `wrangler.toml`, `package.json`, `bun.lock`, `.bun-version`, `bunfig.toml`, and
+  the workflow file
 - `cadmuscli docs` → artifact `website/out`
 - Production: `wrangler deploy` (Workers Static Assets from `wrangler.toml`,
   with Workers Logs and traces enabled; the custom domain `cadmus.ogkevin.nl` is

@@ -5,13 +5,10 @@ description: >
   workflow artifacts. The Kobo build jobs consume the website so that every
   Kobo distribution, test or release, ships the companion site. Callers must
   have already checked out the repository, put cadmuscli on PATH, and set up a
-  Rust toolchain; install-doc-tools provides Node and the npm dependencies.
+  Rust toolchain; install-doc-tools provides Bun and the JavaScript
+  dependencies.
 
 inputs:
-  node-version:
-    description: "Node.js version to install"
-    required: false
-    default: "24"
   rust-cachekey:
     description: "Rust toolchain cache key used to restore the shared cargo cache"
     required: true
@@ -39,8 +36,6 @@ runs:
 
     - name: Install doc tools
       uses: ./.github/actions/install-doc-tools
-      with:
-        node-version: ${{ inputs.node-version }}
 
     - name: Install protobuf tools
       uses: ./.github/actions/install-proto-tools

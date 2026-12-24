@@ -2,6 +2,6 @@
 @import "../../../components/guide/layout/guide.css";
 @import "fumadocs-openapi/css/preset.css";
 
-@variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 @source "../../../node_modules/fumadocs-openapi/dist";
