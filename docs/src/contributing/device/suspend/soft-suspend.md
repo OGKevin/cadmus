@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Soft suspend
 
 Opt-in naps between Cadmus events, using the kernel's autosleep. This is not
@@ -22,5 +20,3 @@ and the settings editor hides the Soft suspend rows.
   [sysfs-power ABI](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-power)
 - Background:
   [#361](../../../investigations/kobo/issue-361-autosleep-wake-lock.md)
-
-<!-- i18n:skip-end -->

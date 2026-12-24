@@ -92,13 +92,9 @@ the previous font is kept.
 To add your own fonts, copy `.ttf`, `.otf`, `.ttc` or `.otc` files into your
 custom font directory (by default at the root of your Kobo device):
 
-<!-- i18n:skip-start -->
-
 ```text
 /mnt/onboard/fonts/
 ```
-
-<!-- i18n:skip-end -->
 
 Cadmus scans that directory recursively, so fonts can live in subfolders.
 

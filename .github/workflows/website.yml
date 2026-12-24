@@ -7,6 +7,13 @@ on:
   pull_request:
     paths:
       - "website/**"
+      - "docs/**"
+      - "CHANGELOG.md"
+      - "build-scripts/**/*.md"
+      - "contrib/Settings-sample.toml"
+      - "crates/core/tests/encryption_examples/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/website.yml"
 
 permissions:
@@ -78,10 +85,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-        working-directory: website
-
-      - name: Prebuild
-        run: npm run prebuild
         working-directory: website
 
       - name: Typecheck
@@ -213,6 +216,13 @@ jobs:
         run: npm ci
         working-directory: website
 
+      - name: Install translation toolkit
+        run: bash website/scripts/install-translate-toolkit.sh
+
+      - name: Check translation templates
+        run: npm run translations:check
+        working-directory: website
+
       - name: Test
         run: npm test
         working-directory: website
@@ -238,7 +248,7 @@ jobs:
         run: npm ci
         working-directory: website
 
-      - name: Generate locales
+      - name: Prepare Storybook data
         run: npm run prestorybook
         working-directory: website
 
@@ -273,9 +283,21 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
 
+      - name: Cache puppeteer browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/puppeteer
+          key: ${{ runner.os }}-puppeteer-${{ hashFiles('package-lock.json') }}
+
+      - name: Install root npm dependencies
+        run: npm ci
+
       - name: Install dependencies
         run: npm ci
         working-directory: website
+
+      - name: Install translation toolkit
+        run: bash website/scripts/install-translate-toolkit.sh
 
       - name: Build
         run: npm run build

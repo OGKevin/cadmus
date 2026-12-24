@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Storybook tests
 
@@ -48,5 +47,3 @@ animations, no network. Dialogs and menus render outside the story root and are 
 
 On failure, the CI `storybook-test` job uploads the actual and diff images as the
 `storybook-screenshots` artifact.
-
-<!-- i18n:skip-end -->

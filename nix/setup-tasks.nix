@@ -98,6 +98,7 @@ in
             "setup:libs"
             "setup:fonts"
             "setup:assets"
+            "root:install"
             "website:install"
           ];
           before = [ "devenv:enterShell" ];

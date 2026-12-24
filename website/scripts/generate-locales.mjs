@@ -4,19 +4,26 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..");
-const poDir = join(repoRoot, "docs", "po");
+const messagesDir = join(repoRoot, "website", "messages");
 const outputFile = join(__dirname, "..", "i18n", "locales.generated.ts");
 
-/** Locale codes from `docs/po/*.po`, always including English. */
+/** Locale codes from `website/messages/*.json`, requiring `en.json`. */
 function scanWebsiteLocales() {
-  const codes = new Set(["en"]);
+  if (!existsSync(messagesDir)) {
+    throw new Error(`Messages directory not found: ${messagesDir}`);
+  }
 
-  if (existsSync(poDir)) {
-    for (const file of readdirSync(poDir)) {
-      if (file.endsWith(".po")) {
-        codes.add(file.replace(/\.po$/, ""));
-      }
+  const codes = new Set();
+  for (const file of readdirSync(messagesDir)) {
+    if (file.endsWith(".json")) {
+      codes.add(file.replace(/\.json$/, ""));
     }
+  }
+
+  if (!codes.has("en")) {
+    throw new Error(
+      `English messages file not found: ${join(messagesDir, "en.json")}`,
+    );
   }
 
   return [...codes].sort((a, b) => a.localeCompare(b));

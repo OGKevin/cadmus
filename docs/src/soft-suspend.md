@@ -37,13 +37,9 @@ Only sleep targets your device supports appear in the list. If Cadmus cannot
 switch to the mode you choose, it shows a message and the setting stays on the
 mode the device is actually using. You can also set this in your settings file:
 
-<!-- i18n:skip-start -->
-
 ```toml
 autosleep-mode = "off"     # or "freeze" or "mem"
 ```
-
-<!-- i18n:skip-end -->
 
 ## Status LED indicator
 
@@ -55,13 +51,9 @@ During **critical work** (for example a wireless update), the status LED may
 **pulse** instead (long on, brief off). While it pulses, Cadmus blocks sleep,
 power-off, and reboot until that work finishes or is cancelled.
 
-<!-- i18n:skip-start -->
-
 ```toml
 indicate-autosleep-led = true
 ```
-
-<!-- i18n:skip-end -->
 
 ## Release grace
 
@@ -71,13 +63,9 @@ last busy activity ends. That avoids rapid sleep/wake when short gaps fall
 between taps or background work. Set it to `0` to unlock immediately. The
 default is five seconds.
 
-<!-- i18n:skip-start -->
-
 ```toml
 autosleep-grace = 5.0
 ```
-
-<!-- i18n:skip-end -->
 
 ## On a charger or computer
 

@@ -38,7 +38,7 @@
     }
   },
   "footer": {
-    "poweredBy": "{year} Cadmus — propulsé par <nextjs>Next.js</nextjs>, <mdbook>mdBook</mdbook>, <kumo>kumo</kumo> et <storybook>storybook.</storybook>"
+    "poweredBy": "{year} Cadmus — propulsé par <nextjs>Next.js</nextjs>, <fumadocs>Fumadocs</fumadocs>, <kumo>kumo</kumo> et <storybook>storybook.</storybook>"
   },
   "notFound": {
     "message": "Page introuvable.",
@@ -47,6 +47,19 @@
   "language": {
     "name": "Anglais",
     "change": "Changer la langue"
+  },
+  "guide": {
+    "sections": {
+      "userGuide": "Guide de l'utilisateur",
+      "contributorGuide": "Guide du contributeur"
+    },
+    "pageLabels": {
+      "overview": "Vue d'ensemble",
+      "importing": "Importation en cours",
+      "logging": "Logs",
+      "website": "Site web",
+      "translations": "Traductions"
+    }
   },
   "companion": {
     "instructions": "",

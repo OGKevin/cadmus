@@ -1,0 +1,103 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/reader/reflowable.md
+msgid "Reflowable books"
+msgstr "Espandi libri"
+
+#: docs/src/reader/reflowable.md
+msgid "Reflowable books are EPUB files (and HTML documents). Cadmus lays the text out to match your screen size, font, and margins."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Opening a book"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "An EPUB is a package of **HTML files** (plus styles and images) listed in reading order. When you open one, Cadmus reads that file list and related metadata. It does **not** load every HTML file at that moment."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Opening an HTML file"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "When you first reach content that lives in a given HTML file, Cadmus:"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Loads **that one HTML file** (and its stylesheets, unless document CSS is ignored — see [Settings](../settings/index.md#readerignore-document-css))."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Lays **the whole file** out into screen pages for your current font, margins, and screen size."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Keeps that file's **layout** in memory for the rest of the session."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "So the unit Cadmus loads is an HTML file, not a table-of-contents chapter. If the EPUB puts the entire book in a single HTML file, opening it loads and lays out that whole book at once. If the book is split across many HTML files, Cadmus loads each file only when you reach it."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "If you later return to an HTML file you already opened, Cadmus reuses the stored layout instead of reading the file again. Visiting several files means several layouts can sit in memory at once — still only the files you have opened."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Changing reading options that affect layout (for example font family, font size, margins, line height, text alignment, or whether document CSS is used) clears **all** stored HTML file layouts. Cadmus rebuilds a file the next time you reach it."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Images referenced by an HTML file are loaded from the book when that file is laid out or drawn."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "On top of those file layouts, Cadmus still keeps **up to three screen pages** in memory (current, and usually previous and next). See [Reader](index.md#what-stays-in-memory-while-you-read)."
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Related settings"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "These `[reader]` options affect reflowable layout. See [Settings](../settings/index.md#reader) for full details:"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`font-path`](../settings/index.md#readerfont-path), [`font-family`](../settings/index.md#readerfont-family), [`font-size`](../settings/index.md#readerfont-size)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`text-align`](../settings/index.md#readertext-align)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`margin-width`](../settings/index.md#readermargin-width)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`line-height`](../settings/index.md#readerline-height)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`ignore-document-css`](../settings/index.md#readerignore-document-css)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "[`paragraph-breaker`](../settings/index.md#readerparagraph-breaker)"
+msgstr ""
+
+#: docs/src/reader/reflowable.md
+msgid "Installing and choosing fonts is covered in [Fonts](../fonts.md)."
+msgstr ""

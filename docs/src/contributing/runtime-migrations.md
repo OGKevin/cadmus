@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Runtime Migrations
 
@@ -51,7 +50,7 @@ A failed migration can be retried by deleting its tracking row (see
 
 ## The `migration!` macro
 
-<a href="/api/cadmus_core/macro.migration">`cadmus_core::migration!`</a> takes a
+<a href="/api/cadmus_core/macro.migration.html">`cadmus_core::migration!`</a> takes a
 stable string ID and an `async fn` definition:
 
 ```rust
@@ -171,11 +170,9 @@ loaded at startup. Migrations that change settings should mutate `ctx.settings`.
 
 ## API reference
 
-- <a href="/api/cadmus_core/macro.migration">`cadmus_core::migration!`</a> —
+- <a href="/api/cadmus_core/macro.migration.html">`cadmus_core::migration!`</a> —
   macro for declaring runtime migrations
-- <a href="/api/cadmus_core/db/migrations/struct.MigrationRunner">`cadmus_core::db::migrations::MigrationRunner`</a> —
+- <a href="/api/cadmus_core/db/migrations/struct.MigrationRunner.html">`cadmus_core::db::migrations::MigrationRunner`</a> —
   executes all pending registered migrations
-- <a href="/api/cadmus_core/db/struct.Database">`cadmus_core::db::Database`</a> —
+- <a href="/api/cadmus_core/db/struct.Database.html">`cadmus_core::db::Database`</a> —
   owns the connection pool and orchestrates both migration stages
-
-<!-- i18n:skip-end -->

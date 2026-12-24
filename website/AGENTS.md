@@ -20,6 +20,24 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   both files are far too large to read whole.
 - `USAGE.md` and the registry can lag the skill. Where they disagree, the skill wins.
 
+## Fumadocs
+
+- Load the `fumadocs` skill before changing the API explorer. It is not committed: devenv
+  installs it from the upstream `fuma-nama/fumadocs` repo into `.agents/skills/fumadocs/` at
+  the tag matching `fumadocsVersion` in `devenv.nix` (task `fumadocs-skill:install`), so it
+  only exists after entering the devenv shell.
+- Fumadocs serves the API explorer (`app/(explorer)/[locale]/` and
+  `components/api-explorer/`) and the guide (`app/[locale]/guide/` and
+  `components/guide/`). The guide is built from plain Markdown under `docs/src`
+  by the build-time loader in `website/lib/guide/`; `fumadocs-mdx` is not
+  installed.
+- Installed types under `node_modules/fumadocs-*` win over online docs and examples when they
+  disagree.
+- Production builds use `output: "export"`, so a search route must be static or client-side;
+  dynamic server routes do not work. Search uses the static index at
+  `/_shared/docs-search.json`.
+- Kumo-styled UI also needs the `kumo-design` skill.
+
 ## Storybook stories
 
 Stories live next to the component as `website/components/<name>/index.stories.tsx`. Storybook
@@ -114,6 +132,8 @@ export const PhoneListCards: Story = { args: { ...phone, layout: "cards" } };
 
 - Give each layout-relevant state a `Phone*` story as well, so it has a direct link. A story that
   exists only for a phone-sized screen sets `frame: "phone"` in its own `args`.
+- Layouts that react to the window (the guide frame and API explorer) use the viewport global for
+  phone stories instead of the frame decorator.
 - A page that adapts to its width measures its own root with a `ResizeObserver` (for example
   compact rows below 768 px, cards above) and offers an in-page toggle for the reviewer to override
   it. Keep that separate from the story's `frame`: the frame only sets the available width.
@@ -217,3 +237,11 @@ npx tsc --noEmit -p . 2>&1 | grep <name>   # expect no output
 ```
 
 The full type check may report errors in unrelated files. Only errors in the changed directory count.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

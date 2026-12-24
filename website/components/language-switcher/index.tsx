@@ -31,6 +31,7 @@ export function LanguageSwitcher() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
+    if (!open) return;
     function handlePointerDown(event: MouseEvent) {
       if (
         containerRef.current &&
@@ -53,7 +54,7 @@ export function LanguageSwitcher() {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [open]);
 
   return (
     <div ref={containerRef} className="relative">

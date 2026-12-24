@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # 0001: Async device I/O with serial event handling
 
@@ -57,5 +56,3 @@ generation check relies on that order.
 - **Keep sync traits and call `spawn_blocking` at each call site.** Rejected: a
   missed call site blocks the main thread again, and nothing in the type system
   catches it.
-
-<!-- i18n:skip-end -->

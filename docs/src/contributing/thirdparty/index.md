@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Third-party libraries
 
@@ -40,7 +39,7 @@ that checkout.
 | mupdf     | [ArtifexSoftware/mupdf](https://github.com/ArtifexSoftware/mupdf)         | Yes (`generic/`, `kobo/`) | [MuPDF](mupdf.md)         |
 | FBInk     | [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk)                           | No                        | [FFI](ffi-bindings.md)    |
 
-Other submodules (for example `thirdparty/sqlite`, fonts, mdbook helpers) are
+Other submodules (for example `thirdparty/sqlite` and fonts) are
 not in `LIBRARY_NAMES` but follow the same submodule workflow. Custom SQLite
 build notes: [SQLite](sqlite.md).
 
@@ -53,5 +52,3 @@ UAPI headers and the FBInk Kobo drivers are built from these headers. See
 Version pins are the submodule commits recorded in the repo (often via Renovate).
 After bumping a submodule, rebuild affected targets and refresh patches if
 upstream changed touched files. See [`thirdparty/AGENTS.md`](../../../../thirdparty/AGENTS.md).
-
-<!-- i18n:skip-end -->

@@ -1,5 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { expect, fireEvent, fn, userEvent, within } from "storybook/test";
+import {
+  expect,
+  fireEvent,
+  fn,
+  userEvent,
+  waitFor,
+  within,
+} from "storybook/test";
 import { settle } from "@/lib/story-test";
 import { CompanionTopBar } from "./index";
 
@@ -9,10 +16,9 @@ const meta: Meta<typeof CompanionTopBar> = {
   tags: ["visual"],
   parameters: { layout: "fullscreen" },
   args: {
-    settingsCurrent: false,
-    logsCurrent: false,
-    otaCurrent: false,
+    view: "home",
     version: "v0.12.0",
+    deviceConnected: true,
     onHome: fn(),
     onSettings: fn(),
     onLogs: fn(),
@@ -32,14 +38,31 @@ function spies() {
   };
 }
 
+async function openSwitcher(canvasElement: HTMLElement, name: string) {
+  const trigger = within(canvasElement).getByRole("button", { name });
+  await userEvent.click(trigger);
+  await waitFor(() =>
+    expect(within(document.body).getByRole("menu")).toBeVisible(),
+  );
+  return trigger;
+}
+
+async function expectClosed() {
+  await waitFor(() =>
+    expect(within(document.body).queryByRole("menu")).toBeNull(),
+  );
+}
+
 export const Home: Story = {
   args: spies(),
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const title = canvas.getByRole("button", { name: "Cadmus v0.12.0" });
-    const menuButton = canvas.getByRole("button", { name: "Menu" });
-    expect(menuButton).toHaveAttribute("aria-haspopup", "menu");
-    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    const trigger = canvas.getByRole("button", {
+      name: "Companion, switch area",
+    });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
 
     await userEvent.click(title);
     expect(args.onHome).toHaveBeenCalledOnce();
@@ -47,54 +70,70 @@ export const Home: Story = {
     expect(args.onLogs).not.toHaveBeenCalled();
     expect(args.onOta).not.toHaveBeenCalled();
 
-    await userEvent.click(menuButton);
-    expect(menuButton).toHaveAttribute("aria-expanded", "true");
-    const menu = canvas.getByRole("menu", { name: "Menu" });
-    const scope = within(menu);
-    expect(scope.getByRole("menuitem", { name: "User Guide" })).toHaveAttribute(
+    await openSwitcher(canvasElement, "Companion, switch area");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const body = within(document.body);
+    expect(body.getByRole("menuitem", { name: "Docs" })).toHaveAttribute(
       "href",
       "/en/guide/",
     );
     expect(
-      scope.getByRole("menuitem", { name: "API Explorer" }),
+      body.getByRole("menuitem", { name: "API explorer" }),
     ).toHaveAttribute("href", "/en/api-explorer/");
-    expect(scope.getByRole("menuitem", { name: "Rust API" })).toHaveAttribute(
+    expect(body.getByRole("menuitem", { name: "Rust API" })).toHaveAttribute(
       "href",
       "/en/api/cadmus_core/",
     );
+    expect(body.getByRole("menuitem", { name: "Docs" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(
+      body.getByRole("menuitem", { name: "API explorer" }),
+    ).not.toHaveAttribute("aria-current");
+    expect(body.getByRole("group", { name: "This device" })).toBeVisible();
+    expect(body.getByRole("menuitem", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/en/companion/#settings",
+    );
+    expect(body.getByRole("menuitem", { name: "Logs" })).toHaveAttribute(
+      "href",
+      "/en/companion/#logs",
+    );
+    expect(body.getByRole("menuitem", { name: "OTA update" })).toHaveAttribute(
+      "href",
+      "/en/companion/#ota",
+    );
 
-    await userEvent.click(scope.getByRole("menuitem", { name: "Settings" }));
+    await userEvent.click(body.getByRole("menuitem", { name: "Settings" }));
     expect(args.onSettings).toHaveBeenCalledOnce();
-    expect(menuButton).toHaveAttribute("aria-expanded", "false");
-    expect(canvas.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expectClosed();
 
-    await userEvent.click(menuButton);
+    await openSwitcher(canvasElement, "Companion, switch area");
     await userEvent.click(
-      within(canvas.getByRole("menu")).getByRole("menuitem", {
-        name: "Logs",
-      }),
+      within(document.body).getByRole("menuitem", { name: "Logs" }),
     );
     expect(args.onLogs).toHaveBeenCalledOnce();
-    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expectClosed();
 
-    await userEvent.click(menuButton);
+    await openSwitcher(canvasElement, "Companion, switch area");
     await userEvent.click(
-      within(canvas.getByRole("menu")).getByRole("menuitem", {
-        name: "OTA update",
-      }),
+      within(document.body).getByRole("menuitem", { name: "OTA update" }),
     );
     expect(args.onOta).toHaveBeenCalledOnce();
-    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(args.onHome).toHaveBeenCalledOnce();
+    await expectClosed();
 
-    await userEvent.click(menuButton);
+    await openSwitcher(canvasElement, "Companion, switch area");
     await userEvent.keyboard("{Escape}");
-    expect(canvas.queryByRole("menu")).toBeNull();
-    expect(menuButton).toHaveFocus();
+    await expectClosed();
+    await waitFor(() => expect(trigger).toHaveFocus());
 
-    await userEvent.click(menuButton);
-    await fireEvent.pointerDown(document.body);
-    expect(canvas.queryByRole("menu")).toBeNull();
+    await openSwitcher(canvasElement, "Companion, switch area");
+    fireEvent.pointerDown(document.body);
+    await expectClosed();
 
     title.focus();
     await userEvent.keyboard("{Enter}");
@@ -117,14 +156,13 @@ export const NoVersion: Story = {
 };
 
 export const Settings: Story = {
-  args: { settingsCurrent: true, ...spies() },
+  args: { view: "settings", ...spies() },
   play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-    const menuButton = canvas.getByRole("button", { name: "Menu" });
-    await userEvent.click(menuButton);
-    const menu = within(canvas.getByRole("menu", { name: "Menu" }));
+    const trigger = await openSwitcher(canvasElement, "Settings, switch area");
+    const menu = within(document.body);
     const settings = menu.getByRole("menuitem", { name: "Settings" });
     expect(settings).toHaveAttribute("aria-current", "page");
+    expect(settings).toHaveAttribute("href", "/en/companion/#settings");
     expect(menu.getByRole("menuitem", { name: "Logs" })).not.toHaveAttribute(
       "aria-current",
     );
@@ -137,19 +175,20 @@ export const Settings: Story = {
     expect(args.onHome).not.toHaveBeenCalled();
     expect(args.onLogs).not.toHaveBeenCalled();
     expect(args.onOta).not.toHaveBeenCalled();
-    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expectClosed();
     await settle();
   },
 };
 
 export const Logs: Story = {
-  args: { logsCurrent: true, ...spies() },
+  args: { view: "logs", ...spies() },
   play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
-    const menu = within(canvas.getByRole("menu", { name: "Menu" }));
+    const trigger = await openSwitcher(canvasElement, "Logs, switch area");
+    const menu = within(document.body);
     const logs = menu.getByRole("menuitem", { name: "Logs" });
     expect(logs).toHaveAttribute("aria-current", "page");
+    expect(logs).toHaveAttribute("href", "/en/companion/#logs");
     expect(
       menu.getByRole("menuitem", { name: "Settings" }),
     ).not.toHaveAttribute("aria-current");
@@ -162,19 +201,23 @@ export const Logs: Story = {
     expect(args.onHome).not.toHaveBeenCalled();
     expect(args.onSettings).not.toHaveBeenCalled();
     expect(args.onOta).not.toHaveBeenCalled();
-    expect(canvas.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expectClosed();
     await settle();
   },
 };
 
 export const Ota: Story = {
-  args: { otaCurrent: true, ...spies() },
+  args: { view: "ota", ...spies() },
   play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Menu" }));
-    const menu = within(canvas.getByRole("menu", { name: "Menu" }));
+    const trigger = await openSwitcher(
+      canvasElement,
+      "OTA update, switch area",
+    );
+    const menu = within(document.body);
     const ota = menu.getByRole("menuitem", { name: "OTA update" });
     expect(ota).toHaveAttribute("aria-current", "page");
+    expect(ota).toHaveAttribute("href", "/en/companion/#ota");
     expect(
       menu.getByRole("menuitem", { name: "Settings" }),
     ).not.toHaveAttribute("aria-current");
@@ -187,7 +230,8 @@ export const Ota: Story = {
     expect(args.onHome).not.toHaveBeenCalled();
     expect(args.onSettings).not.toHaveBeenCalled();
     expect(args.onLogs).not.toHaveBeenCalled();
-    expect(canvas.queryByRole("menu")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expectClosed();
     await settle();
   },
 };

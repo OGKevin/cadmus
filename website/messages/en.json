@@ -35,10 +35,16 @@
     "rustApi": {
       "label": "Rust API",
       "description": "Rust crate documentation"
+    },
+    "switcher": {
+      "docs": "Docs",
+      "companion": "Companion",
+      "device": "This device",
+      "label": "{area}, switch area"
     }
   },
   "footer": {
-    "poweredBy": "{year} Cadmus — powered by <nextjs>Next.js</nextjs>, <mdbook>mdBook</mdbook>, <kumo>kumo</kumo> and <storybook>storybook.</storybook>"
+    "poweredBy": "{year} Cadmus — powered by <nextjs>Next.js</nextjs>, <fumadocs>Fumadocs</fumadocs>, <kumo>kumo</kumo> and <storybook>storybook.</storybook>"
   },
   "notFound": {
     "message": "Page not found.",
@@ -47,6 +53,94 @@
   "language": {
     "name": "English",
     "change": "Change language"
+  },
+  "guide": {
+    "sections": {
+      "userGuide": "User guide",
+      "contributorGuide": "Contributor guide",
+      "architectureDecisions": "Architecture decisions",
+      "investigations": "Investigations"
+    },
+    "pageLabels": {
+      "overview": "Overview",
+      "manuallyInstallPrBuilds": "Manually install PR builds",
+      "usingWithKFMon": "Using with KFMon",
+      "importing": "Importing",
+      "developmentEnvironment": "Development Environment",
+      "patchTiers": "Patch tiers",
+      "ssh": "SSH",
+      "logs": "Logs",
+      "forDevelopers": "For developers",
+      "index": "Index",
+      "intro": "Intro",
+      "thirdPartyLibraries": "Third-party libraries",
+      "sqlite": "SQLite",
+      "benchmarks": "Benchmarks",
+      "codeStyle": "Code Style and Linting",
+      "eventSystem": "Event System",
+      "inputPipeline": "Input Pipeline",
+      "wifiLeases": "WiFi Leases",
+      "device": "Device",
+      "timeAndRtc": "Time and RTC",
+      "suspend": "Suspend",
+      "suspendOrchestrator": "Suspend orchestrator",
+      "softSuspend": "Soft suspend",
+      "inhibitor": "Inhibitor",
+      "koboSuspend": "Kobo suspend",
+      "logging": "Logging",
+      "tracing": "Tracing",
+      "profiling": "Profiling",
+      "website": "Website",
+      "userGuide": "User guide",
+      "translations": "Translations",
+      "libraryDatabase": "Library Database",
+      "runtimeMigrations": "Runtime Migrations",
+      "adr0001": "0001: Async device I/O with serial event handling",
+      "dhcpIpChanges": "DHCP IP Address Changes on WiFi Toggle",
+      "dhcpcdDbusNetworkInfo": "Reading IP and ESSID via dhcpcd-dbus",
+      "autosleepWakeLock": "Soft suspend via autosleep and wake_lock"
+    },
+    "openNavigation": "Open navigation",
+    "expandNavigation": "Expand sidebar",
+    "navigation": "Navigation",
+    "resizeNavigation": "Resize sidebar",
+    "collapseNavigation": "Collapse sidebar",
+    "skipToContent": "Skip to content",
+    "noHeadings": "No headings",
+    "onThisPage": "On this page",
+    "breadcrumb": "Breadcrumb",
+    "editPage": "Edit on GitHub",
+    "previousPage": "Previous Page",
+    "nextPage": "Next Page",
+    "notTranslated": "Not translated yet — showing English.",
+    "callouts": {
+      "note": "Note",
+      "tip": "Tip",
+      "important": "Important",
+      "warning": "Warning",
+      "caution": "Caution"
+    },
+    "theme": {
+      "change": "Change theme",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    }
+  },
+  "guideMedia": {
+    "openImage": "View image: {alt}",
+    "openImageFallback": "View image",
+    "openDiagram": "View diagram",
+    "openDiagramWithName": "View diagram: {name}",
+    "imagePreview": "Image preview",
+    "diagramTitle": "Diagram",
+    "diagramAlt": "Diagram: {name}",
+    "dialogHint": "Use the zoom controls, the mouse wheel, or pinch to zoom. Drag or use the arrow keys to pan.",
+    "close": "Close",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Reset zoom",
+    "zoomPercent": "{percent}%"
   },
   "companion": {
     "instructions": "Turn Companion on, then open the address shown on your e-reader.",
@@ -325,11 +419,34 @@
   },
   "apiExplorer": {
     "title": "API explorer",
+    "overview": "Overview",
     "description": "Calls run against the device that served this page. The companion code is already filled in.",
     "tokenHint": "Settings and file calls need the 6-digit code from the Companion menu. Open the companion page first, or paste the code into the bearer field.",
     "loading": "Loading the API document.",
     "loadError": "Could not load the API document.",
-    "version": "Version {version}",
-    "operations": "Operations"
+    "version": "Version {version}"
+  },
+  "guideSearch": {
+    "trigger": "Search docs",
+    "label": "Search",
+    "overview": "Overview",
+    "title": "Search documentation",
+    "input": "Search documentation",
+    "placeholder": "Search documentation",
+    "hint": "Type to search the whole guide and the changelog.",
+    "loading": "Searching…",
+    "error": "Search is unavailable right now. The index could not be loaded.",
+    "retry": "Try again",
+    "empty": "No results found."
+  },
+  "changelog": {
+    "title": "Changelog",
+    "viewOnGithub": "View releases on GitHub",
+    "breaking": "Breaking changes",
+    "showAll": "Show all {count}",
+    "showLess": "Show fewer",
+    "copyAnchor": "Copy link to {title}",
+    "copied": "Copied",
+    "empty": "No releases yet."
   }
 }

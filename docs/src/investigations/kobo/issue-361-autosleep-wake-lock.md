@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Soft suspend via autosleep and wake_lock
 
@@ -96,5 +95,3 @@ kernel-correct. Missing autosleep / wake_lock nodes → no-op.
   opportunistic suspend + userspace wakeup sources
 - [`kernel/power/autosleep.c`](https://github.com/torvalds/linux/blob/master/kernel/power/autosleep.c)
 - [sleep-states admin guide](https://www.kernel.org/doc/html/latest/admin-guide/pm/sleep-states.html)
-
-<!-- i18n:skip-end -->

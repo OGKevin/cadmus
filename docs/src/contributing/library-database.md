@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Library Database
 
@@ -118,7 +117,7 @@ that exist at each database version.
 ## Data Access
 
 The
-<a href="/api/cadmus_core/library/db/struct.Db">`cadmus_core::library::db::Db`</a>
+<a href="/api/cadmus_core/library/db/struct.Db.html">`cadmus_core::library::db::Db`</a>
 type is the entry point for library database operations. It wraps the shared
 SQLite pool and presents a synchronous API to the rest of the app.
 
@@ -132,5 +131,3 @@ rules, see the related pages below.
   rules
 - [Runtime Migrations](runtime-migrations.md) — one-time data migrations using
   the `migration!` macro
-
-<!-- i18n:skip-end -->

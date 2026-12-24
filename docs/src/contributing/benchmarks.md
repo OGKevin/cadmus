@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Benchmarks
 
@@ -95,5 +94,3 @@ cadmuscli kobo bench --bench eink_update -- --force
 ```
 
 Measured results are in [Results](benchmarks/results.md).
-
-<!-- i18n:skip-end -->

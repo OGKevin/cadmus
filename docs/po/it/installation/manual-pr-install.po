@@ -1,0 +1,59 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Manually install PR build"
+msgstr "Installazione manuale builds PR"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "To manually install a PR build, follow these steps:"
+msgstr "Per installare manualmente una build PR, segui questi passaggi:"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Open the PR you want to install"
+msgstr "Aprire la PR che si desidera installare"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Press the checks tab ![pr checks](screenshots/pr-checks.png)"
+msgstr "Premi la scheda controlli ![pr checks](screenshots/pr-checks.png)"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Press the cargo job ![cargo job](screenshots/pr-cargo-job.png)"
+msgstr "Premi il lavoro di carico ![lavoro di carico](screenshots/pr-cargo-job.png)"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Scroll to the files and download the package you want:"
+msgstr "Scorri verso i file e scarica il pacchetto che vuoi:"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "`cadmus-kobo-<suffix>` — Cadmus only"
+msgstr "`cadmus-kobo-<suffix>` — Solo Cadmus"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "`cadmus-kobo-nm-<suffix>` — Cadmus + NickelMenu"
+msgstr "`cadmus-kobo-nm-<suffix>` — Cadmus + NickelMenu"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "`cadmus-kobo-test-tracing-<suffix>` — test build with extra diagnostics (USB only; see [Test builds](test-builds.md))"
+msgstr "`cadmus-kobo-test-tracing-<suffix>` — test build with extra diagnostics (solo USB; vedi [Test builds](test-builds.md))"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "`cadmus-kobo-nm-test-tracing-<suffix>` — same, plus NickelMenu ![Download from GitHub Actions](screenshots/artifacts.png)"
+msgstr "`cadmus-kobo-nm-test-tracing-<suffix>` — stesso, più NickelMenu ![Scarica da GitHub Actions](screenshots/artifacts.png)"
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Extract the download if your browser saved it as a zip."
+msgstr "Estrai dal file di download se il tuo browser lo ha salvato come zip."
+
+#: docs/src/installation/manual-pr-install.md
+msgid "Afterward, follow the [installation](index.md) instructions accordingly."
+msgstr "Successivamente, seguire le istruzioni [installation](index.md) di conseguenza."

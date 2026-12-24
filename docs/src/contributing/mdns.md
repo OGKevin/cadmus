@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # mDNS
 
@@ -34,5 +33,3 @@ radio is already up.
   `mdns announced` is missing from the logs, mDNS is not working.
 - `cadmuscli list-devices` browses Presence from another process. Next to the
   emulator it also lists `127.0.0.1`.
-
-<!-- i18n:skip-end -->

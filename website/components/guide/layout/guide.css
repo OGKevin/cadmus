@@ -1,0 +1,185 @@
+@import "tailwindcss";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+@source "../../../app/**/*.{ts,tsx}";
+@source "../../../components/**/*.{ts,tsx}";
+@source "../../../node_modules/fumadocs-ui/dist";
+@source "../../../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
+
+/* Fumadocs colours are mapped to Kumo tokens; light and dark share one mapping. */
+:root,
+.dark {
+  --color-fd-background: var(--color-kumo-base);
+  --color-fd-foreground: var(--text-color-kumo-default);
+  --color-fd-muted: var(--color-kumo-tint);
+  --color-fd-muted-foreground: var(--text-color-kumo-subtle);
+  --color-fd-popover: var(--color-kumo-base);
+  --color-fd-popover-foreground: var(--text-color-kumo-default);
+  --color-fd-card: var(--color-kumo-canvas);
+  --color-fd-card-foreground: var(--text-color-kumo-default);
+  --color-fd-border: var(--color-kumo-line);
+  --color-fd-primary: var(--text-color-kumo-default);
+  --color-fd-primary-foreground: var(--color-kumo-base);
+  --color-fd-secondary: var(--color-kumo-recessed);
+  --color-fd-secondary-foreground: var(--text-color-kumo-default);
+  --color-fd-accent: var(--color-kumo-tint);
+  --color-fd-accent-foreground: var(--text-color-kumo-default);
+  --color-fd-ring: var(--color-kumo-brand);
+  --color-fd-overlay: light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 50%));
+  --color-fd-info: var(--text-color-kumo-info);
+  --color-fd-warning: var(--text-color-kumo-warning);
+  --color-fd-error: var(--text-color-kumo-danger);
+  --color-fd-success: var(--text-color-kumo-success);
+  --color-fd-idea: var(--text-color-kumo-warning);
+}
+
+[data-layout-main] {
+  container-type: inline-size;
+}
+
+#nd-page .prose > [data-doc-media="diagram"] {
+  width: 100cqw;
+  max-width: none;
+  margin-inline: calc(50% - 50cqw);
+}
+
+#nd-page
+  .prose
+  > p:has(> [data-doc-media="image"]):not(
+    :has(> :not([data-doc-media="image"], [aria-hidden="true"]))
+  ) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  width: 100cqw;
+  max-width: none;
+  margin-inline: calc(50% - 50cqw);
+}
+
+#nd-page
+  .prose
+  > p:has(> [data-doc-media="image"]):not(
+    :has(> :not([data-doc-media="image"], [aria-hidden="true"]))
+  )
+  > [aria-hidden="true"] {
+  display: none;
+}
+
+[data-doc-media="diagram"] svg:not([aria-hidden="true"]),
+[data-doc-media="image"] img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+@media (width < 768px) {
+  .docs-topbar-language > div > button {
+    width: 2.25rem;
+    height: 2.25rem;
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+  }
+
+  .docs-topbar-language > div > button span {
+    display: none;
+  }
+}
+
+/* Start the table of contents level with the article's breadcrumb. */
+#nd-toc {
+  padding-top: 3.5rem;
+}
+
+/* Keep Fumadocs' scrollable table wrapper, but let narrow cells wrap. */
+@media (width <= 640px) {
+  .prose table {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .prose table th,
+  .prose table td {
+    overflow-wrap: anywhere;
+  }
+
+  .prose table code {
+    white-space: normal;
+  }
+
+  figure.shiki pre,
+  figure.shiki code {
+    width: 100%;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  figure.shiki div.fd-scroll-container {
+    overflow-x: hidden;
+  }
+}
+
+.guide-scrollbar {
+  --guide-scroll-top: 0px;
+  --guide-scroll-height: 32px;
+
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 50;
+  display: none;
+  width: 12px;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity 180ms ease;
+  user-select: none;
+}
+
+.guide-scrollbar[data-visible="true"][data-scrollable="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.guide-scrollbar-thumb {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: var(--guide-scroll-top);
+  width: 6px;
+  height: var(--guide-scroll-height);
+  border-radius: 999px;
+  background: var(--text-color-kumo-subtle);
+  opacity: 0.6;
+}
+
+.guide-scrollbar:hover .guide-scrollbar-thumb {
+  opacity: 0.9;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-guide-scrollbar="mounted"] {
+    scrollbar-width: none;
+  }
+
+  html[data-guide-scrollbar="mounted"]::-webkit-scrollbar,
+  html[data-guide-scrollbar="mounted"] body::-webkit-scrollbar {
+    display: none;
+  }
+
+  html[data-guide-scrollbar="mounted"] .guide-scrollbar {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guide-scrollbar {
+    transition: none;
+  }
+}

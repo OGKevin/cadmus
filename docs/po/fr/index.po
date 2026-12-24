@@ -1,0 +1,187 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: fr\n"
+
+#: docs/src/index.md
+msgid "Cadmus"
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Cadmus_ is a document reader for _Kobo_'s e-readers."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Documentation"
+msgstr ""
+
+#: docs/src/index.md
+msgid "This site is the primary source of documentation for Cadmus. Use the sidebar to navigate, or start at the overview for installation, usage, and workflows."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Supported firmwares"
+msgstr "Versions supportées"
+
+#: docs/src/index.md
+msgid "Any 4._X_._Y_ firmware, with _X_ ≥ 6, will do."
+msgstr "N'importe quel logiciel 4._X_._Y_ dont _X_ ≥ 6 fonctionne."
+
+#: docs/src/index.md
+msgid "Supported devices"
+msgstr "Appareils supportés"
+
+#: docs/src/index.md
+msgid "_Libra Colour_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara Colour_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara BW_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Elipsa 2E_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara 2E_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Libra 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Sage_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Elipsa_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Nia_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Libra H₂O_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Forma_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara HD_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura H₂O Edition 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura Edition 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura ONE_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Glo HD_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura H₂O_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Glo_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Touch C_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Touch B_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Supported formats"
+msgstr "Formats compatibles"
+
+#: docs/src/index.md
+msgid "PDF, CBZ, FB2, MOBI, XPS, TXT, JPEG, JPG, PNG, WEBP and SVG via [MuPDF](https://mupdf.com/index.html)."
+msgstr "PDF, CBZ, FB2, MOBI, XPS, TXT, JPEG, JPG, PNG, WEBP et SVG via [MuPDF](https://mupdf.com/index.html)."
+
+#: docs/src/index.md
+msgid "ePUB through a built-in renderer."
+msgstr ""
+
+#: docs/src/index.md
+msgid "DJVU via [DjVuLibre](http://djvu.sourceforge.net/index.html)."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Features"
+msgstr "Fonctionnalités"
+
+#: docs/src/index.md
+msgid "Crop the margins."
+msgstr "Recadrez les marges."
+
+#: docs/src/index.md
+msgid "Continuous fit-to-width zoom mode with line preserving cuts."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Rotate the screen (portrait ↔ landscape)."
+msgstr "Tourner l'écran (portrait ↔ paysage)."
+
+#: docs/src/index.md
+msgid "Adjust the contrast."
+msgstr "Ajuster le contraste."
+
+#: docs/src/index.md
+msgid "Define words using _dictd_ dictionaries."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Annotations, highlights and bookmarks."
+msgstr "Annotations, surlignements et marque-pages."
+
+#: docs/src/index.md
+msgid "Retrieve articles from online sources through hooks."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Screenshots"
+msgstr "Captures d'écran"
+
+#: docs/src/index.md
+msgid "![Tn01](artworks/thumbnail01.png) ![Tn02](artworks/thumbnail02.png) ![Tn03](artworks/thumbnail03.png) ![Tn04](artworks/thumbnail04.png)"
+msgstr ""
+
+#: docs/src/index.md
+msgid "Acknowledgments"
+msgstr "Remerciements"
+
+#: docs/src/index.md
+msgid "Cadmus is a fork of [Plato](https://github.com/baskerville/plato), a document reader created by Bastien Dejean."
+msgstr "Cadmus est une fork de [Plato](https://github.com/baskerville/plato), un lecteur de documents créé par Bastien Dejean."

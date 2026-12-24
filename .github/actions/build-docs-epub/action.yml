@@ -1,12 +1,11 @@
 name: Build documentation site and EPUB
 description: >
-  Install all doc tooling, build the full documentation site (which includes
-  the mdBook EPUB), and upload both the EPUB and the exported website as
+  Install all doc tooling, build the full documentation site and EPUB from the
+  Markdown sources, and upload both the EPUB and the exported website as
   workflow artifacts. The Kobo build jobs consume the website so that every
   Kobo distribution, test or release, ships the companion site. Callers must
   have already checked out the repository, put cadmuscli on PATH, and set up a
-  Rust toolchain (install-doc-tools may cargo-install mdbook tools on a cache
-  miss).
+  Rust toolchain; install-doc-tools provides Node and the npm dependencies.
 
 inputs:
   node-version:
@@ -32,11 +31,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Setup Python
-      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-      with:
-        python-version: "3.x"
-
     - name: Restore shared cargo cache
       uses: ./.github/actions/cargo-cache
       with:

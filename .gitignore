@@ -20,6 +20,7 @@
 /dist
 /bundle
 docs/book/
+/docs/i18n/
 /.cache
 /cadmus-*.tar.gz
 /plato-*.tar.gz
@@ -38,6 +39,9 @@ devenv.local.yaml
 # Kumo design skill, installed from upstream by devenv (task kumo-skill:install)
 /.agents/skills/kumo-design/
 
+# Fumadocs skill, installed from upstream by devenv (task fumadocs-skill:install)
+/.agents/skills/fumadocs/
+
 # direnv
 .direnv
 
@@ -52,8 +56,6 @@ logs
 /node_modules
 .opencode/node_modules
 /.agents/plugins/node_modules
-docs/mermaid.min.js
-docs/src/mermaid-images/
 cadmus.sqlite
 
 .idea

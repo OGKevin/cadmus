@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Tracing
 
@@ -110,5 +109,3 @@ cargo build --features tracing
 
 - [Logging](logging.md)
 - [Profiling](profiling.md)
-
-<!-- i18n:skip-end -->

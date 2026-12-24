@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # FFI bindings
 
@@ -166,5 +165,3 @@ one, with its reason and where the value comes from.
 
 `tzset` is not an exception. `libc` declares it only for Windows, so it comes
 from the `linux` unit.
-
-<!-- i18n:skip-end -->

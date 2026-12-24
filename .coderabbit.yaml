@@ -47,7 +47,6 @@ reviews:
   auto_apply_labels: false
   auto_assign_reviewers: true
   path_filters:
-    - "!docs/po/messages.pot"
     - "!.sqlx/**"
   auto_review:
     auto_pause_after_reviewed_commits: 5
@@ -74,7 +73,7 @@ reviews:
         instructions: >
           Apply Documentation freshness in REVIEW.md (and nested REVIEW.md
           files). Warn when docs are stale, or when a new user/contributor-facing
-          feature lacks matching docs/src coverage (and SUMMARY/POT where
+          feature lacks matching docs/src coverage (and navigation.json where
           required), unless the PR justifies skipping.
 chat: {}
 knowledge_base:

@@ -1,0 +1,171 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/companion.md
+msgid "Companion"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Companion lets you manage Cadmus from a browser."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Open the top menu and tap **Companion**. Cadmus opens the Companion view. It shows a QR Code, the web address of the Companion page, and a 6-digit code. Scan the QR Code on a device that can scan it to open the page."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The device has to join the same Wi-Fi network as the Kobo."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Several wrong codes in a row close the Companion view and turn Companion off. Open Companion again to get a new code."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "When Companion starts or resumes with the battery at 20% or more, the e-reader does not go to sleep by itself. This is a decision made at start or resume, not a threshold that is checked continuously: a device that starts below 20% keeps no sleep lease even if the battery later rises, and one that started at 20% or more keeps its lease if the battery later falls. On a lower battery, Companion still runs, but the e-reader may go to sleep by itself. The Companion view says which. Pressing the power button, closing the cover, or choosing **Suspend** from the menu still puts it to sleep. The Companion view stays open while the e-reader sleeps, and after it wakes, Companion comes back with the same code. If it cannot reconnect, the view closes."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Logs"
+msgstr "Logs"
+
+#: docs/src/companion.md
+msgid "Open the **Logs** page from the Companion page to read the Cadmus logs on your e-reader from the browser."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![The Logs page listing the Current run and older runs](screenshots/companion-logs-list.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The page lists the logs with the Current run first, then older runs newest first, and then the Launcher logs. The run that is going now is marked as the Current run. Open a log to read it."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![A log open in the viewer, with level colours and target pills](screenshots/companion-logs-viewer.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Tap **Show entry** under a line to see its full JSON record."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![An expanded log entry showing its JSON fields](screenshots/companion-logs-entry.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "How to download logs"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Tick one or more logs in the list and tap **Download**. Cadmus packs them into one `.zip` file, which your device saves. The file is not encrypted, so share it only with people you trust."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![Downloading selected logs, with progress and a Cancel button](screenshots/companion-logs-download.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "OTA update"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Open **OTA update** in Companion to install an update on the e-reader."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The page shows the version installed on the e-reader, the Stable release, the Main branch, and the 10 most recently updated open Pull requests. Each shows where its Build stands:"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Status"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Meaning"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**Ready**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Build is finished and can be installed"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**Building**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Build is running, with the steps done out of the total"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**Waiting to build**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Kobo build has not started yet"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**Failed**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Build failed; open the Pull request to see why"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**No Build**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Nothing builds this commit, for example a docs-only change"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "**Expired**"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Build is more than 7 days old"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Tap **Load more** for older Pull requests, or look one up by its number. A Pull request that was closed without merging can still be installed while its Build is ready. Once a Pull request is merged, install the Main branch Build instead: it contains the merged change."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "The Stable release installs without signing in. The Main branch and Pull requests need a GitHub sign-in. The page shows a code and opens GitHub; sign in and approve the request. The e-reader waits for the approval, so you can leave the page while you are on GitHub and come back to it."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![The OTA update page listing Builds](screenshots/companion-ota-list.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Tap **Install** next to the Build you want, then confirm. A Pull request from someone else's fork gets a warning, because its Build runs code that fork's author wrote."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "![The confirmation box naming the Build](screenshots/companion-ota-confirm.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Installing hands the Build to the e-reader. Companion closes, the Kobo's own update screen takes over and downloads that Build, and the e-reader reboots when it is done. Follow the progress on the e-reader; the Companion page shows **Continue on your device**. The rest works as described in [OTA updates](installation/ota.md)."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Builds stay on GitHub for 7 days. An older Pull request shows **Expired** until someone pushes to it again."
+msgstr ""

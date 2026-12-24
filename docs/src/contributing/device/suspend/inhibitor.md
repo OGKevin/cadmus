@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Inhibitor
 
 Named leases that keep Cadmus, and on Linux the kernel, from interrupting work.
@@ -41,5 +39,3 @@ There is one hardware LED, shared through
 <a href="/api/cadmus_core/device/leds/struct.StatusLed.html">`StatusLed`</a>.
 What users see is in
 [Soft Suspend § Status LED](../../../soft-suspend.md#status-led-indicator).
-
-<!-- i18n:skip-end -->

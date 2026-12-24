@@ -1,0 +1,67 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/ui/filechooser.md
+msgid "File Chooser"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "The file chooser helps you pick files or folders. It appears when you need to select a file or folder. e.g to pick a screen saver."
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "![File chooser](./screenshots/filechooser.png)"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "How It Works"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "The file chooser has three main parts:"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "**Top Bar** - Shows what you're selecting (\"Select File\", \"Select Folder\", etc.) and a close button"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "**Navigation Bar** - Shows folders you can tap to browse deeper"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "**File List** - Shows files in the current folder (or a special \"Select this folder\" option)"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "Navigation"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "Tap any folder name in the navigation bar to open it. The bar expands automatically if there are many folders. Tap and drag the separator line below the folders to resize the navigation area."
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "Selection Modes"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "The file chooser adapts based on what you need:"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "File selection mode"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "Folder selection mode"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "File or folder selection mode"
+msgstr ""
+
+#: docs/src/ui/filechooser.md
+msgid "The title will indicate the mode."
+msgstr ""

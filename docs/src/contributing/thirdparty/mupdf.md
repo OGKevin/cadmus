@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # MuPDF
 
@@ -12,5 +11,3 @@ builds use the native patch profile. Patch tables and WebP provenance are
 maintained in the repository README below.
 
 {{#include ../../../../build-scripts/mupdf/README.md:2:}}
-
-<!-- i18n:skip-end -->

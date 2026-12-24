@@ -12,7 +12,9 @@ fn main() {
         build_deps::openapi::write_generated_protos(&root, &out).expect("write generated protos");
     write_if_changed(
         &out.join("locale_impls.rs"),
-        locale_impls_rust(&root.join("docs/po")).as_bytes(),
+        locale_impls_rust(&root.join("website/messages"))
+            .expect("generate locale_impls.rs")
+            .as_bytes(),
     )
     .expect("write locale_impls.rs");
 
@@ -31,7 +33,7 @@ fn main() {
 
     build_deps::openapi::write_openapi(&root, &out, &files).expect("generate openapi document");
 
-    println!("cargo:rerun-if-changed=../../docs/po");
+    println!("cargo:rerun-if-changed=../../website/messages");
     println!("cargo:rerun-if-changed=../../proto");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
     println!("cargo:rerun-if-changed=../../devenv.nix");

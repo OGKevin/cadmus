@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Code Style and Linting
 
@@ -149,5 +148,3 @@ Inline review comments are posted by matching `*-report.yml` workflows on
 check when findings remain; report jobs post with `-filter-mode=added` so only
 lines changed in the PR are flagged. Running `treefmt` locally before pushing
 will catch everything.
-
-<!-- i18n:skip-end -->

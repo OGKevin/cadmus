@@ -1,0 +1,67 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/installation/uninstall.md
+msgid "Uninstalling Cadmus"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "To remove Cadmus from your Kobo:"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Connect your Kobo to your computer via USB."
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Delete the Cadmus folder from `.adds`:"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Build"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Folder to delete"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Stable"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "`/mnt/onboard/.adds/cadmus`"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Test"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "`/mnt/onboard/.adds/cadmus-tst`"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "If you installed a package that included NickelMenu, delete the Cadmus menu entry too:"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "NickelMenu entry to delete"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "`/mnt/onboard/.adds/nm/cadmus`"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "`/mnt/onboard/.adds/nm/cadmus-tst`"
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "Eject the device and disconnect the USB cable."
+msgstr ""
+
+#: docs/src/installation/uninstall.md
+msgid "[!NOTE] If you no longer need NickelMenu at all, you can remove it separately."
+msgstr ""

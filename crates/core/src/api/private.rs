@@ -56,6 +56,7 @@ pub(super) async fn start(hub: &Hub, context: &mut AppContext) {
             listener,
             serve::ListenConfig {
                 token: None,
+                locale: cadmus_api_proto::cadmus::api::shared::v1::Locale::LOCALE_EN,
                 site_root: None,
                 scope: serve::Scope::Internal,
                 file_root,

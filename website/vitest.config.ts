@@ -32,6 +32,18 @@ function chromiumExecutablePath(): string | undefined {
 const executablePath = chromiumExecutablePath();
 
 export default defineConfig({
+  optimizeDeps: {
+    include: [
+      "@cloudflare/kumo",
+      "@cloudflare/kumo/components/dropdown",
+      "@cloudflare/kumo/components/sidebar",
+      "fumadocs-core/utils/hast-to-jsx",
+      "fumadocs-ui/mdx",
+      "remark",
+      "remark-gfm",
+      "remark-rehype",
+    ],
+  },
   define: {
     __STORYBOOK_VISUAL__: JSON.stringify(process.env.STORYBOOK_VISUAL === "1"),
   },

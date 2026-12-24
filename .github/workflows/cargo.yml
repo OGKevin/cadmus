@@ -37,7 +37,7 @@ jobs:
             cargo:
               - '**/*.rs'
               - 'crates/core/i18n/**'
-              - 'docs/po/**'
+              - 'website/messages/**'
               - 'proto/**'
               - 'Cargo.*'
               - '**/Cargo.*'
@@ -58,6 +58,11 @@ jobs:
               - 'thirdparty/**'
             docs-epub:
               - 'docs/**'
+              - 'website/**'
+              - 'CHANGELOG.md'
+              - 'build-scripts/**/*.md'
+              - 'contrib/Settings-sample.toml'
+              - 'crates/core/tests/encryption_examples/**'
               - 'package.json'
               - 'package-lock.json'
               - '.github/actions/build-docs-epub/**'
@@ -173,6 +178,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           rust-cachekey: ${{ steps.rust-toolchain.outputs.cachekey }}
+      - name: Test documentation EPUB
+        run: npm run test:epub
+        working-directory: website
 
   cache-warmup:
     needs: [changes, build-docs-epub, build-cadmuscli]

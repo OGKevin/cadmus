@@ -1,0 +1,1227 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/ui/keyboard.md
+msgid "Keyboard"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "The on-screen keyboard lets you type text for searches, dictionary lookups, and other input fields."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Basics"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**Lock modifier keys** — Tap _ALT_ or _SHIFT_ twice to lock them on."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**Combine key (CMB)** — Press _CMB_ followed by two keys to type accented or special characters (see [Combination Sequences](#combination-sequences) below). For example, `CMB o e` produces _œ_."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**Delete / motion keys** — Tap and hold to act on whole words instead of individual characters."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**Keyboard layouts** — Tap and hold the space bar to switch layouts."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Inputting Accented Characters"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Cadmus supports these through **combination sequences** using the _CMB_ key. See [Combination Sequences](#combination-sequences)."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "How to type an accented character"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Press the **CMB** key."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Press the **base letter** (e.g. `e`)."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Press the **accent modifier** (e.g. `'` for acute)."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Example: `CMB e '` produces **é**."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Combination Sequences"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Press _CMB_ followed by the two keys listed below to produce the corresponding character."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Keys"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Result"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "á"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Á"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "à"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "À"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "é"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`E '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "É"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "è"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`E `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "È"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`i '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "í"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`I '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Í"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`i `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ì"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`I `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ì"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ó"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ó"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ò"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ò"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`u '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ú"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`U '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ú"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`u `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ù"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`U `` `"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ù"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`y '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ý"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`Y '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ý"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`u \"`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ű"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`U \"`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ű"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "â"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Â"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o \"`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ő"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O \"`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ő"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ê"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`E ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ê"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ä"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ä"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`i ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "î"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`I ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Î"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ë"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`E :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ë"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ô"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ô"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`i :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ï"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`I :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ï"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`u ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "û"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`U ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Û"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ö"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ö"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`w ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ŵ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`W ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ŵ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`u :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ü"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`U :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ü"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`y ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ŷ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`Y ^`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ŷ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`y :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ÿ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ã"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ã"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`c ,`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ç"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`C ,`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ç"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "õ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Õ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`c '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ć"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`C '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ć"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`n ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ñ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`N ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ñ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`z '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ź"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`Z '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ź"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a ;`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ą"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A ;`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ą"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`s '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ś"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`S '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ś"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e ;`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ę"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`E ;`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ę"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`n '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ń"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`N '`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ń"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`z .`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ż"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`Z .`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ż"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`t h`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "þ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`T h`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Þ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a o`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "å"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A o`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Å"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`l /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ł"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`L /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ł"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`d /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "đ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`D /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Đ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ø"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Ø"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o e`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "œ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`O e`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Œ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a e`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "æ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`A E`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Æ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`s s`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ß"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`S s`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ẞ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`m u`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "µ"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`l -`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "£"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`p p`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¶"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`s o`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "§"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o _`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "º"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`a _`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "ª"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o o`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "°"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`e =`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "€"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o r`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "®"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o c`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "©"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`o p`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "℗"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`t m`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "™"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`] ]`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⟧"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`[ [`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⟦"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`| -`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "†"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`| =`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "‡"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`- ,`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¬"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`~ ~`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "≈"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`< <`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "«"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`> >`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "»"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`! !`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¡"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`? ?`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¿"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`. -`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "·"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`. =`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "•"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`. >`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "›"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`. <`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "‹"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`' 1`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "′"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`' 2`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "″"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`+ -`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "±"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`- :`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "÷"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`< =`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "≤"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`> =`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "≥"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`= /`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "≠"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`% o`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "‰"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`# f`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "♭"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`# n`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "♮"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`# s`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "♯"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 2`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "½"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 3`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅓"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`2 3`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅔"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 4`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¼"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`3 4`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "¾"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 5`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅕"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`2 5`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅖"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`3 5`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅗"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`4 5`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅘"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 6`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅙"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`5 6`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅚"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`1 8`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅛"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`3 8`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅜"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`5 8`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅝"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "`7 8`"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "⅞"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Custom Keyboard Layouts"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "Keyboard layouts are defined as JSON files with the following structure:"
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**name** — Display name shown in the keyboard layouts menu."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**outputs** — List of output keys for each modifier combination (_none_, _shift_, _alt_, _shift+alt_)."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**keys** — Description of each key. Special key names: _Shift_ (_Sft_), _Return_ (_Ret_), _Alternate_ (_Alt_), _Combine_ (_Cmb_), _MoveFwd_ (_MoveF_, _MF_), _MoveBwd_ (_MoveB_, _MB_), _DelFwd_ (_DelF_, _DF_), _DelBwd_ (_DelB_, _DB_), _Space_ (_Spc_). Use _▢_ to mark output keys."
+msgstr ""
+
+#: docs/src/ui/keyboard.md
+msgid "**widths** — Width/height ratio for each key. The key gap ratio is 0.06."
+msgstr ""

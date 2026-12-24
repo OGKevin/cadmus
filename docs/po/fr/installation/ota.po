@@ -1,0 +1,187 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: fr\n"
+
+#: docs/src/installation/ota.md
+msgid "OTA updates"
+msgstr "Mises à jour OTA"
+
+#: docs/src/installation/ota.md
+msgid "Once Cadmus is installed, you can update it wirelessly without connecting to a computer. The OTA (Over-The-Air) feature downloads updates directly from GitHub."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "What you need"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "A WiFi connection"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "At least **20% battery** — Cadmus refuses to start an update below this level (the same floor Kobo firmware uses before installing an update package)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "During an update"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "While Cadmus downloads and installs an update, the **status LED pulses** when one is available. Sleep, power-off, and reboot are blocked until the update finishes, fails, or you cancel the download. See [Soft Suspend](../soft-suspend.md#status-led-indicator) for how this relates to the steady LED used for soft suspend."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Authentication"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Main branch and PR builds require a GitHub account. Stable releases are public and need no authentication."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "The first time you request a main branch or PR build, Cadmus will show a screen with a URL and a short code:"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Go to the URL shown on screen"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Enter the code shown on your device"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Sign in to GitHub and approve the request"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Cadmus detects the approval automatically and starts the download. The token is saved to disk so you won't need to sign in again."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "![ota-pick](./screenshots/ota-pick.png)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "![auth](./screenshots/device-auth.png)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "How to update"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Open **Main Menu → Check for Updates**. You'll see options for where to get the update from:"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Source"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Description"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "**Stable Release**"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Latest official release from GitHub"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "**Main Branch**"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Latest development build (most recent changes)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "**PR Build**"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Test a specific pull request"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "[!NOTE] The _Stable Release_ option is not shown in test builds."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "From Companion"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "With Companion on, open **OTA update** instead. It lists the recent Pull requests with their Build status and hands the Build you pick to the e-reader, which then downloads and installs it as described below. See [Companion → OTA update](../companion.md#ota-update)."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Updating from the main branch"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Select **Main Branch** to get the most recent development build. This includes changes that have been merged but not yet released officially."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process. See [Authentication](#authentication) for details."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "The update downloads from GitHub, installs automatically, and reboots the device to finish."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Before that reboot, Cadmus removes the files it previously installed so the new package can replace them cleanly. Your custom fonts, icons, and other user-added files will be preserved."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Testing a pull request"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Select **PR Build** to try out a specific change before it's released. Enter the PR number when prompted. If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process. See [Authentication](#authentication) for details."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "[!TIP] Find the PR number in the GitHub URL. For example, in `github.com/OGKevin/cadmus/pull/42` the PR number is **42**."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Normal vs test builds"
+msgstr "Version normale vs test"
+
+#: docs/src/installation/ota.md
+msgid "OTA works for both types of builds. The type you're currently using determines what gets installed:"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "**Normal builds** install `KoboRoot.tgz` into `/mnt/onboard/.adds/cadmus`"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "**Test builds** install `KoboRoot-test.tgz` into `/mnt/onboard/.adds/cadmus-tst`"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "See the [available packages](./index.md#available-packages) table for all options."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "First-time setup"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "OTA only works for updating an existing installation. To install Cadmus for the first time, follow the [installation guide](./index.md) or the [test builds guide](./test-builds.md) to copy a KoboRoot file via USB."
+msgstr ""

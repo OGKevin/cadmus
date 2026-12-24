@@ -40,10 +40,11 @@ The compiled binary is written to:
   bundled-asset manifest inputs before it opens. With the slim profile, run:
 
   ```bash
-  cadmuscli docs --mdbook-only
+  cadmuscli docs --epub-only
   cadmuscli download-assets
   cadmuscli download-fonts
   ```
 
-The documentation tools are supplied by devenv. `build-kobo` ensures ARM SQLite
-automatically; a separate `cadmuscli setup --kobo` is optional.
+The `docs` skill covers the required tools and npm dependencies.
+`build-kobo` ensures ARM SQLite automatically; a separate
+`cadmuscli setup --kobo` is optional.

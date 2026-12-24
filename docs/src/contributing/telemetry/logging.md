@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Logging
 
@@ -81,5 +80,3 @@ on top when an endpoint is configured.
 
 - [Tracing](tracing.md)
 - [Profiling](profiling.md)
-
-<!-- i18n:skip-end -->

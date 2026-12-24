@@ -1,29 +1,8 @@
 import { hasLocale } from "next-intl";
 import { getRequestConfig } from "next-intl/server";
-import { routing } from "./routing";
 import enMessages from "../messages/en.json";
-
-type Messages = Record<string, unknown>;
-
-function mergeMessages(base: Messages, override: Messages): Messages {
-  const result: Messages = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    const baseValue = base[key];
-    if (
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      baseValue !== null &&
-      typeof baseValue === "object" &&
-      !Array.isArray(baseValue)
-    ) {
-      result[key] = mergeMessages(baseValue as Messages, value as Messages);
-    } else {
-      result[key] = value;
-    }
-  }
-  return result;
-}
+import { mergeMessages } from "./merge.ts";
+import { routing } from "./routing";
 
 export default getRequestConfig(async ({ requestLocale }) => {
   const requested = await requestLocale;

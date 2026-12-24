@@ -17,7 +17,7 @@ use cadmus::api::shared::v1::Locale;
 
 /// Site directory for a [`Locale`] (`en`, `fr`, `pt-BR`).
 ///
-/// The mapping is generated at build time from the `docs/po/*.po` stems, the
+/// The mapping is generated at build time from the `website/messages/*.json` stems, the
 /// same names the site directories use, so a region or script subtag keeps its
 /// exact case. `LOCALE_UNSPECIFIED` maps to `en`.
 pub fn locale_dir(locale: Locale) -> String {

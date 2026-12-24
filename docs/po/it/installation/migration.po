@@ -1,0 +1,259 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/migration.md
+msgid "Migrating from Plato"
+msgstr "Migrazione da Plato"
+
+#: docs/src/installation/migration.md
+msgid "Cadmus is a fork of Plato and uses the same `Settings.toml` format, so migrating is mostly a matter of copying your settings file across."
+msgstr "Cadmus è una fork di Plato e utilizza lo stesso formato `Settings.toml`, quindi la migrazione è per lo più una questione di copiare il file delle impostazioni attraverso."
+
+#: docs/src/installation/migration.md
+msgid "Copy your settings"
+msgstr "Copia le tue impostazioni"
+
+#: docs/src/installation/migration.md
+msgid "Build"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Plato settings"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Cadmus settings"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Stable"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/plato/Settings.toml`"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus/Settings.toml`"
+msgstr "`/mnt/onboard/.adds/cadmus/Settings.toml`"
+
+#: docs/src/installation/migration.md
+msgid "Test"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus-tst/Settings.toml`"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Copy the file as-is into the Cadmus folder so it is named `Settings.toml` (for example, `/mnt/onboard/.adds/cadmus/Settings.toml` or `/mnt/onboard/.adds/cadmus-tst/Settings.toml`). The `[[libraries]]` section is the most important part, it tells Cadmus where your books live and drives the reading-progress import on first launch. On first launch, Cadmus will move this file into its `Settings/` folder automatically."
+msgstr "Copia il file come è nella cartella Cadmus quindi è chiamato `Settings.toml` (per esempio, `/mnt/onboard/.adds/cadmus/Settings.toml` o `/mnt/onboard/.adds/cadmus-tst/Settings.toml`). La sezione `[[libraries]]` è la parte più importante, racconta a Cadmus dove vivono i tuoi libri e guida l'importazione di reading-progress al primo lancio. Al primo lancio, Cadmus sposterà automaticamente questo file nella sua cartella `Settings/`."
+
+#: docs/src/installation/migration.md
+msgid "[!NOTE] If your SD card is already inserted when you upgrade, Cadmus automatically moves your settings, logs, and dictionaries to `/mnt/sd/.cadmus/` (or `/mnt/sd/.cadmus-tst/` for test builds) on the next boot."
+msgstr "[!NOTE] Se la tua scheda SD è già inserita durante l'aggiornamento, Cadmus sposta automaticamente le impostazioni, i registri e i dizionari in `/mnt/sd/. admus/` (o `/mnt/sd/.cadmus-tst/` per le build di test) all'avvio successivo."
+
+#: docs/src/installation/migration.md
+msgid "[!NOTE] If you insert an SD card **after** Cadmus has already run, the automatic migration will not run. You will need to copy your data manually — see [Moving data to an SD card](#moving-data-to-an-sd-card) below."
+msgstr "[!NOTE] Se inserisci una scheda SD **dopo** Cadmus è già in esecuzione, la migrazione automatica non verrà eseguita. Dovrai copiare manualmente i tuoi dati — vedi [Spostare i dati su una scheda SD](#moving-data-to-an-sd-card) qui sotto."
+
+#: docs/src/installation/migration.md
+msgid "[!IMPORTANT] Make sure each `[[libraries]]` entry has the correct `path` and `name`. If a path doesn't match what's on disk, Cadmus skips that library's import."
+msgstr "[!IMPORTANT] Assicurati che ogni voce `[[libraries]]` abbia la corretta `path` e `name`. Se un percorso non corrisponde a quello che c'è sul disco, Cadmus salta l'importazione di quella libreria."
+
+#: docs/src/installation/migration.md
+msgid "What happens on first launch"
+msgstr "Cosa accade al primo avvio"
+
+#: docs/src/installation/migration.md
+msgid "When Cadmus starts for the first time it automatically imports your data from each library listed in settings:"
+msgstr "Quando Cadmus inizia per la prima volta importa automaticamente i tuoi dati da ogni libreria elencata nelle impostazioni:"
+
+#: docs/src/installation/migration.md
+msgid "Source"
+msgstr "Sorgente"
+
+#: docs/src/installation/migration.md
+msgid "What's imported"
+msgstr "Cosa ha importato"
+
+#: docs/src/installation/migration.md
+msgid "`.metadata.json`"
+msgstr "`.metadata.json`"
+
+#: docs/src/installation/migration.md
+msgid "Book metadata (title, author, …) and reading progress"
+msgstr "Metadati del libro (titolo, autore, …) e progressi di lettura"
+
+#: docs/src/installation/migration.md
+msgid "`.reading-states/<fp>.json`"
+msgstr "`.reading-states/<fp>.json`"
+
+#: docs/src/installation/migration.md
+msgid "Reading progress for books not already covered by the above"
+msgstr "Reading progress for books not already covered by the above"
+
+#: docs/src/installation/migration.md
+msgid "Both database mode and filesystem mode libraries are handled. Cadmus reads `.reading-states/` in all cases, so current page, bookmarks, and annotations carry over regardless of which mode you used in Plato."
+msgstr "Sono gestite sia la modalità database che le librerie in modalità filesystem. Cadmus legge `. eading-states/` in tutti i casi, quindi la pagina corrente, i segnalibri e le annotazioni riportano indipendentemente dalla modalità usata in Platone."
+
+#: docs/src/installation/migration.md
+msgid "[!NOTE] The original `.metadata.json` and `.reading-states/` files are not modified or deleted during import. Once you have confirmed everything looks right in Cadmus, you can safely delete them. Keeping these files means your Plato progress remains intact. If you decide to go back to Plato, you can do so without losing your original Plato reading states. Though keep in mind that any progress you make in Cadmus will not sync back to Plato."
+msgstr "[!NOTE] I file `.metadata.json` e `.reading-states/` originali non vengono modificati o eliminati durante l'importazione. Una volta che hai confermato tutto sembra giusto in Cadmus, è possibile eliminarli in modo sicuro. Mantenere questi file significa che il vostro progresso Platone rimane intatto. Se decidi di tornare a Platone, puoi farlo senza perdere i tuoi stati originali di lettura Platone. Anche se tieni presente che qualsiasi progresso compiuto in Cadmus non verrà sincronizzato con Platone."
+
+#: docs/src/installation/migration.md
+msgid "[!NOTE] Cadmus also removes the `.thumbnail-previews/` folder and regenerates thumbnails itself."
+msgstr "[!NOTE] Cadmus rimuove anche la cartella `.thumbnail-previews/` e rigenera le miniature stesse."
+
+#: docs/src/installation/migration.md
+msgid "Library hooks"
+msgstr "Collegamenti Libreria"
+
+#: docs/src/installation/migration.md
+msgid "Plato library hooks that emit `{\"type\": \"setWifi\", \"enable\": …}` are not supported in Cadmus. WiFi control for plugins will return with the plugin system ([#423](https://github.com/OGKevin/cadmus/issues/423))."
+msgstr "I collegamenti della libreria Plato che emettono `{\"type\": \"setWifi\", \"enable\": …}` non sono supportati in Cadmus. Il controllo WiFi per i plugin tornerà con il sistema plugin ([\\#423](https://github.com/OGKevin/cadmus/issues/423))."
+
+#: docs/src/installation/migration.md
+msgid "Re-running the import"
+msgstr "Riesegue l'importazione"
+
+#: docs/src/installation/migration.md
+msgid "If the import went wrong (for example, the library path was incorrect in settings), you can start it fresh:"
+msgstr "Se l'importazione è andata storta (per esempio, il percorso della libreria non era corretto nelle impostazioni), puoi avviarla nuovamente:"
+
+#: docs/src/installation/migration.md
+msgid "Delete the Cadmus SQLite database:"
+msgstr "Eliminare il database Cadmus SQLite:"
+
+#: docs/src/installation/migration.md
+msgid "Database path (with SD card)"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Database path (without SD card)"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus/cadmus.sqlite`"
+msgstr "`/mnt/sd/.cadmus/cadmus.sqlite`"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus/cadmus.sqlite`"
+msgstr "`/mnt/onboard/.adds/cadmus/cadmus.sqlite`"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus-tst/cadmus.sqlite`"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus-tst/cadmus.sqlite`"
+msgstr ""
+
+#: docs/src/installation/migration.md
+msgid "Restart Cadmus — the import will run again from scratch."
+msgstr "Riavvia Cadmus — l'importazione verrà eseguita di nuovo da zero."
+
+#: docs/src/installation/migration.md
+msgid "If something still looks wrong after re-running, check the logs for details. See [Troubleshooting](../troubleshooting/index.md) for where to find them."
+msgstr "Se qualcosa sembra ancora sbagliato dopo la riesecuzione, controlla i log per i dettagli. Vedi [Troubleshooting](../troubleshooting/index.md) per dove trovarli."
+
+#: docs/src/installation/migration.md
+msgid "Moving data to an SD card"
+msgstr "Spostamento dati in una scheda SD"
+
+#: docs/src/installation/migration.md
+msgid "If you insert an SD card after Cadmus has already run, you need to move your data manually. Cadmus will use the SD card for new data once it detects the card, but your existing files stay in internal storage until you move them."
+msgstr "Se si inserisce una scheda SD dopo che Cadmus è già in esecuzione, è necessario spostare i dati manualmente. Cadmus utilizzerà la scheda SD per nuovi dati una volta che rileva la scheda, ma i file esistenti rimangono nella memoria interna fino a quando non li sposti."
+
+#: docs/src/installation/migration.md
+msgid "[!CAUTION] Do these operations while Cadmus is not running!"
+msgstr "[!CAUTION] Fai queste operazioni mentre Cadmus non è in esecuzione!"
+
+#: docs/src/installation/migration.md
+msgid "In other words, do this while the Nickel/KOReader/etc is running."
+msgstr "In altre parole, farlo mentre il Nickel/KOReader/ecc è in esecuzione."
+
+#: docs/src/installation/migration.md
+msgid "Connect your Kobo to your computer"
+msgstr "Collega il Kobo al computer"
+
+#: docs/src/installation/migration.md
+msgid "Copy the following from internal storage to the SD card:"
+msgstr "Copia dalla memoria interna alla scheda SD:"
+
+#: docs/src/installation/migration.md
+msgid "What to move"
+msgstr "Cosa spostare"
+
+#: docs/src/installation/migration.md
+msgid "From (internal)"
+msgstr "Da (interno)"
+
+#: docs/src/installation/migration.md
+msgid "To (SD card)"
+msgstr "A (scheda SD)"
+
+#: docs/src/installation/migration.md
+msgid "Settings directory"
+msgstr "Cartella impostazioni"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus/Settings/`"
+msgstr "`/mnt/onboard/.adds/cadmus/Settings/`"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus/Settings/`"
+msgstr "`/mnt/sd/.cadmus/Settings/`"
+
+#: docs/src/installation/migration.md
+msgid "Settings file"
+msgstr "File delle impostazioni"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus/Settings.toml`"
+msgstr "`/mnt/sd/.cadmus/Settings.toml`"
+
+#: docs/src/installation/migration.md
+msgid "Logs"
+msgstr "Logs"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus/logs/`"
+msgstr "`/mnt/onboard/.adds/cadmus/logs/`"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus/logs/`"
+msgstr "`/mnt/sd/.cadmus/logs/`"
+
+#: docs/src/installation/migration.md
+msgid "Dictionaries"
+msgstr "Dizionari"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/onboard/.adds/cadmus/dictionaries/`"
+msgstr "`/mnt/onboard/.adds/cadmus/dictionaries/`"
+
+#: docs/src/installation/migration.md
+msgid "`/mnt/sd/.cadmus/dictionaries/`"
+msgstr "`/mnt/sd/.cadmus/dictionaries/`"
+
+#: docs/src/installation/migration.md
+msgid "Database"
+msgstr "Database"
+
+#: docs/src/installation/migration.md
+msgid "[!NOTE] Use the test paths (`cadmus-tst` / `.cadmus-tst`) if you are on a test build."
+msgstr "[!NOTE] Usa i percorsi di test (`cadmus-tst` / `.cadmus-tst`) se sei su una build di test."
+
+#: docs/src/installation/migration.md
+msgid "Restart Cadmus. It will pick up the files from the SD card automatically."
+msgstr "Riavvia Cadmus. Riceverà automaticamente i file dalla scheda SD."

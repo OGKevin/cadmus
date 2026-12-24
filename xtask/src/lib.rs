@@ -36,7 +36,7 @@
 //! | [`build-libs`](tasks::build_libs) | Build missing native libraries for the host and Kobo |
 //! | [`sqlx_prepare`](tasks::sqlx_prepare) | Rebuild `.sqlx/` from a temporary database |
 //! | [`list-devices`](tasks::list_devices) | List Cadmus devices on the LAN via mDNS |
-//! | [`ci`](tasks::ci) | CI-specific setup tasks (e.g. `install-doc-tools`) |
+//! | [`ci`](tasks::ci) | CI-specific tasks (matrix, clippy report) |
 //! | [`completions`](tasks::completions) | Emit shell completion scripts |
 //!
 //! ## Design
@@ -79,7 +79,7 @@ pub enum Command {
     BuildLibs,
     /// Package a KoboRoot.tgz ready for device installation.
     Bundle(BundleArgs),
-    /// CI-specific setup tasks (install-doc-tools, etc.).
+    /// CI-specific tasks (matrix, clippy report).
     Ci(CiArgs),
     /// Run cargo clippy across the full feature matrix.
     Clippy(ClippyArgs),
@@ -89,7 +89,7 @@ pub enum Command {
     CopyFromMain,
     /// Assemble the Kobo distribution directory from build outputs.
     Dist(DistArgs),
-    /// Build the full documentation website (mdBook + cargo doc + Next.js).
+    /// Build the full documentation website (EPUB + cargo doc + Storybook + Next.js).
     Docs(DocsArgs),
     /// Download static asset directories from the latest GitHub release.
     DownloadAssets,

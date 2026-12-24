@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Companion
 
@@ -10,5 +9,3 @@ is open (`crates/core/src/api/`).
 | [Logs](logs.md)                         | Log listing, reads, summaries, and the zip bundle      |
 | [Connection watch](connection-watch.md) | The Status service, Keep-alive and Goodbye             |
 | [OTA](ota.md)                           | Build listing, sign-in, and the hand-off to the device |
-
-<!-- i18n:skip-end -->

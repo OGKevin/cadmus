@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # 0002: PIN-free Connection watch on the Companion listener
 
@@ -52,5 +51,3 @@ idle timeout of the listener.
   doubles what has to stay in sync.
 - **Reuse the Logs stream for reachability.** Rejected: Logs needs the PIN, and
   a PIN-free page must learn the state before it has one.
-
-<!-- i18n:skip-end -->

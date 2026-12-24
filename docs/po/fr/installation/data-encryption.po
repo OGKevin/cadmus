@@ -1,0 +1,47 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: fr\n"
+
+#: docs/src/installation/data-encryption.md
+msgid "Data encryption"
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "Cadmus encrypts sensitive data it stores on your Kobo."
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "What is encrypted"
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "Cadmus encrypts sensitive data before writing it to its database. For example, when you sign in to GitHub to download a main branch or PR build, Cadmus keeps that sign-in encrypted. See [OTA updates](./ota.md#authentication) for when the sign-in is needed."
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "Where the key lives"
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "The key that unlocks the encrypted data stays on your Kobo, in a root-only file under `/etc/cadmus` on the system partition. It is not on the storage you see over USB."
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "This means sensitive data stored in your database cannot be read from a computer, unless someone also extracts the key from your Kobo."
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "Limits"
+msgstr ""
+
+#: docs/src/installation/data-encryption.md
+msgid "Anyone with root access on your Kobo can read the key, so this protects copies of your data. It does not protect a Kobo that is in someone else's hands."
+msgstr ""

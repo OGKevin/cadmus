@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Suspend
 
 Cadmus sleeps in two ways:
@@ -30,5 +28,3 @@ To keep the device awake for a piece of work, take an
 The phases, functions, and deferral rules are documented in the
 <a href="/api/cadmus_core/device/suspend/index.html">`device::suspend`</a> API
 docs. User-facing behaviour is in [Soft Suspend](../../../soft-suspend.md).
-
-<!-- i18n:skip-end -->

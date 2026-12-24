@@ -1,0 +1,199 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/installation/index.md
+msgid "Installation"
+msgstr "Installazioni"
+
+#: docs/src/installation/index.md
+msgid "Cadmus comes in different packages. Pick the one that matches your needs."
+msgstr "Cadmus è disponibile in diversi pacchetti. Scegli quello che corrisponde alle tue esigenze."
+
+#: docs/src/installation/index.md
+msgid "Available packages"
+msgstr "Pacchetti disponibili"
+
+#: docs/src/installation/index.md
+msgid "Package"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "What's included"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Installs to"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`KoboRoot.tgz`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Cadmus only"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`/mnt/onboard/.adds/cadmus`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`KoboRoot-nm.tgz`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Cadmus + NickelMenu"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`KoboRoot-test.tgz`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Test build only"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`/mnt/onboard/.adds/cadmus-tst`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "`KoboRoot-nm-test.tgz`"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Test build + NickelMenu"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Which one should I pick?"
+msgstr "Quale dovrei scegliere?"
+
+#: docs/src/installation/index.md
+msgid "**Normal installs**: Use `KoboRoot.tgz` or `KoboRoot-nm.tgz`"
+msgstr "**Installazione normale**: Usa `KoboRoot.tgz` o `KoboRoot-nm.tgz`"
+
+#: docs/src/installation/index.md
+msgid "**If you use NickelMenu**: Pick a package that includes it (`-nm` versions)"
+msgstr "**Se usi NickelMenu**: Scegli un pacchetto che lo includa (versioni `-nm`)"
+
+#: docs/src/installation/index.md
+msgid "**Testing a new feature**: Use test packages (`-test` versions) for trying out changes that haven't been released yet"
+msgstr "**Testa una nuova funzione**: Usa i pacchetti di test (versioni `-test`) per provare le modifiche che non sono state ancora rilasciate"
+
+#: docs/src/installation/index.md
+msgid "Automated install via browser"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "The easiest way to install Cadmus is with the [KoboPatch Web UI](https://kp.nicoverbruggen.be/). It's a browser-based installer that does everything for you."
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "**On your computer:** Open [KoboPatch Web UI](https://kp.nicoverbruggen.be/) in Chrome, Edge, or Opera."
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Follow the steps on the website and choose **Cadmus** as the app to install."
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "[!NOTE] Other browsers can't write directly to your Kobo, but KoboPatch Web UI can still build a ZIP file you can copy over yourself. See [Manual install](#manual-install) if you prefer to install manually."
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Manual install"
+msgstr ""
+
+#: docs/src/installation/index.md
+msgid "Go to the [latest release](https://github.com/OGKevin/cadmus/releases/latest)."
+msgstr "Vai alla [ultima versione](https://github.com/OGKevin/cadmus/releases/latest)."
+
+#: docs/src/installation/index.md
+msgid "Download the package you want from the table above."
+msgstr "Scarica il pacchetto che vuoi dalla tabella qui sopra."
+
+#: docs/src/installation/index.md
+msgid "Connect your Kobo to your computer via USB."
+msgstr "Collega il tuo Kobo al tuo computer tramite USB."
+
+#: docs/src/installation/index.md
+msgid "Rename the downloaded file to `KoboRoot.tgz`."
+msgstr "Rinomina il file scaricato in `KoboRoot.tgz`."
+
+#: docs/src/installation/index.md
+msgid "Copy that renamed file to `/mnt/onboard/.kobo/KoboRoot.tgz` on the device."
+msgstr "Copia questo file rinominato in `/mnt/onboard/.kobo/KoboRoot.tgz` sul dispositivo."
+
+#: docs/src/installation/index.md
+msgid "Eject the device and reboot."
+msgstr "Espelli il dispositivo e riavvia."
+
+#: docs/src/installation/index.md
+msgid "[!NOTE] You must rename the file to `KoboRoot.tgz` before copying it to your Kobo. For example, `KoboRoot-nm.tgz` and `KoboRoot-test.tgz` will not install until you rename them."
+msgstr "[!NOTE] Devi rinominare il file in `KoboRoot.tgz` prima di copiarlo nel tuo Kobo. Ad esempio, `KoboRoot-nm.tgz` e `KoboRoot-test.tgz` non installeranno finché non li rinominerai."
+
+#: docs/src/installation/index.md
+msgid "Updating"
+msgstr "Aggiornamento"
+
+#: docs/src/installation/index.md
+msgid "There are two ways to update Cadmus once it's installed."
+msgstr "Ci sono due modi per aggiornare Cadmus una volta che è installato."
+
+#: docs/src/installation/index.md
+msgid "Wirelessly (OTA)"
+msgstr "Wireless (OTA)"
+
+#: docs/src/installation/index.md
+msgid "The easiest way — no computer needed, just WiFi. Open **Main Menu → Check for Updates** and follow the prompts. See [OTA updates](./ota.md) for details."
+msgstr "Il modo più semplice — nessun computer necessario, solo WiFi. Apri **Menu principale → Controlla gli aggiornamenti** e segui i suggerimenti. Vedi [OTA updates](./ota.md) per i dettagli."
+
+#: docs/src/installation/index.md
+msgid "Via USB"
+msgstr "Via USB"
+
+#: docs/src/installation/index.md
+msgid "You can also update by copying a new package over USB, the same way you did the first-time install."
+msgstr "È inoltre possibile aggiornare copiando un nuovo pacchetto su USB, allo stesso modo in cui è stata effettuata la prima installazione."
+
+#: docs/src/installation/index.md
+msgid "When Cadmus asks \"Share storage via USB?\", tap **Share**."
+msgstr "Quando Cadmus chiede \"Condividi lo storage tramite USB?\", tocca **Condividi**."
+
+#: docs/src/installation/index.md
+msgid "Download the package you want from the [latest release](https://github.com/OGKevin/cadmus/releases/latest)."
+msgstr "Vai alla [ultima versione](https://github.com/OGKevin/cadmus/releases/latest)."
+
+#: docs/src/installation/index.md
+msgid "Copy it to `/mnt/onboard/.kobo/KoboRoot.tgz` on your Kobo."
+msgstr "Copia il file `/mnt/onboard/.kobo/KoboRoot.tgz` sul tuo Kobo."
+
+#: docs/src/installation/index.md
+msgid "Eject and disconnect the USB cable."
+msgstr "Espelli e scollega il cavo USB."
+
+#: docs/src/installation/index.md
+msgid "[!NOTE] Always name the file `KoboRoot.tgz` on the device, regardless of which package you downloaded (e.g. `KoboRoot-nm.tgz` must be renamed)."
+msgstr "[!NOTE] Nome sempre del file `KoboRoot.tgz` sul dispositivo, indipendentemente dal pacchetto che hai scaricato (ad es. `KoboRoot-nm.tgz` deve essere rinominato)."
+
+#: docs/src/installation/index.md
+msgid "Cadmus detects the file automatically and reboots your Kobo to install the update. You don't need to do anything else."
+msgstr "Cadmus rileva automaticamente il file e riavvia il tuo Kobo per installare l'aggiornamento. Non c'è bisogno di fare altro."
+
+#: docs/src/installation/index.md
+msgid "Uninstalling"
+msgstr "Disinstallazione"
+
+#: docs/src/installation/index.md
+msgid "See [Uninstalling Cadmus](./uninstall.md)."
+msgstr "Vedi [Disinstallare Cadmus](./uninstall.md)."

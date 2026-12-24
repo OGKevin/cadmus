@@ -19,26 +19,18 @@ Open **Main Menu → Settings → General** and turn on **Auto Time**.
 
 You can also enable it manually in your settings file:
 
-<!-- i18n:skip-start -->
-
 ```toml
 auto-time = true
 ```
-
-<!-- i18n:skip-end -->
 
 ## Choosing an NTP server
 
 By default Cadmus uses `time.cloudflare.com`. You can change this under
 **Settings → General → NTP Server**, or in your settings file:
 
-<!-- i18n:skip-start -->
-
 ```toml
 ntp-server = "pool.ntp.org"
 ```
-
-<!-- i18n:skip-end -->
 
 The value is a hostname or IP address. NTP always uses port 123. If the saved
 value is not valid, Cadmus uses `time.cloudflare.com`.

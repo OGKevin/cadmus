@@ -17,7 +17,7 @@ You can run the same filter locally before pushing.
 ## Prerequisites
 
 - `reviewdog` on `PATH` (provided by the devenv shell)
-- Documentation EPUB already built (`cadmuscli docs --mdbook-only`)
+- Documentation EPUB already built (`cadmuscli docs --epub-only`)
 - Native dependencies already built (`cadmuscli setup --host`)
 
 ## Run clippy filtered to your diff

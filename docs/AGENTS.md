@@ -34,17 +34,29 @@ Audience: end users with no technical background, using Cadmus.
 > Information about potential issues that require caution.
 ```
 
-Source: <https://rust-lang.github.io/mdBook/format/markdown.html?highlight=note#admonitions>
+The site renders these blockquotes as callouts.
 
 ## Contributor Docs (`docs/src/contributing/**/*.md`)
 
 Audience: developers and contributors. Technical terminology is appropriate.
 
-Contributor pages are not translated. Wrap the entire page in
-`<!-- i18n:skip-start -->` / `<!-- i18n:skip-end -->` so extraction omits
-them from `docs/po/messages.pot`. POT regeneration is not required for
-changes confined to `docs/src/contributing/**`; see
-[`docs/REVIEW.md`](REVIEW.md).
+Contributor pages are not translated. `docs/src/contributing/**` and
+`docs/src/investigations/**` have no templates or PO files. User-facing pages
+are extracted into per-page POT templates under `docs/po/templates/**` and
+translated in per-page PO files under `docs/po/<locale>/**`. Run
+`cd website && npm run translations:extract` after editing a user-facing page;
+it writes POT templates only and never creates, rewrites or deletes POs. CI
+runs `npm run translations:check` and fails when a template is stale or a PO is
+orphaned. When text moves to another page, copy its translations to that page's
+PO; when a page is renamed, move its PO. Any PO without a matching English page
+fails extraction, check and generation, naming the file and its translation
+count; extraction fails before writing anything. A page with no PO is published
+in English for that locale and generation logs it. The build generates
+translated Markdown into the gitignored `docs/i18n/` directory; untranslated
+strings show English in place. The sync is two-way: a push to `main` or `master` uploads existing
+translation files when translation files changed, then uploads English sources
+and downloads translations, so a hand edit merged in a PR reaches Crowdin after
+merge. See [`docs/REVIEW.md`](REVIEW.md).
 
 ## devenv.nix Documentation Sync
 
@@ -54,17 +66,17 @@ When modifying `devenv.nix`, update docs per the devenv section in
 ## Formatting
 
 - Format and lint Markdown with **rumdl** (via `treefmt`); see `.rumdl.toml`.
-- Docs markdown is excluded from Prettier (`.prettierignore`) to preserve i18n
-  list nesting.
+- Docs Markdown is excluded from Prettier (`.prettierignore`) to preserve
+  Markdown list nesting.
 
 ## API doc links
 
-Cargo-generated API pages are not present in the source tree; they are produced
-during the docs portal build and symlinked into the deployed site at
-`/{locale}/api/cadmus_core/`.
+Cargo-generated API pages are not present in the source tree. `cadmuscli docs`
+generates them under `target/doc/` and links them into the export. They are
+served at `/{locale}/api/cadmus_core/`.
 
-When linking to rustdoc pages from markdown under `docs/src/`, use absolute
-HTML anchors — not relative markdown links:
+When linking to rustdoc pages from Markdown under `docs/src/`, use absolute
+HTML anchors — not relative Markdown links:
 
 ```html
 <a href="/api/cadmus_core/settings/struct.Settings.html">`Settings`</a>
@@ -73,21 +85,22 @@ HTML anchors — not relative markdown links:
 Do **not** use relative paths such as
 `[Settings](../../api/cadmus_core/settings/struct.Settings.html)`. rumdl rule
 MD057 validates relative links against the source filesystem. Cargo-doc output
-is absent there; `cadmuscli docs` generates it under `target/doc/` and symlinks
-it into `website/public/`, not `docs/api/`.
+is absent there; the docs build generates it under `target/doc/` and links it
+into `website/public/_shared/api/`, not `docs/api/`.
 
 Absolute `/api/...` paths are site routes; rumdl skips them by default. Inline
 HTML is allowed because MD033 is disabled globally in `.rumdl.toml`.
 
-Do **not** embed a locale prefix (e.g. `en/`) in markdown links. Two mechanisms
-route them at deploy/runtime:
+Do **not** embed a locale prefix (e.g. `en/`) in Markdown links. Two mechanisms
+route them:
 
 1. **Direct URL access** — `website/public/_redirects` splat rules redirect
-   deep unprefixed paths to `/en/api/...` on Cloudflare Workers. The docs build
-   also symlinks cargo-doc to `website/public/api/` so those paths exist as
-   static files as well.
-2. **In-guide clicks** — [`docs/lang-picker.js`](lang-picker.js) rewrites
-   `a[href^="/api/"]` to `/{locale}/api/...` based on the current guide URL.
+   deep unprefixed paths to `/en/api/...` on Cloudflare Workers. The export
+   also keeps a static copy under `/_shared/api/`.
+2. **In-guide clicks** —
+   [`website/lib/guide/markdown.ts`](../website/lib/guide/markdown.ts) rewrites
+   `/api/...` links to `/{locale}/api/...` while it builds the guide and its
+   search and EPUB data.
 
 Examples in contributor docs:
 

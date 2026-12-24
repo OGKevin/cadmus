@@ -1,5 +1,3 @@
-<!-- i18n:skip-start -->
-
 # Suspend orchestrator
 
 Runs every explicit suspend. The phase machine and function roles are in the
@@ -40,5 +38,3 @@ RTC that fires with no alarm due logs `RTC fired early`; see
   disagree. The kernel does not record who wrote the alarm.
 - IRQ deltas show activity between two samples. That can include activity before
   sleep or after the wake, so they do not prove what caused it.
-
-<!-- i18n:skip-end -->

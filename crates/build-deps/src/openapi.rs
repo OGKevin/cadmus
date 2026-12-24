@@ -26,16 +26,17 @@ pub const OPENAPI_FILE: &str = "openapi.json";
 /// no authentication.
 const INTERNAL_PATH_PREFIX: &str = "/cadmus.api.internal.";
 
-/// Writes the locale proto generated from `docs/po` into `out`, and returns
-/// every proto the API consists of, sorted.
+/// Writes the locale proto generated from `website/messages` into `out`, and
+/// returns every proto the API consists of, sorted.
 ///
 /// `root` is the repository root. Files whose content did not change are left
 /// untouched so their modification times stay stable.
 ///
 /// # Errors
 ///
-/// Returns an error when the proto submodules cannot be initialised or a file
-/// cannot be written.
+/// Returns an error when the proto submodules cannot be initialised, the
+/// messages directory is missing or has no `en.json`, or a file cannot be
+/// written.
 pub fn write_generated_protos(root: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     let proto = root.join("proto");
     if !proto.join("gnostic/openapiv3/annotations.proto").is_file() {
@@ -49,7 +50,7 @@ pub fn write_generated_protos(root: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     let locale = package_dir.join("locale.proto");
     write_if_changed(
         &locale,
-        locale_proto_source(&root.join("docs/po")).as_bytes(),
+        locale_proto_source(&root.join("website/messages"))?.as_bytes(),
     )?;
 
     let mut files = Vec::new();

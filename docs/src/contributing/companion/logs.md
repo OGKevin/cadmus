@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # Companion logs
 
@@ -32,5 +31,3 @@ launcher script's `info.log` and `archive.log` in the install directory.
 
 The RPCs and their messages are defined in
 [`proto/cadmus/api/public/v1/logs.proto`](https://github.com/ogkevin/cadmus/blob/master/proto/cadmus/api/public/v1/logs.proto).
-
-<!-- i18n:skip-end -->

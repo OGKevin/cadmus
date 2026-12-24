@@ -1,4 +1,3 @@
-<!-- i18n:skip-start -->
 
 # SQLite & SQLx
 
@@ -162,15 +161,13 @@ validation.
 
 The primary database types live in the `cadmus_core::db` module:
 
-- <a href="/api/cadmus_core/db/struct.Database">`cadmus_core::db::Database`</a> —
+- <a href="/api/cadmus_core/db/struct.Database.html">`cadmus_core::db::Database`</a> —
   the top-level sync/async bridge that owns the connection pool
-- <a href="/api/cadmus_core/db/migrations/struct.MigrationRunner">`cadmus_core::db::migrations::MigrationRunner`</a> —
+- <a href="/api/cadmus_core/db/migrations/struct.MigrationRunner.html">`cadmus_core::db::migrations::MigrationRunner`</a> —
   executes all pending runtime migrations
-- <a href="/api/cadmus_core/macro.migration">`cadmus_core::migration!`</a> —
+- <a href="/api/cadmus_core/macro.migration.html">`cadmus_core::migration!`</a> —
   macro for declaring one-time runtime migrations
 
 See [Library Database](library-database.md) for how the library subsystem uses
 the database, and [Runtime Migrations](runtime-migrations.md) for how to write
 one-time data migrations.
-
-<!-- i18n:skip-end -->

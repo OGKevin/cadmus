@@ -1,0 +1,83 @@
+#, fuzzy
+msgid ""
+msgstr "Project-Id-Version: PACKAGE VERSION\nReport-Msgid-Bugs-To: \nLast-Translator: FULL NAME <EMAIL@ADDRESS>\nLanguage-Team: LANGUAGE <LL@li.org>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Generator: Translate Toolkit 3.21.4\n"
+
+#: docs/src/ui/settings/index.md
+msgid "Settings"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "The settings editor lets you change how Cadmus works. Open it from **Main Menu → Settings**."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "Settings are organised into tabs — tap a category to open it."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "![settings editor screenshot](../screenshots/settings-editor.png)"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "Categories"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**General** — language, button layout, Wi‑Fi idle timeout, startup mode"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Power** — soft suspend, auto-suspend, auto power off, sleep cover"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Reader** — default font family, finished-book action, default dithering by file type, and screen refresh rates"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Libraries** — add, edit, or remove your book libraries"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Dictionaries** — download and manage offline dictionaries"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Import** — control how new books are picked up automatically"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**OTA** — download Cadmus updates directly to your Kobo"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Telemetry** — logging options"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "Power"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "Use the **Power** tab for sleep-related options:"
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Soft Suspend**, **Use LED to Indicate Soft Suspend**, and **Soft Suspend Release Grace** — shown only when the device supports soft suspend. Soft Suspend is optional opportunistic sleep (`Off`, `Freeze`, or `Memory`). See [Soft Suspend](../../soft-suspend.md). The LED option keeps the status LED on while soft suspend is armed and the device is awake. Release grace is seconds to stay awake after the last busy activity (`0` = unlock immediately)."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Auto Suspend** — minutes of inactivity before a full suspend."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Auto Power Off** — days of inactivity before power off."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "**Enable Sleep Cover** — suspend when the cover closes."
+msgstr ""
+
+#: docs/src/ui/settings/index.md
+msgid "Some Kobo models do not sleep while connected to a charger or computer. See [On a charger or computer](../../soft-suspend.md#on-a-charger-or-computer)."
+msgstr ""

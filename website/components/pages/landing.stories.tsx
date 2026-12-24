@@ -46,7 +46,7 @@ export const Landing: Story = {
 
     const footerLinks = [
       ["Next.js", "https://nextjs.org/"],
-      ["mdBook", "https://rust-lang.github.io/mdBook/"],
+      ["Fumadocs", "https://fumadocs.dev/"],
       ["kumo", "https://github.com/cloudflare/kumo"],
       ["storybook.", "https://github.com/storybookjs/storybook"],
     ] as const;

@@ -1,0 +1,187 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: Translate Toolkit 3.21.4\n"
+"Language: it\n"
+
+#: docs/src/index.md
+msgid "Cadmus"
+msgstr "Cadmus"
+
+#: docs/src/index.md
+msgid "_Cadmus_ is a document reader for _Kobo_'s e-readers."
+msgstr "_Cadmus_ è un lettore di documenti per i lettori elettronici di _Kobo."
+
+#: docs/src/index.md
+msgid "Documentation"
+msgstr "Documentazione"
+
+#: docs/src/index.md
+msgid "This site is the primary source of documentation for Cadmus. Use the sidebar to navigate, or start at the overview for installation, usage, and workflows."
+msgstr "Questo sito è la principale fonte di documentazione per Cadmus. Utilizzare la barra laterale per navigare, o iniziare dalla panoramica per installazione, utilizzo e flussi di lavoro."
+
+#: docs/src/index.md
+msgid "Supported firmwares"
+msgstr "Firmware supportati"
+
+#: docs/src/index.md
+msgid "Any 4._X_._Y_ firmware, with _X_ ≥ 6, will do."
+msgstr "Qualsiasi firmware 4._X_._Y_, con _X_ ≥ 6, funzionerà."
+
+#: docs/src/index.md
+msgid "Supported devices"
+msgstr "Dispositivi Supportati"
+
+#: docs/src/index.md
+msgid "_Libra Colour_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara Colour_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara BW_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Elipsa 2E_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara 2E_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Libra 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Sage_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Elipsa_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Nia_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Libra H₂O_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Forma_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Clara HD_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura H₂O Edition 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura Edition 2_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura ONE_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Glo HD_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura H₂O_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Aura_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Glo_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Touch C_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "_Touch B_."
+msgstr ""
+
+#: docs/src/index.md
+msgid "Supported formats"
+msgstr "Formati Supportati"
+
+#: docs/src/index.md
+msgid "PDF, CBZ, FB2, MOBI, XPS, TXT, JPEG, JPG, PNG, WEBP and SVG via [MuPDF](https://mupdf.com/index.html)."
+msgstr "PDF, CBZ, FB2, MOBI, XPS, TXT, JPEG, JPG, PNG, WEBP and SVG via [MuPDF](https://mupdf.com/index.html)."
+
+#: docs/src/index.md
+msgid "ePUB through a built-in renderer."
+msgstr "ePUB attraverso un renderer incorporato."
+
+#: docs/src/index.md
+msgid "DJVU via [DjVuLibre](http://djvu.sourceforge.net/index.html)."
+msgstr "DJVU via [DjVuLibre](http://djvu.sourceforge.net/index.html)."
+
+#: docs/src/index.md
+msgid "Features"
+msgstr "Funzionalità"
+
+#: docs/src/index.md
+msgid "Crop the margins."
+msgstr "Ritaglia i margini."
+
+#: docs/src/index.md
+msgid "Continuous fit-to-width zoom mode with line preserving cuts."
+msgstr "Adatta alla larghezza con tagli di linea preservati."
+
+#: docs/src/index.md
+msgid "Rotate the screen (portrait ↔ landscape)."
+msgstr "Ruota lo schermo (verticale ↔️ orizzontale)."
+
+#: docs/src/index.md
+msgid "Adjust the contrast."
+msgstr "Regola il contrasto."
+
+#: docs/src/index.md
+msgid "Define words using _dictd_ dictionaries."
+msgstr "Definisci le parole usando i dizionari _dictd_."
+
+#: docs/src/index.md
+msgid "Annotations, highlights and bookmarks."
+msgstr "Annotazioni, evidenziatori e segnalibri."
+
+#: docs/src/index.md
+msgid "Retrieve articles from online sources through hooks."
+msgstr "Recupera articoli da fonti online tramite hook."
+
+#: docs/src/index.md
+msgid "Screenshots"
+msgstr "Cattura Schermo"
+
+#: docs/src/index.md
+msgid "![Tn01](artworks/thumbnail01.png) ![Tn02](artworks/thumbnail02.png) ![Tn03](artworks/thumbnail03.png) ![Tn04](artworks/thumbnail04.png)"
+msgstr ""
+
+#: docs/src/index.md
+msgid "Acknowledgments"
+msgstr "Ringraziamenti"
+
+#: docs/src/index.md
+msgid "Cadmus is a fork of [Plato](https://github.com/baskerville/plato), a document reader created by Bastien Dejean."
+msgstr "Cadmus è un fork di [Plato](https://github.com/baskerville/plato), un lettore di documenti creato da Bastien Dejean."
