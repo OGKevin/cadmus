@@ -7,15 +7,18 @@
 
 pub mod bench;
 pub mod build_kobo;
+pub mod build_libs;
 pub mod bundle;
 pub mod ci;
 pub mod clippy;
 pub mod completions;
+pub mod copy_from_main;
 pub mod dist;
 pub mod docs;
 pub mod download_assets;
 pub mod download_fonts;
 pub mod fmt;
+pub mod init_submodules;
 pub mod install_importer;
 pub mod kobo;
 pub mod list_devices;

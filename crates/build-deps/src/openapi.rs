@@ -39,7 +39,7 @@ const INTERNAL_PATH_PREFIX: &str = "/cadmus.api.internal.";
 pub fn write_generated_protos(root: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     let proto = root.join("proto");
     if !proto.join("gnostic/openapiv3/annotations.proto").is_file() {
-        crate::ensure_submodules(root).context("initialize proto submodules")?;
+        crate::git::submodules::ensure_submodules(root).context("initialize proto submodules")?;
     }
 
     let package_dir = out.join(GENERATED_PACKAGE_DIR);

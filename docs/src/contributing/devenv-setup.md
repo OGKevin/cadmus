@@ -20,42 +20,46 @@ This guide covers setup on both Linux and macOS.
    devenv shell
    ```
 
-2. Build the custom SQLite library (required before any Cargo compile):
+   Entering the shell runs the one-time setup before the prompt opens. The
+   first entry takes a while.
 
-   ```bash
-   cadmuscli setup
-   ```
-
-   > [!NOTE]
-   > Cadmus needs a custom SQLite build with `DELETE … LIMIT` support.
-   > `libsqlite3-sys` runs before `cadmus-core`'s `build.rs`, so these
-   > artifacts must already exist. Default `cadmuscli setup` (no flags)
-   > builds for the host and Kobo targets.
-   >
-   > Other thirdparty C/C++ dependencies (MuPDF, libwebp, zlib, etc.) are
-   > tracked as git submodules and built automatically by `build.rs` when
-   > you run `cargo build` or `cadmuscli run-emulator`. Library inventory
-   > and per-library notes: [Third-party libraries](thirdparty/index.md).
-   > Patch tiers and apply order: [Patch tiers](thirdparty/patches.md).
-
-3. Download the packaged runtime assets used by Kobo builds:
-
-   ```bash
-   cadmuscli download-assets
-   cadmuscli download-fonts
-   ```
-
-   > [!NOTE]
-   > `cadmus-core` generates some compile-time metadata from the bundled asset
-   > directories. For Kobo builds, make sure `bin/`, `resources/`,
-   > `hyphenation-patterns/`, and `fonts/` are present before
-   > `cadmuscli build-kobo` so the generated asset list is complete.
-
-4. Run the emulator:
+2. Run the emulator:
 
    ```bash
    cadmuscli run-emulator
    ```
+
+> [!NOTE]
+> Cadmus needs a custom SQLite build with `DELETE … LIMIT` support.
+> `libsqlite3-sys` runs before `cadmus-core`'s `build.rs`, so these
+> artifacts must already exist. `cadmuscli setup` (no flags) builds for the
+> host and Kobo targets.
+>
+> Other thirdparty C/C++ dependencies (MuPDF, libwebp, zlib, etc.) are
+> tracked as git submodules and built automatically by `build.rs` when
+> you run `cargo build` or `cadmuscli run-emulator`. Library inventory
+> and per-library notes: [Third-party libraries](thirdparty/index.md).
+> Patch tiers and apply order: [Patch tiers](thirdparty/patches.md).
+
+> [!NOTE]
+> `cadmus-core` generates some compile-time metadata from the bundled asset
+> directories. For Kobo builds, make sure `bin/`, `resources/`,
+> `hyphenation-patterns/`, and `fonts/` are present before
+> `cadmuscli build-kobo` so the generated asset list is complete. Entering
+> the shell downloads them.
+
+## Profiles
+
+The default profile runs every setup task before the shell opens, so the first
+entry takes a while. `devenv --profile slim shell` skips setup. `devenv up` also
+runs setup unless you use the slim profile. CI uses the `ci` profile. In a
+linked checkout (git worktree or colocated jj workspace), setup copies what it
+can from the main checkout. Its submodules also borrow git objects from the main
+checkout, so keep the main checkout's `.git/modules` while linked checkouts
+exist.
+
+Set `profile: slim` in the gitignored `devenv.local.yaml` to make slim the
+default for one checkout.
 
 ## Emulator GitHub Authentication
 
@@ -83,6 +87,9 @@ Once inside the devenv shell, these commands are available:
 | Command                       | Description                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------- |
 | `cadmuscli setup`             | Build custom SQLite for host and Kobo (run before compile)                      |
+| `cadmuscli copy-from-main`    | Copy build artifacts from the main checkout into a linked checkout              |
+| `cadmuscli init-submodules`   | Initialise missing git submodules                                               |
+| `cadmuscli build-libs`        | Build the thirdparty C/C++ libraries                                            |
 | `cadmuscli download-assets`   | Download packaged Plato runtime assets                                          |
 | `cadmuscli download-fonts`    | Download bundled font files into `fonts/`                                       |
 | `cadmuscli test`              | Run the test suite across the feature matrix                                    |
@@ -133,22 +140,31 @@ Or have a look at the rustdocs for `xtask_lib` <a href="/api/xtask_lib/">here</a
 ## Tasks
 
 The devenv environment uses [tasks](https://devenv.sh/tasks/) to manage build dependencies.
-Tasks are defined in `devenv.nix` and can be run with `devenv tasks run <task>`.
+Tasks are defined in `devenv.nix` and `nix/setup-tasks.nix` and can be run with
+`devenv tasks run <task>`.
 
 ### Available Tasks
 
-| Task                    | What it runs                                        | Dependencies        |
-| ----------------------- | --------------------------------------------------- | ------------------- |
-| `cadmuscli:install`     | `cargo build -p xtask --release` and link onto PATH | None                |
-| `website:install`       | `npm install` in `website/`                         | None                |
-| `agent-plugins:install` | `npm install` in `.agents/plugins/`                 | None                |
-| `docs:build`            | `cadmuscli docs --mdbook-only`                      | `cadmuscli:install` |
-| `build:kobo`            | `cadmuscli build-kobo`                              | `docs:build`        |
+| Task                    | What it runs                                        | Dependencies                                                   |
+| ----------------------- | --------------------------------------------------- | -------------------------------------------------------------- |
+| `cadmuscli:install`     | `cargo build -p xtask --release` and link onto PATH | None                                                           |
+| `website:install`       | `npm install` in `website/`                         | `setup:copy`                                                   |
+| `agent-plugins:install` | `npm install` in `.agents/plugins/`                 | `setup:copy`                                                   |
+| `setup:copy`            | `cadmuscli copy-from-main`                          | `cadmuscli:install`                                            |
+| `setup:submodules`      | `cadmuscli init-submodules`                         | `setup:copy`                                                   |
+| `setup:assets`          | `cadmuscli download-assets`                         | `setup:copy`                                                   |
+| `setup:libs`            | `cadmuscli build-libs`                              | `setup:submodules`                                             |
+| `setup:fonts`           | `cadmuscli download-fonts`                          | `setup:submodules`, `setup:libs`                               |
+| `setup:docs`            | `cadmuscli docs`                                    | `setup:libs`, `setup:fonts`, `setup:assets`, `website:install` |
+| `docs:build`            | `cadmuscli docs --mdbook-only`                      | `cadmuscli:install`                                            |
+| `build:kobo`            | `cadmuscli build-kobo`                              | `docs:build`                                                   |
 
 `cadmuscli:install` builds the release binary; it does not call `cadmuscli`.
 `website:install` and `agent-plugins:install` only install npm dependencies.
-`docs:build` and `build:kobo` invoke `cadmuscli`. `cadmuscli:install`,
-`website:install` and `agent-plugins:install` run before `devenv:enterShell`.
+`docs:build` and `build:kobo` invoke `cadmuscli`. The `setup:*` tasks exist only
+when setup is enabled (the default; `slim` disables it) and, with
+`cadmuscli:install`, `website:install`, `agent-plugins:install`, run before
+`devenv:enterShell`; setup failures report the error and do not block the shell.
 `cadmuscli:install` also runs before `docs:build`, and reruns when xtask
 sources change or the PATH binary is missing.
 
@@ -184,10 +200,12 @@ incremental compiles, so leaving them on turns every dev build into a cache miss
 
 ## Kobo Build Notes
 
-- Run `cadmuscli setup` before host-side Cargo commands. `cadmuscli
-build-kobo` also ensures the ARM SQLite artifacts, but running setup up
-  front covers both native and device paths.
-- `cadmuscli download-assets` and `cadmuscli download-fonts` must run before `cadmuscli build-kobo`.
+- Entering the devenv shell with the default profile builds the custom SQLite
+  artifacts and thirdparty libraries and downloads assets and fonts. With the
+  `slim` profile, run `cadmuscli setup`, `cadmuscli build-libs`,
+  `cadmuscli docs --mdbook-only`, `cadmuscli download-assets`, and
+  `cadmuscli download-fonts` before building. `cadmuscli build-kobo` also
+  ensures the ARM SQLite artifacts.
 - `cadmuscli docs` must run before `cadmuscli dist` or `cadmuscli kobo deploy`:
   `dist` copies `website/out` into `dist/website` and refuses to assemble any
   distribution without it. The shared Rust API docs (`_shared/api`) are stored
@@ -361,8 +379,9 @@ For more details on telemetry, see [Telemetry](telemetry/index.md).
 
 ### Shell takes a long time to start
 
-The first `devenv shell` invocation downloads and builds dependencies, which can take several
-minutes. Subsequent invocations are cached and should be fast.
+The first `devenv shell` invocation downloads and builds dependencies and runs
+the setup tasks, which can take several minutes. Subsequent invocations are
+cached and should be fast. Use `devenv --profile slim shell` to skip setup.
 
 ### Tests fail with "TEST_ROOT_DIR must be set"
 
@@ -374,13 +393,10 @@ TEST_ROOT_DIR=$(pwd) cargo test
 
 ### `libsqlite3-sys` fails with `sqlite3.h` not found
 
-Custom SQLite has not been built yet. Inside `devenv shell`, run:
-
-```bash
-cadmuscli setup
-```
-
-Then retry the build or `cadmuscli run-emulator`.
+Custom SQLite has not been built. The default shell runs setup before it opens;
+if the setup task reported a failure, fix the cause and rerun `cadmuscli setup`
+inside `devenv shell`. With the slim profile, run `cadmuscli setup` first. Then
+retry the build or `cadmuscli run-emulator`.
 
 ### A stack process never becomes ready
 
@@ -420,8 +436,8 @@ consumer needs a refresh — re-enter the devenv shell (`direnv reload` or
 `devenv shell`), or assign individual variables:
 
 ```bash
-LOKI_URL="$(devenv shell -- printenv LOKI_URL)"
-TEMPO_URL="$(devenv shell -- printenv TEMPO_URL)"
+LOKI_URL="$(devenv --profile slim shell -- printenv LOKI_URL)"
+TEMPO_URL="$(devenv --profile slim shell -- printenv TEMPO_URL)"
 ```
 
 If the process manager is replaced while `cadmus-process-status` assembles its

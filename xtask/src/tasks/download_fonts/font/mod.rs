@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use build_deps::ensure_submodules;
+use build_deps::git::submodules::ensure_font_submodules;
 
 pub mod ebook;
 pub mod google;
@@ -20,14 +20,16 @@ pub mod source_code;
 /// Installs every bundled font source into `fonts_dir`.
 ///
 /// Downloads are cached under `root/.cache/`.  Submodule-backed sources rely on
-/// [`ensure_submodules`] from `build-deps`.  Existing destination files are left
-/// untouched.
+/// [`ensure_font_submodules`] from `build-deps`, which initialises missing font
+/// repositories without moving an initialised one off the user's commit.
+/// Existing destination files are left untouched.
 ///
 /// # Errors
 ///
-/// Returns an error if any source fails to download or extract.
+/// Returns an error if a font submodule is not at its pinned commit or any
+/// source fails to download or extract.
 pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
-    ensure_submodules(root).context("failed to initialise git submodules")?;
+    ensure_font_submodules(root).context("failed to initialise font submodules")?;
     ebook::install(root, fonts_dir)?;
     libertinus::install(root, fonts_dir)?;
     noto::install(root, fonts_dir)?;

@@ -76,6 +76,11 @@ struct CargoPackage {
 /// on `PATH` or exits with a non-zero status.
 pub fn run(args: DocsArgs) -> Result<()> {
     let root = workspace::root()?;
+    let target_dir = root.join("target");
+    std::fs::create_dir_all(&target_dir)
+        .with_context(|| format!("failed to create {}", target_dir.display()))?;
+    let _docs_lock = build_deps::lock::exclusive(&target_dir.join(".docs-build.lock"))
+        .context("failed to acquire docs build lock")?;
 
     install_mermaid_assets(&root)?;
     build_mdbook(&root)?;
@@ -257,16 +262,22 @@ fn write_openapi_document(root: &Path) -> Result<()> {
 /// Runs `next build` inside `website/`.  The static export lands in
 /// `website/out/` and includes the mdBook, cargo-doc, and Storybook outputs
 /// via the symlinks created by [`create_website_symlinks`].
+///
+/// Callers treat an existing `website/out/` as a finished site, so a failed
+/// build removes it.
 fn build_website(root: &Path) -> Result<()> {
     println!("Building Next.js website…");
-    cmd::run(
+    let built = cmd::run(
         "npx",
         &["next", "build"],
         &root.join("website"),
         &[("NEXT_PUBLIC_OPENAPI_URL", "/_shared/openapi.json")],
-    )?;
-    deduplicate_website_out(root)?;
-    Ok(())
+    )
+    .and_then(|()| deduplicate_website_out(root));
+    if built.is_err() {
+        remove_path_all(&root.join("website/out"))?;
+    }
+    built
 }
 
 /// Runs `cargo metadata` and returns the parsed workspace metadata.

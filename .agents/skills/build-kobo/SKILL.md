@@ -36,7 +36,8 @@ The compiled binary is written to:
 
 - **Linux or macOS** with the devenv-provided Linaro ARM tools on `PATH`:
   `arm-linux-gnueabihf-gcc` and `arm-linux-gnueabihf-ar`
-- Generate the compile-time documentation and bundled-asset manifest inputs:
+- The default devenv shell generates the compile-time documentation and
+  bundled-asset manifest inputs before it opens. With the slim profile, run:
 
   ```bash
   cadmuscli docs --mdbook-only

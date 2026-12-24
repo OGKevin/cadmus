@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::build::mupdf;
 use crate::cmd;
+use crate::lock;
 use crate::markers;
 use crate::utils;
 use crate::versions::MUPDF_VERSION;
@@ -34,17 +35,72 @@ fn mupdf_native_flags() -> String {
 }
 
 /// Returns `true` when the native MuPDF in `dir` was built from the current
-/// submodule revision with the current [`mupdf_native_flags`].
+/// submodule revision with the current [`mupdf_native_flags`] and its outputs
+/// are still on disk.
 fn mupdf_native_is_built(root: &Path, dir: &Path) -> bool {
     markers::is_built(root, dir, "thirdparty/mupdf")
         && std::fs::read_to_string(dir.join(XCFLAGS_MARKER))
             .is_ok_and(|s| s == mupdf_native_flags())
+        && mupdf_outputs_exist(dir)
+}
+
+/// Returns `true` when the native libwebp in `dir` was built from the current
+/// submodule revision and its outputs are still on disk.
+fn libwebp_native_is_built(root: &Path, dir: &Path) -> bool {
+    markers::is_built(root, dir, "thirdparty/libwebp") && libwebp_outputs_exist(dir)
+}
+
+/// Returns `true` when `dir` holds the MuPDF archives and headers.
+fn mupdf_outputs_exist(dir: &Path) -> bool {
+    dir.join("build/release/libmupdf.a").exists()
+        && dir.join("build/release/libmupdf-third.a").exists()
+        && dir.join("include").is_dir()
+}
+
+/// Returns `true` when `dir` holds the libwebp archives.
+fn libwebp_outputs_exist(dir: &Path) -> bool {
+    dir.join("src/.libs/libwebp.a").exists()
+        && dir.join("sharpyuv/.libs").is_dir()
+        && dir.join("src/demux/.libs").is_dir()
+}
+
+/// Returns `true` when the native library outputs exist under `build_root`,
+/// whichever submodule revision they were built from.
+#[must_use]
+pub fn native_outputs_exist(build_root: &Path) -> bool {
+    libwebp_outputs_exist(&build_root.join("libwebp"))
+        && mupdf_outputs_exist(&build_root.join("mupdf"))
+}
+
+/// Cargo target triple when `TARGET` is set, otherwise the triple of the
+/// running host.
+///
+/// Build scripts inherit `TARGET` from cargo; the `cadmuscli` binary runs
+/// outside cargo and must still resolve the host to the actual machine.
+#[must_use]
+pub fn host_triple() -> String {
+    std::env::var("TARGET").unwrap_or_else(|_| host_triple_from_cfg().to_owned())
+}
+
+/// Maps the compile-time host configuration to a Rust target triple.
+fn host_triple_from_cfg() -> &'static str {
+    if cfg!(target_arch = "x86_64") && cfg!(target_os = "linux") {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(target_arch = "aarch64") && cfg!(target_os = "linux") {
+        "aarch64-unknown-linux-gnu"
+    } else if cfg!(target_arch = "x86_64") && cfg!(target_os = "macos") {
+        "x86_64-apple-darwin"
+    } else if cfg!(target_arch = "aarch64") && cfg!(target_os = "macos") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    }
 }
 
 /// Default Cargo target triple when `TARGET` is unset (build script context
 /// outside of `cargo build`).
 fn target_triple() -> String {
-    std::env::var("TARGET").unwrap_or_else(|_| "x86_64-unknown-linux-gnu".to_string())
+    host_triple()
 }
 
 /// Build-root directory used for native dependency builds.
@@ -86,10 +142,18 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
     let mupdf_src = root.join("thirdparty/mupdf");
     let mupdf_build = build_root(root).join("mupdf");
 
-    let cache_hit = native_cache_complete(root);
+    let mut needs_build = !native_cache_complete(root);
+    let _lock = if needs_build {
+        let lock = lock::exclusive(&native_lock_path(root))?;
+        needs_build = !native_cache_complete(root);
+        Some(lock)
+    } else {
+        None
+    };
 
-    if !cache_hit {
-        crate::ensure_submodules(root).context("failed to initialise git submodules")?;
+    if needs_build {
+        crate::git::submodules::ensure_submodules(root)
+            .context("failed to initialise git submodules")?;
 
         let version_header = mupdf_src.join("include/mupdf/fitz/version.h");
         let current_version = read_mupdf_version(&version_header);
@@ -104,7 +168,7 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
         let build_deps_root = build_root(root);
         let libwebp_dir = build_deps_root.join("libwebp");
 
-        if !markers::is_built(root, &libwebp_dir, "thirdparty/libwebp") {
+        if !libwebp_native_is_built(root, &libwebp_dir) {
             remove_build_dir(&libwebp_dir)?;
             build_libwebp_native(root)?;
         }
@@ -129,6 +193,12 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
     })
 }
 
+/// Lock file guarding native builds for the active host triple.
+fn native_lock_path(root: &Path) -> PathBuf {
+    root.join("target/cadmus-build-deps")
+        .join(format!(".native-{}.lock", target_triple()))
+}
+
 /// Returns `true` when every native build artefact is already on disk
 /// and **matches the current submodule revision**.  Used by
 /// [`ensure_native_artifacts`] to avoid `git submodule update
@@ -142,27 +212,14 @@ pub(crate) fn native_cache_complete(root: &Path) -> bool {
     native_cache_complete_at(root, root)
 }
 
-pub(crate) fn native_cache_complete_at(git_root: &Path, artifact_root: &Path) -> bool {
+/// Returns `true` when every native build artefact for
+/// `artifact_root/target/` exists and its marker matches the current
+/// submodule revision of `git_root`.
+#[must_use]
+pub fn native_cache_complete_at(git_root: &Path, artifact_root: &Path) -> bool {
     let deps_root = build_root(artifact_root);
-    let libwebp_dir = deps_root.join("libwebp");
-    let libwebp_libs_dir = libwebp_dir.join("src/.libs");
-    let libwebp_a = libwebp_libs_dir.join("libwebp.a");
-    let libwebp_sharpyuv_libs_dir = libwebp_dir.join("sharpyuv/.libs");
-    let libwebp_demux_libs_dir = libwebp_dir.join("src/demux/.libs");
-    let mupdf_dir = deps_root.join("mupdf");
-    let mupdf_a = mupdf_dir.join("build/release/libmupdf.a");
-    let mupdf_third_a = mupdf_dir.join("build/release/libmupdf-third.a");
-    let mupdf_include = mupdf_dir.join("include");
-
-    markers::is_built(git_root, &libwebp_dir, "thirdparty/libwebp")
-        && libwebp_a.exists()
-        && libwebp_libs_dir.is_dir()
-        && libwebp_sharpyuv_libs_dir.is_dir()
-        && libwebp_demux_libs_dir.is_dir()
-        && mupdf_native_is_built(git_root, &mupdf_dir)
-        && mupdf_a.exists()
-        && mupdf_third_a.exists()
-        && mupdf_include.is_dir()
+    libwebp_native_is_built(git_root, &deps_root.join("libwebp"))
+        && mupdf_native_is_built(git_root, &deps_root.join("mupdf"))
 }
 
 fn remove_build_dir(dir: &Path) -> Result<()> {

@@ -85,10 +85,14 @@ export async function runInShell(
       return run(resolved, rest, { cwd: root, ...options });
     }
   }
-  return run(resolveBin("devenv"), ["shell", "--", ...args], {
-    cwd: root,
-    ...options,
-  });
+  return run(
+    resolveBin("devenv"),
+    ["--profile", "slim", "shell", "--", ...args],
+    {
+      cwd: root,
+      ...options,
+    },
+  );
 }
 
 export function report(name: string, result: RunResult) {

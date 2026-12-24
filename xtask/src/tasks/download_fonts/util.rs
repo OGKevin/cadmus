@@ -35,7 +35,7 @@ pub(crate) fn is_submodule_install_current(
 /// submodule gitlink changes, managed destination files are removed and
 /// recopied.
 ///
-/// Call [`build_deps::ensure_submodules`] before invoking this function.
+/// Call [`build_deps::git::submodules::ensure_font_submodules`] before invoking this function.
 ///
 /// # Errors
 ///

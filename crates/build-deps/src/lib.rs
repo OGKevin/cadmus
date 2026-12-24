@@ -29,8 +29,9 @@
 //!   `libmupdf.so` produced by [`build::kobo::mupdf`].
 //!
 //! Both flows rely on the git submodules declared in `.gitmodules`.
-//! [`ensure_submodules`] is the single entry point used to make sure
-//! the working copy is ready before any other function is called.
+//! [`git::submodules::ensure_submodules`] initialises the non-font submodules
+//! before any other function is called; the bundled font repositories are
+//! handled separately through [`git::submodules::ensure_font_submodules`].
 
 pub mod api_codegen;
 pub mod bindings;
@@ -39,6 +40,7 @@ pub mod build_metadata;
 pub mod cargo_features;
 pub mod cmd;
 pub mod git;
+pub mod lock;
 pub mod manifest;
 pub mod markers;
 pub mod openapi;
@@ -46,48 +48,3 @@ pub mod patches;
 pub mod thirdparty_versions;
 pub mod utils;
 pub mod versions;
-
-use std::path::Path;
-
-use anyhow::{Context, Result};
-
-/// Initialise git submodules. Required by both the native and Kobo
-/// build flows because every thirdparty dependency lives in a
-/// submodule under `thirdparty/`.
-///
-/// Returns an error when `.gitmodules` is missing (i.e. the working
-/// copy was not produced by a recursive git clone) or when `git
-/// submodule update --init --recursive` fails.
-pub fn ensure_submodules(root: &Path) -> Result<()> {
-    let gitmodules = root.join(".gitmodules");
-    if !gitmodules.exists() {
-        return Err(anyhow::anyhow!(
-            ".gitmodules not found -- is this a git clone? Run: git clone --recursive"
-        ));
-    }
-
-    println!("Initializing git submodules...");
-    crate::cmd::run(
-        "git",
-        &["submodule", "update", "--init", "--recursive"],
-        root,
-        &[],
-    )
-    .context("failed to initialize git submodules")?;
-    Ok(())
-}
-
-/// Initialise the git submodules at `paths` under `root` without
-/// descending into their nested submodules.
-///
-/// `paths` are repository-relative submodule paths such as
-/// `thirdparty/freetype2`. Runs a single
-/// `git submodule update --init --depth 1 -- <paths...>` and fails
-/// with a context naming the paths when git exits non-zero.
-pub fn ensure_submodule_paths(root: &Path, paths: &[String]) -> Result<()> {
-    let mut args: Vec<&str> = vec!["submodule", "update", "--init", "--depth", "1", "--"];
-    args.extend(paths.iter().map(String::as_str));
-    let paths_display = paths.join(" ");
-    crate::cmd::run("git", &args, root, &[])
-        .with_context(|| format!("failed to initialize git submodules: {paths_display}"))
-}

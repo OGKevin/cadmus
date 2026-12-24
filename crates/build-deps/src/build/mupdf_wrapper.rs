@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::lock;
+
 /// Build `libmupdf_wrapper.a` for the native host unless a fresh
 /// archive whose recorded fingerprint matches the current wrapper
 /// sources and MuPDF headers is already present.
@@ -46,7 +48,27 @@ pub fn build_native_if_needed(root: &Path, include: &Path) -> Result<()> {
         return Ok(());
     }
 
-    build(root, target_os, None, include, &[])
+    let _lock = lock::exclusive(&wrapper_lock_path(root, target_os))?;
+
+    if wrapper_is_current(root, include, &lib) {
+        println!("mupdf_wrapper already built for {target_os}.");
+        return Ok(());
+    }
+
+    build(
+        root,
+        target_os,
+        None,
+        include,
+        &[],
+        &crate::build::native::host_triple(),
+    )
+}
+
+/// Lock file guarding builds of the wrapper archive for `target_os`.
+fn wrapper_lock_path(root: &Path, target_os: &str) -> PathBuf {
+    root.join("target/cadmus-build-deps")
+        .join(format!(".wrapper-{target_os}.lock"))
 }
 
 fn native_target_os() -> &'static str {
@@ -83,7 +105,21 @@ pub fn build_kobo(root: &Path, include: &Path) -> Result<()> {
         return Ok(());
     }
 
-    build(root, "Kobo", Some("arm-linux-gnueabihf-gcc"), include, &[])
+    let _lock = lock::exclusive(&wrapper_lock_path(root, "Kobo"))?;
+
+    if wrapper_is_current(root, include, &lib) {
+        println!("mupdf_wrapper already built for Kobo.");
+        return Ok(());
+    }
+
+    build(
+        root,
+        "Kobo",
+        Some("arm-linux-gnueabihf-gcc"),
+        include,
+        &[],
+        crate::build::sqlite::KOBO_TARGET,
+    )
 }
 
 fn emit_wrapper_rerun_directives(root: &Path) {
@@ -178,12 +214,30 @@ fn collect_include_files(
     Ok(())
 }
 
+/// Supplies the cargo environment variables `cc` normally reads from a
+/// build script when this crate runs from the `cadmuscli` binary.
+///
+/// Only absent variables are filled in so cargo builds keep their exact
+/// compiler flags, and the process environment is never mutated.
+fn fill_missing_cc_env(build: &mut cc::Build, target: &str) {
+    if std::env::var_os("TARGET").is_none() {
+        build.target(target);
+    }
+    if std::env::var_os("HOST").is_none() {
+        build.host(&crate::build::native::host_triple());
+    }
+    if std::env::var_os("OPT_LEVEL").is_none() {
+        build.opt_level(3);
+    }
+}
+
 fn build(
     root: &Path,
     target_os: &str,
     compiler: Option<&str>,
     include: &Path,
     extra_cflags: &[&str],
+    target: &str,
 ) -> Result<()> {
     let wrapper_dir = root.join("mupdf_wrapper");
     let build_dir = root.join(format!("target/mupdf_wrapper/{target_os}"));
@@ -198,6 +252,7 @@ fn build(
         .out_dir(&build_dir)
         .flag("-Wmissing-prototypes")
         .flag("-Werror=missing-prototypes");
+    fill_missing_cc_env(&mut build, target);
 
     for flag in extra_cflags {
         build.flag(flag);
