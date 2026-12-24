@@ -54,6 +54,7 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-fn all_fonts_present(root: &Path, fonts_dir: &Path) -> bool {
+/// Returns `true` when every bundled font file already exists in `fonts/`.
+pub(crate) fn all_fonts_present(root: &Path, fonts_dir: &Path) -> bool {
     fonts_dir.exists() && font::is_complete(root, fonts_dir)
 }

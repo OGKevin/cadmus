@@ -76,6 +76,11 @@ struct CargoPackage {
 /// on `PATH` or exits with a non-zero status.
 pub fn run(args: DocsArgs) -> Result<()> {
     let root = workspace::root()?;
+    let target_dir = root.join("target");
+    std::fs::create_dir_all(&target_dir)
+        .with_context(|| format!("failed to create {}", target_dir.display()))?;
+    let _docs_lock = build_deps::lock::exclusive(&target_dir.join(".docs-build.lock"))
+        .context("failed to acquire docs build lock")?;
 
     install_mermaid_assets(&root)?;
     build_mdbook(&root)?;

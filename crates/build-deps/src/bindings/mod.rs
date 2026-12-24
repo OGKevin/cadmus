@@ -175,7 +175,7 @@ fn ensure_header_submodules(ctx: &Context, units: &[(Unit, ProvenanceFn)]) -> Re
     if missing.is_empty() {
         return Ok(());
     }
-    crate::ensure_submodule_paths(&ctx.root, &missing)
+    crate::git::submodules::ensure_submodule_paths(&ctx.root, &missing)
 }
 
 /// Returns the sorted, de-duplicated `thirdparty/<name>` submodule paths read

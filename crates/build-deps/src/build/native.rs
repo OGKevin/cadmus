@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::build::mupdf;
 use crate::cmd;
+use crate::lock;
 use crate::markers;
 use crate::utils;
 use crate::versions::MUPDF_VERSION;
@@ -41,10 +42,35 @@ fn mupdf_native_is_built(root: &Path, dir: &Path) -> bool {
             .is_ok_and(|s| s == mupdf_native_flags())
 }
 
+/// Cargo target triple when `TARGET` is set, otherwise the triple of the
+/// running host.
+///
+/// Build scripts inherit `TARGET` from cargo; the `cadmuscli` binary runs
+/// outside cargo and must still resolve the host to the actual machine.
+#[must_use]
+pub fn host_triple() -> String {
+    std::env::var("TARGET").unwrap_or_else(|_| host_triple_from_cfg().to_owned())
+}
+
+/// Maps the compile-time host configuration to a Rust target triple.
+fn host_triple_from_cfg() -> &'static str {
+    if cfg!(target_arch = "x86_64") && cfg!(target_os = "linux") {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(target_arch = "aarch64") && cfg!(target_os = "linux") {
+        "aarch64-unknown-linux-gnu"
+    } else if cfg!(target_arch = "x86_64") && cfg!(target_os = "macos") {
+        "x86_64-apple-darwin"
+    } else if cfg!(target_arch = "aarch64") && cfg!(target_os = "macos") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    }
+}
+
 /// Default Cargo target triple when `TARGET` is unset (build script context
 /// outside of `cargo build`).
 fn target_triple() -> String {
-    std::env::var("TARGET").unwrap_or_else(|_| "x86_64-unknown-linux-gnu".to_string())
+    host_triple()
 }
 
 /// Build-root directory used for native dependency builds.
@@ -86,10 +112,18 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
     let mupdf_src = root.join("thirdparty/mupdf");
     let mupdf_build = build_root(root).join("mupdf");
 
-    let cache_hit = native_cache_complete(root);
+    let mut needs_build = !native_cache_complete(root);
+    let _lock = if needs_build {
+        let lock = lock::exclusive(&native_lock_path(root))?;
+        needs_build = !native_cache_complete(root);
+        Some(lock)
+    } else {
+        None
+    };
 
-    if !cache_hit {
-        crate::ensure_submodules(root).context("failed to initialise git submodules")?;
+    if needs_build {
+        crate::git::submodules::ensure_submodules(root)
+            .context("failed to initialise git submodules")?;
 
         let version_header = mupdf_src.join("include/mupdf/fitz/version.h");
         let current_version = read_mupdf_version(&version_header);
@@ -129,6 +163,12 @@ pub fn ensure_native_artifacts(root: &Path) -> Result<NativeArtifacts> {
     })
 }
 
+/// Lock file guarding native builds for the active host triple.
+fn native_lock_path(root: &Path) -> PathBuf {
+    root.join("target/cadmus-build-deps")
+        .join(format!(".native-{}.lock", target_triple()))
+}
+
 /// Returns `true` when every native build artefact is already on disk
 /// and **matches the current submodule revision**.  Used by
 /// [`ensure_native_artifacts`] to avoid `git submodule update
@@ -142,7 +182,11 @@ pub(crate) fn native_cache_complete(root: &Path) -> bool {
     native_cache_complete_at(root, root)
 }
 
-pub(crate) fn native_cache_complete_at(git_root: &Path, artifact_root: &Path) -> bool {
+/// Returns `true` when every native build artefact for
+/// `artifact_root/target/` exists and its marker matches the current
+/// submodule revision of `git_root`.
+#[must_use]
+pub fn native_cache_complete_at(git_root: &Path, artifact_root: &Path) -> bool {
     let deps_root = build_root(artifact_root);
     let libwebp_dir = deps_root.join("libwebp");
     let libwebp_libs_dir = libwebp_dir.join("src/.libs");

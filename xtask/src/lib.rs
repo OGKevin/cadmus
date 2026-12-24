@@ -31,6 +31,9 @@
 //! | [`dist`](tasks::dist) | Assemble the Kobo distribution directory |
 //! | [`bundle`](tasks::bundle) | Package a `KoboRoot.tgz` ready for device installation |
 //! | [`setup`](tasks::setup) | Build thirdparty deps (SQLite) needed before `cargo build` |
+//! | [`copy-from-main`](tasks::copy_from_main) | Copy setup artifacts from the main checkout into a linked one |
+//! | [`init-submodules`](tasks::init_submodules) | Initialise missing git submodules |
+//! | [`build-libs`](tasks::build_libs) | Build missing native libraries for the host and Kobo |
 //! | [`sqlx_prepare`](tasks::sqlx_prepare) | Rebuild `.sqlx/` from a temporary database |
 //! | [`list-devices`](tasks::list_devices) | List Cadmus devices on the LAN via mDNS |
 //! | [`ci`](tasks::ci) | CI-specific setup tasks (e.g. `install-doc-tools`) |
@@ -72,6 +75,8 @@ pub enum Command {
     Bench(BenchArgs),
     /// Cross-compile Cadmus for Kobo devices (Linux & macOS).
     BuildKobo(BuildKoboArgs),
+    /// Build missing native libraries for the host and Kobo.
+    BuildLibs,
     /// Package a KoboRoot.tgz ready for device installation.
     Bundle(BundleArgs),
     /// CI-specific setup tasks (install-doc-tools, etc.).
@@ -80,6 +85,8 @@ pub enum Command {
     Clippy(ClippyArgs),
     /// Emit shell completion scripts.
     Completions(CompletionsArgs),
+    /// Copy setup artifacts from the main checkout into a linked checkout.
+    CopyFromMain,
     /// Assemble the Kobo distribution directory from build outputs.
     Dist(DistArgs),
     /// Build the full documentation website (mdBook + cargo doc + Next.js).
@@ -90,6 +97,8 @@ pub enum Command {
     DownloadFonts,
     /// Check (or apply) rustfmt formatting across the workspace.
     Fmt(FmtArgs),
+    /// Initialise missing git submodules.
+    InitSubmodules,
     /// Install the Cadmus importer crate.
     InstallImporter(InstallImporterArgs),
     /// Deploy and restart Cadmus on a Kobo over SSH.
@@ -116,15 +125,18 @@ pub async fn run() -> Result<()> {
     match cli.command {
         Command::Bench(args) => blocking(move || tasks::bench::run(args)).await?,
         Command::BuildKobo(args) => blocking(move || tasks::build_kobo::run(args)).await?,
+        Command::BuildLibs => blocking(tasks::build_libs::run).await?,
         Command::Bundle(args) => blocking(move || tasks::bundle::run(args)).await?,
         Command::Ci(args) => blocking(move || tasks::ci::run(args)).await?,
         Command::Clippy(args) => blocking(move || tasks::clippy::run(args)).await?,
         Command::Completions(args) => blocking(move || tasks::completions::run(args)).await?,
+        Command::CopyFromMain => blocking(tasks::copy_from_main::run).await?,
         Command::Dist(args) => blocking(move || tasks::dist::run(args)).await?,
         Command::Docs(args) => blocking(move || tasks::docs::run(args)).await?,
         Command::DownloadAssets => blocking(tasks::download_assets::run).await?,
         Command::DownloadFonts => blocking(tasks::download_fonts::run).await?,
         Command::Fmt(args) => blocking(move || tasks::fmt::run(args)).await?,
+        Command::InitSubmodules => blocking(tasks::init_submodules::run).await?,
         Command::InstallImporter(args) => {
             blocking(move || tasks::install_importer::run(args)).await?
         }

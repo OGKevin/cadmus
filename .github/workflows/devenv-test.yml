@@ -9,6 +9,7 @@ on:
       - "devenv.nix"
       - "devenv.yaml"
       - "devenv.lock"
+      - "nix/**"
       - ".github/workflows/devenv-test.yml"
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
               - 'devenv.nix'
               - 'devenv.yaml'
               - 'devenv.lock'
+              - 'nix/**'
               - '.github/workflows/devenv-test.yml'
 
   devenv:
@@ -61,7 +63,7 @@ jobs:
         run: nix profile install nixpkgs#devenv
 
       - name: Test devenv shell builds correctly
-        run: devenv shell whoami
+        run: devenv --profile ci shell whoami
 
   required-devenv:
     name: required-devenv

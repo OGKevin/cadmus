@@ -27,17 +27,41 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::cmd;
+use crate::lock;
 use crate::markers;
 use crate::versions::{self, SONAMES};
 
-/// Default Cargo target triple when `TARGET` is unset.
+/// Target triple for Kobo cross-builds.
+///
+/// Kobo builds always target ARM, so this never consults cargo's
+/// `TARGET` variable and behaves the same from `cadmuscli`.
 fn target_triple() -> String {
-    std::env::var("TARGET").unwrap_or_else(|_| "arm-unknown-linux-gnueabihf".to_string())
+    crate::build::sqlite::KOBO_TARGET.to_owned()
 }
 
 /// Build-root directory used for Kobo cross-builds.
 pub fn build_root(root: &Path) -> std::path::PathBuf {
     root.join("target/cadmus-build-deps").join(target_triple())
+}
+
+/// Lock file guarding Kobo library builds.
+fn kobo_lock_path(root: &Path) -> std::path::PathBuf {
+    root.join("target/cadmus-build-deps/.kobo.lock")
+}
+
+/// Returns `true` when the cached Kobo artefacts are complete and their
+/// staged shared libraries pass the SONAME ABI check.
+fn kobo_cache_ready(root: &Path, libs_dir: &Path) -> bool {
+    if !kobo_artifacts_present(root) {
+        return false;
+    }
+    match verify_shared_library_links(libs_dir) {
+        Ok(()) => true,
+        Err(err) => {
+            println!("Kobo libs/ ABI check failed ({err:#}); rebuilding thirdparty libraries");
+            false
+        }
+    }
 }
 
 /// Build every thirdparty library in [`LIBRARY_NAMES`][versions::LIBRARY_NAMES]
@@ -134,16 +158,18 @@ pub(crate) fn copy_built_libs(root: &Path, libs_dir: &Path) -> Result<()> {
 pub fn ensure_kobo_artifacts(root: &Path) -> Result<()> {
     let libs_dir = root.join("libs");
 
-    if kobo_artifacts_present(root) {
-        match verify_shared_library_links(&libs_dir) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                println!("Kobo libs/ ABI check failed ({err:#}); rebuilding thirdparty libraries");
-            }
-        }
+    if kobo_cache_ready(root, &libs_dir) {
+        return Ok(());
     }
 
-    crate::ensure_submodules(root).context("failed to initialize git submodules")?;
+    let _lock = lock::exclusive(&kobo_lock_path(root))?;
+
+    if kobo_cache_ready(root, &libs_dir) {
+        return Ok(());
+    }
+
+    crate::git::submodules::ensure_submodules(root)
+        .context("failed to initialize git submodules")?;
 
     let thirdparty_dir = root.join("thirdparty");
     if !thirdparty_dir.exists() {
@@ -176,7 +202,11 @@ pub(crate) fn kobo_artifacts_present(root: &Path) -> bool {
     kobo_artifacts_present_at(root, root)
 }
 
-pub(crate) fn kobo_artifacts_present_at(git_root: &Path, artifact_root: &Path) -> bool {
+/// Returns `true` when every Kobo artefact under `artifact_root` is
+/// present and matches the submodule revisions and wrapper sources of
+/// `git_root`.
+#[must_use]
+pub fn kobo_artifacts_present_at(git_root: &Path, artifact_root: &Path) -> bool {
     let libs_dir = artifact_root.join("libs");
     if !libs_dir.exists() {
         return false;

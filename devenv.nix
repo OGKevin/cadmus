@@ -365,6 +365,8 @@ let
   '';
 in
 {
+  imports = [ ./nix/setup-tasks.nix ];
+
   # Overlays for platform-specific fixes
   overlays = [
     # macOS: Fix GDB 17.1 build failure with Clang (nixpkgs https://github.com/NixOS/nixpkgs/issues/483562)
@@ -1210,15 +1212,15 @@ in
     # `devenv up` supervises these (readiness, restart on crash); running the
     # dev command by hand gets neither.
     cadmus-docs-serve.exec = ''
-      exec devenv up website
+      exec devenv --profile slim up website
     '';
 
     cadmus-storybook.exec = ''
-      exec devenv up storybook
+      exec devenv --profile slim up storybook
     '';
 
     cadmus-docs-mdbook.exec = ''
-      exec devenv up mdbook
+      exec devenv --profile slim up mdbook
     '';
 
     # `--wait` returns when processes are settled; check phases below to gate
@@ -1233,7 +1235,7 @@ in
       # URLs below are the ones the stack actually listens on. The manager pid
       # is captured before that evaluation so a replacement is caught below.
       if [ "''${CADMUS_DEVENV_LIVE_ENV:-}" != 1 ]; then
-        exec devenv shell -- env CADMUS_DEVENV_LIVE_ENV=1 \
+        exec devenv --profile slim shell -- env CADMUS_DEVENV_LIVE_ENV=1 \
           CADMUS_DEVENV_MANAGER_PID="$(manager_pid)" cadmus-process-status "$@"
       fi
 
@@ -1382,7 +1384,7 @@ in
       # Same as `cadmus-process-status`: the emulator must be launched with
       # the OTLP endpoint the running manager resolved, not a stale shell's.
       if [ "''${CADMUS_DEVENV_LIVE_ENV:-}" != 1 ]; then
-        exec devenv shell -- env CADMUS_DEVENV_LIVE_ENV=1 \
+        exec devenv --profile slim shell -- env CADMUS_DEVENV_LIVE_ENV=1 \
           CADMUS_DEVENV_MANAGER_PID="$(manager_pid)" cadmus-dev-otel "$@"
       fi
 
@@ -1490,8 +1492,8 @@ in
     echo "  cadmus-docs-preview   - wrangler dev for website/out (Workers, matches CI)"
     echo "  cadmus-docs-serve     - Serve website locally ($WEBSITE_URL)"
     echo "  cadmus-translate      - Regenerate docs/po/messages.pot (translations on Crowdin)"
-    echo "  cadmuscli run-emulator - Run the emulator (after setup)"
-    echo "  cargo test            - Run tests (after setup)"
+    echo "  cadmuscli run-emulator - Run the emulator${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
+    echo "  cargo test            - Run tests${pkgs.lib.optionalString (!config.cadmus.setup.enable) " (after setup)"}"
     echo ""
     echo "Coverage (diff base: $CADMUS_DEFAULT_BRANCH):"
     echo "  cadmus-test-coverage  - Run tests with llvm-cov instrumentation"

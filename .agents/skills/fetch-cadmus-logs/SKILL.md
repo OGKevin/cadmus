@@ -46,7 +46,7 @@ another worktree's listener. Refresh from the same worktree after startup:
 re-enter the devenv shell (or `direnv reload`), or assign it directly:
 
 ```bash
-LOKI_URL="$(devenv shell -- printenv LOKI_URL)"
+LOKI_URL="$(devenv --profile slim shell -- printenv LOKI_URL)"
 ```
 
 The 3100 fallback is for a bare Loki that was not started by devenv.
@@ -137,7 +137,7 @@ a shell entered before the manager started reports the stale base value.
 Refresh it the same way: re-enter the devenv shell (or `direnv reload`), or
 
 ```bash
-TEMPO_URL="$(devenv shell -- printenv TEMPO_URL)"
+TEMPO_URL="$(devenv --profile slim shell -- printenv TEMPO_URL)"
 ```
 
 ### Find a trace by run ID

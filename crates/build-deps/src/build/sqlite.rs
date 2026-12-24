@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::cmd;
+use crate::lock;
 use crate::markers;
 use crate::utils;
 
@@ -78,15 +79,53 @@ fn sqlite_paths(root: &Path, target: &str) -> (PathBuf, PathBuf, PathBuf) {
     (build_dir, lib_dir, include_dir)
 }
 
+/// Lock file guarding SQLite builds for `target`.
+fn sqlite_lock_path(root: &Path, target: &str) -> PathBuf {
+    root.join("target/cadmus-build-deps")
+        .join(format!(".sqlite-{target}.lock"))
+}
+
+/// Returns artefacts for an already valid SQLite cache and refreshes its
+/// pkg-config file.
+fn cached_sqlite_artifacts(
+    root: &Path,
+    target: &str,
+    lib_dir: &Path,
+    include_dir: &Path,
+) -> Result<SqliteArtifacts> {
+    let sqlite_version = read_pkgconfig_version(lib_dir)
+        .or_else(|_| read_submodule_version(root, SQLITE_SUBMODULE))?;
+    println!("Skipping sqlite (already built for {target})...");
+    write_pkgconfig(lib_dir, include_dir, &sqlite_version)
+        .context("failed to write sqlite3.pc for cached build")?;
+    Ok(SqliteArtifacts {
+        lib_dir: lib_dir.to_path_buf(),
+        include_dir: include_dir.to_path_buf(),
+    })
+}
+
 /// Returns `true` when SQLite artefacts for `target` are already on
-/// disk and match the current `thirdparty/sqlite` gitlink SHA.
+/// disk under `root` and match the current `thirdparty/sqlite`
+/// gitlink SHA.
 ///
 /// Does not access `thirdparty/sqlite` on disk, so callers can use
 /// this to skip `git submodule update` on warm CI caches.
 #[must_use]
 pub fn is_cached(root: &Path, target: &str) -> bool {
-    let (build_dir, lib_dir, include_dir) = sqlite_paths(root, target);
-    markers::is_built(root, &build_dir, SQLITE_SUBMODULE)
+    is_cached_at(root, root, target)
+}
+
+/// Returns `true` when SQLite artefacts for `target` are present under
+/// `artifact_root/target/` and matched the gitlink SHA resolved from
+/// `git_root` when they were built.
+///
+/// The two roots are separate so a linked checkout can reuse artefacts
+/// copied from its main checkout while validating them against the
+/// superproject gitlinks of another repository.
+#[must_use]
+pub fn is_cached_at(git_root: &Path, artifact_root: &Path, target: &str) -> bool {
+    let (build_dir, lib_dir, include_dir) = sqlite_paths(artifact_root, target);
+    markers::is_built(git_root, &build_dir, SQLITE_SUBMODULE)
         && lib_dir.join("libsqlite3.a").exists()
         && include_dir.join("sqlite3.h").exists()
         && lib_dir.join("pkgconfig/sqlite3.pc").exists()
@@ -115,15 +154,13 @@ pub fn ensure_sqlite(root: &Path, target: &str) -> Result<SqliteArtifacts> {
     let (build_dir, lib_dir, include_dir) = sqlite_paths(root, target);
 
     if is_cached(root, target) {
-        let sqlite_version = read_pkgconfig_version(&lib_dir)
-            .or_else(|_| read_submodule_version(root, SQLITE_SUBMODULE))?;
-        println!("Skipping sqlite (already built for {target})...");
-        write_pkgconfig(&lib_dir, &include_dir, &sqlite_version)
-            .context("failed to write sqlite3.pc for cached build")?;
-        return Ok(SqliteArtifacts {
-            lib_dir,
-            include_dir,
-        });
+        return cached_sqlite_artifacts(root, target, &lib_dir, &include_dir);
+    }
+
+    let _lock = lock::exclusive(&sqlite_lock_path(root, target))?;
+
+    if is_cached(root, target) {
+        return cached_sqlite_artifacts(root, target, &lib_dir, &include_dir);
     }
 
     let version_file = root.join(SQLITE_SUBMODULE).join("VERSION");
@@ -282,4 +319,51 @@ fn compile_amalgamation(
         .context("failed to copy sqlite3.h")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_TARGET: &str = "x86_64-unknown-linux-gnu";
+
+    fn workspace_root() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+    }
+
+    fn write_artifacts(artifact_root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let (build_dir, lib_dir, include_dir) = sqlite_paths(artifact_root, TEST_TARGET);
+        std::fs::create_dir_all(lib_dir.join("pkgconfig")).unwrap();
+        std::fs::create_dir_all(&include_dir).unwrap();
+        std::fs::write(lib_dir.join("libsqlite3.a"), b"").unwrap();
+        std::fs::write(lib_dir.join("pkgconfig/sqlite3.pc"), b"").unwrap();
+        std::fs::write(include_dir.join("sqlite3.h"), b"").unwrap();
+        (build_dir, lib_dir, include_dir)
+    }
+
+    #[test]
+    fn is_cached_at_uses_git_root_for_markers_and_artifact_root_for_files() {
+        let git_root = workspace_root();
+        let artifact_root = tempfile::tempdir().unwrap();
+        let (build_dir, _, _) = write_artifacts(artifact_root.path());
+        markers::mark_built(git_root, &build_dir, "sqlite", SQLITE_SUBMODULE).unwrap();
+
+        assert!(is_cached_at(git_root, artifact_root.path(), TEST_TARGET));
+        assert!(!is_cached(artifact_root.path(), TEST_TARGET));
+    }
+
+    #[test]
+    fn is_cached_at_false_when_artifact_missing() {
+        let git_root = workspace_root();
+        let artifact_root = tempfile::tempdir().unwrap();
+        let (build_dir, lib_dir, _) = write_artifacts(artifact_root.path());
+        markers::mark_built(git_root, &build_dir, "sqlite", SQLITE_SUBMODULE).unwrap();
+        std::fs::remove_file(lib_dir.join("libsqlite3.a")).unwrap();
+
+        assert!(!is_cached_at(git_root, artifact_root.path(), TEST_TARGET));
+    }
 }

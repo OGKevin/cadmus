@@ -13,7 +13,8 @@ build and documentation tools.
 ### Documentation EPUB
 
 `cadmus-core` embeds `docs/book/epub/Cadmus Documentation.epub` at compile time.
-Generate it before any command that compiles `cadmus-core`, including
+The default devenv shell generates it before it opens. With the slim profile,
+generate it before any command that compiles `cadmus-core`, including
 `cadmuscli clippy`, `cadmuscli test`, and direct Cargo commands. Only
 `cadmuscli run-emulator` builds a missing EPUB automatically:
 
@@ -26,8 +27,9 @@ does not install them. Rerun it after documentation changes.
 
 ### Custom SQLite
 
-Direct `cargo build`, `cargo check`, and `cargo test` need the UDL-enabled
-SQLite library before `libsqlite3-sys` runs:
+The default devenv shell builds the UDL-enabled SQLite library before it opens.
+With the slim profile, direct `cargo build`, `cargo check`, and `cargo test`
+need it before `libsqlite3-sys` runs:
 
 ```bash
 cadmuscli setup --host
@@ -110,7 +112,7 @@ devenv sets `RUSTC_WRAPPER=sccache`. If setup or a compile panics inside
 sccache, retry that command with the wrapper unset:
 
 ```bash
-devenv shell -- env -u RUSTC_WRAPPER cadmuscli setup
+devenv --profile slim shell -- env -u RUSTC_WRAPPER cadmuscli setup
 ```
 
 If the failure is a client/server version mismatch after an upgrade, run

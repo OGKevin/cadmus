@@ -1,5 +1,7 @@
-//! Repository access and the git-describe version string shared by the build
-//! helpers.
+//! Repository access, submodule handling and the git-describe version string
+//! shared by the build helpers.
+
+pub mod submodules;
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +12,36 @@ use std::path::{Path, PathBuf};
 /// degrade to their documented fallbacks instead of failing.
 pub fn open_repo(path: &Path) -> Option<gix::Repository> {
     gix::open_opts(path, gix::open::Options::isolated()).ok()
+}
+
+/// Opens the main checkout when `root` is a linked git worktree.
+///
+/// Returns `None` for a main checkout, a bare repository, a submodule or a
+/// directory outside any repository. The main checkout is only accepted when
+/// its git directory is named `.git` and sits next to a `Cargo.toml`, so a
+/// linked worktree of an unrelated repository does not borrow history from
+/// an unexpected location. The returned repository always has a working tree.
+pub fn main_checkout(root: &Path) -> Option<gix::Repository> {
+    let repo = open_repo(root)?;
+    let workdir = repo.workdir()?;
+    let root_canon = std::fs::canonicalize(root).ok()?;
+    let workdir_canon = std::fs::canonicalize(workdir).ok()?;
+    if root_canon != workdir_canon {
+        return None;
+    }
+    let git_dir = std::fs::canonicalize(repo.git_dir()).ok()?;
+    let common_dir = std::fs::canonicalize(repo.common_dir()).ok()?;
+    if git_dir == common_dir {
+        return None;
+    }
+    if common_dir.file_name()? != ".git" {
+        return None;
+    }
+    let main = open_repo(common_dir.parent()?)?;
+    if !main.workdir()?.join("Cargo.toml").is_file() {
+        return None;
+    }
+    Some(main)
 }
 
 /// `vX.Y.Z`, then `-N-ghash` when the commit is ahead of the tag, then
@@ -91,11 +123,44 @@ fn parse_tag(name: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{git_version, parse_tag, version_inputs};
+    use super::{git_version, main_checkout, parse_tag, version_inputs};
     use gix::actor::Signature;
     use gix::objs::tree::EntryKind;
     use gix::refs::transaction::PreviousValue;
     use std::path::Path;
+    use std::process::Command;
+
+    /// Runs git in `dir` with isolated test configuration and returns trimmed
+    /// stdout, panicking on failure.
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} in {} failed: {}",
+            dir.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// Creates a repository with a committed `Cargo.toml`.
+    fn repo_with_cargo(dir: &Path) {
+        std::fs::create_dir_all(dir).expect("create repo dir");
+        git(dir, &["init", "-q"]);
+        std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("write Cargo.toml");
+        git(dir, &["add", "Cargo.toml"]);
+        git(dir, &["commit", "-q", "-m", "initial"]);
+    }
 
     fn signature() -> Signature {
         Signature {
@@ -212,5 +277,52 @@ mod tests {
     fn missing_repository_yields_zero_version() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert_eq!(git_version(dir.path()), "v0.0.0");
+    }
+
+    #[test]
+    fn main_checkout_is_none_for_main_checkout_and_no_repository() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let main = temp.path().join("main");
+        repo_with_cargo(&main);
+        assert!(main_checkout(&main).is_none());
+
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("create outside dir");
+        assert!(main_checkout(&outside).is_none());
+    }
+
+    #[test]
+    fn main_checkout_returns_main_for_linked_worktree_but_not_clone() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let main = temp.path().join("main");
+        repo_with_cargo(&main);
+        let linked = temp.path().join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                linked.to_str().expect("UTF-8 path"),
+                "-b",
+                "linked-main-checkout",
+            ],
+        );
+        let expected = std::fs::canonicalize(&main).expect("canonical main");
+        let found = main_checkout(&linked).expect("main checkout");
+        assert_eq!(found.workdir(), Some(expected.as_path()));
+        assert_eq!(found.git_dir(), expected.join(".git"));
+
+        let clone = temp.path().join("clone");
+        git(
+            temp.path(),
+            &[
+                "clone",
+                "-q",
+                main.to_str().expect("UTF-8 path"),
+                clone.to_str().expect("UTF-8 path"),
+            ],
+        );
+        assert!(main_checkout(&clone).is_none());
     }
 }
