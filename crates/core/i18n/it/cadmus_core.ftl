@@ -72,8 +72,6 @@ ota-downloading-default-branch = Download versione principale branch… { $perce
 ota-downloading-pr = Download PR #{ $pr_number } build… { $percent}%
 ota-downloading-stable-release = Download versione stabile… { $percent}%
 ota-installing-and-rebooting = Installazione e riavvio…
-ota-invalid-pr-number = Numero PR non valido
-ota-pr-input-title = Scarica Build da PR
 ota-version-comparison-error = Confronto versione fallito
 ota-version-newer = La tua versione è più recente dell'ultima versione
 # Settings - Button Scheme

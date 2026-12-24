@@ -28,7 +28,7 @@ use crate::input::{ButtonCode, ButtonStatus, DeviceEvent, FingerStatus};
 use crate::settings::IntermKind;
 use crate::view::common::locate;
 use crate::view::intermission::Intermission;
-use crate::view::{Bus, EntryId, Event, Hub, RenderData, RenderQueue, View};
+use crate::view::{Bus, EntryId, Event, Hub, RenderData, RenderQueue, View, broadcast_suspend};
 use anyhow::{Context as ResultExt, Error};
 use sdl3::Sdl;
 use sdl3::VideoSubsystem;
@@ -676,6 +676,20 @@ async fn handle_toggle_frontlight(context: &mut AppContext) {
     context.set_frontlight(!context.settings.frontlight).await;
 }
 
+/// Keeps a stale `WakeUp` from the views while an intermission is shown.
+///
+/// Closing an intermission queues `WakeUp` on the hub. An intermission request
+/// already queued behind it starts the next suspend before that `WakeUp`
+/// arrives, and the views would restart their work under the new intermission.
+/// Closing that one sends another `WakeUp`.
+fn handle_wake_up(runtime: &DeviceRuntime<'_>) -> EventOutcome {
+    if locate::<Intermission>(runtime.view.as_ref()).is_some() {
+        EventOutcome::Handled
+    } else {
+        EventOutcome::Unhandled
+    }
+}
+
 async fn show_suspend_intermission(
     hub: &Hub,
     bus: &mut Bus,
@@ -683,10 +697,7 @@ async fn show_suspend_intermission(
     context: &mut AppContext,
     runtime: &mut DeviceRuntime<'_>,
 ) {
-    runtime
-        .view
-        .handle_event(&Event::Suspend, hub, bus, rq, context)
-        .await;
+    broadcast_suspend(runtime.view.as_mut(), hub, bus, rq, context).await;
     let interm = Intermission::new(
         context.device.framebuffer().rect(),
         IntermKind::Suspend,
@@ -800,16 +811,15 @@ impl DeviceLifecycle for EmulatorDevice {
             Event::MightDisableWifi => EventOutcome::Handled,
             Event::Device(DeviceEvent::NetUp) => handle_net_up(context),
             Event::Device(DeviceEvent::RotateScreen(_)) => EventOutcome::Handled,
+            Event::WakeUp => handle_wake_up(runtime),
             Event::Select(EntryId::ShowIntermission(kind)) => {
                 if let Some(index) = locate::<Intermission>(runtime.view.as_ref()) {
                     let rect = *runtime.view.child(index).rect();
                     runtime.view.children_mut().remove(index);
                     rq.add(RenderData::expose(rect, UpdateMode::Full));
+                    hub.send((Event::WakeUp).into()).ok();
                 } else {
-                    runtime
-                        .view
-                        .handle_event(&Event::Suspend, hub, bus, rq, context)
-                        .await;
+                    broadcast_suspend(runtime.view.as_mut(), hub, bus, rq, context).await;
                     let interm =
                         Intermission::new(context.device.framebuffer().rect(), *kind, context)
                             .await;
@@ -1029,6 +1039,7 @@ mod lifecycle {
     use crate::device::DeviceLifecycle as _;
     use crate::device::test_harness::DeviceRuntimeHarness;
     use crate::device::{EventOutcome, ExitStatus};
+    use crate::settings::IntermKind;
     use crate::view::{EntryId, Event};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1095,6 +1106,22 @@ mod lifecycle {
             )
         });
         assert_eq!(outcome, EventOutcome::Exit(ExitStatus::Restart));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn handle_event_wake_up_is_dropped_while_an_intermission_is_shown() {
+        let mut harness = DeviceRuntimeHarness::new().await;
+        let toggle = Event::Select(EntryId::ShowIntermission(IntermKind::Suspend));
+
+        for expected in [EventOutcome::Handled, EventOutcome::Unhandled] {
+            crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+                EmulatorDevice::handle_event(&toggle, hub, bus, rq, context, runtime)
+            });
+            let outcome = crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+                EmulatorDevice::handle_event(&Event::WakeUp, hub, bus, rq, context, runtime)
+            });
+            assert_eq!(outcome, expected);
+        }
     }
 
     #[test]

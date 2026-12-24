@@ -20,6 +20,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -32,7 +33,7 @@ pub(crate) const API_URI: &str = "https://api.github.com";
 const UPLOAD_URI: &str = "https://uploads.github.com";
 const DEVICE_URI: &str = "https://github.com";
 
-/// Open Pull requests per Companion page.
+/// Open Pull requests per GitHub page.
 const PULL_REQUEST_PAGE_SIZE: u32 = 10;
 
 /// OAuth scopes that the saved token must have for OTA operations to succeed.
@@ -427,6 +428,33 @@ impl GithubClient {
             headers: HeaderMap::new(),
             error: None,
         }
+    }
+
+    /// Lists every open Pull request, most recently updated first.
+    ///
+    /// A Pull request updated while pages load can shift onto a page already
+    /// read, so duplicates are kept only at their first occurrence.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub(crate) async fn open_pull_requests(&self) -> Result<Vec<PullRequest>, ApiCallError> {
+        let mut pull_requests = Vec::new();
+        let mut seen = HashSet::new();
+        let mut page = 1;
+        loop {
+            let next = self.list_pull_requests(page).await?;
+            if next.pull_requests.is_empty() {
+                break;
+            }
+            for pull_request in next.pull_requests {
+                if seen.insert(pull_request.number) {
+                    pull_requests.push(pull_request);
+                }
+            }
+            if !next.has_more {
+                break;
+            }
+            page += 1;
+        }
+        Ok(pull_requests)
     }
 
     /// Lists one page of open Pull requests, most recently updated first.
@@ -929,6 +957,7 @@ fn verify_transport(error: GithubRequestError) -> VerifyScopesError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github::test_support::MockResponse;
 
     #[test]
     fn grants_required_scope_accepts_public_repo() {
@@ -1048,6 +1077,31 @@ mod tests {
             .with_api_base(server.base_uri())
     }
 
+    fn pull_request_page_json(numbers: &[u32], has_more: bool) -> MockResponse {
+        let items: Vec<String> = numbers
+            .iter()
+            .map(|&number| pull_request_json(number, "a", "ogkevin/cadmus", false, "open", false))
+            .collect();
+        let response = MockResponse::json(format!("[{}]", items.join(",")));
+        if has_more {
+            response.with_header(
+                "Link",
+                "<https://api.github.com/repositories/1/pulls?page=2>; rel=\"next\"",
+            )
+        } else {
+            response
+        }
+    }
+
+    fn page_number(target: &str) -> u32 {
+        target
+            .split_once('?')
+            .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("page=")))
+            .expect("page query")
+            .parse()
+            .expect("numeric page")
+    }
+
     #[tokio::test]
     async fn listing_pull_requests_asks_for_the_updated_page() {
         use crate::github::test_support::{MockGithub, MockResponse};
@@ -1118,6 +1172,85 @@ mod tests {
             .await
             .expect("page");
         assert!(page.has_more);
+    }
+
+    #[tokio::test]
+    async fn open_pull_requests_follows_pages_to_the_end() {
+        use crate::github::test_support::MockGithub;
+
+        for total in [0usize, 8, 10, 14] {
+            let server = MockGithub::start(move |target| {
+                let page = page_number(target);
+                let page_size = PULL_REQUEST_PAGE_SIZE as usize;
+                let start = (page as usize - 1) * page_size;
+                let end = (start + page_size).min(total);
+                let numbers: Vec<u32> = if start < total {
+                    (start as u32 + 1..=end as u32).collect()
+                } else {
+                    Vec::new()
+                };
+                pull_request_page_json(&numbers, end < total)
+            })
+            .await;
+            let pull_requests = test_client(&server)
+                .open_pull_requests()
+                .await
+                .expect("open pull requests");
+            let numbers: Vec<u32> = pull_requests.iter().map(|pr| pr.number).collect();
+            assert_eq!(numbers, (1..=total as u32).collect::<Vec<_>>());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_second_page_fails_the_whole_list() {
+        use crate::github::test_support::MockGithub;
+
+        let server = MockGithub::start(|target| match page_number(target) {
+            1 => pull_request_page_json(&(1..=10).collect::<Vec<_>>(), true),
+            _ => MockResponse::not_found(),
+        })
+        .await;
+        let error = test_client(&server)
+            .open_pull_requests()
+            .await
+            .expect_err("failing page");
+        assert_eq!(error.status_code(), Some(StatusCode::NOT_FOUND));
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_seen_on_two_pages_is_returned_once() {
+        use crate::github::test_support::MockGithub;
+
+        let server = MockGithub::start(|target| match page_number(target) {
+            1 => pull_request_page_json(&(1..=10).collect::<Vec<_>>(), true),
+            _ => pull_request_page_json(&[10, 11], false),
+        })
+        .await;
+        let pull_requests = test_client(&server)
+            .open_pull_requests()
+            .await
+            .expect("open pull requests");
+        let numbers: Vec<u32> = pull_requests.iter().map(|pr| pr.number).collect();
+        assert_eq!(numbers, (1..=11).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn an_empty_page_ends_the_list_even_when_it_claims_more() {
+        use crate::github::test_support::MockGithub;
+
+        let server = MockGithub::start(|target| match page_number(target) {
+            1 => pull_request_page_json(&[1, 2], true),
+            _ => pull_request_page_json(&[], true),
+        })
+        .await;
+        let pull_requests = test_client(&server)
+            .open_pull_requests()
+            .await
+            .expect("open pull requests");
+        let numbers: Vec<u32> = pull_requests.iter().map(|pr| pr.number).collect();
+        assert_eq!(numbers, vec![1, 2]);
+        assert_eq!(server.requests().len(), 2);
     }
 
     #[tokio::test]

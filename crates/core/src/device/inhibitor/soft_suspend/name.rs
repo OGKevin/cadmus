@@ -38,6 +38,8 @@ pub enum SoftSuspendName {
     Api,
     /// Unit / integration tests.
     Test,
+    /// Held while the Pull request list checks running Builds by itself.
+    PullRequestStatuses,
 }
 
 impl SoftSuspendName {
@@ -56,6 +58,7 @@ impl SoftSuspendName {
             Self::DictionaryIndex => "dictionary-index",
             Self::Api => "api",
             Self::Test => "test",
+            Self::PullRequestStatuses => "pull-request-statuses",
         }
     }
 }

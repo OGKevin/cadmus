@@ -591,7 +591,7 @@ impl OtaRpc {
                 auth,
             )
             .await?;
-        if status_is_completed(&status) {
+        if status.is_final() {
             lock(&self.completed).insert(key, status.clone());
         }
         Ok(status)
@@ -700,9 +700,7 @@ impl OtaRpc {
         auth: Option<&SessionToken>,
     ) -> Result<InstallResponse, ConnectError> {
         match error {
-            OtaError::ArtifactsNotFound(_) | OtaError::PrNotFound(_) => {
-                Ok(install_response(InstallResult::BuildUnavailable))
-            }
+            OtaError::ArtifactsNotFound(_) => Ok(install_response(InstallResult::BuildUnavailable)),
             OtaError::Api(message) if message.contains("(404)") => {
                 Ok(install_response(InstallResult::BuildUnavailable))
             }
@@ -801,7 +799,7 @@ fn install_check_target(target: &OtaDownloadKind) -> InstallTarget<'_> {
             head_sha,
         },
         OtaDownloadKind::StableRelease { tag } => InstallTarget::StableRelease { tag },
-        OtaDownloadKind::Pr(_) | OtaDownloadKind::DefaultBranch => {
+        OtaDownloadKind::DefaultBranch => {
             unreachable!("Install only accepts exact Build targets")
         }
     }
@@ -909,14 +907,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn status_is_completed(status: &GithubBuildStatus) -> bool {
-    match status {
-        GithubBuildStatus::Ready { .. } | GithubBuildStatus::Failed { .. } => true,
-        GithubBuildStatus::None(reason) => !matches!(reason, NoBuildReason::Waiting),
-        GithubBuildStatus::Building { .. } => false,
-    }
 }
 
 fn pull_request_proto(pull_request: GithubPullRequest) -> ProtoPullRequest {

@@ -10,11 +10,76 @@ use crate::device::suspend::test_support::{
 use crate::device::suspend::{cancel_suspend_if_pending, has_task};
 use crate::device::test_harness::DeviceRuntimeHarness;
 use crate::frontlight::{Frontlight, LightLevel};
+use crate::geom::Rectangle;
 use crate::settings::IntermissionDisplay;
-use crate::view::EntryId;
+use crate::view::{Bus, EntryId, ID_FEEDER, Id};
 use chrono::TimeZone;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+struct SuspendProbe {
+    id: Id,
+    rect: Rectangle,
+    children: Vec<Box<dyn View>>,
+    exits: Arc<AtomicUsize>,
+    captures: bool,
+}
+
+impl SuspendProbe {
+    fn new(rect: Rectangle, exits: Arc<AtomicUsize>, captures: bool) -> Self {
+        Self {
+            id: ID_FEEDER.next(),
+            rect,
+            children: Vec::new(),
+            exits,
+            captures,
+        }
+    }
+}
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for SuspendProbe {}
+
+#[async_trait::async_trait(?Send)]
+impl View for SuspendProbe {
+    async fn handle_event(
+        &mut self,
+        evt: &Event,
+        _hub: &Hub,
+        _bus: &mut Bus,
+        _rq: &mut RenderQueue,
+        _context: &mut AppContext,
+    ) -> bool {
+        if matches!(evt, Event::Suspend) {
+            self.exits.fetch_add(1, Ordering::SeqCst);
+        }
+        self.captures
+    }
+
+    fn render(&self, _context: &mut AppContext, _rect: Rectangle) {}
+
+    fn rect(&self) -> &Rectangle {
+        &self.rect
+    }
+
+    fn rect_mut(&mut self) -> &mut Rectangle {
+        &mut self.rect
+    }
+
+    fn children(&self) -> &Vec<Box<dyn View>> {
+        &self.children
+    }
+
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn View>> {
+        &mut self.children
+    }
+
+    fn id(&self) -> Id {
+        self.id
+    }
+}
 
 async fn wake_node(path: &Path) -> String {
     tokio::fs::read_to_string(path)
@@ -5152,4 +5217,54 @@ async fn stray_suspend_while_parked_stays_parked() {
             .power_manager_for_test()
             .was_suspend_called()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_reaches_overlay_child_and_grandchild_once() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    let child_exits = Arc::new(AtomicUsize::new(0));
+    let grandchild_exits = Arc::new(AtomicUsize::new(0));
+    let rect = *harness.view.rect();
+    let mut child = SuspendProbe::new(rect, Arc::clone(&child_exits), true);
+    child.children.push(Box::new(SuspendProbe::new(
+        rect,
+        Arc::clone(&grandchild_exits),
+        true,
+    )));
+    harness.view.children_mut().push(Box::new(child));
+
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+
+    assert_eq!(
+        child_exits.load(Ordering::SeqCst),
+        1,
+        "an overlay child that captures Suspend must still see it exactly once"
+    );
+    assert_eq!(
+        grandchild_exits.load(Ordering::SeqCst),
+        1,
+        "a grandchild below a capturing overlay must still see Suspend exactly once"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_cycle_sends_one_wakeup() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
+        start_cycle(context, runtime.view.as_mut(), hub, bus, rq, runtime.tasks)
+    });
+    let _ = harness.drain_hub();
+
+    crate::poll_parts!(harness, |hub, _bus, rq, context, runtime| async {
+        finish_cycle(context, runtime.tasks, runtime.view.as_mut(), hub, rq).await;
+    });
+
+    let wakeups = harness
+        .drain_hub()
+        .into_iter()
+        .filter(|event| matches!(event, Event::WakeUp))
+        .count();
+    assert_eq!(wakeups, 1, "finish_cycle must send exactly one WakeUp");
 }

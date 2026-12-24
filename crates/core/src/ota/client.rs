@@ -1,7 +1,7 @@
 use super::xz::{self, XzSource};
 use crate::fs::{FreeSpaceError, ensure_free_space};
 use crate::github::types::{
-    Artifact, ArtifactsResponse, Release, ReleaseAsset, WorkflowRun, WorkflowRunsResponse,
+    Artifact, ArtifactsResponse, Release, ReleaseAsset, WorkflowRunsResponse,
 };
 use crate::github::{GithubClient, OtaProgress};
 use crate::version::{GitVersion, VersionComparison, get_current_version};
@@ -116,10 +116,6 @@ pub enum OtaError {
     /// HTTP request failed during communication with GitHub
     #[error("HTTP request error: {0}")]
     Request(#[from] reqwest::Error),
-
-    /// The specified pull request number was not found in the repository
-    #[error("PR #{0} not found")]
-    PrNotFound(u32),
 
     /// No build artifacts found for the specified source
     #[error("{0}")]
@@ -305,183 +301,6 @@ impl OtaClient {
             tmp_dir,
             install_dir,
         }
-    }
-
-    /// Downloads the build artifact from a GitHub pull request.
-    ///
-    /// This performs the complete download workflow:
-    /// 1. Fetches PR metadata to get the commit SHA
-    /// 2. Finds the associated "Cargo" workflow run
-    /// 3. Locates the `cadmus-kobo-xz-pr*` artifact, falling back to `cadmus-kobo-pr*`
-    /// 4. Verifies the artifact fits on the temp and deploy filesystems
-    /// 5. Downloads the artifact ZIP file to `tmp_dir/cadmus-ota-{pr_number}.zip`
-    ///
-    /// GitHub authentication is required for this operation.
-    ///
-    /// # Arguments
-    ///
-    /// * `pr_number` - The pull request number from ogkevin/cadmus repository
-    /// * `progress_callback` - Function called with progress updates during download
-    ///
-    /// # Returns
-    ///
-    /// The downloaded artifact, buffered in memory when it fits.
-    ///
-    /// # Errors
-    ///
-    /// * `OtaError::InsufficientSpace` - The temp or deploy filesystem cannot hold the artifact
-    /// * `OtaError::NoToken` - GitHub token not configured
-    /// * `OtaError::PrNotFound` - PR number doesn't exist in repository
-    /// * `OtaError::ArtifactsNotFound` - No matching build artifacts found for the PR
-    /// * `OtaError::Api` - GitHub API request failed
-    /// * `OtaError::Request` - Network communication failed
-    /// * `OtaError::Io` - Failed to write the streaming-fallback file to disk
-    pub async fn download_pr_artifact<F>(
-        &self,
-        pr_number: u32,
-        mut progress_callback: F,
-        should_cancel: Option<&CancelFlag>,
-    ) -> Result<DownloadedArtifact, OtaError>
-    where
-        F: FnMut(OtaProgress),
-    {
-        if should_cancel.is_some_and(CancelFlag::is_cancelled) {
-            return Err(OtaError::Cancelled);
-        }
-
-        verify_scopes(&self.github).await?;
-
-        progress_callback(OtaProgress::CheckingPr);
-        tracing::info!(pr_number, "Starting PR build download");
-        tracing::debug!(pr_number, "Checking PR");
-
-        tracing::debug!(pr_number, "Fetching PR");
-
-        let pr = match self.github.pull_request(pr_number).await {
-            Ok(pr) => pr,
-            Err(error) => {
-                tracing::error!(pr_number, status = ?error.status_code(), error = %error, "PR fetch failed");
-                return Err(
-                    if error.status_code() == Some(http::StatusCode::UNAUTHORIZED) {
-                        OtaError::Unauthorized
-                    } else {
-                        OtaError::PrNotFound(pr_number)
-                    },
-                );
-            }
-        };
-        let head_sha = pr.head.sha;
-        tracing::debug!(pr_number, head_sha = %head_sha, "Retrieved PR head SHA");
-
-        progress_callback(OtaProgress::FindingWorkflow);
-        tracing::debug!(head_sha = %head_sha, "Finding workflow runs");
-
-        let runs_url = self.github.repo_url(&format!(
-            "/actions/runs?head_sha={head_sha}&event=pull_request"
-        ));
-        tracing::debug!(url = %runs_url, "Fetching workflow runs");
-
-        let runs: WorkflowRunsResponse = self
-            .github
-            .api_get(&runs_url)
-            .send().await?
-            .error_for_status()
-            .map_err(|e| {
-                tracing::error!(head_sha = %head_sha, status = ?e.status_code(), error = %e, "Workflow runs fetch failed");
-                api_error(e)
-            })?
-            .json()?;
-
-        tracing::debug!(count = runs.workflow_runs.len(), "Found workflow runs");
-
-        if tracing::enabled!(tracing::Level::TRACE) {
-            for (idx, run) in runs.workflow_runs.iter().enumerate() {
-                tracing::trace!(
-                    index = idx,
-                    name = %run.name,
-                    id = run.id,
-                    status = %run.status,
-                    conclusion = ?run.conclusion,
-                    head_sha = ?run.head_sha,
-                    candidate = is_ota_candidate_run(run),
-                    "Workflow run"
-                );
-            }
-        }
-
-        let candidate_count = runs
-            .workflow_runs
-            .iter()
-            .filter(|r| is_ota_candidate_run(r))
-            .count();
-        tracing::debug!(
-            total = runs.workflow_runs.len(),
-            candidates = candidate_count,
-            "Filtered workflow runs to OTA candidates"
-        );
-
-        let prefixes = ArtifactPrefixes::for_pr(pr_number);
-
-        let mut artifact = None;
-        for run in runs
-            .workflow_runs
-            .iter()
-            .filter(|r| is_ota_candidate_run(r))
-        {
-            tracing::debug!(
-                run_id = run.id,
-                status = %run.status,
-                conclusion = ?run.conclusion,
-                "Checking Cargo workflow run for artifacts"
-            );
-            match self.find_ota_artifact_in_run(run.id, &prefixes).await {
-                Ok(found) => {
-                    tracing::debug!(run_id = run.id, "Selected Cargo workflow run");
-                    artifact = Some(found);
-                    break;
-                }
-                Err(OtaError::ArtifactsNotFound(_)) => {
-                    tracing::debug!(
-                        run_id = run.id,
-                        conclusion = ?run.conclusion,
-                        "No matching artifact in run; trying next"
-                    );
-                }
-                Err(e) => return Err(e),
-            }
-        }
-
-        let (artifact, format) = artifact.ok_or_else(|| {
-            tracing::error!(
-                pr_number,
-                head_sha = %head_sha,
-                total_runs = runs.workflow_runs.len(),
-                candidate_runs = candidate_count,
-                cargo_runs = ?cargo_run_summaries(&runs.workflow_runs),
-                "No Cargo workflow run with matching artifacts found"
-            );
-            OtaError::ArtifactsNotFound(ArtifactSource::PullRequest(pr_number))
-        })?;
-
-        tracing::debug!(
-            name = %artifact.name,
-            id = artifact.id,
-            size_bytes = artifact.size_in_bytes,
-            "Found artifact"
-        );
-
-        let download_path = self.tmp_dir.join(format!("cadmus-ota-{}.zip", pr_number));
-        let plan = self
-            .prepare_artifact_download(artifact, format, download_path)
-            .await?;
-        let artifact = self
-            .download_planned(plan, &mut progress_callback, should_cancel)
-            .await?;
-
-        progress_callback(OtaProgress::Complete);
-
-        tracing::info!(pr_number, "PR build download completed");
-        Ok(artifact)
     }
 
     /// Downloads the build artifact of one exact Pull request workflow run.
@@ -1812,23 +1631,6 @@ async fn copy_file_to_file(
 
     tracing::debug!(bytes = total, "Streamed file to staging path");
     Ok(())
-}
-
-/// Summarises every `Cargo` run as `(id, status, conclusion)` for diagnostics.
-fn cargo_run_summaries(runs: &[WorkflowRun]) -> Vec<(u64, &str, Option<&str>)> {
-    runs.iter()
-        .filter(|r| r.name == "Cargo")
-        .map(|r| (r.id, r.status.as_str(), r.conclusion.as_deref()))
-        .collect()
-}
-
-fn is_ota_candidate_run(run: &WorkflowRun) -> bool {
-    run.name == "Cargo"
-        && matches!(run.status.as_str(), "completed" | "in_progress")
-        && !matches!(
-            run.conclusion.as_deref(),
-            Some("cancelled") | Some("skipped")
-        )
 }
 
 /// Verifies that the GitHub token has all scopes required for OTA operations.
@@ -3574,62 +3376,6 @@ mod tests {
             "the source is kept when the deploy fails"
         );
         assert_no_partial_staging(&deploy_path);
-    }
-
-    fn cargo_run(id: u64, status: &str, conclusion: Option<&str>) -> WorkflowRun {
-        WorkflowRun {
-            name: "Cargo".to_owned(),
-            id,
-            status: status.to_owned(),
-            conclusion: conclusion.map(str::to_owned),
-            head_sha: None,
-        }
-    }
-
-    #[test]
-    fn test_ota_candidate_run_keeps_completed_success_and_failure() {
-        assert!(is_ota_candidate_run(&cargo_run(
-            1,
-            "completed",
-            Some("success")
-        )));
-        assert!(is_ota_candidate_run(&cargo_run(
-            2,
-            "completed",
-            Some("failure")
-        )));
-    }
-
-    #[test]
-    fn test_ota_candidate_run_keeps_in_progress() {
-        assert!(is_ota_candidate_run(&cargo_run(3, "in_progress", None)));
-    }
-
-    #[test]
-    fn test_ota_candidate_run_drops_cancelled_skipped_and_queued() {
-        assert!(!is_ota_candidate_run(&cargo_run(
-            4,
-            "completed",
-            Some("cancelled")
-        )));
-        assert!(!is_ota_candidate_run(&cargo_run(
-            5,
-            "completed",
-            Some("skipped")
-        )));
-        assert!(!is_ota_candidate_run(&cargo_run(6, "queued", None)));
-    }
-
-    #[test]
-    fn test_ota_candidate_run_requires_cargo_name() {
-        let run = WorkflowRun {
-            name: "Docs".to_owned(),
-            id: 7,
-            status: "completed".to_owned(),
-            conclusion: Some("success".to_owned()),
-            head_sha: None,
-        };
-        assert!(!is_ota_candidate_run(&run));
     }
 
     fn create_external_client(tmp_dir: PathBuf) -> OtaClient {

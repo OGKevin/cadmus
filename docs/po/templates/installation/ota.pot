@@ -55,15 +55,15 @@ msgid "Sign in to GitHub and approve the request"
 msgstr ""
 
 #: docs/src/installation/ota.md
-msgid "Cadmus detects the approval automatically and starts the download. The token is saved to disk so you won't need to sign in again."
+msgid "Cadmus detects the approval automatically: the Main branch Build starts downloading, and PR Build opens the list of Pull requests. The token is saved to disk so you won't need to sign in again."
 msgstr ""
 
 #: docs/src/installation/ota.md
-msgid "![ota-pick](./screenshots/ota-pick.png)"
+msgid "![Choose where the update comes from](./screenshots/ota-pick.png)"
 msgstr ""
 
 #: docs/src/installation/ota.md
-msgid "![auth](./screenshots/device-auth.png)"
+msgid "![Enter this code on GitHub to sign in](./screenshots/device-auth.png)"
 msgstr ""
 
 #: docs/src/installation/ota.md
@@ -143,11 +143,23 @@ msgid "Testing a pull request"
 msgstr ""
 
 #: docs/src/installation/ota.md
-msgid "Select **PR Build** to try out a specific change before it's released. Enter the PR number when prompted. If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process. See [Authentication](#authentication) for details."
+msgid "Select **PR Build** to try out a specific change before it's released. The device opens a list of all open Pull requests, most recently updated first, each with its Build status. If you haven't authenticated before, Cadmus will guide you through the GitHub sign-in process first and open the list after you approve it. See [Authentication](#authentication) for details."
 msgstr ""
 
 #: docs/src/installation/ota.md
-msgid "[!TIP] Find the PR number in the GitHub URL. For example, in `github.com/OGKevin/cadmus/pull/42` the PR number is **42**."
+msgid "![Tap a Pull request with a ready Build](./screenshots/ota-pull-requests.png)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "![Check the details, then tap Install](./screenshots/ota-pull-request-confirm.png)"
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "Rows whose Build is not ready are greyed out and do nothing when tapped. Tap a row with a ready Build to open a confirmation box, then tap **Install**. A Pull request from an outside contributor shows a warning in the box."
+msgstr ""
+
+#: docs/src/installation/ota.md
+msgid "While a Build is running, its status updates by itself. The list doesn't check the other rows on its own, so tap **Refresh** to load new Pull requests and to check again on a Build that was **Waiting to build**."
 msgstr ""
 
 #: docs/src/installation/ota.md

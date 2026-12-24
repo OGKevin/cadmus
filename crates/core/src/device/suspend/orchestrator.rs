@@ -46,7 +46,7 @@ use crate::settings::IntermKind;
 use crate::settings::WifiMode;
 use crate::view::common::locate;
 use crate::view::intermission::Intermission;
-use crate::view::{Event, Hub, RenderData, RenderQueue, View, wait_for_all};
+use crate::view::{Event, Hub, RenderData, RenderQueue, View, broadcast_suspend, wait_for_all};
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2170,8 +2170,7 @@ async fn start_cycle_with_origin(
     }
     context.suspend = Some(cycle);
 
-    view.handle_event(&Event::Suspend, hub, bus, rq, context)
-        .await;
+    broadcast_suspend(view, hub, bus, rq, context).await;
     if let Some(index) = locate::<Intermission>(view) {
         let child = view.child(index);
         rq.add(RenderData::new(child.id(), *child.rect(), UpdateMode::Full));
@@ -2308,8 +2307,9 @@ async fn wifi_reconcile_on_finish(context: &AppContext) -> Option<bool> {
 /// after teardown already turned frontlight and WiFi off. Wi-Fi is reconciled
 /// only when that teardown ran, because a cancel before it never turned the
 /// radio off and must not cut the Auto-mode idle window short. Task-only
-/// cleanup still removes the intermission, reschedules Auto Suspend, and emits
-/// ticks.
+/// cleanup still removes the intermission, reschedules Auto Suspend, and sends
+/// [`Event::WakeUp`] alongside the ticks so views resume work that
+/// [`Event::Suspend`] stopped.
 pub(in crate::device::suspend) async fn finish_cycle(
     context: &mut AppContext,
     tasks: &mut Vec<DeviceTask>,
@@ -2350,6 +2350,7 @@ pub(in crate::device::suspend) async fn finish_cycle(
     if context.api.is_on() {
         hub.send(Event::ApiResume.into()).ok();
     }
+    hub.send((Event::WakeUp).into()).ok();
     hub.send((Event::ClockTick).into()).ok();
     hub.send((Event::BatteryTick).into()).ok();
 }

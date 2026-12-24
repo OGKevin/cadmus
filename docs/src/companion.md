@@ -103,9 +103,8 @@ page while you are on GitHub and come back to it.
 
 ![The OTA update page listing Builds](screenshots/companion-ota-list.png)
 
-Tap **Install** next to the Build you want, then confirm. A Pull request from
-someone else's fork gets a warning, because its Build runs code that fork's
-author wrote.
+Tap **Install** next to the Build you want, then confirm. A Pull request from an
+outside contributor shows a warning in the box.
 
 ![The confirmation box naming the Build](screenshots/companion-ota-confirm.png)
 

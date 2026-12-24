@@ -72,7 +72,7 @@ export function ConfirmDialog({
                 {pr.fork && installable ? (
                   <div className="flex gap-2 rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-warning">
                     <WarningIcon className="shrink-0" size={18} />
-                    <span>{t("forkWarning", { author: pr.author })}</span>
+                    <span>{t("forkWarning")}</span>
                   </div>
                 ) : null}
               </div>

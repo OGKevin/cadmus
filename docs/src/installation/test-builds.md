@@ -25,8 +25,9 @@
 
 ## Updating an existing test build
 
-Use the OTA feature to download updates from a PR number directly on your
-device. This lets you test changes without connecting to a computer.
+Use the OTA feature to download updates directly on your device: pick one from the
+[list of open Pull requests](./ota.md#testing-a-pull-request). This lets you test
+changes without connecting to a computer.
 
 ## Switching builds
 

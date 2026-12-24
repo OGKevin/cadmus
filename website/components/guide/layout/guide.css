@@ -39,6 +39,66 @@
   container-type: inline-size;
 }
 
+[data-doc-media="diagram"] svg:not([aria-hidden="true"]),
+[data-doc-media="image"] img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+/* Screenshots of one workflow, side by side and numbered in order. */
+.prose .doc-screenshots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 36rem;
+  margin-inline: auto;
+  padding: 0;
+  list-style: none;
+  counter-reset: screenshot;
+}
+
+.prose .doc-screenshots > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 0.75rem;
+  background: var(--color-kumo-tint);
+  counter-increment: screenshot;
+}
+
+.prose .doc-screenshots img {
+  margin: 0;
+  border: 1px solid var(--color-kumo-line);
+}
+
+.prose .doc-screenshots > li > [aria-hidden="true"]:last-child {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--text-color-kumo-subtle);
+}
+
+.prose .doc-screenshots > li > [aria-hidden="true"]:last-child::before {
+  content: counter(screenshot);
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 9999px;
+  background: var(--color-kumo-brand);
+  color: white;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 #nd-page .prose > [data-doc-media="diagram"] {
   width: 100cqw;
   max-width: none;
@@ -67,15 +127,6 @@
   )
   > [aria-hidden="true"] {
   display: none;
-}
-
-[data-doc-media="diagram"] svg:not([aria-hidden="true"]),
-[data-doc-media="image"] img {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  margin-inline: auto;
 }
 
 /* Start the table of contents level with the article's breadcrumb. */

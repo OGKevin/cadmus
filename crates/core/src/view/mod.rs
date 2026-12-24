@@ -174,6 +174,29 @@ pub fn take_view_jobs(view: &mut dyn View, jobs: &mut Vec<crate::runtime::Job>) 
     }
 }
 
+/// Tells every view in the tree rooted at `view` that the e-reader is going to
+/// sleep.
+///
+/// The root hears first and what a view returns does not matter: with the
+/// normal dispatch in [`handle_event()`] an overlay that captures the event
+/// would keep the Reader below it from saving its state.
+#[cfg(any(feature = "kobo", feature = "emulator", docsrs))]
+pub(crate) fn broadcast_suspend<'a>(
+    view: &'a mut dyn View,
+    hub: &'a Hub,
+    bus: &'a mut Bus,
+    rq: &'a mut RenderQueue,
+    context: &'a mut AppContext,
+) -> std::pin::Pin<Box<dyn Future<Output = ()> + 'a>> {
+    Box::pin(async move {
+        view.handle_event(&Event::Suspend, hub, bus, rq, context)
+            .await;
+        for child in view.children_mut() {
+            broadcast_suspend(child.as_mut(), hub, bus, rq, context).await;
+        }
+    })
+}
+
 /// Marks a type as a legacy [`View`].
 ///
 /// This trait is deprecated on purpose and is a supertrait of [`View`]: every
@@ -580,12 +603,11 @@ pub enum Event {
     ///
     /// ```no_run
     /// use cadmus_core::view::{Event, Hub, ViewId};
-    /// use cadmus_core::view::ota::OtaViewId;
     ///
-    /// // Focus the PR input field (e.g. after building the PR input screen).
+    /// // Focus the search input of the home screen.
     /// // Note: `hub` is provided by the application's event loop.
     /// # let (hub, _) = cadmus_core::view::hub_channel();
-    /// hub.send(Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput))).into()).ok();
+    /// hub.send(Event::Focus(Some(ViewId::HomeSearchInput)).into()).ok();
     ///
     /// // Clear focus from all views.
     /// hub.send(Event::Focus(None).into()).ok();
@@ -660,6 +682,8 @@ pub enum Event {
     Api,
     /// Companion confirmed an exact Build: stop Companion and open its OTA screen.
     OtaHandOff(ota::OtaDownloadKind),
+    /// The Pull request list reports to itself or to the OTA view around it.
+    PullRequestList(ota::PullRequestListEvent),
     /// Bind the public API listener again after suspend, keeping the token.
     ApiResume,
     /// Periodic check whether Auto-mode WiFi should power down after idle.
@@ -690,6 +714,8 @@ pub enum Event {
     /// An RTC logical alarm claimed by [`crate::device::rtc::AlarmManager`]'s IRQ listener.
     RtcAlarmFired(crate::AlarmType),
     PrepareSuspend,
+    /// The e-reader starts going to sleep. Every view in the tree gets it; the
+    /// suspend code also takes it as the request to enter sleep.
     Suspend,
     /// Advance a non-blocking soft-suspend deep-idle wait (sleep detect / timeout).
     PollDeepIdleWait,
@@ -714,6 +740,7 @@ pub enum Event {
     /// intent (menu entries, Unix signals, emulator window close), which stays
     /// refusable. Senders of internal exits should send this event.
     Exit(ExitStatus),
+    /// The app started, or a suspend cycle ended and the e-reader is in use again.
     WakeUp,
     Hold(EntryId),
     AutoFrontlightCoordinates(crate::geolocation::Coordinates),

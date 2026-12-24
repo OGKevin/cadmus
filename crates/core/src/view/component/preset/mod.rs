@@ -60,7 +60,6 @@ struct Metrics {
 /// The label is a child, centred in the preset by the preset's own style.
 /// The preset draws only its background, inverted while a finger is on it.
 #[derive(crate::view::component::Component)]
-#[component(interactive)]
 pub struct Preset {
     #[rect]
     rect: LaidOut,
@@ -105,7 +104,7 @@ impl Component for Preset {
                 }
                 FingerStatus::Up if self.finger == Some(*id) => {
                     self.set_finger(None);
-                    ctx.request_paint(UpdateMode::FastMono);
+                    ctx.request_paint(UpdateMode::Gui);
                     true
                 }
                 _ => false,
@@ -407,9 +406,10 @@ mod tests {
         assert!(!Component::captures_pointer(&preset));
         assert!(ctx.pass.paints.contains(&Paint {
             rect: *preset.rect,
-            mode: UpdateMode::FastMono,
-            wait: false,
+            mode: UpdateMode::Gui,
+            wait: true,
         }));
+        assert!(ctx.pass.flashes.is_empty());
         assert!(ctx.outputs.is_empty());
     }
 

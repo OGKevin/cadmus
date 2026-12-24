@@ -156,6 +156,35 @@ pub const PROGRESS_FULL: Color = GRAY05;
 pub const PROGRESS_EMPTY: Color = GRAY13;
 pub const PROGRESS_VALUE: Color = GRAY06;
 
+/// The accent colours views may use, one set for the whole app.
+///
+/// They are dark because a colour e-ink panel shows colours paler than an LCD.
+/// A meaning must never depend on the accent alone: on a greyscale panel every
+/// accent is [`BLACK`].
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub enum Accent {
+    Blue,
+    Green,
+    Gray,
+    Red,
+}
+
+impl Accent {
+    /// The colour to draw on a panel with `color_samples` samples per pixel,
+    /// see [`DeviceCapabilities::color_samples`](crate::device::DeviceCapabilities::color_samples).
+    pub fn color(self, color_samples: usize) -> Color {
+        if color_samples <= 1 {
+            return BLACK;
+        }
+        match self {
+            Accent::Blue => Color::Rgb(0x14, 0x50, 0xB4),
+            Accent::Green => Color::Rgb(0x0A, 0x78, 0x32),
+            Accent::Gray => GRAY05,
+            Accent::Red => Color::Rgb(0xB4, 0x1E, 0x1E),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

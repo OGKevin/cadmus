@@ -2,11 +2,9 @@
 use super::button::Button;
 use super::device_auth::DeviceAuthView;
 use super::dialog::Dialog;
-use super::input_field::InputField;
 use super::label::Label;
 use super::notification::Notification;
 use super::progress_bar::ProgressBar;
-use super::toggleable_keyboard::ToggleableKeyboard;
 use super::{
     Align, Bus, EntryId, Event, Hub, ID_FEEDER, Id, NotificationEvent, RenderData, RenderQueue,
     UpdateMode, View, ViewId,
@@ -23,13 +21,13 @@ use crate::gesture::GestureEvent;
 use crate::github::GithubClient;
 use crate::github::device_flow;
 use crate::github::token_store::TokenStore;
+use crate::input::{ButtonCode, DeviceEvent};
 use crate::ota::{
     DeployOutcome, DownloadedArtifact, OtaClient, OtaError, OtaProgress, clean_bundled_files,
     cleanup_ota_cancel,
 };
 use crate::unit::scale_by_dpi;
 use crate::version::VersionComparison;
-use crate::view::BIG_BAR_HEIGHT;
 use crate::view::filler::Filler;
 use crate::view::github::{GithubEvent, StableReleaseCheckOutcome};
 use cadmus_http::{CancelFlag, CancelFunc};
@@ -38,11 +36,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{Instrument, error, info};
 
+mod pull_requests;
+
+pub use pull_requests::PullRequestListEvent;
+
+use pull_requests::{ListMessage, PullRequestsView};
+
 #[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
 pub enum OtaViewId {
     Main,
     SourceSelection,
-    PrInput,
+    PullRequests,
     DeviceAuth,
 }
 
@@ -99,8 +103,8 @@ pub async fn show_ota_view(
 /// Attempts to show the OTA update view already downloading an exact target.
 ///
 /// The target was confirmed on another screen, so this skips the source
-/// dialog, the Pull request number screen and the Stable release version
-/// check. The network validation and notification match [`show_ota_view`].
+/// dialog and the Stable release version check. The network validation and
+/// notification match [`show_ota_view`].
 ///
 /// Returns `true` if the OTA view was shown, `false` if validation failed and
 /// a notification was shown instead.
@@ -156,7 +160,7 @@ fn ensure_ota_online(
 /// Which download to resume after device flow authentication completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingDownload {
-    PrInputPending,
+    PullRequestList,
     StableReleaseCheck,
     Download(OtaDownloadKind),
 }
@@ -164,8 +168,6 @@ enum PendingDownload {
 /// One OTA download target: a menu choice or an exact confirmed Build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtaDownloadKind {
-    /// GitHub Actions artifact from a pull request build.
-    Pr(u32),
     /// Latest artifact from the repository default branch.
     DefaultBranch,
     /// Stable release with a known tag.
@@ -183,8 +185,7 @@ pub enum OtaDownloadKind {
 impl OtaDownloadKind {
     fn progress_label(&self, percent: u8) -> String {
         match self {
-            Self::Pr(pr_number)
-            | Self::PullRequestBuild {
+            Self::PullRequestBuild {
                 number: pr_number, ..
             } => fl!(
                 "ota-downloading-pr",
@@ -207,10 +208,10 @@ impl OtaDownloadKind {
 
 /// UI view for downloading and installing OTA updates from GitHub.
 ///
-/// Manages two screens:
+/// Manages the screens:
 /// 1. Source selection dialog - asks where to download from
 ///    (Stable Release, Main Branch, or PR Build)
-/// 2. PR input screen - prompts for PR number input (only for PR Build)
+/// 2. Pull request list - shown for PR Build as a [`PullRequestsView`] child
 ///
 /// Once a download starts, the view transitions to a full-screen progress
 /// screen showing a status label, a [`ProgressBar`], and a Cancel button.
@@ -232,7 +233,6 @@ pub struct OtaView {
     children: Vec<Box<dyn View>>,
     view_id: ViewId,
     auth: device_flow::ResolvedAuth,
-    keyboard_index: Option<usize>,
     pending_download: Option<PendingDownload>,
     /// Index into `children` of the status `Label` shown during download.
     status_label_index: Option<usize>,
@@ -281,23 +281,12 @@ impl OtaView {
             }
         };
 
-        let mut children: Vec<Box<dyn View>> = Vec::new();
-
-        children.push(Box::new(Filler::new(
-            rect![0, 0, width as i32, height as i32],
-            WHITE,
-        )));
-
-        let source_dialog = Self::build_source_selection_dialog(context);
-        children.push(Box::new(source_dialog));
-
-        OtaView {
+        let mut view = OtaView {
             id,
             rect: rect![0, 0, width as i32, height as i32],
-            children,
+            children: Vec::new(),
             view_id,
             auth,
-            keyboard_index: None,
             pending_download: None,
             status_label_index: None,
             progress_bar_index: None,
@@ -309,7 +298,27 @@ impl OtaView {
             check_job: None,
             #[cfg(test)]
             started_kind: None,
-        }
+        };
+        view.build_start_screen(context);
+        view
+    }
+
+    /// Rebuilds the source selection screen and forgets the tracked children.
+    fn build_start_screen(&mut self, context: &mut AppContext) {
+        let (width, height) = context.device.dims();
+        self.children.clear();
+        self.status_label_index = None;
+        self.progress_bar_index = None;
+        self.cancel_button_index = None;
+        self.rect = rect![0, 0, width as i32, height as i32];
+
+        self.children.push(Box::new(Filler::new(
+            rect![0, 0, width as i32, height as i32],
+            WHITE,
+        )));
+
+        let source_dialog = Self::build_source_selection_dialog(context);
+        self.children.push(Box::new(source_dialog));
     }
 
     /// Builds the source selection dialog.
@@ -336,59 +345,33 @@ impl OtaView {
                 "Main Branch",
                 Event::Select(EntryId::Ota(OtaEntryId::DefaultBranch)),
             )
-            .add_button("PR Build", Event::Show(ViewId::Ota(OtaViewId::PrInput)))
+            .add_button(
+                "PR Build",
+                Event::Show(ViewId::Ota(OtaViewId::PullRequests)),
+            )
             .build(context)
     }
 
-    /// Builds the PR input screen with title, input field, and keyboard.
-    fn build_pr_input_screen(&mut self, context: &mut AppContext) {
-        let dpi = context.device.dpi();
-        let (width, height) = context.device.dims();
+    /// Replaces the children with the Pull request list and queues a full repaint.
+    fn show_pull_request_list(
+        &mut self,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
+        let Some(token) = self.effective_github_token() else {
+            tracing::error!("GitHub token is missing when showing the Pull request list");
+            return;
+        };
 
         self.children.clear();
         self.status_label_index = None;
         self.progress_bar_index = None;
-        self.keyboard_index = None;
-
-        self.children.push(Box::new(Filler::new(
-            rect![0, 0, width as i32, height as i32],
-            WHITE,
+        self.cancel_button_index = None;
+        self.children.push(Box::new(PullRequestsView::new(
+            self.rect, token, hub, context,
         )));
-
-        let font = font_from_style(&mut context.fonts, &NORMAL_STYLE, dpi);
-        let x_height = font.x_heights.0 as i32;
-        let padding = font.em() as i32;
-
-        let dialog_width = scale_by_dpi(width as f32, dpi) as i32;
-        let dialog_height = scale_by_dpi(BIG_BAR_HEIGHT, dpi) as i32;
-        let dx = (width as i32 - dialog_width) / 2;
-        let dy = (height as i32) / 3 - dialog_height / 2;
-        let rect = rect![dx, dy, dx + dialog_width, dy + dialog_height];
-
-        let title_rect = rect![
-            rect.min.x + padding,
-            rect.min.y + padding,
-            rect.max.x - padding,
-            rect.min.y + padding + 3 * x_height
-        ];
-        let title = Label::new(title_rect, fl!("ota-pr-input-title"), Align::Center);
-        self.children.push(Box::new(title));
-
-        let input_rect = rect![
-            rect.min.x + 2 * padding,
-            rect.min.y + padding + 4 * x_height,
-            rect.max.x - 2 * padding,
-            rect.min.y + padding + 8 * x_height
-        ];
-        let input = InputField::new(input_rect, ViewId::Ota(OtaViewId::PrInput));
-        self.children.push(Box::new(input));
-
-        let screen_rect = rect![0, 0, width as i32, height as i32];
-        let keyboard = ToggleableKeyboard::new(screen_rect, true);
-        self.children.push(Box::new(keyboard));
-        self.keyboard_index = Some(self.children.len() - 1);
-
-        self.rect = rect![0, 0, width as i32, height as i32];
+        rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
     }
 
     /// Builds the full-screen progress screen shown during download/deployment.
@@ -410,7 +393,6 @@ impl OtaView {
         self.status_label_index = None;
         self.progress_bar_index = None;
         self.cancel_button_index = None;
-        self.keyboard_index = None;
         self.download_committed = false;
 
         self.children.push(Box::new(Filler::new(
@@ -506,77 +488,6 @@ impl OtaView {
         }
     }
 
-    /// Toggles keyboard visibility based on focus state.
-    fn toggle_keyboard(
-        &mut self,
-        visible: bool,
-        hub: &Hub,
-        rq: &mut RenderQueue,
-        context: &mut AppContext,
-    ) {
-        if let Some(idx) = self.keyboard_index {
-            if let Some(keyboard) = self.children.get_mut(idx) {
-                if let Some(kb) = keyboard.downcast_mut::<ToggleableKeyboard>() {
-                    kb.set_visible(visible, hub, rq, context);
-                }
-            }
-        }
-    }
-
-    /// Handles submission of PR number from input field.
-    ///
-    /// Validates the input, transitions to the progress screen, and initiates
-    /// the download. The view stays alive so it can receive progress events and
-    /// handle token-invalid errors.
-    async fn handle_pr_submission(
-        &mut self,
-        text: &str,
-        hub: &Hub,
-        rq: &mut RenderQueue,
-        context: &mut AppContext,
-    ) {
-        if let Ok(pr_number) = text.trim().parse::<u32>() {
-            let kind = OtaDownloadKind::Pr(pr_number);
-            self.pending_download = Some(PendingDownload::Download(kind.clone()));
-            self.build_progress_screen(&kind.progress_label(0), context);
-            rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
-            self.start_artifact_download(kind, hub, context);
-        } else {
-            hub.send(
-                (Event::Notification(NotificationEvent::Show(fl!("ota-invalid-pr-number")))).into(),
-            )
-            .ok();
-        }
-    }
-
-    /// Handles tap gesture outside the dialog and keyboard areas.
-    ///
-    /// Closes the view when user taps outside to dismiss.
-    ///
-    /// # Arguments
-    ///
-    /// * `tap_position` - The position where the tap occurred
-    /// * `context` - Application context containing keyboard rectangle
-    /// * `hub` - Event hub for sending close event
-    fn handle_outside_tap(
-        &mut self,
-        tap_position: crate::geom::Point,
-        context: &AppContext,
-        hub: &Hub,
-        rq: &mut RenderQueue,
-    ) {
-        if !self.rect.includes(tap_position)
-            && !context.kb_rect.includes(tap_position)
-            && !context.kb_rect.is_empty()
-        {
-            if self.download_in_progress && !self.download_committed {
-                self.show_canceling(rq);
-            } else {
-                hub.send((Event::Close(self.view_id)).into()).ok();
-            }
-        }
-    }
-
     /// Returns the GitHub token used for OTA, including a debug-build
     /// `GH_TOKEN` environment override when present and not suppressed.
     fn effective_github_token(&self) -> Option<SecretString> {
@@ -584,7 +495,12 @@ impl OtaView {
     }
 
     /// Restarts the in-flight download with the currently effective token.
-    async fn resume_pending_download(&mut self, hub: &Hub, context: &mut AppContext) {
+    async fn resume_pending_download(
+        &mut self,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) {
         match self.pending_download.clone() {
             Some(PendingDownload::Download(kind)) => {
                 self.start_artifact_download(kind, hub, context);
@@ -592,7 +508,10 @@ impl OtaView {
             Some(PendingDownload::StableReleaseCheck) => {
                 self.on_select_stable_release(hub, context).await;
             }
-            Some(PendingDownload::PrInputPending) | None => {}
+            Some(PendingDownload::PullRequestList) => {
+                self.show_pull_request_list(hub, rq, context);
+            }
+            None => {}
         }
     }
 
@@ -867,11 +786,6 @@ fn run_ota_download(ctx: OtaDownloadContext) -> crate::runtime::Job {
 
     let parent_span = tracing::Span::current();
     let span = match &kind {
-        OtaDownloadKind::Pr(pr_number) => tracing::info_span!(
-            parent: &parent_span,
-            "pr_download_async",
-            pr_number = *pr_number
-        ),
         OtaDownloadKind::DefaultBranch => {
             tracing::info_span!(parent: &parent_span, "default_branch_download_async")
         }
@@ -984,13 +898,6 @@ fn run_ota_download(ctx: OtaDownloadContext) -> crate::runtime::Job {
                 report_artifact_download_progress(&hub2, &kind, ota_progress);
             };
             let download_result = match &kind {
-                OtaDownloadKind::Pr(pr_number) => {
-                    crate::runtime::race_cancel(
-                        &job_cancel,
-                        client.download_pr_artifact(*pr_number, progress, Some(cancelled.as_ref())),
-                    )
-                    .await
-                }
                 OtaDownloadKind::DefaultBranch => {
                     crate::runtime::race_cancel(
                         &job_cancel,
@@ -1320,21 +1227,60 @@ impl OtaView {
     }
 
     #[inline]
-    async fn on_show_pr_input(
+    async fn on_show_pull_requests(
         &mut self,
         hub: &Hub,
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
-        if !self.require_github_token(PendingDownload::PrInputPending, hub, rq, context) {
+        if !self.require_github_token(PendingDownload::PullRequestList, hub, rq, context) {
             return true;
         }
-        self.build_pr_input_screen(context);
-        rq.add(RenderData::new(self.id, self.rect, UpdateMode::Gui));
-        self.toggle_keyboard(true, hub, rq, context);
-        hub.send((Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)))).into())
-            .ok();
+        self.pending_download = Some(PendingDownload::PullRequestList);
+        self.show_pull_request_list(hub, rq, context);
         true
+    }
+
+    fn is_list_shown(&self) -> bool {
+        self.children
+            .iter()
+            .any(|child| child.downcast_ref::<PullRequestsView>().is_some())
+    }
+
+    fn remove_list_view(&mut self) -> bool {
+        let Some(index) = self
+            .children
+            .iter()
+            .position(|child| child.downcast_ref::<PullRequestsView>().is_some())
+        else {
+            return false;
+        };
+        self.children.remove(index);
+        true
+    }
+
+    async fn on_list_message(
+        &mut self,
+        message: &ListMessage,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) -> bool {
+        match message {
+            ListMessage::Install(kind) => {
+                self.start_target_download(kind.clone(), hub, rq, context);
+                true
+            }
+            ListMessage::Back => {
+                self.pending_download = None;
+                self.build_start_screen(context);
+                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
+                true
+            }
+            ListMessage::SignInRejected => self.on_sign_in_rejected(hub, rq, context).await,
+            ListMessage::TokenInvalid { .. } => false,
+            _ => false,
+        }
     }
 
     /// Updates the progress label and bar from an [`Event::OtaDownloadProgress`].
@@ -1408,17 +1354,17 @@ impl OtaView {
                 rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
                 self.start_artifact_download(kind, hub, context);
             }
-            Some(PendingDownload::PrInputPending) => {
-                self.build_pr_input_screen(context);
-                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Gui));
-                self.toggle_keyboard(true, hub, rq, context);
-                hub.send((Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)))).into())
-                    .ok();
+            Some(PendingDownload::PullRequestList) => {
+                self.pending_download = Some(PendingDownload::PullRequestList);
+                self.show_pull_request_list(hub, rq, context);
             }
             Some(PendingDownload::StableReleaseCheck) => {
                 self.on_select_stable_release(hub, context).await;
             }
-            None => {}
+            None => {
+                self.build_start_screen(context);
+                rq.add(RenderData::new(self.id, self.rect, UpdateMode::Full));
+            }
         }
 
         true
@@ -1431,11 +1377,28 @@ impl OtaView {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) -> bool {
+        self.on_sign_in_rejected(hub, rq, context).await
+    }
+
+    async fn on_sign_in_rejected(
+        &mut self,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) -> bool {
+        if self
+            .children
+            .iter()
+            .any(|child| child.downcast_ref::<DeviceAuthView>().is_some())
+        {
+            return true;
+        }
+
         match self.auth.reject_effective() {
             Some(device_flow::AuthOrigin::Environment) => {
                 tracing::warn!("GH_TOKEN rejected — ignoring it for this session");
                 if self.auth.effective().is_some() {
-                    self.resume_pending_download(hub, context).await;
+                    self.resume_pending_download(hub, rq, context).await;
                     return true;
                 }
             }
@@ -1455,6 +1418,10 @@ impl OtaView {
 
         self.download_in_progress = false;
         self.download_committed = false;
+
+        if self.remove_list_view() {
+            self.pending_download = Some(PendingDownload::PullRequestList);
+        }
 
         let auth_view = DeviceAuthView::new(hub, context);
         self.children.push(Box::new(auth_view) as Box<dyn View>);
@@ -1523,24 +1490,17 @@ impl View for OtaView {
             Event::Select(EntryId::Ota(OtaEntryId::StableRelease)) => {
                 self.on_select_stable_release(hub, context).await
             }
-            Event::Show(ViewId::Ota(OtaViewId::PrInput)) => {
-                self.on_show_pr_input(hub, rq, context).await
+            Event::Show(ViewId::Ota(OtaViewId::PullRequests)) => {
+                self.on_show_pull_requests(hub, rq, context).await
             }
-            Event::Focus(None) => {
-                self.toggle_keyboard(false, hub, rq, context);
-                true
+            Event::PullRequestList(PullRequestListEvent(message)) => {
+                self.on_list_message(message, hub, rq, context).await
             }
-            Event::Focus(Some(ViewId::Ota(_))) => true,
-            Event::Submit(ViewId::Ota(OtaViewId::PrInput), text) => {
-                self.toggle_keyboard(false, hub, rq, context);
-                let text = text.clone();
-                self.handle_pr_submission(&text, hub, rq, context).await;
-                true
-            }
-            Event::Gesture(GestureEvent::Tap(center)) => {
-                self.handle_outside_tap(*center, context, hub, rq);
-                true
-            }
+            Event::Gesture(GestureEvent::Tap(_)) => true,
+            Event::Device(DeviceEvent::Button {
+                code: ButtonCode::Forward | ButtonCode::Backward,
+                ..
+            }) if self.is_list_shown() => true,
             Event::Close(id) if *id == self.view_id => self.on_close_during_download(rq),
             Event::OtaDownloadProgress {
                 label,
@@ -1592,11 +1552,19 @@ impl View for OtaView {
 
     fn resize(
         &mut self,
-        _rect: Rectangle,
-        _hub: &Hub,
-        _rq: &mut RenderQueue,
-        _context: &mut AppContext,
+        rect: Rectangle,
+        hub: &Hub,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
     ) {
+        self.rect = rect;
+        if let Some(view) = self
+            .children
+            .iter_mut()
+            .find_map(|child| child.downcast_mut::<PullRequestsView>())
+        {
+            view.resize(rect, hub, rq, context);
+        }
     }
 }
 
@@ -1606,19 +1574,14 @@ mod tests {
     use super::*;
     use crate::context::test_helpers::{create_test_context, create_test_context_from_device};
     use crate::device::test_device::TestDevice;
-    use crate::view::handle_event;
-    use crate::view::keyboard::Keyboard;
+    use crate::input::ButtonStatus;
     use std::collections::VecDeque;
 
     async fn create_ota_view(context: &mut AppContext) -> OtaView {
         OtaView::new(context).await
     }
 
-    /// A minimal parent view that mimics Home/Reader keyboard behavior.
-    ///
-    /// When it receives `Event::Focus(Some(_))`, it inserts a Keyboard
-    /// child — exactly like Home and Reader do. This lets us assert that
-    /// the OtaView prevents the focus event from reaching the parent.
+    /// A minimal parent view that holds the OTA overlay as a child.
     struct FakeParentView {
         id: Id,
         rect: Rectangle,
@@ -1633,12 +1596,6 @@ mod tests {
                 children: Vec::new(),
             }
         }
-
-        fn has_keyboard(&self) -> bool {
-            self.children
-                .iter()
-                .any(|c| c.downcast_ref::<Keyboard>().is_some())
-        }
     }
 
     #[expect(deprecated)]
@@ -1648,26 +1605,13 @@ mod tests {
     impl View for FakeParentView {
         async fn handle_event(
             &mut self,
-            evt: &Event,
+            _evt: &Event,
             _hub: &Hub,
             _bus: &mut Bus,
             _rq: &mut RenderQueue,
-            context: &mut AppContext,
+            _context: &mut AppContext,
         ) -> bool {
-            match *evt {
-                Event::Focus(Some(_)) => {
-                    let mut kb_rect = rect![
-                        self.rect.min.x,
-                        self.rect.max.y - 300,
-                        self.rect.max.x,
-                        self.rect.max.y - 66
-                    ];
-                    let keyboard = Keyboard::new(&mut kb_rect, false, context);
-                    self.children.push(Box::new(keyboard) as Box<dyn View>);
-                    true
-                }
-                _ => false,
-            }
+            false
         }
 
         fn render(&self, _context: &mut AppContext, _rect: Rectangle) {}
@@ -1689,52 +1633,6 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_ota_view_consumes_own_focus_event() {
-        let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context).await;
-        let (hub, _rx) = crate::view::hub_channel();
-        let mut bus: Bus = VecDeque::new();
-        let mut rq = RenderQueue::new();
-
-        let focus_evt = Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)));
-        let handled = ota
-            .handle_event(&focus_evt, &hub, &mut bus, &mut rq, &mut context)
-            .await;
-
-        assert!(
-            handled,
-            "OtaView must consume focus events for its own ViewIds"
-        );
-        assert!(bus.is_empty(), "Focus event must not leak to parent bus");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_ota_view_does_not_consume_foreign_focus_event() {
-        let mut context = create_test_context().await;
-        let mut ota = create_ota_view(&mut context).await;
-        let (hub, _rx) = crate::view::hub_channel();
-        let mut bus: Bus = VecDeque::new();
-        let mut rq = RenderQueue::new();
-
-        let focus_evt = Event::Focus(Some(ViewId::HomeSearchInput));
-        let handled = ota
-            .handle_event(&focus_evt, &hub, &mut bus, &mut rq, &mut context)
-            .await;
-
-        assert!(
-            !handled,
-            "OtaView must not consume focus events for other ViewIds"
-        );
-    }
-
-    /// Simulates the full event dispatch chain when OtaView shows the PR
-    /// input screen.
-    ///
-    /// The `Event::Show` handler sends `Event::Focus(Some(Ota(PrInput)))`
-    /// to the hub. We drain the hub and dispatch each event through the
-    /// view tree — just like the main loop does — and assert that the
-    /// parent never inserts a keyboard child.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_progress_screen_shows_cancel_button() {
         let mut context = create_test_context().await;
@@ -1971,58 +1869,6 @@ mod tests {
         assert!(ota.download_committed);
         assert!(ota.cancel_button_index.is_none());
         assert!(ota.progress_bar_index.is_none());
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_parent_keyboard_not_shown_when_ota_focuses_input() {
-        crate::crypto::init_crypto_provider();
-
-        let mut context = create_test_context().await;
-        crate::context::test_helpers::load_test_dictionaries(&mut context).await;
-
-        let (hub, mut rx) = crate::view::hub_channel();
-        let mut bus: Bus = VecDeque::new();
-        let mut rq = RenderQueue::new();
-
-        let mut parent = FakeParentView::new(rect![0, 0, 600, 800]);
-        let mut ota = create_ota_view(&mut context).await;
-        ota.auth
-            .set_saved(SecretString::from("test-token".to_owned()));
-        parent.children.push(Box::new(ota) as Box<dyn View>);
-
-        assert!(
-            !parent.has_keyboard(),
-            "Parent must not have keyboard before focus"
-        );
-
-        let show_evt = Event::Show(ViewId::Ota(OtaViewId::PrInput));
-        handle_event(
-            &mut parent,
-            &show_evt,
-            &hub,
-            &mut bus,
-            &mut rq,
-            &mut context,
-        )
-        .await;
-
-        let mut emitted_focus = false;
-        while let Ok(message) = rx.try_recv() {
-            let (evt, _) = message.into_parts();
-            if matches!(&evt, Event::Focus(Some(ViewId::Ota(OtaViewId::PrInput)))) {
-                emitted_focus = true;
-            }
-            handle_event(&mut parent, &evt, &hub, &mut bus, &mut rq, &mut context).await;
-        }
-
-        assert!(
-            emitted_focus,
-            "OtaView must emit a focus event for its PR input screen"
-        );
-        assert!(
-            !parent.has_keyboard(),
-            "Parent keyboard must not be shown — OtaView should consume its own focus event"
-        );
     }
 
     #[test]
@@ -2336,6 +2182,334 @@ mod tests {
         );
     }
 
+    async fn open_pull_request_list(ota: &mut OtaView, hub: &Hub, context: &mut AppContext) {
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        let handled = ota
+            .handle_event(
+                &Event::Show(ViewId::Ota(OtaViewId::PullRequests)),
+                hub,
+                &mut bus,
+                &mut rq,
+                context,
+            )
+            .await;
+        assert!(handled, "PR Build must be consumed");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pr_build_with_a_token_shows_the_pull_request_list() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("test-token"));
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let handled = ota
+            .handle_event(
+                &Event::Show(ViewId::Ota(OtaViewId::PullRequests)),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled, "PR Build must be consumed");
+        assert!(
+            ota.is_list_shown(),
+            "PR Build must open the Pull request list"
+        );
+        assert_eq!(ota.pending_download, Some(PendingDownload::PullRequestList));
+        assert!(
+            !ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<Dialog>().is_some()),
+            "the source dialog must be replaced by the list"
+        );
+        assert!(!rq.is_empty(), "the full screen must be repainted");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pr_build_without_a_token_signs_in_then_shows_the_list() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+
+        assert!(!ota.is_list_shown());
+        assert!(
+            ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<DeviceAuthView>().is_some()),
+            "without a token the sign-in screen comes first"
+        );
+        assert_eq!(ota.pending_download, Some(PendingDownload::PullRequestList));
+
+        ota.handle_event(
+            &Event::Github(GithubEvent::DeviceAuthComplete(SecretString::from(
+                "fresh-token",
+            ))),
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+
+        assert!(ota.is_list_shown(), "the list opens after sign-in");
+        assert!(
+            !ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<DeviceAuthView>().is_some()),
+            "the sign-in screen must be replaced by the list"
+        );
+        assert_eq!(ota.pending_download, Some(PendingDownload::PullRequestList));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn installing_a_listed_build_starts_that_exact_target() {
+        let install = tempfile::tempdir().expect("tempdir");
+        let mut device = TestDevice::new();
+        device.set_install_root(install.path());
+        let mut context = create_test_context_from_device(device).await;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("test-token"));
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+        assert!(ota.is_list_shown());
+
+        let target = OtaDownloadKind::PullRequestBuild {
+            number: 42,
+            run_id: 100,
+            head_sha: "cafebabe".to_owned(),
+        };
+        let handled = ota
+            .handle_event(
+                &Event::PullRequestList(PullRequestListEvent(ListMessage::Install(target.clone()))),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert_eq!(ota.started_kind, Some(target.clone()));
+        assert!(
+            !ota.is_list_shown(),
+            "the progress screen replaces the list"
+        );
+        assert_eq!(
+            ota.pending_download,
+            Some(PendingDownload::Download(target))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn back_from_the_list_shows_the_source_dialog() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("test-token"));
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+        assert!(ota.is_list_shown());
+
+        let handled = ota
+            .handle_event(
+                &Event::PullRequestList(PullRequestListEvent(ListMessage::Back)),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert!(!ota.is_list_shown());
+        assert!(
+            ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<Dialog>().is_some()),
+            "Back must show the source dialog"
+        );
+        assert_eq!(ota.pending_download, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rejected_sign_in_from_the_list_shows_one_sign_in_screen() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("stale-token"));
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+        assert!(ota.is_list_shown());
+
+        for _ in 0..2 {
+            let handled = ota
+                .handle_event(
+                    &Event::PullRequestList(PullRequestListEvent(ListMessage::SignInRejected)),
+                    &hub,
+                    &mut bus,
+                    &mut rq,
+                    &mut context,
+                )
+                .await;
+            assert!(handled);
+        }
+
+        assert!(!ota.is_list_shown(), "the list must be removed");
+        assert_eq!(
+            ota.children
+                .iter()
+                .filter(|child| child.downcast_ref::<DeviceAuthView>().is_some())
+                .count(),
+            1,
+            "exactly one sign-in screen is shown"
+        );
+        assert_eq!(ota.pending_download, Some(PendingDownload::PullRequestList));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rejected_gh_token_with_a_saved_token_reloads_the_list() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        let store = TokenStore::new(&context.database, &context.encryption);
+        store
+            .save(&SecretString::from("saved-token"))
+            .await
+            .expect("save token");
+        ota.auth = device_flow::ResolvedAuth::load_with(
+            &store,
+            Some(SecretString::from("rejected-env-token")),
+        )
+        .await
+        .expect("load auth");
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+        assert!(ota.is_list_shown());
+
+        let handled = ota
+            .handle_event(
+                &Event::PullRequestList(PullRequestListEvent(ListMessage::SignInRejected)),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert!(
+            ota.is_list_shown(),
+            "a saved credential must reload the list"
+        );
+        assert!(
+            !ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<DeviceAuthView>().is_some()),
+            "no sign-in screen is needed while a saved credential remains"
+        );
+        assert_eq!(ota.pending_download, Some(PendingDownload::PullRequestList));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn device_auth_complete_with_nothing_pending_shows_the_source_dialog() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        let label = OtaDownloadKind::DefaultBranch.progress_label(0);
+        ota.build_progress_screen(&label, &mut context);
+        assert!(
+            !ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<Dialog>().is_some())
+        );
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let handled = ota
+            .handle_event(
+                &Event::Github(GithubEvent::DeviceAuthComplete(SecretString::from(
+                    "fresh-token",
+                ))),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await;
+
+        assert!(handled);
+        assert!(
+            ota.children
+                .iter()
+                .any(|child| child.downcast_ref::<Dialog>().is_some()),
+            "approval with nothing pending must show the source dialog"
+        );
+        assert_eq!(ota.pending_download, None);
+        assert!(!rq.is_empty(), "the source dialog must be repainted");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn page_buttons_are_consumed_while_the_list_is_shown() {
+        let mut context = create_test_context().await;
+        let mut ota = create_ota_view(&mut context).await;
+        ota.auth = device_flow::ResolvedAuth::empty();
+        ota.auth.set_saved(SecretString::from("test-token"));
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus: Bus = VecDeque::new();
+        let mut rq = RenderQueue::new();
+
+        let button = |code| {
+            Event::Device(DeviceEvent::Button {
+                time: 0.0,
+                code,
+                status: ButtonStatus::Pressed,
+            })
+        };
+
+        assert!(
+            !ota.handle_event(
+                &button(ButtonCode::Forward),
+                &hub,
+                &mut bus,
+                &mut rq,
+                &mut context,
+            )
+            .await,
+            "the source dialog lets page buttons through"
+        );
+
+        open_pull_request_list(&mut ota, &hub, &mut context).await;
+
+        for code in [ButtonCode::Backward, ButtonCode::Forward] {
+            assert!(
+                ota.handle_event(&button(code), &hub, &mut bus, &mut rq, &mut context,)
+                    .await,
+                "the list must consume page buttons"
+            );
+        }
+    }
+
     fn ota_view_with_jobs(
         download_job: Option<crate::runtime::Job>,
         check_job: Option<crate::runtime::Job>,
@@ -2346,7 +2520,6 @@ mod tests {
             children: Vec::new(),
             view_id: ViewId::Ota(OtaViewId::Main),
             auth: crate::github::device_flow::ResolvedAuth::empty(),
-            keyboard_index: None,
             pending_download: None,
             status_label_index: None,
             progress_bar_index: None,
