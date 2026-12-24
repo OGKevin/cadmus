@@ -50,7 +50,7 @@ impl PageLabel {
 
     pub fn text(&self, size: u8) -> String {
         if self.pages_count == 0 {
-            return "No pages".to_string();
+            return crate::fl!("page-label-none");
         }
         let (current_page, pages_count, precision) = if self.synthetic {
             (
@@ -63,13 +63,17 @@ impl PageLabel {
         };
         let percent = 100.0 * self.current_page as f32 / self.pages_count as f32;
         match size {
-            0 => format!(
-                "Page {1:.0$} of {2:.0$} ({3:.1}%)",
-                precision, current_page, pages_count, percent
+            0 => crate::fl!(
+                "page-label-full",
+                current = format!("{current_page:.precision$}"),
+                total = format!("{pages_count:.precision$}"),
+                percent = format!("{percent:.1}")
             ),
-            1 => format!(
-                "P. {1:.0$} of {2:.0$} ({3:.1}%)",
-                precision, current_page, pages_count, percent
+            1 => crate::fl!(
+                "page-label-short",
+                current = format!("{current_page:.precision$}"),
+                total = format!("{pages_count:.precision$}"),
+                percent = format!("{percent:.1}")
             ),
             2 => format!(
                 "{1:.0$}/{2:.0$} ({3:.1}%)",
@@ -151,5 +155,86 @@ impl View for PageLabel {
 
     fn id(&self) -> Id {
         self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip_isolation(text: &str) -> String {
+        text.chars()
+            .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+            .collect()
+    }
+
+    #[test]
+    fn no_pages() {
+        let label = PageLabel::new(Rectangle::default(), 0, 0, false);
+        for size in 0..=4 {
+            assert_eq!(label.text(size), crate::fl!("page-label-none"));
+            assert_eq!(strip_isolation(&label.text(size)), "No pages");
+        }
+    }
+
+    #[test]
+    fn full_and_short_normal() {
+        let label = PageLabel::new(Rectangle::default(), 2, 10, false);
+        let full = label.text(0);
+        assert_eq!(
+            full,
+            crate::fl!(
+                "page-label-full",
+                current = "3",
+                total = "10",
+                percent = "20.0"
+            )
+        );
+        assert_eq!(strip_isolation(&full), "Page 3 of 10 (20.0%)");
+
+        let short = label.text(1);
+        assert_eq!(
+            short,
+            crate::fl!(
+                "page-label-short",
+                current = "3",
+                total = "10",
+                percent = "20.0"
+            )
+        );
+        assert_eq!(strip_isolation(&short), "P. 3 of 10 (20.0%)");
+    }
+
+    #[test]
+    fn full_and_short_synthetic() {
+        let label = PageLabel::new(
+            Rectangle::default(),
+            BYTES_PER_PAGE as usize,
+            2 * BYTES_PER_PAGE as usize,
+            true,
+        );
+        let full = label.text(0);
+        assert_eq!(
+            full,
+            crate::fl!(
+                "page-label-full",
+                current = "1.0",
+                total = "2.0",
+                percent = "50.0"
+            )
+        );
+        assert_eq!(strip_isolation(&full), "Page 1.0 of 2.0 (50.0%)");
+
+        let short = label.text(1);
+        assert_eq!(
+            short,
+            crate::fl!(
+                "page-label-short",
+                current = "1.0",
+                total = "2.0",
+                percent = "50.0"
+            )
+        );
+        assert_eq!(strip_isolation(&short), "P. 1.0 of 2.0 (50.0%)");
     }
 }

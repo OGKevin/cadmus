@@ -333,3 +333,37 @@ calendar-weekday-thu = THU
 calendar-weekday-fri = FRI
 calendar-weekday-sat = SAT
 calendar-weekday-sun = SUN
+
+# Sort Menu
+sort-by = Sort by: { $method }
+sort-method-added = Date Added
+sort-method-author = Author
+sort-method-file-name = File Name
+sort-method-file-path = File Path
+sort-method-kind = File Type
+sort-method-opened = Date Opened
+sort-method-pages = Pages Count
+sort-method-progress = Progress
+sort-method-series = Series
+sort-method-size = File Size
+sort-method-status = Status
+sort-method-title = Title
+sort-method-year = Year
+sort-reverse-order = Reverse Order
+
+# Page Label
+page-label-full = Page { $current } of { $total } ({ $percent }%)
+page-label-none = No pages
+page-label-short = P. { $current } of { $total } ({ $percent }%)
+
+# Library Label
+library-label-books = { $name } ({ $count ->
+    [0] No books
+    [one] { $count } book
+   *[other] { $count } books
+})
+library-label-matches = { $name } ({ $count ->
+    [0] No matches
+    [one] { $count } match
+   *[other] { $count } matches
+})
