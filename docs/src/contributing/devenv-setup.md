@@ -54,7 +54,9 @@ The default profile runs every setup task before the shell opens, so the first
 entry takes a while. `devenv --profile slim shell` skips setup. `devenv up` also
 runs setup unless you use the slim profile. CI uses the `ci` profile. In a
 linked checkout (git worktree or colocated jj workspace), setup copies what it
-can from the main checkout.
+can from the main checkout. Its submodules also borrow git objects from the main
+checkout, so keep the main checkout's `.git/modules` while linked checkouts
+exist.
 
 Set `profile: slim` in the gitignored `devenv.local.yaml` to make slim the
 default for one checkout.

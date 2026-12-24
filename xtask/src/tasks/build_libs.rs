@@ -94,7 +94,8 @@ fn sqlite_missing(root: &Path, target: &str) -> bool {
         || !build_dir.join("lib/pkgconfig/sqlite3.pc").exists()
 }
 
-/// Returns `true` when a host library marker or wrapper archive is absent.
+/// Returns `true` when a host library, its marker or the wrapper archive is
+/// absent.
 fn host_missing(root: &Path, host: &str) -> bool {
     let build_root = target_build_root(root, host);
     let wrapper = root.join(format!(
@@ -102,6 +103,7 @@ fn host_missing(root: &Path, host: &str) -> bool {
     ));
     !markers::built_marker_path(&build_root.join("libwebp")).exists()
         || !markers::built_marker_path(&build_root.join("mupdf")).exists()
+        || !native::native_outputs_exist(&build_root)
         || !wrapper.exists()
 }
 
@@ -233,8 +235,30 @@ mod tests {
 
     fn write_host(root: &Path, host: &str) {
         let build_root = target_build_root(root, host);
-        write_marker(&build_root.join("libwebp"), b"stale-marker");
-        write_marker(&build_root.join("mupdf"), b"stale-marker");
+        for (name, archives) in [
+            (
+                "libwebp",
+                [
+                    "src/.libs/libwebp.a",
+                    "sharpyuv/.libs/libsharpyuv.a",
+                    "src/demux/.libs/libwebpdemux.a",
+                ],
+            ),
+            (
+                "mupdf",
+                [
+                    "build/release/libmupdf.a",
+                    "build/release/libmupdf-third.a",
+                    "include/mupdf/fitz.h",
+                ],
+            ),
+        ] {
+            let dir = build_root.join(name);
+            write_marker(&dir, b"stale-marker");
+            for archive in archives {
+                write_empty(&dir.join(archive));
+            }
+        }
         write_empty(&root.join(format!(
             "target/mupdf_wrapper/{HOST_WRAPPER_PLATFORM}/libmupdf_wrapper.a"
         )));
@@ -322,6 +346,16 @@ mod tests {
         )))
         .unwrap();
         assert!(host_missing(root.path(), TEST_HOST));
+
+        for archive in [
+            "libwebp/src/.libs/libwebp.a",
+            "mupdf/build/release/libmupdf.a",
+            "mupdf/build/release/libmupdf-third.a",
+        ] {
+            write_host(root.path(), TEST_HOST);
+            fs::remove_file(target_build_root(root.path(), TEST_HOST).join(archive)).unwrap();
+            assert!(host_missing(root.path(), TEST_HOST), "{archive}");
+        }
     }
 
     #[test]

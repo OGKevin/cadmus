@@ -13,14 +13,12 @@ use anyhow::{Context, Result};
 /// Holds an advisory lock file handle and releases the lock on drop.
 #[derive(Debug)]
 pub struct FileLock {
-    file: Option<File>,
+    file: File,
 }
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        if let Some(file) = &self.file {
-            let _ = file.unlock();
-        }
+        let _ = self.file.unlock();
     }
 }
 
@@ -34,13 +32,7 @@ impl Drop for FileLock {
 ///
 /// Returns an error if the lock file cannot be opened or locked.
 pub fn exclusive(path: &Path) -> Result<FileLock> {
-    create_parent_dirs(path)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("failed to open lock file {}", path.display()))?;
+    let file = open_lock_file(path)?;
 
     match file.try_lock() {
         Ok(()) => {}
@@ -54,38 +46,42 @@ pub fn exclusive(path: &Path) -> Result<FileLock> {
         }
     }
 
-    Ok(FileLock { file: Some(file) })
+    Ok(FileLock { file })
 }
 
-/// Tries to acquire a shared lock at `path` without creating anything.
+/// Tries to acquire a shared lock at `path`, creating parents and the lock
+/// file when needed.
 ///
-/// A missing lock file means no writer currently holds the lock, so the
-/// caller may proceed without touching the filesystem.
+/// The file has to exist to be locked: treating a missing one as free would
+/// let a writer create and take the lock while the caller is still reading.
 ///
 /// Returns `Ok(None)` when an exclusive lock is held elsewhere.
 ///
 /// # Errors
 ///
-/// Returns an error if an existing lock file cannot be opened or locked.
+/// Returns an error if the lock file cannot be opened or locked.
 pub fn try_shared(path: &Path) -> Result<Option<FileLock>> {
-    let file = match OpenOptions::new().read(true).open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Some(FileLock { file: None }));
-        }
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("failed to open lock file {}", path.display()));
-        }
-    };
+    let file = open_lock_file(path)?;
 
     match file.try_lock_shared() {
-        Ok(()) => Ok(Some(FileLock { file: Some(file) })),
+        Ok(()) => Ok(Some(FileLock { file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(err)) => {
             Err(err).with_context(|| format!("failed to try locking {}", path.display()))
         }
     }
+}
+
+/// Opens the lock file at `path`, creating it and its parents when absent.
+fn open_lock_file(path: &Path) -> Result<File> {
+    create_parent_dirs(path)?;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .with_context(|| format!("failed to open lock file {}", path.display()))
 }
 
 /// Creates the parent directories of `path` when it has a non-empty
@@ -134,17 +130,15 @@ mod tests {
     }
 
     #[test]
-    fn try_shared_on_missing_file_does_not_create_files_or_parents() {
+    fn try_shared_on_missing_file_blocks_a_later_writer() {
         let tmp = tempfile::tempdir().unwrap();
-        let missing_dir = tmp.path().join("missing");
-        let missing_file = missing_dir.join("lock");
-        assert!(try_shared(&missing_file).unwrap().is_some());
-        assert!(!missing_dir.exists());
-        assert!(!missing_file.exists());
+        let path = tmp.path().join("missing/.lock");
+        let shared = try_shared(&path).unwrap().unwrap();
 
-        let missing_in_existing_dir = tmp.path().join(".lock");
-        assert!(try_shared(&missing_in_existing_dir).unwrap().is_some());
-        assert!(!missing_in_existing_dir.exists());
+        let writer = File::open(&path).unwrap();
+        assert!(matches!(writer.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(shared);
+        writer.try_lock().unwrap();
     }
 
     #[test]

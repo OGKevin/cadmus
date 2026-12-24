@@ -536,8 +536,34 @@ fn update_paths_recursive(worktree: &Path, paths: &[&str], git_env: &[(&str, &st
         .with_context(|| format!("failed to initialize git submodules: {display}"))
 }
 
+/// Returns whether the checkout in `dir` holds anything besides `.git`.
+fn has_worktree_files(dir: &Path) -> Result<bool> {
+    for entry in
+        std::fs::read_dir(dir).with_context(|| format!("failed to read {}", dir.display()))?
+    {
+        let entry = entry.with_context(|| format!("failed to read {}", dir.display()))?;
+        if entry.file_name() != ".git" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Repairs a cloned-but-never-checked-out submodule path by forcing checkout.
+///
+/// # Errors
+///
+/// Returns an error without touching anything when the checkout holds files:
+/// with no index, git cannot tell local work from checked-out content.
 fn update_force_path(worktree: &Path, path: &str, git_env: &[(&str, &str)]) -> Result<()> {
+    if has_worktree_files(&worktree.join(path))? {
+        anyhow::bail!(
+            "git submodule {path} has files but no index, so local changes cannot be ruled out. \
+             Back up anything you need from it, then run: \
+             git -C {} submodule update --init --force -- {path}",
+            worktree.display()
+        );
+    }
     cmd::run(
         "git",
         &["submodule", "update", "--init", "--force", "--", path],
@@ -626,6 +652,9 @@ struct MovedSubmodule {
 
 /// Collects initialised selected submodules whose `HEAD` differs from the
 /// gitlink pinned in their parent repository.
+///
+/// The nested submodules of a moved one are left out: updating the parent
+/// recursively covers them, and may remove their paths altogether.
 fn collect_moved(
     walk: &RepoWalk<'_>,
     selection: Selection,
@@ -645,6 +674,7 @@ fn collect_moved(
                 path: entry.path.clone(),
                 full_path: walk.full_path(&entry),
             });
+            continue;
         }
         let child = walk.child(&entry);
         if child.worktree.join(".gitmodules").is_file() {
@@ -795,6 +825,38 @@ mod tests {
         );
     }
 
+    /// Leaves the submodule at `dir` as an interrupted clone does: with a
+    /// `HEAD` but no index or files. Returns the index path.
+    fn drop_checkout(dir: &Path) -> std::path::PathBuf {
+        git(dir, &["rm", "-r", "-q", "-f", "."]);
+        let index = submodule_index(dir);
+        std::fs::remove_file(&index).expect("remove index");
+        index
+    }
+
+    #[test]
+    fn no_index_submodule_with_files_is_not_overwritten() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("source");
+        init_repo(&source);
+        let main = temp.path().join("main");
+        init_repo(&main);
+        add_submodule(&main, &source, "thirdparty/gadget", "thirdparty/gadget");
+        commit_all(&main, "add submodule");
+
+        let gadget = main.join("thirdparty/gadget");
+        std::fs::remove_file(submodule_index(&gadget)).expect("remove index");
+        std::fs::write(gadget.join("file.txt"), "local work\n").expect("edit file");
+
+        let error = init_missing_selected(&main, Selection::NonFont, GIT_ENV)
+            .expect_err("refuse to overwrite files");
+        assert!(error.to_string().contains("thirdparty/gadget"));
+        assert_eq!(
+            std::fs::read_to_string(gadget.join("file.txt")).expect("read file"),
+            "local work\n"
+        );
+    }
+
     #[test]
     fn no_index_submodule_at_pin_is_repaired() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -806,8 +868,7 @@ mod tests {
         commit_all(&main, "add submodule");
 
         let gadget = main.join("thirdparty/gadget");
-        let index = submodule_index(&gadget);
-        std::fs::remove_file(&index).expect("remove index");
+        let index = drop_checkout(&gadget);
         assert!(moved(&main).expect("moved submodules").is_empty());
 
         let repaired = init_missing_selected(&main, Selection::NonFont, GIT_ENV)
@@ -831,8 +892,7 @@ mod tests {
         std::fs::write(gadget.join("file.txt"), "other\n").expect("modify submodule");
         commit_all(&gadget, "other commit");
         assert_ne!(git(&gadget, &["rev-parse", "HEAD"]), pinned);
-        let index = submodule_index(&gadget);
-        std::fs::remove_file(&index).expect("remove index");
+        let index = drop_checkout(&gadget);
         assert!(moved(&main).expect("moved submodules").is_empty());
 
         let repaired = init_missing_selected(&main, Selection::NonFont, GIT_ENV)
@@ -939,14 +999,37 @@ mod tests {
         assert_eq!(alternates_contents.trim(), main_objects.to_string_lossy());
 
         let inner_head = git(&linked_inner, &["rev-parse", "HEAD"]);
-        let inner_index = submodule_index(&linked_inner);
-        std::fs::remove_file(&inner_index).expect("remove nested index");
+        let inner_index = drop_checkout(&linked_inner);
         assert!(moved(&linked).expect("moved submodules").is_empty());
         let repaired = init_missing_selected(&linked, Selection::NonFont, GIT_ENV)
             .expect("repair nested no-index submodule");
         assert!(repaired);
         assert!(inner_index.is_file());
         assert_eq!(git(&linked_inner, &["rev-parse", "HEAD"]), inner_head);
+    }
+
+    #[test]
+    fn moved_parent_whose_pin_drops_a_moved_child_is_updated() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let inner_source = temp.path().join("inner-source");
+        init_repo(&inner_source);
+        let outer_source = temp.path().join("outer-source");
+        let pinned = init_repo(&outer_source);
+        let main = temp.path().join("main");
+        init_repo(&main);
+        add_submodule(&main, &outer_source, "outer", "thirdparty/outer");
+        commit_all(&main, "add submodule");
+
+        let outer = main.join("thirdparty/outer");
+        add_submodule(&outer, &inner_source, "inner", "deps/inner");
+        commit_all(&outer, "add nested submodule");
+        let inner = outer.join("deps/inner");
+        std::fs::write(inner.join("file.txt"), "moved\n").expect("modify nested submodule");
+        commit_all(&inner, "move nested submodule");
+
+        ensure_selected_with_env(&main, Selection::NonFont, GIT_ENV)
+            .expect("update moved submodules");
+        assert_eq!(git(&outer, &["rev-parse", "HEAD"]), pinned);
     }
 
     #[test]

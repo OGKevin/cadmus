@@ -262,16 +262,22 @@ fn write_openapi_document(root: &Path) -> Result<()> {
 /// Runs `next build` inside `website/`.  The static export lands in
 /// `website/out/` and includes the mdBook, cargo-doc, and Storybook outputs
 /// via the symlinks created by [`create_website_symlinks`].
+///
+/// Callers treat an existing `website/out/` as a finished site, so a failed
+/// build removes it.
 fn build_website(root: &Path) -> Result<()> {
     println!("Building Next.js website…");
-    cmd::run(
+    let built = cmd::run(
         "npx",
         &["next", "build"],
         &root.join("website"),
         &[("NEXT_PUBLIC_OPENAPI_URL", "/_shared/openapi.json")],
-    )?;
-    deduplicate_website_out(root)?;
-    Ok(())
+    )
+    .and_then(|()| deduplicate_website_out(root));
+    if built.is_err() {
+        remove_path_all(&root.join("website/out"))?;
+    }
+    built
 }
 
 /// Runs `cargo metadata` and returns the parsed workspace metadata.

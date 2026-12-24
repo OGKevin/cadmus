@@ -7,7 +7,9 @@
 //! live outside git, so a freshly created linked checkout has none of them.
 //! This command copies each missing artifact from the main checkout to the
 //! same relative path in the linked checkout. Existing destinations are never
-//! overwritten or merged into, and the main checkout is only ever read.
+//! overwritten or merged into. Nothing in the main checkout changes except
+//! empty lock files under its `target/`, held so that no build rewrites an
+//! artifact while it is being copied.
 //!
 //! Copies are copy-on-write where the filesystem supports it (btrfs, XFS with
 //! reflinks, APFS): both checkouts share the same disk blocks until one of
@@ -22,6 +24,11 @@
 //! build trees embed the absolute path they were configured with. Symlinks are
 //! preserved, and absolute symlinks into the main checkout are retargeted to
 //! the linked checkout.
+//!
+//! `bin/`, `resources/` and `hyphenation-patterns/` are not copied, because
+//! nothing records which Plato release they came from or whether they are
+//! complete. `cadmuscli download-assets` restores them from the copied
+//! `.cache/`, which is keyed by release.
 //!
 //! ## Usage
 //!
@@ -57,9 +64,6 @@ use super::util::workspace;
 
 /// Artifacts that are always copied when missing from the linked checkout.
 const UNCONDITIONAL_ARTIFACTS: &[&str] = &[
-    "bin",
-    "resources",
-    "hyphenation-patterns",
     "fonts",
     ".cache",
     "docs/mermaid.min.js",
@@ -71,7 +75,11 @@ const UNCONDITIONAL_ARTIFACTS: &[&str] = &[
 /// build lock.
 const DOCS_ARTIFACTS: &[&str] = &["docs/book", "website/out", "website/storybook-static"];
 
-/// Name prefix of staging paths and their per-run lock files under `target/`.
+/// Lock held for a whole run, so runs in one checkout take turns. It is never
+/// deleted: another run could be about to lock the deleted file.
+const RUN_LOCK: &str = "target/.copy-from-main.lock";
+
+/// Name prefix of staging paths under `target/`.
 const STAGING_PREFIX: &str = ".copy-from-main-";
 
 /// Top-level entries of `website/node_modules` that are never copied.
@@ -208,7 +216,7 @@ fn host_wrapper_dir() -> &'static str {
 /// Returns an error if the run lock cannot be acquired or stale staging
 /// paths cannot be inspected.
 fn copy_from_main(context: &CopyContext) -> Result<Outcome> {
-    let _run_lock = RunLock::acquire(context.linked)?;
+    let _run_lock = lock::exclusive(&context.linked.join(RUN_LOCK))?;
     cleanup_stale_staging(context.linked)?;
     let mut outcome = Outcome::default();
     let mut handled = HashSet::new();
@@ -286,6 +294,7 @@ fn process_sqlite(context: &CopyContext, handled: &mut HashSet<PathBuf>, outcome
         let artifact = Artifact::new(sqlite_relative_path(target), true);
         process_versioned_group(
             std::slice::from_ref(&artifact),
+            None,
             context,
             handled,
             outcome,
@@ -309,12 +318,15 @@ fn process_host_native(
             true,
         ),
     ];
-    process_versioned_group(&artifacts, context, handled, outcome, || {
+    process_versioned_group(&artifacts, None, context, handled, outcome, || {
         (context.verifiers.native)(context.linked, context.main)
     });
 }
 
 /// Copy the Kobo libraries and wrapper when their cache is complete.
+///
+/// The version check cannot see an ABI repair, which rewrites `libs/` while
+/// every marker stays valid, so the main checkout's Kobo build lock is held.
 fn process_kobo_native(
     context: &CopyContext,
     handled: &mut HashSet<PathBuf>,
@@ -327,9 +339,15 @@ fn process_kobo_native(
         .collect();
     artifacts.push(Artifact::new("target/mupdf_wrapper/Kobo", true));
     artifacts.push(Artifact::new("libs", true));
-    process_versioned_group(&artifacts, context, handled, outcome, || {
-        (context.verifiers.kobo)(context.linked, context.main)
-    });
+    let source_lock = kobo::kobo_lock_path(context.main);
+    process_versioned_group(
+        &artifacts,
+        Some(&source_lock),
+        context,
+        handled,
+        outcome,
+        || (context.verifiers.kobo)(context.linked, context.main),
+    );
 }
 
 /// Returns the relative build path of SQLite for `target`.
@@ -346,8 +364,12 @@ struct StagedArtifact {
 /// Copy missing artifacts in a version-checked group after first confirming
 /// that at least one destination is absent, then reverify the cache after
 /// staging and before renaming any artifact into place.
+///
+/// With a `source_lock`, the group is skipped while a build in the main
+/// checkout holds that lock, and such builds wait until the copy is done.
 fn process_versioned_group<F>(
     artifacts: &[Artifact],
+    source_lock: Option<&Path>,
     context: &CopyContext,
     handled: &mut HashSet<PathBuf>,
     outcome: &mut Outcome,
@@ -364,6 +386,20 @@ fn process_versioned_group<F>(
     if pending.is_empty() || !is_valid() {
         return;
     }
+    let _source_guard = match source_lock.map(lock::try_shared).transpose() {
+        Ok(None) => None,
+        Ok(Some(Some(guard))) => Some(guard),
+        Ok(Some(None)) => {
+            println!("Main checkout is building libraries; skipping them.");
+            return;
+        }
+        Err(error) => {
+            outcome
+                .failures
+                .push((pending[0].rel.clone(), format!("{error:#}")));
+            return;
+        }
+    };
     let (staged, stage_failures) = stage_pending(pending, context, handled);
     if staged.is_empty() {
         outcome.failures.extend(stage_failures);
@@ -537,7 +573,11 @@ fn prepare_temp(
     }
 }
 
-/// Move the completed temporary entry to its final destination.
+/// Move the completed temporary entry to its final destination without
+/// replacing anything that appears there in the meantime.
+///
+/// Renaming a directory fails when the destination is a file or a non-empty
+/// directory, but renaming a file would replace one, so files are hard-linked.
 fn place_temp(temporary: &Path, destination: &Path) -> Result<CopyStatus> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
@@ -546,7 +586,12 @@ fn place_temp(temporary: &Path, destination: &Path) -> Result<CopyStatus> {
     if path_present(destination) {
         return Ok(CopyStatus::Skipped);
     }
-    match fs::rename(temporary, destination) {
+    let placed = if temporary.is_dir() && !temporary.is_symlink() {
+        fs::rename(temporary, destination)
+    } else {
+        fs::hard_link(temporary, destination).and_then(|()| fs::remove_file(temporary))
+    };
+    match placed {
         Ok(()) => Ok(CopyStatus::Copied),
         Err(_) if path_present(destination) => Ok(CopyStatus::Skipped),
         Err(error) => Err(error).with_context(|| {
@@ -756,96 +801,24 @@ fn preserve_metadata(metadata: &Metadata, destination: &Path) -> Result<()> {
         .with_context(|| format!("failed to set permissions for {}", destination.display()))
 }
 
-/// Lock file held for the duration of one copy run so another run can tell
-/// live staging paths from abandoned ones.
-struct RunLock {
-    path: PathBuf,
-    guard: Option<lock::FileLock>,
-}
-
-impl RunLock {
-    fn acquire(linked: &Path) -> Result<Self> {
-        let target = linked.join("target");
-        fs::create_dir_all(&target)
-            .with_context(|| format!("failed to create {}", target.display()))?;
-        let path = target.join(format!("{STAGING_PREFIX}{}.lock", std::process::id()));
-        let guard =
-            lock::exclusive(&path).with_context(|| format!("failed to lock {}", path.display()))?;
-        Ok(Self {
-            path,
-            guard: Some(guard),
-        })
-    }
-}
-
-impl Drop for RunLock {
-    fn drop(&mut self) {
-        self.guard.take();
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-/// Remove staging paths whose owning run no longer holds its lock.
+/// Remove staging paths left by interrupted runs. The caller holds
+/// [`RUN_LOCK`], so no live run owns any of them.
 fn cleanup_stale_staging(linked: &Path) -> Result<()> {
     let target = linked.join("target");
-    let entries = match fs::read_dir(&target) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read {}", target.display()));
-        }
-    };
+    let entries =
+        fs::read_dir(&target).with_context(|| format!("failed to read {}", target.display()))?;
     for entry in entries {
         let entry =
             entry.with_context(|| format!("failed to read an entry in {}", target.display()))?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let Some(rest) = name.strip_prefix(STAGING_PREFIX) else {
-            continue;
-        };
-        if let Some(pid_text) = rest.strip_suffix(".lock") {
-            let Ok(pid) = pid_text.parse::<u32>() else {
-                continue;
-            };
-            if pid == std::process::id() {
-                continue;
-            }
-            let lock_path = target.join(format!("{STAGING_PREFIX}{pid}.lock"));
-            if !staging_lock_is_live(&lock_path)? {
-                let _ = fs::remove_file(entry.path());
-            }
-        } else {
-            let Some((pid_text, _)) = rest.split_once('-') else {
-                continue;
-            };
-            let Ok(pid) = pid_text.parse::<u32>() else {
-                continue;
-            };
-            let lock_path = target.join(format!("{STAGING_PREFIX}{pid}.lock"));
-            if !staging_lock_is_live(&lock_path)? {
-                remove_temp(&entry.path());
-            }
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+        {
+            remove_temp(&entry.path());
         }
     }
     Ok(())
-}
-
-/// Returns whether another live run still holds the per-run lock file.
-fn staging_lock_is_live(lock_path: &Path) -> Result<bool> {
-    if !path_present(lock_path) {
-        return Ok(false);
-    }
-    match lock::try_shared(lock_path)
-        .with_context(|| format!("failed to inspect {}", lock_path.display()))?
-    {
-        Some(guard) => {
-            drop(guard);
-            Ok(false)
-        }
-        None => Ok(true),
-    }
 }
 
 /// Returns a unique, not-yet-existing temporary path inside `target/`.
@@ -936,7 +909,7 @@ mod tests {
         for entry in entries {
             let name = entry.unwrap().file_name();
             assert!(
-                !name.to_string_lossy().starts_with(".copy-from-main"),
+                !name.to_string_lossy().starts_with(STAGING_PREFIX),
                 "leftover temporary path: {}",
                 name.to_string_lossy()
             );
@@ -947,26 +920,23 @@ mod tests {
     fn copies_missing_artifacts() {
         let linked = tempfile::tempdir().unwrap();
         let main = tempfile::tempdir().unwrap();
-        write_file(&main.path().join("bin/cadmus"), b"binary");
-        write_file(&main.path().join("resources/style.css"), b"body{}");
+        write_file(&main.path().join("fonts/cadmus.ttf"), b"font");
+        write_file(&main.path().join("bin/unversioned"), b"binary");
         write_file(&main.path().join("docs/mermaid.min.js"), b"js");
 
         let outcome = run_simple(linked.path(), main.path());
 
         assert!(outcome.failures.is_empty());
         assert_eq!(
-            fs::read(linked.path().join("bin/cadmus")).unwrap(),
-            b"binary"
+            fs::read(linked.path().join("fonts/cadmus.ttf")).unwrap(),
+            b"font"
         );
-        assert_eq!(
-            fs::read(linked.path().join("resources/style.css")).unwrap(),
-            b"body{}"
-        );
+        assert!(!linked.path().join("bin").exists());
         assert_eq!(
             fs::read(linked.path().join("docs/mermaid.min.js")).unwrap(),
             b"js"
         );
-        assert!(outcome.copied.contains(&PathBuf::from("bin")));
+        assert!(outcome.copied.contains(&PathBuf::from("fonts")));
         assert!(
             outcome
                 .copied
@@ -978,18 +948,18 @@ mod tests {
     fn leaves_existing_destinations_untouched() {
         let linked = tempfile::tempdir().unwrap();
         let main = tempfile::tempdir().unwrap();
-        write_file(&main.path().join("bin/cadmus"), b"main");
-        write_file(&linked.path().join("bin/cadmus"), b"linked");
+        write_file(&main.path().join("fonts/cadmus"), b"main");
+        write_file(&linked.path().join("fonts/cadmus"), b"linked");
 
         let outcome = run_simple(linked.path(), main.path());
 
         assert!(outcome.failures.is_empty());
         assert!(outcome.copied.is_empty());
         assert_eq!(
-            fs::read(linked.path().join("bin/cadmus")).unwrap(),
+            fs::read(linked.path().join("fonts/cadmus")).unwrap(),
             b"linked"
         );
-        assert_eq!(fs::read(main.path().join("bin/cadmus")).unwrap(), b"main");
+        assert_eq!(fs::read(main.path().join("fonts/cadmus")).unwrap(), b"main");
     }
 
     #[test]
@@ -1047,7 +1017,7 @@ mod tests {
     fn preserves_symlinks_permissions_and_mtimes() {
         let linked = tempfile::tempdir().unwrap();
         let main = tempfile::tempdir().unwrap();
-        let source_file = main.path().join("bin/data.txt");
+        let source_file = main.path().join("fonts/data.txt");
         write_file(&source_file, b"data");
         let old_time = SystemTime::now() - Duration::from_secs(3600);
         let open = File::options().write(true).open(&source_file).unwrap();
@@ -1055,14 +1025,14 @@ mod tests {
             .unwrap();
         fs::set_permissions(&source_file, fs::Permissions::from_mode(0o640)).unwrap();
         let source_meta = fs::metadata(&source_file).unwrap();
-        std::os::unix::fs::symlink("data.txt", main.path().join("bin/relative")).unwrap();
-        std::os::unix::fs::symlink(&source_file, main.path().join("bin/absolute")).unwrap();
-        std::os::unix::fs::symlink("/usr/bin/env", main.path().join("bin/outside")).unwrap();
+        std::os::unix::fs::symlink("data.txt", main.path().join("fonts/relative")).unwrap();
+        std::os::unix::fs::symlink(&source_file, main.path().join("fonts/absolute")).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/env", main.path().join("fonts/outside")).unwrap();
 
         let outcome = run_simple(linked.path(), main.path());
 
         assert!(outcome.failures.is_empty());
-        let copied_file = linked.path().join("bin/data.txt");
+        let copied_file = linked.path().join("fonts/data.txt");
         let copied_meta = fs::metadata(&copied_file).unwrap();
         let copied_time = copied_meta.modified().unwrap();
         let source_time = source_meta.modified().unwrap();
@@ -1076,15 +1046,15 @@ mod tests {
             source_meta.permissions().mode() & 0o777
         );
         assert_eq!(
-            fs::read_link(linked.path().join("bin/relative")).unwrap(),
+            fs::read_link(linked.path().join("fonts/relative")).unwrap(),
             PathBuf::from("data.txt")
         );
         assert_eq!(
-            fs::read_link(linked.path().join("bin/absolute")).unwrap(),
-            linked.path().join("bin/data.txt")
+            fs::read_link(linked.path().join("fonts/absolute")).unwrap(),
+            linked.path().join("fonts/data.txt")
         );
         assert_eq!(
-            fs::read_link(linked.path().join("bin/outside")).unwrap(),
+            fs::read_link(linked.path().join("fonts/outside")).unwrap(),
             PathBuf::from("/usr/bin/env")
         );
     }
@@ -1284,17 +1254,17 @@ mod tests {
     fn failed_artifact_does_not_stop_others() {
         let linked = tempfile::tempdir().unwrap();
         let main = tempfile::tempdir().unwrap();
-        write_file(&main.path().join("bin/cadmus"), b"binary");
+        write_file(&main.path().join("fonts/cadmus"), b"binary");
         write_file(&main.path().join("website/out/index.html"), b"html");
         write_file(&linked.path().join("website"), b"blocking file");
 
         let outcome = run_simple(linked.path(), main.path());
 
-        assert!(outcome.copied.contains(&PathBuf::from("bin")));
+        assert!(outcome.copied.contains(&PathBuf::from("fonts")));
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(outcome.failures[0].0, PathBuf::from("website/out"));
         assert_eq!(
-            fs::read(linked.path().join("bin/cadmus")).unwrap(),
+            fs::read(linked.path().join("fonts/cadmus")).unwrap(),
             b"binary"
         );
         assert_eq!(
@@ -1357,31 +1327,43 @@ mod tests {
     }
 
     #[test]
-    fn stale_staging_removed_and_live_kept() {
+    fn staging_left_by_interrupted_runs_is_removed() {
         let linked = tempfile::tempdir().unwrap();
         let main = tempfile::tempdir().unwrap();
         let target = linked.path().join("target");
-        fs::create_dir_all(&target).unwrap();
-        let stale_without_lock = target.join(".copy-from-main-999999-0");
-        write_file(&stale_without_lock.join("partial"), b"stale");
-        let stale_with_lock = target.join(".copy-from-main-888888-0");
-        write_file(&stale_with_lock.join("partial"), b"stale");
+        write_file(&target.join(".copy-from-main-999999-0/partial"), b"stale");
         write_file(&target.join(".copy-from-main-888888.lock"), b"");
-        let live = target.join(format!(".copy-from-main-{}-777", std::process::id()));
-        write_file(&live.join("partial"), b"live");
 
         let outcome = run_simple(linked.path(), main.path());
 
         assert!(outcome.failures.is_empty());
-        assert!(!stale_without_lock.exists());
-        assert!(!stale_with_lock.exists());
-        assert!(!target.join(".copy-from-main-888888.lock").exists());
-        assert!(live.exists());
-        assert!(
-            !target
-                .join(format!(".copy-from-main-{}.lock", std::process::id()))
-                .exists()
-        );
+        assert_no_temp(linked.path());
+        assert!(linked.path().join(RUN_LOCK).exists());
+    }
+
+    #[test]
+    fn kobo_libraries_skipped_while_main_lock_held() {
+        let linked = tempfile::tempdir().unwrap();
+        let main = tempfile::tempdir().unwrap();
+        write_file(&main.path().join("libs/libz.so"), b"libz");
+        let copy = || {
+            run_copy(
+                linked.path(),
+                main.path(),
+                |_, _, _| false,
+                |_, _| false,
+                |_, _| true,
+            )
+        };
+
+        let guard = lock::exclusive(&kobo::kobo_lock_path(main.path())).unwrap();
+        let skipped = copy();
+        assert!(skipped.failures.is_empty());
+        assert!(!linked.path().join("libs").exists());
+
+        drop(guard);
+        assert!(copy().failures.is_empty());
+        assert!(linked.path().join("libs/libz.so").exists());
     }
 
     #[test]

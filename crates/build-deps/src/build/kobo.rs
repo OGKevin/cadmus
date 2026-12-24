@@ -45,7 +45,8 @@ pub fn build_root(root: &Path) -> std::path::PathBuf {
 }
 
 /// Lock file guarding Kobo library builds.
-fn kobo_lock_path(root: &Path) -> std::path::PathBuf {
+#[must_use]
+pub fn kobo_lock_path(root: &Path) -> std::path::PathBuf {
     root.join("target/cadmus-build-deps/.kobo.lock")
 }
 
