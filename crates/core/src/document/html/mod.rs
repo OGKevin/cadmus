@@ -726,6 +726,7 @@ impl Document for HtmlDocument {
 mod tests {
     use super::*;
     use crate::document::html::layout::DrawCommand;
+    use crate::unit::mm_to_px;
     use std::path::PathBuf;
 
     fn setup_doc(html: &str) -> HtmlDocument {
@@ -870,32 +871,197 @@ mod tests {
         }
     }
 
-    /// Inline images that share a line can force a mid-line page break by
-    /// draining `page[start_command_index..]` and replacing `page` with that
-    /// suffix. `start_command_index` must then index the new vec, or a later
-    /// image on the same line panics with an out-of-range slice.
+    fn inline_image(css_width: u32) -> String {
+        aligned_image(css_width, "baseline")
+    }
+
+    fn aligned_image(css_width: u32, vertical_align: &str) -> String {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/document/tests/fixtures/test.webp");
+        format!(
+            r#"<img style="width: {css_width}px; vertical-align: {vertical_align}" src="{}"/>"#,
+            path.display()
+        )
+    }
+
+    /// Lays out `html` at the screen size of a Kobo Libra 2.
+    fn libra2_pages(html: &str) -> Vec<Page> {
+        setup_doc_with_layout(html, 1264, 1680, 12.0, 300, 8)
+            .base
+            .build_pages()
+    }
+
+    /// Words that leave too little of a [`libra2_pages`] page for a large image.
+    fn nearly_full_page() -> String {
+        ["abc"; 219].join(" ")
+    }
+
+    /// The baseline each inline image stands on, in document order.
+    fn image_baselines(page: &Page) -> Vec<i32> {
+        page.iter()
+            .filter_map(|cmd| match cmd {
+                DrawCommand::Image(image) => Some(image.position.y + image.rect.height() as i32),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Page index and baseline of the first text box that reads `needle`.
+    fn find_text(pages: &[Page], needle: &str) -> Option<(usize, i32)> {
+        pages.iter().enumerate().find_map(|(index, page)| {
+            page.iter().find_map(|cmd| match cmd {
+                DrawCommand::Text(text) if text.text == needle => Some((index, text.position.y)),
+                _ => None,
+            })
+        })
+    }
+
+    /// Hit testing reads `rect` while drawing reads `position`.
+    fn assert_rects_match_positions(pages: &[Page]) {
+        for cmd in pages.iter().flatten() {
+            match cmd {
+                DrawCommand::Text(text) => assert!(
+                    (text.rect.min.y..=text.rect.max.y).contains(&text.position.y),
+                    "{:?} is drawn at y={} but its rect is {:?}",
+                    text.text,
+                    text.position.y,
+                    text.rect
+                ),
+                DrawCommand::Image(image) => assert_eq!(image.position, image.rect.min),
+                _ => (),
+            }
+        }
+    }
+
+    /// The first image moves its line to a new page and the taller second one
+    /// then moves the line again. The second move must index the new page, not
+    /// the 219 commands of the old one.
     #[test]
-    fn inline_images_across_page_break_do_not_panic_on_start_command_index() {
-        let img = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src/document/tests/fixtures/test.webp")
-            .to_string_lossy()
-            .into_owned();
-
+    fn taller_image_after_page_break_moves_its_line_on_the_new_page() {
         let html = format!(
-            r#"<p>alpha bravo charlie delta echo foxtrot golf hotel india juliet<img style="width: 40px" src="{img}"/>x<img style="width: 40px" src="{img}"/></p>"#
+            "<p>{}</p><p>{}{}</p>",
+            nearly_full_page(),
+            inline_image(140),
+            inline_image(150)
         );
 
-        let mut doc = setup_doc_with_layout(&html, 800, 100, 14.0, 265, 1);
-        let pages = doc.base.build_pages();
-        let image_cmds = pages
-            .iter()
-            .flatten()
-            .filter(|cmd| matches!(cmd, DrawCommand::Image(_)))
-            .count();
-        assert!(
-            image_cmds >= 2,
-            "expected at least two inline images, got {image_cmds}"
-        );
-        assert!(!pages.is_empty());
+        let pages = libra2_pages(&html);
+
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [219, 2]);
+        let baselines = image_baselines(&pages[1]);
+        assert_eq!(baselines.len(), 2);
+        assert_eq!(baselines[0], baselines[1]);
+        assert_rects_match_positions(&pages);
+    }
+
+    /// A line makes room for its tallest image once, however many it holds.
+    #[test]
+    fn images_of_equal_height_do_not_push_their_line_further_down() {
+        let image = inline_image(90);
+        let one = libra2_pages(&format!("<p>start {image} end</p>"));
+        let three = libra2_pages(&format!("<p>start {image} {image} {image} end</p>"));
+
+        let start = find_text(&one, "start").expect("text before the image");
+        assert_eq!(find_text(&three, "start"), Some(start));
+        assert_eq!(find_text(&three, "end"), Some(start));
+        assert_eq!(image_baselines(&three[0]), [start.1; 3]);
+        assert_rects_match_positions(&one);
+        assert_rects_match_positions(&three);
+    }
+
+    /// A CSS height below the height of the content must not add space, also
+    /// when an image splits the content over two pages.
+    #[test]
+    fn css_height_counts_content_on_both_sides_of_an_image_page_break() {
+        let words = nearly_full_page();
+        let image_line = format!("{words} {0}{0}", inline_image(150));
+        let lone_image = format!("{words}<br/>{}", inline_image(300));
+
+        for body in [image_line, lone_image] {
+            let auto = libra2_pages(&format!("<p>{body}</p><p>after</p>"));
+            let fixed = libra2_pages(&format!(
+                r#"<p style="height: 450px">{body}</p><p>after</p>"#
+            ));
+
+            assert!(image_baselines(&auto[0]).is_empty());
+            assert!(!image_baselines(&auto[1]).is_empty());
+            let after = find_text(&auto, "after").expect("text after the images");
+            assert_eq!(find_text(&fixed, "after"), Some(after));
+        }
+    }
+
+    /// Sweeps the line with the images down the page, so that it meets the
+    /// bottom margin at every offset, and checks that nothing crosses a margin.
+    #[test]
+    fn raised_and_lowered_images_stay_between_the_page_margins() {
+        let margin = mm_to_px(8.0, 300).round() as i32;
+        let small = inline_image(30);
+        let tall = inline_image(90);
+        let lowered = aligned_image(40, "-30px");
+        let raised = aligned_image(40, "30px");
+        let mut failures = Vec::new();
+
+        for (name, images) in [
+            ("small, lowered", [&small, &lowered]),
+            ("tall, lowered", [&tall, &lowered]),
+            ("lowered, tall", [&lowered, &tall]),
+            ("raised, small", [&raised, &small]),
+            ("small, raised", [&small, &raised]),
+            ("raised, lowered", [&raised, &lowered]),
+        ] {
+            for words in (196..=256).step_by(6) {
+                let html = format!(
+                    "<p>{}</p><p>go {}{}</p>",
+                    vec!["abc"; words].join(" "),
+                    images[0],
+                    images[1]
+                );
+                let pages = libra2_pages(&html);
+                let outside = pages
+                    .iter()
+                    .flatten()
+                    .filter_map(DrawCommand::rect)
+                    .find(|rect| rect.min.y < margin || rect.max.y > 1680 - margin);
+                if let Some(rect) = outside {
+                    failures.push(format!("{name} after {words} words: {rect}"));
+                }
+                assert_rects_match_positions(&pages);
+            }
+        }
+
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A CSS height is filled up from the space the content takes after its
+    /// line has moved down for an image, not from where the line started.
+    #[test]
+    fn css_height_is_filled_from_the_final_place_of_a_moved_line() {
+        let image = inline_image(90);
+        let css_height = 900;
+
+        for text in ["start", r#"<span style="vertical-align: 20px">up</span>"#] {
+            let auto = libra2_pages(&format!("<p>{text} {image}</p><p>after</p>"));
+            let fixed = libra2_pages(&format!(
+                r#"<p style="height: 3in">{text} {image}</p><p>after</p>"#
+            ));
+
+            let content_height = auto[0]
+                .iter()
+                .take_while(|cmd| !matches!(cmd, DrawCommand::Text(text) if text.text == "after"))
+                .filter_map(DrawCommand::rect)
+                .reduce(|mut all, rect| {
+                    all.absorb(&rect);
+                    all
+                })
+                .expect("content before the second paragraph")
+                .height() as i32;
+            let (_, auto_after) = find_text(&auto, "after").expect("text after the image");
+            let (_, fixed_after) = find_text(&fixed, "after").expect("text after the image");
+            assert_eq!(
+                fixed_after - auto_after,
+                css_height - content_height,
+                "{text}"
+            );
+        }
     }
 }
