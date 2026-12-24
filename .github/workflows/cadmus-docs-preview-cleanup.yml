@@ -1,0 +1,61 @@
+name: Cadmus Documentation Preview Cleanup
+
+env:
+  NODE_VERSION: "26"
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+# Same group as cadmus-docs.yml, so closing a PR cancels an in-flight docs run
+# that could recreate the preview while cleanup deletes it.
+concurrency:
+  group: "cadmus-docs-pull_request-${{ github.event.number }}"
+  cancel-in-progress: true
+
+jobs:
+  delete-cloudflare-preview:
+    runs-on: ubuntu-latest
+    if: >-
+      !github.event.repository.fork &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: .github/wrangler/package-lock.json
+
+      - name: Install Wrangler
+        run: npm ci
+        working-directory: .github/wrangler
+
+      - name: Delete Cloudflare Workers Preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: pr-${{ github.event.number }}
+        run: |
+          set +e
+          output=$(npx --prefix .github/wrangler wrangler preview delete --name "$PREVIEW_NAME" --skip-confirmation 2>&1)
+          status=$?
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if printf '%s' "$output" | grep -q '\[code: 10025\]'; then
+            echo "Preview $PREVIEW_NAME does not exist; nothing to delete."
+            exit 0
+          fi
+          exit "$status"

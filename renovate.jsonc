@@ -96,12 +96,13 @@
       "groupSlug": "stylelint"
     },
     {
-      "description": "Group non-major npm tooling updates in root and agent/CI lint manifests",
+      "description": "Group non-major npm tooling updates in root and agent/CI manifests",
       "matchManagers": ["npm"],
       "matchFileNames": [
         "package.json",
         ".agents/plugins/**",
-        ".github/lint/**"
+        ".github/lint/**",
+        ".github/wrangler/**"
       ],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "JavaScript tooling non-major dependencies",
@@ -401,6 +402,7 @@
       "customType": "regex",
       "managerFilePatterns": [
         "/^\\.github\\/workflows\\/cadmus-docs\\.yml$/",
+        "/^\\.github\\/workflows\\/cadmus-docs-preview-cleanup\\.yml$/",
         "/^\\.github\\/workflows\\/cargo\\.yml$/",
         "/^\\.github\\/workflows\\/agent-plugins\\.yml$/",
         "/^\\.github\\/workflows\\/release\\.yml$/",

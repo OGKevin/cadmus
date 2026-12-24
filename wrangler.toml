@@ -1,5 +1,7 @@
 name = "cadmus"
 compatibility_date = "2026-02-14"
+workers_dev = false
+preview_urls = false
 
 # Static documentation site (Next.js export). No Worker script yet; version
 # routing lands in the follow-up docs-version-routing change.
@@ -7,8 +9,16 @@ compatibility_date = "2026-02-14"
 directory = "website/out"
 not_found_handling = "404-page"
 
+[[routes]]
+pattern = "cadmus.ogkevin.nl"
+custom_domain = true
+previews_enabled = true
+
 [observability]
 enabled = true
 
 [observability.traces]
+enabled = true
+
+[previews.observability]
 enabled = true

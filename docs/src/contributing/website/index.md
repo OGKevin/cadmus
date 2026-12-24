@@ -29,9 +29,8 @@ rustdoc has no index page at its root.
 ### Deployed URLs
 
 - **Production (Cloudflare Workers)**: <https://cadmus.ogkevin.nl/>
-  (`cadmus.5f27h4ytfw.workers.dev` is the same Worker)
-- **PR previews**: `wrangler versions upload --preview-alias pr-{NUMBER}`
-  (pull requests whose head is this repository; fork PRs still build with no preview deploy)
+- **PR previews**: `https://pr-{NUMBER}.cadmus.ogkevin.nl` (pull requests whose head is
+  this repository; fork PRs still build with no preview deploy)
 - **GitHub Pages**: <https://ogkevin.github.io/cadmus/> redirects to
   `https://cadmus.ogkevin.nl/` (path after `/cadmus` is preserved)
 
@@ -187,25 +186,34 @@ runs:
 builds and deploys the site:
 
 - Triggers on changes to `docs/**`, `website/**`, `crates/**/*.rs`, the doc-tools action,
-  `wrangler.toml`, and the workflow file
+  `wrangler.toml`, `.github/wrangler/**`, and the workflow file
 - `cadmuscli docs` → artifact `website/out`
 - Production: `wrangler deploy` (Workers Static Assets from `wrangler.toml`,
-  with Workers Logs and traces enabled)
-- PR previews: `wrangler versions upload --preview-alias pr-{NUMBER}` when the
-  pull request head is this repository (fork PRs still build; no preview deploy)
+  with Workers Logs and traces enabled; the custom domain `cadmus.ogkevin.nl` is
+  configured in `wrangler.toml`)
+- PR previews: `wrangler preview --name pr-{NUMBER}` when the pull request head is
+  this repository, served at `https://pr-{NUMBER}.cadmus.ogkevin.nl` with
+  `X-Robots-Tag: noindex` (fork PRs still build; no preview deploy)
+- Closed PR cleanup: [`.github/workflows/cadmus-docs-preview-cleanup.yml`](https://github.com/ogkevin/cadmus/blob/master/.github/workflows/cadmus-docs-preview-cleanup.yml)
+  deletes the preview when the pull request closes
+- Wrangler is pinned in `.github/wrangler/package.json`, shared by the deploy and cleanup
+  jobs and updated by Renovate
 - GitHub Pages: [`.github/workflows/cadmus-docs-gh-pages-redirect.yml`](https://github.com/ogkevin/cadmus/blob/master/.github/workflows/cadmus-docs-gh-pages-redirect.yml)
   deploys `.github/gh-pages-redirect/` so `ogkevin.github.io/cadmus` bookmarks
   reach `https://cadmus.ogkevin.nl/`. Fork repositories skip that deploy.
 
-`CLOUDFLARE_API_TOKEN` must allow **Workers Scripts:Edit** (Cloudflare token template
-**Edit Cloudflare Workers**). A Pages-only token will fail `wrangler deploy`.
+`CLOUDFLARE_API_TOKEN` must allow **Workers Scripts:Edit** on the account and
+**Workers Routes:Edit** on the `ogkevin.nl` zone (start from the Cloudflare token template
+**Edit Cloudflare Workers** and scope it to that zone), because `wrangler deploy`
+manages the custom domain route. A Pages-only token will fail `wrangler deploy`.
 `CLOUDFLARE_ACCOUNT_ID` is unchanged.
 
 ## Reviewing changes
 
 When you open a pull request that modifies website or documentation files, a preview
 deployment is created automatically when the pull request head is this repository.
-The PR environment
-`cloudflare-workers-preview` shows the preview URL from `wrangler versions upload`.
+The PR environment `cloudflare-workers-preview` links the stable preview URL
+`https://pr-{NUMBER}.cadmus.ogkevin.nl`, which always serves the latest push and is
+removed when the pull request closes.
 
 <!-- i18n:skip-end -->
