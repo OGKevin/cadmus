@@ -73,5 +73,5 @@
 	url = https://github.com/google/gnostic
 [submodule "thirdparty/fbink"]
 	path = thirdparty/fbink
-	url = https://github.com/OGKevin/FBInk
-	branch = ogkevin/push/sxrttvkkumum
+	url = https://github.com/NiLuJe/FBInk
+	branch = master
