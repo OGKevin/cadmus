@@ -2,8 +2,9 @@ name: Post reviewdog diagnostics from artifact
 description: >
   Download a reviewdog-input artifact from a completed workflow run and post
   inline PR review comments (including an empty file to clear stale comments).
-  Treats the artifact as untrusted text only. Skips when the artifact is missing
-  so path-filtered collect jobs do not wipe unrelated comments.
+  Treats the artifact as untrusted text only. Skips when the artifact or the
+  diagnostics file is missing, so path-filtered collect jobs and tools that
+  failed to run do not wipe existing comments.
 
 inputs:
   pr_number:
@@ -36,7 +37,7 @@ inputs:
     required: true
   format:
     description: >
-      reviewdog -f value (e.g. clippy, eslint, stylelint, sarif, diff). Leave
+      reviewdog -f value (e.g. clippy, rdjson, checkstyle, sarif, diff). Leave
       empty when using errorformat instead.
     required: false
     default: ""
@@ -103,8 +104,8 @@ runs:
       run: |
         set -euo pipefail
         if [ ! -f "$DIAGNOSTICS_PATH" ]; then
-          mkdir -p "$(dirname "$DIAGNOSTICS_PATH")"
-          : > "$DIAGNOSTICS_PATH"
+          echo "::notice::No $RD_NAME diagnostics in the artifact; keeping existing comments"
+          exit 0
         fi
         if [ ! -s "$DIAGNOSTICS_PATH" ] && [ "$RD_FORMAT" = "sarif" ]; then
           printf '%s\n' '{"version":"2.1.0","runs":[]}' > "$DIAGNOSTICS_PATH"

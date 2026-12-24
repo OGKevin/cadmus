@@ -1,8 +1,5 @@
 name: Website
 
-env:
-  NODE_VERSION: "26"
-
 on:
   pull_request:
     paths:
@@ -13,7 +10,10 @@ on:
       - "contrib/Settings-sample.toml"
       - "crates/core/tests/encryption_examples/**"
       - "package.json"
-      - "package-lock.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - ".bun-version"
+      - "biome.json"
       - ".github/workflows/website.yml"
 
 permissions:
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  prettier:
+  lint:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,39 +33,100 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
+          bun-version-file: .bun-version
 
-      - name: Install dependencies
-        run: npm ci
-        working-directory: website
+      - name: Install lint dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Collect prettier diagnostics
+      - name: Collect website lint diagnostics
         id: collect
-        working-directory: website
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/prettier-website-reviewdog-input"
-          npx prettier --write .
-          if ! git -C "$GITHUB_WORKSPACE" diff --quiet; then
-            git -C "$GITHUB_WORKSPACE" diff > "$GITHUB_WORKSPACE/prettier-website-reviewdog-input/diagnostics.diff"
-            echo "upload=true" >> "$GITHUB_OUTPUT"
-            echo "::error::Prettier found formatting issues"
-            exit 1
+          mkdir -p website-lint-reviewdog-input
+          failed=0
+
+          set +e
+          bun x biome lint --reporter=rdjson website/ \
+            > website-lint-reviewdog-input/biome-lint.rdjson
+          biome_lint_exit=$?
+          bun x oxlint --config=website/.oxlintrc.json --format=checkstyle website \
+            > website-lint-reviewdog-input/oxlint.checkstyle.xml
+          oxlint_exit=$?
+          set -e
+
+          if [ "$biome_lint_exit" -ne 0 ]; then
+            echo "::error::Biome lint exited with status $biome_lint_exit"
+            failed=1
           fi
-          : > "$GITHUB_WORKSPACE/prettier-website-reviewdog-input/diagnostics.diff"
-          echo "upload=true" >> "$GITHUB_OUTPUT"
+          if [ "$oxlint_exit" -ne 0 ]; then
+            echo "::error::oxlint exited with status $oxlint_exit"
+            failed=1
+          fi
+
+          if ! python3 - website-lint-reviewdog-input/biome-lint.rdjson <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              data = json.load(f)
+          if not (
+              isinstance(data, dict)
+              and isinstance(data.get("source"), dict)
+              and isinstance(data.get("diagnostics"), list)
+          ):
+              raise SystemExit(1)
+          PY
+          then
+            echo "::error::Biome lint produced invalid rdjson"
+            failed=1
+            rm -f website-lint-reviewdog-input/biome-lint.rdjson
+          fi
+
+          if ! python3 - website-lint-reviewdog-input/oxlint.checkstyle.xml <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          if root.tag != "checkstyle":
+              raise SystemExit(1)
+          PY
+          then
+            echo "::error::oxlint produced invalid checkstyle XML"
+            failed=1
+            rm -f website-lint-reviewdog-input/oxlint.checkstyle.xml
+          fi
+
+          set +e
+          bun x biome format --write website/
+          biome_format_exit=$?
+          set -e
+          if [ "$biome_format_exit" -ne 0 ]; then
+            echo "::error::Biome format exited with status $biome_format_exit"
+            failed=1
+          else
+            git diff -- website/ > website-lint-reviewdog-input/biome-format.diff
+            if [ -s website-lint-reviewdog-input/biome-format.diff ]; then
+              echo "::error::Biome found formatting issues"
+              failed=1
+            fi
+          fi
+
+          # A tool that produced no usable result leaves its file out, so the
+          # report workflow keeps that tool's existing comments.
+          if [ -n "$(ls -A website-lint-reviewdog-input)" ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$failed"
 
       - name: Upload reviewdog input artifact
         if: ${{ !cancelled() && steps.collect.outputs.upload == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: prettier-website-reviewdog-input
-          path: prettier-website-reviewdog-input/
+          name: website-lint-reviewdog-input
+          path: website-lint-reviewdog-input/
           if-no-files-found: error
           retention-days: 1
 
@@ -76,125 +137,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
+          bun-version-file: .bun-version
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: website
 
       - name: Typecheck
-        run: npm run typecheck
+        run: bun run typecheck
         working-directory: website
-
-  eslint:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: website
-
-      - name: Collect eslint diagnostics
-        id: collect
-        working-directory: website
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/eslint-reviewdog-input"
-          set +e
-          # Stylish output for reviewdog -f=eslint (same idea as clippy short format).
-          npx eslint -f stylish . \
-            > "$GITHUB_WORKSPACE/eslint-reviewdog-input/diagnostics.txt"
-          eslint_exit=$?
-          set -e
-          if [ "$eslint_exit" -ne 0 ]; then
-            if [ -s "$GITHUB_WORKSPACE/eslint-reviewdog-input/diagnostics.txt" ]; then
-              echo "upload=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit "$eslint_exit"
-          fi
-          echo "upload=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload reviewdog input artifact
-        if: ${{ !cancelled() && steps.collect.outputs.upload == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: eslint-reviewdog-input
-          path: eslint-reviewdog-input/
-          if-no-files-found: error
-          retention-days: 1
-
-  stylelint:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: website
-
-      - name: Collect stylelint diagnostics
-        id: collect
-        working-directory: website
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/stylelint-reviewdog-input"
-          set +e
-          # Default string formatter for reviewdog -f=stylelint.
-          npx stylelint "**/*.css" \
-            > "$GITHUB_WORKSPACE/stylelint-reviewdog-input/diagnostics.txt"
-          stylelint_exit=$?
-          set -e
-          # stylelint: 0 = OK, 2 = lint issues; other codes are hard failures.
-          if [ "$stylelint_exit" -ne 0 ] && [ "$stylelint_exit" -ne 2 ]; then
-            if [ -s "$GITHUB_WORKSPACE/stylelint-reviewdog-input/diagnostics.txt" ]; then
-              echo "upload=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit "$stylelint_exit"
-          fi
-          if [ "$stylelint_exit" -eq 2 ]; then
-            if [ -s "$GITHUB_WORKSPACE/stylelint-reviewdog-input/diagnostics.txt" ]; then
-              echo "upload=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit 1
-          fi
-          echo "upload=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload reviewdog input artifact
-        if: ${{ !cancelled() && steps.collect.outputs.upload == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: stylelint-reviewdog-input
-          path: stylelint-reviewdog-input/
-          if-no-files-found: error
-          retention-days: 1
 
   test:
     runs-on: ubuntu-latest
@@ -205,26 +159,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
+          bun-version-file: .bun-version
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: website
 
       - name: Install translation toolkit
         run: bash website/scripts/install-translate-toolkit.sh
 
       - name: Check translation templates
-        run: npm run translations:check
+        run: bun run translations:check
         working-directory: website
 
       - name: Test
-        run: npm test
+        run: bun run test
         working-directory: website
 
   storybook-test:
@@ -237,23 +189,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Install unzip for setup-bun
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends unzip
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
+          bun-version-file: .bun-version
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: website
 
       - name: Prepare Storybook data
-        run: npm run prestorybook
+        run: bun run prestorybook
         working-directory: website
 
       - name: Test stories
-        run: npm run test-storybook
+        run: bun run test-storybook
         working-directory: website
         env:
           STORYBOOK_VISUAL: "1"
@@ -276,29 +231,27 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: website/package-lock.json
+          bun-version-file: .bun-version
 
       - name: Cache puppeteer browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/puppeteer
-          key: ${{ runner.os }}-puppeteer-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-puppeteer-${{ hashFiles('bun.lock') }}
 
-      - name: Install root npm dependencies
-        run: npm ci
+      - name: Install root dependencies
+        run: bun install --frozen-lockfile
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: website
 
       - name: Install translation toolkit
         run: bash website/scripts/install-translate-toolkit.sh
 
       - name: Build
-        run: npm run build
+        run: bun run build
         working-directory: website

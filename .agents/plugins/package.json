@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\"",
-    "format": "prettier --check \"kobo/**/*.ts\" \"test/**/*.ts\" \"../../.opencode/plugins/**/*.ts\" \"../../.omp/extensions/**/*.ts\" package.json tsconfig.json",
-    "format:fix": "prettier --write \"kobo/**/*.ts\" \"test/**/*.ts\" \"../../.opencode/plugins/**/*.ts\" \"../../.omp/extensions/**/*.ts\" package.json tsconfig.json"
+    "typecheck": "bun check --no-script",
+    "test": "bun test --timeout 60000 --parallel",
+    "format": "biome format kobo test ../../.opencode/plugins ../../.omp/extensions package.json tsconfig.json",
+    "format:fix": "biome format --write kobo test ../../.opencode/plugins ../../.omp/extensions package.json tsconfig.json"
   },
   "dependencies": {
     "zod": "^4.6.7"
@@ -14,8 +14,6 @@
   "devDependencies": {
     "@oh-my-pi/pi-coding-agent": "19.7.0",
     "@opencode/plugin": "2.5.1",
-    "@types/node": "^26.0.0",
-    "prettier": "^3.6.2",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.0.0"
   }
 }

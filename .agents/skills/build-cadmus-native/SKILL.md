@@ -22,7 +22,7 @@ generate it before any command that compiles `cadmus-core`, including
 cadmuscli docs --epub-only
 ```
 
-See the `docs` skill for its tools and npm dependencies; it does not install
+See the `docs` skill for its tools and Bun dependencies; it does not install
 them. Rerun it after documentation changes.
 
 ### Custom SQLite

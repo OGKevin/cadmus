@@ -44,9 +44,9 @@ Contributor pages are not translated. `docs/src/contributing/**` and
 `docs/src/investigations/**` have no templates or PO files. User-facing pages
 are extracted into per-page POT templates under `docs/po/templates/**` and
 translated in per-page PO files under `docs/po/<locale>/**`. Run
-`cd website && npm run translations:extract` after editing a user-facing page;
+`cd website && bun run translations:extract` after editing a user-facing page;
 it writes POT templates only and never creates, rewrites or deletes POs. CI
-runs `npm run translations:check` and fails when a template is stale or a PO is
+runs `bun run translations:check` and fails when a template is stale or a PO is
 orphaned. When text moves to another page, copy its translations to that page's
 PO; when a page is renamed, move its PO. Any PO without a matching English page
 fails extraction, check and generation, naming the file and its translation
@@ -66,8 +66,8 @@ When modifying `devenv.nix`, update docs per the devenv section in
 ## Formatting
 
 - Format and lint Markdown with **rumdl** (via `treefmt`); see `.rumdl.toml`.
-- Docs Markdown is excluded from Prettier (`.prettierignore`) to preserve
-  Markdown list nesting.
+- Biome ignores Markdown (`biome.json`), so rumdl owns it and Markdown list
+  nesting is preserved.
 
 ## API doc links
 

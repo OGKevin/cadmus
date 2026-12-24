@@ -128,13 +128,15 @@ function buildSections(groups: ApiGroup[]): DocsNavSection[] {
     label: group.label,
     icon: groupIcon(group.label),
     defaultOpen: true,
-    nodes: group.operations.map((operation): PageTree.Item => ({
-      $id: operation.id,
-      type: "page",
-      name: operation.title,
-      url: `#${operation.id}`,
-      icon: <MethodLabel method={operation.method} compact />,
-    })),
+    nodes: group.operations.map(
+      (operation): PageTree.Item => ({
+        $id: operation.id,
+        type: "page",
+        name: operation.title,
+        url: `#${operation.id}`,
+        icon: <MethodLabel method={operation.method} compact />,
+      }),
+    ),
   }));
 }
 

@@ -1,8 +1,5 @@
 name: Cadmus Documentation Preview Cleanup
 
-env:
-  NODE_VERSION: "26"
-
 on:
   pull_request:
     types: [closed]
@@ -30,25 +27,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: .github/wrangler/package-lock.json
+          bun-version-file: .bun-version
 
       - name: Install Wrangler
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: .github/wrangler
 
       - name: Delete Cloudflare Workers Preview
+        working-directory: .github/wrangler
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREVIEW_NAME: pr-${{ github.event.number }}
         run: |
           set +e
-          output=$(npx --prefix .github/wrangler wrangler preview delete --name "$PREVIEW_NAME" --skip-confirmation 2>&1)
+          output=$(bunx --no-install wrangler preview delete --name "$PREVIEW_NAME" --config ../../wrangler.toml --skip-confirmation 2>&1)
           status=$?
           printf '%s\n' "$output"
           if [ "$status" -eq 0 ]; then

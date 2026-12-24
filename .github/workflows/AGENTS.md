@@ -104,6 +104,10 @@ collection from posting for every reviewdog consumer:
    download the artifact by `run-id`, and post via reviewdog with
    `pull-requests: write`.
 
+An empty diagnostics file means the tool ran and found nothing, so the report
+clears its old comments. When a tool fails to produce a usable result, leave its
+file out of the artifact (or skip the upload) so its comments stay.
+
 New reviewdog jobs must follow the same collect/report pair. Keep
 `pull-requests: write` on the report workflow only.
 

@@ -1,0 +1,6 @@
+[install]
+# Matches minimumReleaseAge ("7 days") in renovate.jsonc.
+minimumReleaseAge = 604800
+
+[run]
+bun = true

@@ -2,10 +2,11 @@
 
 import { Text } from "@cloudflare/kumo/components/text";
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 
 export function SiteFooter() {
   const t = useTranslations("footer");
-  const year = new Date().getFullYear();
+  const [year] = useState(() => new Date().getFullYear());
 
   return (
     <footer className="border-t border-kumo-line px-6 py-6 text-center">

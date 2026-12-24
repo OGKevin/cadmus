@@ -10,9 +10,9 @@ in Chromium. Every story must render; a story with a `play` function also runs i
 From `website/`:
 
 ```bash
-npm run test-storybook           # smoke + interaction, no visual
-npm run test-storybook:docker    # everything, in the pinned Playwright container
-npm run test-storybook:update    # rewrite visual baselines, in the same container
+bun run test-storybook           # smoke + interaction, no visual
+bun run test-storybook:docker    # everything, in the pinned Playwright container
+bun run test-storybook:update    # rewrite visual baselines, in the same container
 ```
 
 `test-storybook` falls back to a Chromium on `PATH` when Playwright's browser is not
@@ -40,7 +40,7 @@ export const Close: Story = {
 
 Opt a story or meta in with `tags: ["visual"]`. After `play`, the story is compared with its
 baseline in `website/__screenshots__/`. Comparisons run only in the pinned container (and CI),
-because pixels differ between hosts; update baselines there with `npm run test-storybook:update`.
+because pixels differ between hosts; update baselines there with `bun run test-storybook:update`.
 
 Tag only stable layouts: fixed fixture data, no current time or year, no generated version, no
 animations, no network. Dialogs and menus render outside the story root and are not captured.

@@ -29,23 +29,24 @@ wrangler dev
 (`wrangler.toml` serves `website/out` as Workers Static Assets. Do not use
 `wrangler pages dev`.)
 
-For quick editing, run `cd website && npm run dev`; the `predev` hook regenerates
+For quick editing, run `cd website && bun run dev`; the `predev` hook regenerates
 locales, translated guide Markdown from the PO files, and the search index, and
 the guide is served under `/{locale}/guide/`.
 
 ## Prerequisites
 
-Use the devenv shell. `cadmuscli docs` needs `cargo`, `git`, `node`/`npm`, the
-website dependencies (devenv task `website:install`), the pinned Translate
-Toolkit (a devenv package), and the root npm dependencies. Run `npm ci` at
-the repository root to install `@mermaid-js/mermaid-cli` and Chrome headless
-shell for Mermaid PNGs and the EPUB. `wrangler` is needed only for
-`wrangler dev`.
+Use the devenv shell. `cadmuscli docs` needs `cargo`, `git`, Bun, the website
+dependencies (devenv task `website:install`), the pinned Translate Toolkit
+(a devenv package), and the root dependencies. Run
+`bun install --frozen-lockfile` at the repository root to install
+`@mermaid-js/mermaid-cli` and Chrome headless shell for Mermaid PNGs and the
+EPUB. `bunfig.toml` refuses packages younger than 7 days, matching Renovate.
+`wrangler` is needed only for `wrangler dev`.
 
 Markdown sources live in `docs/src`; `docs/src/navigation.json` sets page order.
 Per-page POT templates live under `docs/po/templates/` and per-page PO
 translations under `docs/po/<locale>/`. The build generates translated Markdown
 into the gitignored `docs/i18n/{locale}/`; the Crowdin workflow updates the PO
 files. After editing a user-facing English page run
-`cd website && npm run translations:extract`. See
+`cd website && bun run translations:extract`. See
 `docs/src/contributing/website/` for the editing and review workflow.

@@ -21,10 +21,12 @@ This guide covers setup on both Linux and macOS.
    Entering the shell runs the one-time setup before the prompt opens. The
    first entry takes a while.
 
-   The shell installs root npm dependencies automatically through `root:install`;
-   those provide `mmdc` and Puppeteer for guide-diagram rendering. The pinned
-   Translate Toolkit for guide translations (`md2po`, `po2md`) is a Nix package,
-   so it is on `PATH` in every profile without an install task.
+   The shell installs the root dependencies automatically with Bun through
+   `root:install`; those provide `mmdc` and Puppeteer for guide-diagram
+   rendering. The pinned Translate Toolkit for guide translations (`md2po`,
+   `po2md`) is a Nix package, so it is on `PATH` in every profile without an
+   install task. Devenv sets `BIOME_BINARY` to the nixpkgs Biome binary because
+   the npm Biome binary cannot run on NixOS.
 
 2. Run the emulator:
 
@@ -149,10 +151,10 @@ Tasks are defined in `devenv.nix` and `nix/setup-tasks.nix` and can be run with
 
 | Task                    | What it runs                                        | Dependencies                                                                   |
 | ----------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `root:install`          | `npm install` at the repository root                | None                                                                           |
+| `root:install`          | `bun install` at the repository root                | None                                                                           |
 | `cadmuscli:install`     | `cargo build -p xtask --release` and link onto PATH | None                                                                           |
-| `website:install`       | `npm install` in `website/`                         | `setup:copy`                                                                   |
-| `agent-plugins:install` | `npm install` in `.agents/plugins/`                 | `setup:copy`                                                                   |
+| `website:install`       | `bun install` in `website/`                         | `setup:copy`                                                                   |
+| `agent-plugins:install` | `bun install` in `.agents/plugins/`                 | `setup:copy`                                                                   |
 | `setup:copy`            | `cadmuscli copy-from-main`                          | `cadmuscli:install`                                                            |
 | `setup:submodules`      | `cadmuscli init-submodules`                         | `setup:copy`                                                                   |
 | `setup:assets`          | `cadmuscli download-assets`                         | `setup:copy`                                                                   |
@@ -180,8 +182,9 @@ devenv tasks run build:kobo
 ```
 
 `docs:build` uses `execIfModified` so it only rebuilds when documentation files
-have changed. `root:install` watches the root `package.json` and
-`package-lock.json`; `website:install` watches the same files in `website/`.
+have changed. `root:install` watches the root `package.json` and `bun.lock`;
+`website:install` watches the same files in `website/`. `bunfig.toml` refuses
+packages younger than 7 days, matching Renovate.
 
 ## Build Caching (sccache)
 
@@ -293,7 +296,7 @@ Linux provides full development capabilities including:
 
 - Native development (emulator, tests)
 - Cross-compilation for Kobo devices using the Linaro ARM toolchain
-- Git hooks (actionlint, shellcheck, shfmt, rumdl, prettier)
+- Git hooks (actionlint, shellcheck, shfmt, rumdl, Biome, oxlint)
 
 The Linaro toolchain is automatically added to `PATH` and provides `arm-linux-gnueabihf-*` commands.
 
@@ -303,7 +306,7 @@ macOS supports full development capabilities including:
 
 - Native development (emulator, tests)
 - Cross-compilation for Kobo devices using the Linaro ARM toolchain
-- Git hooks (actionlint, shellcheck, shfmt, rumdl, prettier)
+- Git hooks (actionlint, shellcheck, shfmt, rumdl, Biome, oxlint)
 
 #### macOS-Specific Notes
 

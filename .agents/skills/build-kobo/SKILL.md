@@ -45,6 +45,6 @@ The compiled binary is written to:
   cadmuscli download-fonts
   ```
 
-The `docs` skill covers the required tools and npm dependencies.
+The `docs` skill covers the required tools and Bun dependencies.
 `build-kobo` ensures ARM SQLite automatically; a separate
 `cadmuscli setup --kobo` is optional.

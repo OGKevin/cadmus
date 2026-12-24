@@ -1,38 +1,31 @@
 name: Install doc tools
 description: >
-  Install Node.js, npm dependencies for the site and the diagram renderer,
+  Install Bun, the JavaScript dependencies for the site and the diagram renderer,
   and cache the puppeteer chrome-headless-shell used to render guide diagrams.
-
-inputs:
-  node-version:
-    description: "Node.js version to install"
-    required: false
-    default: "24"
 
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/clone-needed-cargo-submodules
 
-    - name: Setup Node.js
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
-        node-version: ${{ inputs.node-version }}
-        cache: npm
+        bun-version-file: .bun-version
 
     - name: Cache puppeteer browsers
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.cache/puppeteer
-        key: ${{ runner.os }}-puppeteer-${{ hashFiles('package-lock.json') }}
+        key: ${{ runner.os }}-puppeteer-${{ hashFiles('bun.lock') }}
 
-    - name: Install npm dependencies (root)
+    - name: Install root dependencies
       shell: bash
-      run: npm ci
+      run: bun install --frozen-lockfile
 
-    - name: Install website npm dependencies
+    - name: Install website dependencies
       shell: bash
-      run: npm ci
+      run: bun install --frozen-lockfile
       working-directory: website
 
     - name: Install translation toolkit

@@ -46,5 +46,6 @@ Zod with `.describe()`.
 
 ## Checks
 
-`devenv` runs the `.agents/plugins/package.json` typecheck, test, and format
-scripts as `cadmus-agent-plugins-check`.
+`devenv` runs the `.agents/plugins/package.json` scripts with Bun as
+`cadmus-agent-plugins-check`: `bun run typecheck` (Bun's type checker),
+`bun run test` (`bun test`), and `bun run format` (Biome from the root install).
