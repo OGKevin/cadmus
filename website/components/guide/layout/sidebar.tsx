@@ -284,7 +284,7 @@ function NavFolder({
   const [seenCurrent, setSeenCurrent] = useState(current);
   const index = node.index;
   const active = index ? sameUrl(index.url, current) : false;
-  const open = override ?? node.defaultOpen ?? true;
+  const open = override ?? (active || containsUrl(node.children, current));
 
   if (!sameUrl(seenCurrent, current)) {
     setSeenCurrent(current);
