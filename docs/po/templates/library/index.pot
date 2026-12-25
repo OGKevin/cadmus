@@ -11,10 +11,6 @@ msgid "The library is where all your books live. Cadmus scans your device's stor
 msgstr ""
 
 #: docs/src/library/index.md
-msgid "When you sort by series, books stay grouped by series name. Within each series, volume numbers sort by value: 2.0 comes before 4.5, and both come before 10.0."
-msgstr ""
-
-#: docs/src/library/index.md
 msgid "What's in this section"
 msgstr ""
 

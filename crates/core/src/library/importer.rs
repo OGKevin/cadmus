@@ -25,8 +25,7 @@ pub enum ImportOutcome {
     Completed,
     /// Shutdown stopped the scan before results were recorded.
     Interrupted,
-    /// The library could not be opened, the scan could not start, or its results
-    /// could not be recorded.
+    /// The library could not be opened or the scan could not start.
     Failed,
 }
 
@@ -824,16 +823,10 @@ fn sort_keys_are_dirty(purged_fps: &[Fp], result: &ScanResult) -> bool {
 }
 
 #[cfg_attr(feature = "tracing", tracing::instrument(skip(db, result)))]
-async fn flush_to_db(
-    db: &LibraryDb,
-    library_id: i64,
-    result: ScanResult,
-    purged_fps: &[Fp],
-    force: bool,
-) -> Result<(), anyhow::Error> {
-    let sort_keys_dirty = force || sort_keys_are_dirty(purged_fps, &result);
+async fn flush_to_db(db: &LibraryDb, library_id: i64, result: ScanResult, purged_fps: &[Fp]) {
+    let sort_keys_dirty = sort_keys_are_dirty(purged_fps, &result);
     if !sort_keys_dirty && result.thumbnails_to_delete.is_empty() {
-        return Ok(());
+        return;
     }
 
     let books_to_insert: Vec<(Fp, &Info)> = result
@@ -852,19 +845,23 @@ async fn flush_to_db(
         .map(|book| (book.fp, &book.info))
         .collect();
 
-    db.flush_import_scan(
-        library_id,
-        ImportFlush {
-            thumbnails_to_delete: &result.thumbnails_to_delete,
-            books_to_insert: &books_to_insert,
-            books_to_update: &books_to_update,
-            books_to_link: &books_to_link,
-            path_updates: &result.path_updates,
-            books_to_delete: &result.books_to_delete,
-            sort_keys_dirty,
-        },
-    )
-    .await
+    if let Err(e) = db
+        .flush_import_scan(
+            library_id,
+            ImportFlush {
+                thumbnails_to_delete: &result.thumbnails_to_delete,
+                books_to_insert: &books_to_insert,
+                books_to_update: &books_to_update,
+                books_to_link: &books_to_link,
+                path_updates: &result.path_updates,
+                books_to_delete: &result.books_to_delete,
+                sort_keys_dirty,
+            },
+        )
+        .await
+    {
+        error!(error = %e, library_id, "import flush failed");
+    }
 }
 
 /// Runs a directory scan and syncs the database for one library.
@@ -925,34 +922,6 @@ pub async fn run(
         "import finished"
     );
     outcome
-}
-
-/// Runs a full import from a runtime migration.
-///
-/// Runtime migrations run during startup, before the view hub and the task
-/// manager exist. This calls [`run`] with `force` enabled, a hub that nobody
-/// listens to and a shutdown token that is never cancelled, so notifications are
-/// dropped and the import cannot be interrupted.
-pub(super) async fn run_from_migration(
-    db: &LibraryDb,
-    library_id: i64,
-    home: &Path,
-    install_dir: &Path,
-    settings: &ImportSettings,
-) -> ImportOutcome {
-    let (hub, _) = crate::view::hub_channel();
-    run(
-        db,
-        library_id,
-        home,
-        install_dir,
-        settings,
-        true,
-        &hub,
-        ViewId::MessageNotif(0),
-        &CancellationToken::new(),
-    )
-    .await
 }
 
 async fn run_scan(
@@ -1092,13 +1061,8 @@ async fn run_scan(
         .await;
     }
 
-    match flush_to_db(db, library_id, result, &purged_fps, force).await {
-        Ok(()) => ImportOutcome::Completed,
-        Err(e) => {
-            error!(error = %e, library_id, "import flush failed");
-            ImportOutcome::Failed
-        }
-    }
+    flush_to_db(db, library_id, result, &purged_fps).await;
+    ImportOutcome::Completed
 }
 
 #[cfg(test)]

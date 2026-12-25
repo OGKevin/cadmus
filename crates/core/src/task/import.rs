@@ -123,7 +123,6 @@ impl BackgroundTask for ImportTask {
                 self.outcome = self.run_for_index(index, hub, cancel).await;
             }
             None => {
-                let mut outcome = ImportOutcome::Completed;
                 for index in 0..self.settings.libraries.len() {
                     if cancel.is_cancelled() {
                         self.outcome = ImportOutcome::Interrupted;
@@ -131,14 +130,13 @@ impl BackgroundTask for ImportTask {
                     }
                     match self.run_for_index(index, hub, cancel).await {
                         ImportOutcome::Completed => {}
-                        ImportOutcome::Failed => outcome = ImportOutcome::Failed,
-                        ImportOutcome::Interrupted => {
-                            self.outcome = ImportOutcome::Interrupted;
+                        failed_or_interrupted => {
+                            self.outcome = failed_or_interrupted;
                             return;
                         }
                     }
                 }
-                self.outcome = outcome;
+                self.outcome = ImportOutcome::Completed;
             }
         }
     }

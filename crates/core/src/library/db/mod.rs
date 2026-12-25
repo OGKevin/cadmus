@@ -166,15 +166,6 @@ struct SeriesSortRow {
     sort_series: Option<i64>,
 }
 
-impl SeriesSortRow {
-    fn ranks_need_refresh(rows: &[Self]) -> bool {
-        rows.iter().any(|row| row.sort_series.is_none())
-            || !rows.is_sorted_by(|a, b| {
-                cmp_series((&a.series, &a.number), (&b.series, &b.number)).is_le()
-            })
-    }
-}
-
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct StoredBookRow {
     fingerprint: Fp,
@@ -267,17 +258,14 @@ impl Db {
         Ok(id)
     }
 
-    /// Returns the id and path of every registered library.
+    /// Returns the id of every registered library.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
-    pub(super) async fn list_libraries(&self) -> Result<Vec<(i64, PathBuf)>, Error> {
-        let rows = sqlx::query!(r#"SELECT id AS "id!: i64", path FROM libraries ORDER BY id"#)
+    pub(super) async fn library_ids(&self) -> Result<Vec<i64>, Error> {
+        let ids = sqlx::query_scalar!(r#"SELECT id AS "id!: i64" FROM libraries ORDER BY id"#)
             .fetch_all(&self.pool)
             .await?;
 
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.id, PathBuf::from(row.path)))
-            .collect())
+        Ok(ids)
     }
 
     #[inline]
@@ -1420,13 +1408,6 @@ impl Db {
             &rows.iter().map(|r| r.sort_series).collect::<Vec<_>>(),
             pos,
         ))
-    }
-
-    /// Returns `true` if any active book has no series rank, or if the stored
-    /// ranks do not follow the current series order.
-    pub(super) async fn series_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
-        let rows = self.fetch_series_sort_rows(library_id, "").await?;
-        Ok(SeriesSortRow::ranks_need_refresh(&rows))
     }
 
     async fn fetch_title_sort_rows(
@@ -4761,148 +4742,53 @@ mod tests {
         );
     }
 
-    /// Registers a library of one EPUB per entry of `volumes`, given as the volume
-    /// number and its stored series rank. The first book has a reading state.
-    async fn create_library_with_series_ranks(
-        libdb: &Db,
-        volumes: Vec<(String, Option<i64>)>,
-    ) -> (tempfile::TempDir, i64) {
-        use crate::helpers::Fingerprint;
-
-        let dir = tempfile::tempdir().unwrap();
-        let id = register_test_library(libdb, dir.path().to_str().unwrap(), "Series").await;
-        let mut ranks = Vec::new();
-        for (idx, (number, rank)) in volumes.into_iter().enumerate() {
-            let name = format!("{idx}.epub");
-            let path = dir.path().join(&name);
-            let contents = format!("{id}:{number}");
-            tokio::fs::write(&path, &contents).await.unwrap();
-            let fp = path.fingerprint().await.unwrap();
-            let mut info = make_info(&name, &number, "Author");
-            info.file.mtime = path.stamp().unwrap().mtime;
-            info.file.absolute_path = path;
-            info.file.size = contents.len() as u64;
-            info.series = "Series".into();
-            info.number = number;
-            libdb.insert_book(id, fp, &info).await.unwrap();
-            ranks.push((fp, rank));
+    #[tokio::test]
+    async fn sort_rank_migration_reorders_every_library_and_keeps_reading_states() {
+        let (db, libdb) = create_test_db().await;
+        let mut libraries = Vec::new();
+        let mut seed = 1;
+        for path in ["/unmounted/a", "/unmounted/b"] {
+            let id = register_test_library(&libdb, path, path).await;
+            for (number, rank) in [("10.0", Some(1000)), ("1.0", Some(2000)), ("2.0", None)] {
+                let name = format!("{number}.epub");
+                let fp = Fp::from_u64(seed);
+                seed += 1;
+                let mut info = make_info(&name, number, "Author");
+                info.series = "Series".into();
+                info.number = number.into();
+                libdb.insert_book(id, fp, &info).await.unwrap();
+                libdb
+                    .save_reading_state(fp, &unfinished_state_opened_at(timestamp(1)))
+                    .await
+                    .unwrap();
+                set_test_series_rank(&libdb, id, fp, rank).await;
+            }
+            libraries.push(id);
         }
-        libdb
-            .save_reading_state(ranks[0].0, &unfinished_state_opened_at(timestamp(1)))
-            .await
-            .unwrap();
-        libdb.compute_sort_keys(id).await.unwrap();
-        for (fp, rank) in ranks {
-            set_test_series_rank(libdb, id, fp, rank).await;
-        }
-        (dir, id)
-    }
 
-    async fn series_numbers_and_ranks(libdb: &Db, id: i64) -> Vec<(String, Option<i64>)> {
-        libdb
-            .fetch_series_sort_rows(id, "")
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| (row.number, row.sort_series))
-            .collect()
-    }
-
-    fn ranked(numbers: [&str; 3], stride: i64) -> Vec<(String, Option<i64>)> {
-        numbers
-            .into_iter()
-            .zip(1..)
-            .map(|(number, rank)| (number.to_string(), Some(rank * stride)))
-            .collect()
-    }
-
-    async fn forget_series_migration(libdb: &Db) {
-        let id = crate::library::migrations::refresh_series_ranks::MIGRATION_ID;
-        sqlx::query!("DELETE FROM _cadmus_migrations WHERE id = ?", id)
+        let migration = crate::library::migrations::recompute_sort_ranks::MIGRATION_ID;
+        sqlx::query!("DELETE FROM _cadmus_migrations WHERE id = ?", migration)
             .execute(&libdb.pool)
             .await
             .unwrap();
-    }
-
-    async fn run_pending_migrations(db: &Database) {
-        let mut settings = crate::settings::Settings::default();
-        settings.import.metadata_kinds.clear();
         db.migration_runner()
             .run_all(
                 &crate::device::test_device::TestDevice::new(),
-                &mut settings,
+                &mut crate::settings::Settings::default(),
                 &crate::encryption::Encryption::development(),
             )
             .await
             .unwrap();
-    }
 
-    #[tokio::test]
-    async fn series_migration_imports_only_libraries_with_stale_ranks() {
-        let (db, libdb) = create_test_db().await;
-        let (stale_dir, stale) =
-            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
-        let (_clean_dir, clean) =
-            create_library_with_series_ranks(&libdb, ranked(["1.0", "2.0", "10.0"], 17)).await;
-        let mut missing_rank = ranked(["1.0", "2.0", "10.0"], 17);
-        missing_rank[2].1 = None;
-        let (_unranked_dir, unranked) =
-            create_library_with_series_ranks(&libdb, missing_rank).await;
-        let (removed_dir, removed) =
-            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
-        removed_dir.close().unwrap();
-
-        forget_series_migration(&libdb).await;
-        run_pending_migrations(&db).await;
-
-        let refreshed = ranked(["1.0", "2.0", "10.0"], SORT_RANK_STRIDE);
-        assert_eq!(series_numbers_and_ranks(&libdb, stale).await, refreshed);
-        assert_eq!(series_numbers_and_ranks(&libdb, unranked).await, refreshed);
-        assert_eq!(
-            series_numbers_and_ranks(&libdb, clean).await,
-            ranked(["1.0", "2.0", "10.0"], 17),
-            "a library that is already in order must not be imported"
-        );
-        assert_eq!(
-            series_numbers_and_ranks(&libdb, removed).await,
-            refreshed,
-            "an unavailable library must keep its books and get new ranks"
-        );
-        let (books, _) = libdb
-            .page_books(stale, Path::new(""), SortMethod::Series, false, 10, 0)
-            .await
-            .unwrap();
-        assert_eq!(books[2].reader.as_ref().unwrap().current_page, 10);
-
-        tokio::fs::write(stale_dir.path().join("new.epub"), "new")
-            .await
-            .unwrap();
-        forget_series_migration(&libdb).await;
-        run_pending_migrations(&db).await;
-        assert_eq!(
-            series_numbers_and_ranks(&libdb, stale).await,
-            refreshed,
-            "a second run must not import again"
-        );
-    }
-
-    #[tokio::test]
-    async fn series_migration_is_retried_after_a_failed_import() {
-        let (db, libdb) = create_test_db().await;
-        let (_dir, id) =
-            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
-        forget_series_migration(&libdb).await;
-
-        let fail = flush_fail_point::arm(flush_fail_point::Point::BeforeSortKeys);
-        run_pending_migrations(&db).await;
-        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
-        drop(fail);
-
-        run_pending_migrations(&db).await;
-        assert_eq!(
-            series_numbers_and_ranks(&libdb, id).await,
-            ranked(["1.0", "2.0", "10.0"], SORT_RANK_STRIDE)
-        );
+        for id in libraries {
+            let (books, _) = libdb
+                .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+                .await
+                .unwrap();
+            let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
+            assert_eq!(numbers, ["1.0", "2.0", "10.0"]);
+            assert!(books.iter().all(|book| book.reader.is_some()));
+        }
     }
 
     /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book

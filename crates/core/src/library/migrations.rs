@@ -9,7 +9,7 @@
 //! |---|---|
 //! | [`import_legacy_filesystem_data::MIGRATION_ID`] | `v1_import_legacy_filesystem_data` |
 //! | [`rehash_fingerprints::MIGRATION_ID`] | `v2_rehash_fingerprints` |
-//! | [`refresh_series_ranks::MIGRATION_ID`] | `v3_refresh_series_ranks` |
+//! | [`recompute_sort_ranks::MIGRATION_ID`] | `v3_recompute_sort_ranks` |
 
 use crate::db::types::OptionalUuid7;
 use crate::db::types::UnixTimestamp;
@@ -24,7 +24,6 @@ use crate::library::db::conversion::{
     rows_to_toc_entries,
 };
 use crate::library::db::models::TocEntryRow;
-use crate::library::importer::{self, ImportOutcome};
 use crate::library::{METADATA_FILENAME, READING_STATES_DIRNAME};
 use crate::metadata::Info;
 use indexmap::IndexMap;
@@ -170,40 +169,17 @@ crate::migration!(
 );
 
 crate::migration!(
-    /// Runs a full import for every library whose stored series order is out of date.
+    /// Recomputes the stored sort ranks of every library.
     ///
     /// Series volumes used to be ranked as text unless they were whole numbers, so
-    /// `10.0` came before `2.0`. A library whose ranks are already in order is
-    /// skipped, which makes the migration idempotent. If an import fails, the other
-    /// libraries are still handled and the migration is retried at the next startup.
-    "v3_refresh_series_ranks",
-    async fn refresh_series_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
+    /// `10.0` came before `2.0`. Only the database is read, so libraries on storage
+    /// that is not mounted are covered too. The migration is idempotent.
+    "v3_recompute_sort_ranks",
+    async fn recompute_sort_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
         let db = Db::from_pool(ctx.pool);
-        let mut failed = 0_usize;
-
-        for (library_id, path) in db.list_libraries().await? {
-            if !db.series_ranks_need_refresh(library_id).await? {
-                continue;
-            }
-
-            let outcome = importer::run_from_migration(
-                &db,
-                library_id,
-                &path,
-                &ctx.device.install_dir,
-                &ctx.settings.import,
-            )
-            .await;
-            if outcome != ImportOutcome::Completed {
-                error!(library_id, path = %path.display(), outcome = ?outcome, "failed to refresh series order");
-                failed += 1;
-            }
+        for library_id in db.library_ids().await? {
+            db.compute_sort_keys(library_id).await?;
         }
-
-        anyhow::ensure!(
-            failed == 0,
-            "could not refresh the series order of {failed} libraries"
-        );
         Ok(())
     }
 );
