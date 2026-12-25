@@ -388,6 +388,9 @@ export const Desktop: Story = {
     });
     expect(installationLinks).toHaveLength(1);
     expect(installationLinks[0]).toBe(current);
+    expect(
+      within(sidebar).queryByRole("link", { name: "Using KFMon" }),
+    ).toBeNull();
     for (const label of [
       "User guide",
       "Contributor guide",

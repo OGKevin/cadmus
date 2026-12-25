@@ -61,7 +61,6 @@ function treeNode(node: GuideNode, prefix: string): PageTree.Node | null {
     name: folder.label,
     index: folder.index ? pageNode(folder.index) : undefined,
     children,
-    defaultOpen: true,
   };
 }
 
