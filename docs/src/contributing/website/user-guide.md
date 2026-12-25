@@ -145,9 +145,8 @@ cadmuscli docs --epub-only             # EPUB only
 The `predev` hook builds the locale list, generates translated Markdown from
 the guide POs, and builds the search index before `bun run dev`.
 `build-docs-search.mjs` reads every page and fails on a missing include or a
-broken page or heading link. Use `cadmuscli docs` and `wrangler dev` (or
-`cadmus-docs-preview`) to preview the complete export as CI builds it; see
-[Website](index.md).
+broken page or heading link. Use `devenv up docs-preview` to preview the
+complete export as CI builds it; see [Website](index.md).
 
 ## Build failures
 

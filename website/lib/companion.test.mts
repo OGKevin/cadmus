@@ -27,6 +27,7 @@ import {
   parseOtaPullRequestList,
   parseOtaSignIn,
   parseOtaStableRelease,
+  probeDevice,
   readLogPage,
   removeLibrary,
   removeRefreshRateOverride,
@@ -1413,6 +1414,86 @@ test("isServedByDevice returns false when the device does not answer in time", a
       assert.ok(Date.now() - started >= 2500);
       assert.equal(calls.length, 1);
       assert.equal(calls[0].init.signal?.aborted, true);
+    },
+  );
+});
+
+test("probeDevice rejects on network error, abort and 503", async () => {
+  await withStubbedFetch(
+    () => {
+      throw new TypeError("network error");
+    },
+    async () => {
+      await assert.rejects(probeDevice(new AbortController().signal));
+    },
+  );
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await withStubbedFetch(
+    () => jsonResponse({ version: {}, hostname: "kobo" }),
+    async (calls) => {
+      await assert.rejects(probeDevice(preAborted.signal));
+      assert.equal(calls.length, 0);
+    },
+  );
+  const controller = new AbortController();
+  await withStubbedFetch(
+    (init) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+        controller.abort();
+      }),
+    async (calls) => {
+      await assert.rejects(probeDevice(controller.signal));
+      assert.equal(calls[0].init.signal?.aborted, true);
+    },
+  );
+  await withStubbedFetch(
+    () => new Response("", { status: 503 }),
+    async () => {
+      await assert.rejects(probeDevice(new AbortController().signal));
+    },
+  );
+});
+
+test("probeDevice resolves false on 404, 405, HTML and invalid bodies", async () => {
+  const responses: (() => Response)[] = [
+    () => new Response("", { status: 404 }),
+    () => new Response("", { status: 405 }),
+    () =>
+      new Response("<html></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    () =>
+      new Response("{", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    () => jsonResponse({}),
+  ];
+  for (const respond of responses) {
+    await withStubbedFetch(respond, async () => {
+      assert.equal(await probeDevice(new AbortController().signal), false);
+    });
+  }
+});
+
+test("probeDevice rejects when the body read fails", async () => {
+  const response = {
+    ok: true,
+    status: 200,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: () => Promise.reject(new TypeError("stream failed")),
+  } as unknown as Response;
+  await withStubbedFetch(
+    () => response,
+    async () => {
+      await assert.rejects(probeDevice(new AbortController().signal));
     },
   );
 });

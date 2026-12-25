@@ -20,14 +20,15 @@ cadmuscli docs --epub-only
 The final website is written to `website/out/`. The English EPUB is written to
 `docs/book/epub/Cadmus Documentation.epub` by both commands.
 
-Preview the static export the same way CI deploys it:
+Build the static export and serve it the same way CI deploys it:
 
 ```sh
-wrangler dev
+devenv up docs-preview
 ```
 
-(`wrangler.toml` serves `website/out` as Workers Static Assets. Do not use
-`wrangler pages dev`.)
+This runs `cadmuscli docs` and then `wrangler dev` (`wrangler.toml` serves
+`website/out` as Workers Static Assets; do not use `wrangler pages dev`). To
+serve an existing `website/out` without a rebuild, run `wrangler dev`.
 
 For quick editing, run `cd website && bun run dev`; the `predev` hook regenerates
 locales, translated guide Markdown from the PO files, and the search index, and

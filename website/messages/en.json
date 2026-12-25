@@ -37,10 +37,53 @@
       "description": "Rust crate documentation"
     },
     "switcher": {
+      "menu": "Menu",
+      "home": "Home",
       "docs": "Docs",
-      "companion": "Companion",
+      "overview": "Overview",
       "device": "This device",
       "label": "{area}, switch area"
+    }
+  },
+  "deviceDemo": {
+    "device": "Imitation of Cadmus on a Kobo Libra Colour",
+    "imitation": "This is an imitation, not the real Cadmus app.",
+    "sortBy": "Sort by: {method}",
+    "sortMethodOpened": "Date Opened",
+    "categories": {
+      "essays": "Essays",
+      "history": "History",
+      "novels": "Novels",
+      "plays": "Plays",
+      "science": "Science"
+    },
+    "shelfLabel": "{name} ({count, plural, =0 {No books} one {# book} other {# books}})",
+    "pageLabel": "Page {current} of {total} ({percent}%)",
+    "libraryLocation": "Library, page {current} of {total}",
+    "bookLocation": "{title}, page {current} of {total}",
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "previousPageTap": "Previous page (tap)",
+    "nextPageTap": "Next page (tap)",
+    "previousPageArrow": "Previous page (arrow)",
+    "nextPageArrow": "Next page (arrow)",
+    "previousBooks": "Previous books page",
+    "nextBooks": "Next books page",
+    "toggleBars": "Show or hide the bars",
+    "back": "Back to library",
+    "switchToBlack": "Switch to the black device",
+    "switchToWhite": "Switch to the white device",
+    "invert": "Invert colors",
+    "play": "Play the demo",
+    "pause": "Pause the demo",
+    "homeHint": "Tap a book to open it. Press the buttons to turn the page.",
+    "readerHint": "Press the buttons to turn the page. Hold one to jump a chapter.",
+    "steps": {
+      "turn": "Press a button to turn the page",
+      "open": "Tap a book to open it",
+      "hold": "Hold a button to jump a chapter",
+      "bars": "Tap the middle to show the bars",
+      "back": "Tap the arrow to go back to the library"
     }
   },
   "footer": {

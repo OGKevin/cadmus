@@ -8,6 +8,7 @@ on:
       - "CHANGELOG.md"
       - "build-scripts/**/*.md"
       - "contrib/Settings-sample.toml"
+      - "crates/core/src/settings/mod.rs"
       - "crates/core/tests/encryption_examples/**"
       - "package.json"
       - "bun.lock"

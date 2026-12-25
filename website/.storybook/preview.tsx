@@ -70,7 +70,6 @@ const preview: Preview = {
           "Companion",
           [
             "Page",
-            "TopBar",
             "Connection",
             "Home",
             ["Page", "*"],

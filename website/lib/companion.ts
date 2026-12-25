@@ -1178,13 +1178,19 @@ export async function watchCompanion(
 const DEVICE_CHECK_TIMEOUT_MS = 3000;
 
 /**
- * Reports whether the serving origin answers `GetStatus` as a Cadmus device.
- * Fails closed: any network, timeout, abort, HTTP, content-type, or parse
- * failure yields false. Relays `signal` through its own controller instead of
- * `AbortSignal.any`, which the supported Safari 16.4 and Firefox 111 lack.
+ * Queries the serving origin's `GetStatus` endpoint as a Cadmus device.
+ * Resolves true only for a valid device status and false when the origin
+ * answers as something else: a non-ok status below 500, another content type,
+ * invalid JSON, or a status body that `parseDeviceStatus` rejects. Rejects when
+ * there is no answer: a network error, abort, timeout, status 500 or above, or
+ * a body read failure other than invalid JSON. An already aborted signal
+ * rejects without a request. Relays `signal` through its own controller instead
+ * of `AbortSignal.any`, which the supported Safari 16.4 and Firefox 111 lack.
  */
-export async function isServedByDevice(signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return false;
+export async function probeDevice(signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
@@ -1201,18 +1207,47 @@ export async function isServedByDevice(signal: AbortSignal): Promise<boolean> {
       body: "{}",
       signal: controller.signal,
     });
-    if (!response.ok) return false;
+    if (!response.ok) {
+      if (response.status >= 500) {
+        throw new Error(
+          `Companion device status request failed with status ${response.status}`,
+        );
+      }
+      return false;
+    }
     const type = response.headers.get("content-type") ?? "";
     if (type.split(";")[0].trim().toLowerCase() !== "application/json") {
       return false;
     }
-    parseDeviceStatus(await response.json());
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) return false;
+      throw error;
+    }
+    try {
+      parseDeviceStatus(body);
+    } catch {
+      return false;
+    }
     return true;
-  } catch {
-    return false;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
+  }
+}
+
+/**
+ * Reports whether the serving origin answers `GetStatus` as a Cadmus device.
+ * Fails closed: any network, timeout, abort, HTTP, content-type, or parse
+ * failure yields false.
+ */
+export async function isServedByDevice(signal: AbortSignal): Promise<boolean> {
+  try {
+    return await probeDevice(signal);
+  } catch {
+    return false;
   }
 }
 

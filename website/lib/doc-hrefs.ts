@@ -12,6 +12,10 @@ export function apiHref(locale: string) {
   return `${basePath}/${locale}/api-explorer/`;
 }
 
+export function companionHref(locale: string) {
+  return `${basePath}/${locale}/companion/`;
+}
+
 export function companionSettingsHref(locale: string) {
   return `${basePath}/${locale}/companion/#settings`;
 }

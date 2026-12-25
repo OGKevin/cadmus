@@ -114,7 +114,7 @@ Once inside the devenv shell, these commands are available:
 | `cadmuscli docs --epub-only` | Build only the embedded EPUB                                                    |
 | `cadmus-docs-serve`          | Next dev server through `devenv up website`                                     |
 | `cadmus-storybook`           | Storybook through `devenv up storybook`                                         |
-| `cadmus-docs-preview`        | `wrangler dev` for `website/out` (Workers, matches CI)                          |
+| `cadmus-docs-preview`        | Full site, built first, through `devenv up docs-preview`                        |
 | `cadmus-test-coverage`       | Run tests with coverage instrumentation                                         |
 | `cadmus-coverage-show`       | Open project-wide HTML coverage report                                          |
 | `cadmus-coverage-diff`       | Open patch coverage HTML vs `origin/$CADMUS_DEFAULT_BRANCH`                     |
@@ -218,6 +218,10 @@ incremental compiles, so leaving them on turns every dev build into a cache miss
   map stays plain for the server. The device serves compressed files with
   `Content-Encoding: gzip`, or inflates them for clients that do not accept
   gzip. `website/out` itself stays uncompressed for the hosted site.
+  `cadmuscli docs`, `cadmuscli dist`, and `cadmuscli kobo deploy` share one
+  lock per checkout. Deploy holds it from the docs build until `dist/` is
+  assembled, so a `docs-preview` started in that time waits instead of
+  replacing `website/out`.
 - OTA updates delete Cadmus-owned bundled files before reboot, then Kobo
   extracts the new `KoboRoot.tgz` over the install directory.
 - User files outside the generated Cadmus-owned asset list must be preserved.
@@ -364,15 +368,22 @@ other consumers follow the refresh recipe in
 
 ### Docs site processes
 
-The documentation site tools are supervised processes too, so they restart on
-crash and report readiness:
+The documentation site tools are supervised processes too and report readiness.
+`website` and `storybook` restart on a crash; `docs-preview` does not
+(`devenv.nix` sets `restart.on = "never"`). After a failed build or a Wrangler
+crash, start it again with the command from the table:
 
-| Process     | Base port | Start it with                              |
-| ----------- | --------- | ------------------------------------------ |
-| `website`   | 3001      | `devenv up website` / `cadmus-docs-serve`  |
-| `storybook` | 6006      | `devenv up storybook` / `cadmus-storybook` |
+| Process        | Base port | Start it with                                    |
+| -------------- | --------- | ------------------------------------------------ |
+| `website`      | 3001      | `devenv up website` / `cadmus-docs-serve`        |
+| `storybook`    | 6006      | `devenv up storybook` / `cadmus-storybook`       |
+| `docs-preview` | 8787      | `devenv up docs-preview` / `cadmus-docs-preview` |
 
-`devenv up` (no argument) starts these alongside the observability stack.
+`devenv up` (no argument) starts `website` and `storybook` alongside the
+observability stack. `docs-preview` starts only by name, because it first
+builds the full site with `cadmuscli docs`. It then serves `website/out/` with
+Wrangler, as Cloudflare does.
+
 `devenv up <name>` starts just that process and follows its output; add `-d`
 to run detached.
 
@@ -415,7 +426,8 @@ tail -f "$DEVENV_STATE/logs/<name>.stdout.log"
 ```
 
 `cadmus-process-status` reports every process phase and probes each health
-endpoint, naming the process and log file on failure.
+endpoint, naming the process and log file on failure. `docs-preview` counts
+towards the result only after it has been started.
 
 Loki's `/ready` returns 503 for the first ~15 seconds after an idle period
 ("Ingester not ready"); its probe allows six failures at a five-second period

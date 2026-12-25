@@ -4,13 +4,11 @@ import {
   SidebarTrigger,
   useSidebar as useKumoSidebar,
 } from "@cloudflare/kumo/components/sidebar";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import * as PageTree from "fumadocs-core/page-tree";
 import { DocsLayout, type DocsSlots } from "fumadocs-ui/layouts/docs";
-import { AreaSwitcher } from "@/components/area-switcher/index";
-import { LanguageSwitcher } from "@/components/language-switcher/index";
-import { GuideSearch } from "@/components/guide/search/index";
+import { SiteTopbar } from "@/components/site-header/index";
 import { GuideScrollbar } from "./scrollbar";
 import {
   DocsSidebarConfigProvider,
@@ -20,7 +18,6 @@ import {
   type DocsNavSection,
   type DocsSidebarConfig,
 } from "./sidebar";
-import { ThemeControl } from "./theme-control";
 
 export type { DocsNavSection };
 
@@ -49,7 +46,6 @@ function NoNavTitle() {
 
 function DocsTopbar() {
   const t = useTranslations("guide");
-  const locale = useLocale();
   const { area } = useDocsSidebarConfig();
   const { open, openMobile, isMobile } = useKumoSidebar();
   const label = isMobile
@@ -59,20 +55,16 @@ function DocsTopbar() {
       : t("expandNavigation");
 
   return (
-    <header className="docs-topbar sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 [grid-area:header]">
-      <SidebarTrigger
-        aria-label={label}
-        aria-expanded={isMobile ? openMobile : open}
-      />
-      <AreaSwitcher current={area} />
-      <div className="ml-auto flex items-center gap-2">
-        <GuideSearch locale={locale} />
-        <ThemeControl />
-        <div className="docs-topbar-language">
-          <LanguageSwitcher />
-        </div>
-      </div>
-    </header>
+    <SiteTopbar
+      current={area}
+      className="docs-topbar [grid-area:header]"
+      sidebarTrigger={
+        <SidebarTrigger
+          aria-label={label}
+          aria-expanded={isMobile ? openMobile : open}
+        />
+      }
+    />
   );
 }
 

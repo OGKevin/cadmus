@@ -39,6 +39,7 @@ export default defineConfig({
       "@cloudflare/kumo/components/sidebar",
       "fumadocs-core/utils/hast-to-jsx",
       "fumadocs-ui/mdx",
+      "react-dom/server",
       "remark",
       "remark-gfm",
       "remark-rehype",

@@ -27,8 +27,8 @@ import {
   CompanionOta,
   type CompanionOtaApi,
 } from "@/components/companion-ota/index";
-import { CompanionTopBar } from "@/components/companion-top-bar/index";
 import { TokenPrompt } from "@/components/companion-token-prompt/index";
+import { SiteTopbar } from "@/components/site-header/index";
 import {
   allowPin,
   type CompanionStatus,
@@ -136,14 +136,15 @@ export function CompanionPage({
         inert={overlay !== null}
         aria-hidden={overlay !== null}
       >
-        <CompanionTopBar
-          view={view}
-          version={shown?.version ?? ""}
+        <SiteTopbar
+          current={view === "home" ? "companion" : view}
           deviceConnected={connection ? live.link.state === "connected" : false}
-          onHome={() => navigate({ view: "home", sub: null })}
-          onSettings={() => navigate({ view: "settings", sub: null })}
-          onLogs={() => navigate({ view: "logs", sub: null })}
-          onOta={() => navigate({ view: "ota", sub: null })}
+          onSelect={{
+            companion: () => navigate({ view: "home", sub: null }),
+            settings: () => navigate({ view: "settings", sub: null }),
+            logs: () => navigate({ view: "logs", sub: null }),
+            ota: () => navigate({ view: "ota", sub: null }),
+          }}
         />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
           <CompanionBody
