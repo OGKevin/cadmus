@@ -6,7 +6,7 @@
 use super::errors::MonolingualError;
 use super::metadata::DictionariesResponse;
 use crate::db::types::UnixTimestamp;
-use crate::http::Client;
+use cadmus_http::{CancelFlag, Client};
 use chrono::DateTime;
 use std::borrow::Cow;
 
@@ -38,7 +38,7 @@ impl MonolingualClient {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub(super) fn new() -> Result<Self, MonolingualError> {
         tracing::debug!("Building monolingual client");
-        let http = Client::new()?;
+        let http = crate::http::client()?;
         tracing::debug!("Monolingual client built successfully");
         Ok(Self {
             http,
@@ -149,7 +149,7 @@ impl MonolingualClient {
     ///
     /// Issues a minimal `bytes=0-0` Range request first to read `Content-Range`
     /// and obtain the total file size, then delegates to the chunked
-    /// [`crate::http::Client::download`] method which handles retries and
+    /// [`cadmus_http::Client::download`] method which handles retries and
     /// adaptive chunk sizing.
     ///
     /// `progress_callback` receives `(bytes_downloaded_so_far, total_bytes)`
@@ -167,7 +167,7 @@ impl MonolingualClient {
         include_etymologies: bool,
         dest: &std::path::Path,
         progress_callback: &mut F,
-        should_cancel: Option<&crate::http::CancelFlag>,
+        should_cancel: Option<&CancelFlag>,
     ) -> Result<(), MonolingualError>
     where
         F: FnMut(u64, u64),

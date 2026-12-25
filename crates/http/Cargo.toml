@@ -1,0 +1,39 @@
+[package]
+name = "cadmus-http"
+version = "0.13.0"
+edition = "2024"
+description = "HTTP client with timeouts, retries, and configurable TLS trust roots"
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+cadmus-fs = { path = "../fs" }
+http = { workspace = true }
+reqwest = { workspace = true }
+reqwest-middleware = { workspace = true }
+reqwest-retry = { workspace = true }
+reqwest-tracing = { workspace = true, optional = true }
+rustls = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+webpki-roots = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
+tracing-subscriber = { workspace = true }
+
+[features]
+default = []
+tracing = [
+    "cadmus-fs/tracing",
+    "reqwest-tracing",
+    "reqwest-tracing/opentelemetry_0_32",
+    "reqwest-retry/tracing",
+]
+
+[lints]
+workspace = true

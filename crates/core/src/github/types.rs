@@ -1,3 +1,4 @@
+use cadmus_http::{HttpError, reqwest_error};
 use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -5,7 +6,7 @@ use serde::Deserialize;
 #[derive(Debug, thiserror::Error)]
 pub enum GithubError {
     #[error(transparent)]
-    Http(#[from] crate::http::HttpError),
+    Http(#[from] HttpError),
     #[error(transparent)]
     Request(#[from] crate::github::GithubRequestError),
     #[error("GitHub API error: {0}")]
@@ -80,7 +81,7 @@ pub enum VerifyScopesError {
 
 impl From<reqwest_middleware::Error> for VerifyScopesError {
     fn from(error: reqwest_middleware::Error) -> Self {
-        match crate::http::reqwest_error(error) {
+        match reqwest_error(error) {
             Ok(error) => Self::Request(error),
             Err(message) => Self::Transport(message),
         }

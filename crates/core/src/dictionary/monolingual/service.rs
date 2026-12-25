@@ -15,6 +15,7 @@ use async_zip::base::read1::ZipFileReader;
 use async_zip::base::read1::seek::ZipArchiveReader;
 use async_zip::error::ZipError;
 use async_zip::spec::constructs::CDR;
+use cadmus_http::CancelFlag;
 use futures_lite::io::{AsyncBufRead, AsyncSeek, Cursor};
 use std::collections::HashSet;
 #[cfg(test)]
@@ -276,7 +277,7 @@ impl MonolingualDictionaryService {
         entry: &DictionaryEntry,
         include_etymologies: bool,
         progress_callback: &mut F,
-        should_cancel: Option<&crate::http::CancelFlag>,
+        should_cancel: Option<&CancelFlag>,
     ) -> Result<(), MonolingualError>
     where
         F: FnMut(u64, u64),
@@ -305,7 +306,7 @@ impl MonolingualDictionaryService {
         entry: &DictionaryEntry,
         include_etymologies: bool,
         progress_callback: &mut F,
-        should_cancel: Option<&crate::http::CancelFlag>,
+        should_cancel: Option<&CancelFlag>,
     ) -> Result<(), MonolingualError>
     where
         F: FnMut(u64, u64),

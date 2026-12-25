@@ -253,7 +253,7 @@ impl<T: Send + 'static> Job<T> {
     }
 
     /// Spawns `work` on an existing cancellation token (for example
-    /// [`crate::http::CancelFlag::cancellation_token`]).
+    /// [`cadmus_http::CancelFlag::cancellation_token`]).
     #[track_caller]
     pub fn with_token<F, Fut>(cancel: CancellationToken, work: F) -> Self
     where

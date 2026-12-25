@@ -8,7 +8,6 @@ use cadmus_core::dictionary::DictionaryDb;
 use cadmus_core::dictionary::Metadata;
 use cadmus_core::dictionary::db_index::DbIndexReader;
 use cadmus_core::dictionary::indexing::{Entry, IndexReader, normalize};
-use cadmus_core::http::Client;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
 use zip::ZipArchive;
@@ -88,7 +87,7 @@ async fn ensure_reader_dict_index_on_disk() -> PathBuf {
     let zip_path = cache.join("dictorg-en-en-noetym.zip");
     if !zip_path.is_file() {
         eprintln!("dictionary_bench: downloading Reader-Dict-en from {READER_DICT_ZIP_URL}");
-        let client = Client::new().expect("HTTP client for dictionary download");
+        let client = cadmus_core::http::client().expect("HTTP client for dictionary download");
         let response = client
             .get(READER_DICT_ZIP_URL)
             .send()

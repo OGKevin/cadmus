@@ -3,12 +3,12 @@ use crate::github::types::{
     Artifact, ArtifactsResponse, Release, ReleaseAsset, WorkflowRun, WorkflowRunsResponse,
 };
 use crate::github::{GithubClient, OtaProgress};
-use crate::http::{CancelFlag, CancelFunc, ChunkedDownloadError};
 use crate::version::{GitVersion, VersionComparison, get_current_version};
 use async_zip::base::read1::ZipFileReader;
 use async_zip::base::read1::seek::ZipArchiveReader;
 use async_zip::error::ZipError;
 use async_zip::spec::constructs::CDR;
+use cadmus_http::{CancelFlag, CancelFunc, ChunkedDownloadError, reqwest_error};
 use futures_lite::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncSeek, Cursor};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::io::{Error, Read};
@@ -264,7 +264,7 @@ impl From<ChunkedDownloadError> for OtaError {
 
 impl From<reqwest_middleware::Error> for OtaError {
     fn from(error: reqwest_middleware::Error) -> Self {
-        match crate::http::reqwest_error(error) {
+        match reqwest_error(error) {
             Ok(error) => Self::Request(error),
             Err(message) => Self::Api(message),
         }
@@ -3053,7 +3053,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_atomic_deploy_cancelled_before_rename() {
-        use crate::http::CancelFlag;
+        use cadmus_http::CancelFlag;
         use tokio::io::AsyncWriteExt;
 
         let temp_dir = ota_test_tempdir();
@@ -3085,7 +3085,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_atomic_deploy_commit_ignores_late_cancel() {
-        use crate::http::CancelFlag;
+        use cadmus_http::CancelFlag;
         use tokio::io::AsyncWriteExt;
 
         let temp_dir = ota_test_tempdir();
@@ -3122,7 +3122,7 @@ mod tests {
     /// bundle is only preserved when the post-sync window observes the cancel.
     #[tokio::test]
     async fn test_atomic_deploy_cancelled_after_staging_sync() {
-        use crate::http::CancelFlag;
+        use cadmus_http::CancelFlag;
         use std::sync::atomic::{AtomicBool, Ordering};
         use tokio::io::AsyncWriteExt;
 

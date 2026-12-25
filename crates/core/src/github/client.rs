@@ -5,8 +5,9 @@ use super::types::{
     TokenPollResult, VerifyScopesError,
 };
 use crate::github::GithubError;
-use crate::http::{ChunkedDownloadError, Client, USER_AGENT};
+use crate::http::USER_AGENT;
 use bytes::Bytes;
+use cadmus_http::{CancelFlag, ChunkedDownloadError, Client};
 use http::header::{ACCEPT, HeaderName, HeaderValue, USER_AGENT as USER_AGENT_HEADER};
 use http::{HeaderMap, StatusCode, Uri};
 use http_body_util::BodyExt;
@@ -207,7 +208,7 @@ pub(crate) struct ApiRequest<'a> {
 impl ApiRequest<'_> {
     /// Adds one header for this GitHub JSON call.
     ///
-    /// These requests go through `octocrab`, not [`crate::http::Client`]'s
+    /// These requests go through `octocrab`, not [`cadmus_http::Client`]'s
     /// `RequestBuilder`, so per-call headers live on this builder. Invalid
     /// names or values are recorded and returned from [`Self::send`] instead
     /// of panicking. Canonical names such as `Accept` are stored lowercase.
@@ -269,7 +270,7 @@ impl ApiRequest<'_> {
 /// GitHub API client.
 ///
 /// REST calls and device flow go through `octocrab`. The leaf service is the
-/// shared [`crate::http::Client`], so retries and request spans match
+/// shared [`cadmus_http::Client`], so retries and request spans match
 /// every other HTTP call. Chunked downloads stay on [`Self::get`] and
 /// [`Self::get_unauthenticated`] so each range request can be built separately.
 ///
@@ -324,7 +325,7 @@ impl GithubClient {
     pub fn new(token: Option<SecretString>) -> Result<Self, GithubError> {
         tracing::debug!(token_provided = token.is_some(), "Building GitHub client");
 
-        let http = Client::new()?;
+        let http = crate::http::client()?;
 
         tracing::debug!("GitHub client built successfully");
         Ok(Self {
@@ -488,7 +489,7 @@ impl GithubClient {
         dest: &PathBuf,
         request_builder: B,
         progress_callback: &mut F,
-        should_cancel: Option<&crate::http::CancelFlag>,
+        should_cancel: Option<&CancelFlag>,
     ) -> Result<(), ChunkedDownloadError>
     where
         B: Fn(&str) -> RequestBuilder,
@@ -524,7 +525,7 @@ impl GithubClient {
         total_size: Option<u64>,
         request_builder: B,
         progress_callback: &mut F,
-        should_cancel: Option<&crate::http::CancelFlag>,
+        should_cancel: Option<&CancelFlag>,
     ) -> Result<Vec<u8>, ChunkedDownloadError>
     where
         B: Fn(&str) -> RequestBuilder,

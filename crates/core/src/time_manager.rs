@@ -8,7 +8,6 @@ use std::time::Duration as StdDuration;
 use crate::device::rtc::{AlarmManager, Rtc};
 use crate::geolocation;
 use crate::geolocation::GeoLocation;
-use crate::http::Client as HttpClient;
 use crate::network_address::NetworkAddress;
 use crate::view::{Event, NotificationEvent};
 
@@ -215,7 +214,7 @@ impl<R: Rtc> TimeManager<R> {
         let geo = match geolocation {
             Some(geo) => geo,
             None => {
-                let client = HttpClient::new()?;
+                let client = crate::http::client()?;
 
                 geolocation::fetch_geolocation(&client).await?
             }

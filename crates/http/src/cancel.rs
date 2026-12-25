@@ -8,10 +8,10 @@
 //! ```no_run
 //! use std::path::Path;
 //!
-//! use cadmus_core::http::{CancelFlag, Client};
+//! use cadmus_http::{CancelFlag, Client, TrustRoots};
 //!
 //! async fn download_with_abort(url: &str) -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = Client::new()?;
+//!     let client = Client::new("my-app/1.0", TrustRoots::System)?;
 //!     let flag = CancelFlag::new();
 //!     let flag_for_ui = flag.clone();
 //!     // UI thread: flag_for_ui.request_cancel();

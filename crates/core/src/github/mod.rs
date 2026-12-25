@@ -23,7 +23,6 @@ pub(crate) mod types;
 /// GitHub repository the device installs Builds and releases from.
 pub(crate) const REPOSITORY: &str = "ogkevin/cadmus";
 
-pub use crate::http::CLIENT_TIMEOUT_SECS;
 pub use client::GithubClient;
 pub use client::GithubRequestError;
 pub use client::REQUIRED_SCOPES;

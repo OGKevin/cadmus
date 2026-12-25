@@ -6,6 +6,7 @@
   "crates/api-proto": "0.13.0",
   "crates/fetcher": "0.13.0",
   "crates/fs": "0.13.0",
+  "crates/http": "0.13.0",
   "crates/macros": "0.13.0",
   "xtask": "0.13.0"
 }

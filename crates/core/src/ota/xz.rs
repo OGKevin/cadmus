@@ -13,8 +13,8 @@
 
 use super::client::{OtaError, open_kobo_root_entry, zip_body_error};
 use crate::github::OtaProgress;
-use crate::http::CancelFunc;
 use async_zip::base::read1::seek::ZipArchiveReader;
+use cadmus_http::CancelFunc;
 use futures_lite::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncSeek, Cursor};
 use lzma_rust2::{Action, Status, XzStream};
 use std::io::{Read, Seek, Write};
@@ -666,7 +666,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_stops_between_chunks() {
         let source = XzSource::RawBytes(xz_bytes(&sample_tar()));
-        let cancel = crate::http::CancelFlag::new();
+        let cancel = cadmus_http::CancelFlag::new();
         let mut out = Vec::new();
 
         let error = transcode_to_gzip(
