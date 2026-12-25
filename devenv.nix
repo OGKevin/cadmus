@@ -1310,6 +1310,27 @@ in
           status=1
         fi
       done
+
+      # docs-preview starts only by name; when it is not started its status
+      # is not a failure and its health check is skipped.
+      docs_preview_health=0
+      name=docs-preview
+      if detail=$(devenv processes status "$name" 2>&1); then
+        phase=$(printf '%s\n' "$detail" | sed -n 's/^Phase: *//p')
+        printf '  %-26s %s\n' "$name" "$phase"
+        case "$phase" in
+          not_started|stopped) ;;
+          *)
+            docs_preview_health=1
+            if [ "$phase" != "ready" ]; then
+              status=1
+            fi
+            ;;
+        esac
+      else
+        printf '  %-26s not running (%s; logs: $DEVENV_STATE/logs/%s.stdout.log)\n' \
+          "$name" "$detail" "$name"
+      fi
       echo ""
 
       echo "Health:"
@@ -1333,6 +1354,9 @@ in
       check grafana "$GRAFANA_URL/api/health"
       check website "$WEBSITE_URL/"
       check storybook "$STORYBOOK_URL/"
+      if [ "$docs_preview_health" = 1 ]; then
+        check docs-preview "$DOCS_PREVIEW_URL/en/"
+      fi
 
       if [ "$(manager_pid)" != "''${CADMUS_DEVENV_MANAGER_PID-}" ]; then
         echo "cadmus-process-status: the process manager was replaced while reporting, so the URLs above may be stale; rerun cadmus-process-status" >&2

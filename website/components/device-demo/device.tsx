@@ -143,13 +143,25 @@ function PageButton({
     startPress("pointer", event.pointerId);
   }
 
+  function handleMissingPointerSession(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    clearNow: boolean,
+  ) {
+    if (!event.isPrimary || !suppressClickRef.current) return;
+    if (clearNow) {
+      clearClickSuppression();
+    } else {
+      scheduleClickSuppressionClear();
+    }
+  }
+
   function handlePointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
     const session = sessionRef.current;
-    if (
-      session === null ||
-      session.source !== "pointer" ||
-      session.pointerId !== event.pointerId
-    ) {
+    if (session === null) {
+      handleMissingPointerSession(event, false);
+      return;
+    }
+    if (session.source !== "pointer" || session.pointerId !== event.pointerId) {
       return;
     }
     endPress(true);
@@ -161,11 +173,11 @@ function PageButton({
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLButtonElement>) {
     const session = sessionRef.current;
-    if (
-      session === null ||
-      session.source !== "pointer" ||
-      session.pointerId !== event.pointerId
-    ) {
+    if (session === null) {
+      handleMissingPointerSession(event, true);
+      return;
+    }
+    if (session.source !== "pointer" || session.pointerId !== event.pointerId) {
       return;
     }
     endPress(false);
@@ -176,11 +188,11 @@ function PageButton({
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
     const session = sessionRef.current;
-    if (
-      session === null ||
-      session.source !== "pointer" ||
-      session.pointerId !== event.pointerId
-    ) {
+    if (session === null) {
+      handleMissingPointerSession(event, false);
+      return;
+    }
+    if (session.source !== "pointer" || session.pointerId !== event.pointerId) {
       return;
     }
     endPress(false);
@@ -216,8 +228,11 @@ function PageButton({
   }
 
   function handleBlur() {
+    const source = sessionRef.current?.source;
     endPress(false);
-    clearClickSuppression();
+    if (source === "key") {
+      clearClickSuppression();
+    }
   }
 
   const pillTone = pressed

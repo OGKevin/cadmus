@@ -177,6 +177,31 @@ export const ClickThrough: Story = {
   },
 };
 
+export const BlurDuringHold: Story = {
+  args: {
+    initialState: { view: "reader", bookId: firstBook.id, page: 0 },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const user = userEvent.setup();
+    const next = canvas.getByRole("button", { name: "Next page" });
+    await user.pointer([{ keys: "[MouseLeft>]", target: next }]);
+    await waitFor(
+      () => {
+        expect(canvas.getByText("The Time Machine, page 4 of 9")).toBeVisible();
+      },
+      { timeout: 2000 },
+    );
+    next.blur();
+    await user.pointer([{ keys: "[/MouseLeft]", target: next }]);
+    expect(canvas.getByText("The Time Machine, page 4 of 9")).toBeVisible();
+    expect(canvas.queryByText("The Time Machine, page 5 of 9")).toBeNull();
+
+    await user.click(next);
+    expect(canvas.getByText("The Time Machine, page 5 of 9")).toBeVisible();
+  },
+};
+
 export const Keyboard: Story = {
   args: {
     initialState: {

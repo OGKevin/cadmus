@@ -32,6 +32,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result, bail};
 use build_deps::api_codegen::locale_codes;
+use build_deps::lock::FileLock;
 use clap::Args;
 use serde::Deserialize;
 use walkdir::WalkDir;
@@ -69,31 +70,50 @@ struct CargoPackage {
 ///
 /// # Errors
 ///
-/// Returns an error if any build tool (`bun`, `cargo doc`) is not on `PATH`
-/// or exits with a non-zero status.
+/// Returns an error if the docs build lock cannot be acquired, if any build
+/// tool (`bun`, `cargo doc`) is not on `PATH`, or if a tool exits with a
+/// non-zero status.
 pub fn run(args: DocsArgs) -> Result<()> {
     let root = workspace::root()?;
-    let target_dir = root.join("target");
-    std::fs::create_dir_all(&target_dir)
-        .with_context(|| format!("failed to create {}", target_dir.display()))?;
-    let _docs_lock = build_deps::lock::exclusive(&target_dir.join(".docs-build.lock"))
-        .context("failed to acquire docs build lock")?;
+    let lock = lock(&root)?;
+    build(&root, &args, &lock)
+}
 
-    remove_stale_guide_symlinks(&root)?;
-    build_epub(&root)?;
+/// Acquires the exclusive lock on the documentation output in `root`.
+///
+/// Held by [`run`] and by `cadmuscli kobo deploy` until `dist/` is assembled,
+/// so no second build can replace `website/out/` while it is being packaged.
+///
+/// # Errors
+///
+/// Returns an error if the lock file cannot be opened or locked.
+pub(crate) fn lock(root: &Path) -> Result<FileLock> {
+    build_deps::lock::exclusive(&root.join("target/.docs-build.lock"))
+        .context("failed to acquire docs build lock")
+}
+
+/// Builds the Cadmus documentation EPUB and website while `_lock` is held.
+///
+/// # Errors
+///
+/// Returns an error if any build tool (`bun`, `cargo doc`) is not on `PATH`
+/// or exits with a non-zero status.
+pub(crate) fn build(root: &Path, args: &DocsArgs, _lock: &FileLock) -> Result<()> {
+    remove_stale_guide_symlinks(root)?;
+    build_epub(root)?;
 
     if args.epub_only {
         return Ok(());
     }
 
-    build_cargo_doc(&root)?;
-    inject_git_version(&root)?;
-    write_locales_json(&root)?;
-    write_openapi_document(&root)?;
-    run_website_prebuild(&root)?;
-    build_storybook(&root)?;
-    create_website_symlinks(&root)?;
-    build_website(&root)?;
+    build_cargo_doc(root)?;
+    inject_git_version(root)?;
+    write_locales_json(root)?;
+    write_openapi_document(root)?;
+    run_website_prebuild(root)?;
+    build_storybook(root)?;
+    create_website_symlinks(root)?;
+    build_website(root)?;
 
     println!("\nDocumentation built successfully!");
     println!("Output: website/out/");

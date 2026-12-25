@@ -38,8 +38,10 @@ use flate2::write::GzEncoder;
 use walkdir::WalkDir;
 use wildmatch::WildMatch;
 
+use super::docs;
 use super::util::{cmd, fs, workspace};
 use build_deps::build::kobo;
+use build_deps::lock::FileLock;
 use build_deps::versions;
 
 /// Arguments for `cadmuscli dist`.
@@ -52,12 +54,25 @@ pub struct DistArgs {
 
 /// Assembles the Kobo distribution directory.
 ///
+/// Holds the docs build lock while copying `website/out/` into `dist/`, so a
+/// concurrent docs build cannot replace the site mid-copy.
+///
+/// # Errors
+///
+/// Returns an error if the docs build lock cannot be acquired, or if the ARM
+/// binary or any required asset is missing.
+pub fn run(args: DistArgs) -> Result<()> {
+    let root = workspace::root()?;
+    let docs_lock = docs::lock(&root)?;
+    assemble(&root, &args, &docs_lock)
+}
+
+/// Assembles the Kobo distribution directory while `_docs_lock` is held.
+///
 /// # Errors
 ///
 /// Returns an error if the ARM binary or any required asset is missing.
-pub fn run(args: DistArgs) -> Result<()> {
-    let root = workspace::root()?;
-
+pub(crate) fn assemble(root: &Path, args: &DistArgs, _docs_lock: &FileLock) -> Result<()> {
     let binary = root.join("target/arm-unknown-linux-gnueabihf/release/cadmus");
     if !binary.exists() {
         bail!(
@@ -75,11 +90,11 @@ pub fn run(args: DistArgs) -> Result<()> {
     std::fs::create_dir_all(dist_dir.join("libs"))?;
     std::fs::create_dir_all(dist_dir.join("dictionaries"))?;
 
-    copy_libraries(&root, &dist_dir)?;
-    copy_assets(&root, &dist_dir)?;
-    copy_website(&root, &dist_dir)?;
-    copy_binary(&root, &dist_dir)?;
-    strip_and_patch(&root, &dist_dir)?;
+    copy_libraries(root, &dist_dir)?;
+    copy_assets(root, &dist_dir)?;
+    copy_website(root, &dist_dir)?;
+    copy_binary(root, &dist_dir)?;
+    strip_and_patch(root, &dist_dir)?;
     clean_user_files(&dist_dir)?;
 
     if args.test {

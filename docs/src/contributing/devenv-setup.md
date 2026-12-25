@@ -218,6 +218,10 @@ incremental compiles, so leaving them on turns every dev build into a cache miss
   map stays plain for the server. The device serves compressed files with
   `Content-Encoding: gzip`, or inflates them for clients that do not accept
   gzip. `website/out` itself stays uncompressed for the hosted site.
+  `cadmuscli docs`, `cadmuscli dist`, and `cadmuscli kobo deploy` share one
+  lock per checkout. Deploy holds it from the docs build until `dist/` is
+  assembled, so a `docs-preview` started in that time waits instead of
+  replacing `website/out`.
 - OTA updates delete Cadmus-owned bundled files before reboot, then Kobo
   extracts the new `KoboRoot.tgz` over the install directory.
 - User files outside the generated Cadmus-owned asset list must be preserved.
@@ -364,8 +368,10 @@ other consumers follow the refresh recipe in
 
 ### Docs site processes
 
-The documentation site tools are supervised processes too, so they restart on
-crash and report readiness:
+The documentation site tools are supervised processes too and report readiness.
+`website` and `storybook` restart on a crash; `docs-preview` does not
+(`devenv.nix` sets `restart.on = "never"`). After a failed build or a Wrangler
+crash, start it again with the command from the table:
 
 | Process        | Base port | Start it with                                    |
 | -------------- | --------- | ------------------------------------------------ |
@@ -420,7 +426,8 @@ tail -f "$DEVENV_STATE/logs/<name>.stdout.log"
 ```
 
 `cadmus-process-status` reports every process phase and probes each health
-endpoint, naming the process and log file on failure.
+endpoint, naming the process and log file on failure. `docs-preview` counts
+towards the result only after it has been started.
 
 Loki's `/ready` returns 503 for the first ~15 seconds after an idle period
 ("Ingester not ready"); its probe allows six failures at a five-second period

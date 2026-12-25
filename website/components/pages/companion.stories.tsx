@@ -128,7 +128,11 @@ const connectedConnection: CompanionConnectionApi = {
       status: { version: "v0.12.0", hostname, locale: "en" },
     });
     const { promise, resolve } = Promise.withResolvers<void>();
-    signal?.addEventListener("abort", () => resolve());
+    const keepAlive = setInterval(() => onEvent({ kind: "keepAlive" }), 5_000);
+    signal?.addEventListener("abort", () => {
+      clearInterval(keepAlive);
+      resolve();
+    });
     return promise;
   },
   checkPin: async () => {},
