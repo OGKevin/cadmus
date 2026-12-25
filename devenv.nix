@@ -25,7 +25,7 @@ let
   # Kumo release whose upstream `kumo-design` agent skill is installed on shell
   # enter. Must match the `@cloudflare/kumo` version in website/package.json;
   # Renovate bumps both together (renovate.jsonc, group `kumo`).
-  kumoVersion = "2.20.0";
+  kumoVersion = "2.22.0";
 
   # Fumadocs release whose upstream `fumadocs` agent skill is installed on shell
   # enter. Renovate bumps it with the website's fumadocs packages (renovate.jsonc,
