@@ -31,7 +31,7 @@ pub use font::source_code::SOURCE_CODE_RELEASE;
 ///
 /// Returns an error if any download or extraction step fails.
 pub async fn run() -> Result<()> {
-    let root = workspace::root()?;
+    let root = crate::blocking(workspace::root).await?;
     let fonts_dir = root.join("fonts");
 
     let check_root = root.clone();

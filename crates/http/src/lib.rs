@@ -34,6 +34,7 @@
 mod cancel;
 mod retry;
 
+use http::{HeaderMap, HeaderValue, header};
 use reqwest::Client as ReqwestClient;
 use reqwest_middleware::ClientWithMiddleware;
 pub use reqwest_middleware::RequestBuilder;
@@ -204,6 +205,10 @@ impl Client {
     /// re-requesting the range from the last byte written, so the drop costs the
     /// bytes in flight rather than the whole chunk. A chunk whose body keeps
     /// being interrupted fails after a bounded number of retries.
+    ///
+    /// Every range must carry the `ETag` of the first one, so a file replaced on
+    /// the server mid-download fails instead of mixing two versions. Servers that
+    /// send no `ETag` are not checked.
     ///
     /// `progress_callback` is called after each successful chunk with
     /// `(bytes_downloaded_so_far, total_bytes)`.
@@ -408,6 +413,7 @@ impl Client {
 
         let mut downloaded = 0u64;
         let mut chunk_size = INITIAL_CHUNK_SIZE;
+        let mut etag = None;
 
         if total_size > 0 {
             let whole_end = total_size - 1;
@@ -420,6 +426,7 @@ impl Client {
             let whole_chunk = self.stream_chunk(
                 sink,
                 &mut downloaded,
+                &mut etag,
                 whole_end,
                 total_size,
                 url,
@@ -490,6 +497,7 @@ impl Client {
             let adaptive_chunk = self.stream_chunk(
                 sink,
                 &mut downloaded,
+                &mut etag,
                 chunk_end,
                 total_size,
                 url,
@@ -550,7 +558,7 @@ impl Client {
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(
-            skip(self, request_builder, progress_callback, sink, should_cancel),
+            skip(self, request_builder, progress_callback, sink, should_cancel, etag),
             fields(
                 range_start = *downloaded,
                 range_end = chunk_end,
@@ -572,6 +580,7 @@ impl Client {
         &self,
         sink: &mut W,
         downloaded: &mut u64,
+        etag: &mut Option<HeaderValue>,
         chunk_end: u64,
         total_size: u64,
         url: &str,
@@ -652,7 +661,14 @@ impl Client {
                     )));
                 }
 
-                if let Some(header) = response.headers().get(http::header::CONTENT_RANGE) {
+                let same_file = check_same_file(response.headers(), *downloaded, etag);
+                #[cfg(feature = "tracing")]
+                let same_file = same_file.inspect_err(|_| {
+                    record_span_fields(0, 0, "etag_mismatch");
+                });
+                same_file?;
+
+                if let Some(header) = response.headers().get(header::CONTENT_RANGE) {
                     let header = header.to_str().map_err(|_| {
                         ChunkedDownloadError::Failed("invalid Content-Range header".to_owned())
                     })?;
@@ -918,6 +934,28 @@ fn parse_content_range_span(header: &str) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+/// Checks that a range response comes from the same file as the ranges before it.
+///
+/// The response that supplies the first byte sets `etag`. Later responses must
+/// repeat it.
+fn check_same_file(
+    headers: &HeaderMap,
+    downloaded: u64,
+    etag: &mut Option<HeaderValue>,
+) -> Result<(), ChunkedDownloadError> {
+    let current = headers.get(header::ETAG);
+    if downloaded == 0 {
+        *etag = current.cloned();
+        return Ok(());
+    }
+    if etag.is_some() && etag.as_ref() != current {
+        return Err(ChunkedDownloadError::Failed(
+            "the file changed on the server during the download".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Installs the ring rustls crypto provider when the process has none.
 ///
 /// Building a rustls client panics without a process-wide provider. An ignored
@@ -1142,10 +1180,12 @@ mod tests {
     /// restarts the whole chunk on a short body would loop forever, while a
     /// client that resumes from the last byte written finishes. Body bytes are
     /// a function of their absolute offset, so the caller can compare the
-    /// assembled payload. Returns the port, a counter of requests served, and
-    /// the server task.
+    /// assembled payload. `etag` maps the number of requests already served to
+    /// the `ETag` of the next response. Returns the port, a counter of requests
+    /// served, and the server task.
     async fn serve_truncating_ranges(
         total: u64,
+        etag: fn(usize) -> &'static str,
     ) -> (
         u16,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1180,8 +1220,9 @@ mod tests {
                     end.min(start.saturating_add(TRUNCATED_BODY_BYTES - 1)),
                 );
                 let header = format!(
-                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\r\n",
-                    body.len()
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nETag: \"{}\"\r\n\r\n",
+                    body.len(),
+                    etag(served_by_task.load(Ordering::SeqCst))
                 );
                 let _ = stream.write_all(header.as_bytes()).await;
                 let _ = stream.write_all(&body).await;
@@ -1205,7 +1246,7 @@ mod tests {
         let dest = temp_dir.path().join("artifact.bin");
 
         let total = 64 * 1024u64;
-        let (port, served, server) = serve_truncating_ranges(total).await;
+        let (port, served, server) = serve_truncating_ranges(total, |_| "v1").await;
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let result = client
@@ -1231,6 +1272,38 @@ mod tests {
             expected,
             "a resumed download must assemble every byte at its own offset"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn download_fails_when_the_file_changes_between_ranges() {
+        let client = test_client();
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let dest = temp_dir.path().join("artifact.bin");
+
+        let total = 64 * 1024u64;
+        let (port, _served, server) =
+            serve_truncating_ranges(total, |served| if served == 0 { "v1" } else { "v2" }).await;
+        let url = format!("http://127.0.0.1:{port}/artifact.bin");
+
+        let result = client
+            .download(
+                &url,
+                Some(total),
+                &dest,
+                |url| client.get(url),
+                &mut |_, _| {},
+                None,
+            )
+            .await;
+
+        server.abort();
+        let error = result.expect_err("two versions must not be joined");
+        assert!(
+            error.to_string().contains("changed on the server"),
+            "unexpected error: {error}"
+        );
+        assert!(!tokio::fs::try_exists(&dest).await.expect("dest check"));
+        assert!(leftover_partials(temp_dir.path()).is_empty());
     }
 
     #[tokio::test]
@@ -1275,7 +1348,7 @@ mod tests {
         let client = test_client();
 
         let total = 64 * 1024u64;
-        let (port, served, server) = serve_truncating_ranges(total).await;
+        let (port, served, server) = serve_truncating_ranges(total, |_| "v1").await;
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let bytes = client
@@ -1423,7 +1496,7 @@ mod tests {
             .enable_all()
             .build()
             .expect("current-thread runtime");
-        let (port, _served, server) = runtime.block_on(serve_truncating_ranges(total));
+        let (port, _served, server) = runtime.block_on(serve_truncating_ranges(total, |_| "v1"));
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));

@@ -198,18 +198,19 @@ mod tests {
         "ofl/varelaround/VarelaRound-Regular.ttf",
     );
 
-    fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut writer = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-
-        for (name, contents) in entries {
-            writer.start_file(*name, options).unwrap();
-            std::io::Write::write_all(&mut writer, contents).unwrap();
-        }
-
-        writer.finish().unwrap();
+    async fn write_test_zip(path: &Path, name: &'static str, contents: &'static [u8]) {
+        let path = path.to_path_buf();
+        crate::blocking(move || {
+            let mut writer = zip::ZipWriter::new(fs::File::create(path)?);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file(name, options)?;
+            std::io::Write::write_all(&mut writer, contents)?;
+            writer.finish()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     fn dummy_asset() -> Asset {
@@ -235,7 +236,7 @@ mod tests {
     async fn extract_succeeds_on_valid_archive() {
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("fonts.zip");
-        write_test_zip(&archive, &[("Libron-Regular.ttf", b"font")]);
+        write_test_zip(&archive, "Libron-Regular.ttf", b"font").await;
 
         let extract_dir = tmp.path().join("out");
         let dest = extract_dir.clone();
@@ -267,7 +268,7 @@ mod tests {
         extract_cached_archive(
             &archive,
             async || {
-                write_test_zip(&archive, &[("Libron-Regular.ttf", b"fresh")]);
+                write_test_zip(&archive, "Libron-Regular.ttf", b"fresh").await;
                 Ok(())
             },
             move |path| extract_zip_matching_flat(path, &dest, "", ".ttf"),
@@ -316,7 +317,7 @@ mod tests {
         let cache_dir = tmp.path().join("cache");
         let asset_name = "other-core-fonts.zip";
         let fixture = tmp.path().join("fixture.zip");
-        write_test_zip(&fixture, &[("Libron-Regular.ttf", b"downloaded")]);
+        write_test_zip(&fixture, "Libron-Regular.ttf", b"downloaded").await;
 
         let fetch_called = Cell::new(false);
         let path = ensure_cached_release_asset_with(

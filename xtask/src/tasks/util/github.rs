@@ -12,16 +12,20 @@
 //!
 //! ## Authentication
 //!
-//! Requests send the `cargo-xtask/cadmus` user agent and, when `GH_TOKEN` or
-//! `GITHUB_TOKEN` is present in the environment, an `Authorization: Bearer`
-//! header. This avoids 403 rate-limit errors in GitHub Actions where a token is
-//! always available.
+//! Requests send the `cargo-xtask/cadmus` user agent. Release lookups also send
+//! an `Authorization: Bearer` header when `GH_TOKEN` or `GITHUB_TOKEN` is
+//! present in the environment. This avoids 403 rate-limit errors in GitHub
+//! Actions where a token is always available. Asset downloads never send the
+//! token: the assets are public and their URL comes from the API response.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use cadmus_http::{Client, RequestBuilder, TrustRoots};
+use nix::errno::Errno;
+use nix::sys::signal::kill;
+use nix::unistd::Pid;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -109,7 +113,8 @@ async fn fetch_release_asset_from(
 /// The asset is downloaded to a temporary file next to `dest`, checked against
 /// the published SHA-256 digest when present, and renamed to `dest` only after
 /// the check passes. A failed download or digest check removes the temporary
-/// file and leaves `dest` untouched.
+/// file and leaves `dest` untouched. Temporary files that an earlier, killed run
+/// left for the same `dest` are removed first.
 ///
 /// # Errors
 ///
@@ -126,6 +131,8 @@ pub async fn download_asset(asset: &Asset, dest: &Path) -> Result<()> {
         })?;
     }
 
+    remove_abandoned_downloads(dest).await;
+
     let temp = temporary_path(dest);
     let mut unpublished = cadmus_fs::RemovePathOnDrop::file(temp.clone());
 
@@ -138,7 +145,7 @@ pub async fn download_asset(asset: &Asset, dest: &Path) -> Result<()> {
                 &asset.browser_download_url,
                 Some(asset.size),
                 &temp,
-                |url| get(&client, url),
+                |url| client.get(url),
                 &mut |_, _| {},
                 None,
             )
@@ -184,6 +191,43 @@ fn temporary_path(dest: &Path) -> PathBuf {
         .unwrap_or_default();
     file_name.push(format!(".{}.part", std::process::id()));
     dest.with_file_name(file_name)
+}
+
+/// Removes temporary files that killed runs left next to `dest`.
+///
+/// Another process may be downloading the same asset, so files whose process is
+/// still running are kept. Failures are ignored, as a leftover file does not
+/// affect the download.
+async fn remove_abandoned_downloads(dest: &Path) {
+    let (Some(parent), Some(name)) = (dest.parent(), dest.file_name()) else {
+        return;
+    };
+    let Ok(mut entries) = tokio::fs::read_dir(parent).await else {
+        return;
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    while let Some(entry) = cadmus_fs::next_dir_entry(&mut entries).await {
+        if temporary_file_owner(&entry.file_name().to_string_lossy(), &prefix)
+            .is_some_and(|pid| !is_running(pid))
+        {
+            tokio::fs::remove_file(entry.path()).await.ok();
+        }
+    }
+}
+
+/// Reads the process ID from a [`temporary_path`] name, or from the name of the
+/// staging file that [`Client::download`] derives from it.
+fn temporary_file_owner(name: &str, prefix: &str) -> Option<Pid> {
+    let (pid, suffix) = name.strip_prefix(prefix)?.split_once('.')?;
+    if suffix != "part" && !suffix.starts_with("part.") {
+        return None;
+    }
+    let pid = i32::try_from(pid.parse::<u32>().ok()?).ok()?;
+    Some(Pid::from_raw(pid))
+}
+
+fn is_running(pid: Pid) -> bool {
+    kill(pid, None) != Err(Errno::ESRCH)
 }
 
 async fn verify_sha256(file: &Path, asset: &Asset) -> Result<()> {
@@ -356,6 +400,10 @@ mod tests {
                 let Some(request) = read_request_head(&mut stream).await else {
                     continue;
                 };
+                assert!(
+                    !request.to_lowercase().contains("\r\nauthorization:"),
+                    "asset downloads must not send the GitHub token"
+                );
                 requests.fetch_add(1, Ordering::SeqCst);
                 let Some((start, end)) = request_range(&request) else {
                     continue;
@@ -742,5 +790,44 @@ mod tests {
             entry_names(dir.path()).await,
             vec!["artifact.bin".to_owned()]
         );
+    }
+
+    #[tokio::test]
+    async fn download_removes_only_temporary_files_of_dead_processes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = spawn_full_artifact_server(listener, Arc::new(AtomicUsize::new(0)));
+        let asset = Asset {
+            browser_download_url: format!("{base}/artifact.bin"),
+            name: "artifact.bin".to_owned(),
+            size: TEST_TOTAL,
+            digest: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let dead = i32::MAX;
+        let live = format!("artifact.bin.{}.part", std::os::unix::process::parent_id());
+        let mut kept = vec![
+            live,
+            format!("artifact.bin.{dead}.sig"),
+            format!("other.bin.{dead}.part"),
+        ];
+        let removed = [
+            format!("artifact.bin.{dead}.part"),
+            format!("artifact.bin.{dead}.part.0190.partial"),
+        ];
+        for name in kept.iter().chain(&removed) {
+            tokio::fs::write(dir.path().join(name), b"partial")
+                .await
+                .unwrap();
+        }
+
+        download_asset(&asset, &dir.path().join("artifact.bin"))
+            .await
+            .unwrap();
+        server.abort();
+
+        kept.push("artifact.bin".to_owned());
+        kept.sort();
+        assert_eq!(entry_names(dir.path()).await, kept);
     }
 }

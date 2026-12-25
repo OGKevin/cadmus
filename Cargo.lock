@@ -8619,6 +8619,7 @@ dependencies = [
  "io_tee",
  "lzma-rust2 0.26.0",
  "mdns-sd",
+ "nix 0.32.0",
  "russh",
  "russh-config",
  "serde",

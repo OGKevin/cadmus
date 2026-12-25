@@ -29,6 +29,7 @@ lzma-rust2 = { workspace = true, features = [
     "optimization",
 ] }
 mdns-sd = { workspace = true }
+nix = { workspace = true, features = ["signal"] }
 oc-rsync-core = { workspace = true }
 russh = { workspace = true }
 russh-config = { workspace = true }

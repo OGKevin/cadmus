@@ -52,6 +52,7 @@ io_tee = "0.1.1"
 lzma-rust2 = { version = "0.26", default-features = false }
 mdns-sd = "0.22.1"
 memchr = "2.8.4"
+nix = { version = "0.32.0", default-features = false }
 octocrab = { version = "0.55.5", default-features = false, features = [
     "jwt-rust-crypto",
 ] }
