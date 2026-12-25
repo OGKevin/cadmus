@@ -47,6 +47,12 @@ only with people you trust.
 
 ![Downloading selected logs, with progress and a Cancel button](screenshots/companion-logs-download.png)
 
+## Dictionaries
+
+Open **Dictionaries** in Companion to install, update and delete the
+dictionaries on your e-reader. See [Dictionaries](companion/dictionaries.md) for how it
+works.
+
 ## OTA update
 
 Open **OTA update** in Companion to install an update on the e-reader.

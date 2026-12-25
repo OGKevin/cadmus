@@ -1,6 +1,8 @@
 //! Errors for the Dict dictionary crate.
 use std::error;
 
+use thiserror::Error;
+
 /// Error type, representing the errors which can be returned by the libdict library.
 ///
 /// This enum represents a handful of custom errors and wraps `io:::Error` and
@@ -92,5 +94,90 @@ impl From<::std::string::FromUtf8Error> for DictError {
 impl From<flate2::DecompressError> for DictError {
     fn from(err: flate2::DecompressError) -> DictError {
         DictError::DeflateError(err)
+    }
+}
+
+/// Errors shared by source checks, downloads, unpacking and installation.
+#[derive(Error, Debug)]
+pub enum DictionaryError {
+    /// The source could not be reached or answered with an HTTP failure.
+    #[error("network error: {0}")]
+    Network(String),
+
+    /// A downloaded catalogue or archive is malformed, unreadable or has the
+    /// wrong checksum.
+    #[error("damaged download: {0}")]
+    Damaged(String),
+
+    /// The filesystem cannot hold the dictionary.
+    #[error("not enough space: need {required} bytes, {available} bytes available")]
+    InsufficientSpace { required: u64, available: u64 },
+
+    /// A file, directory or database operation failed.
+    #[error("storage error: {0}")]
+    Storage(String),
+
+    /// The install or download was cancelled before it committed.
+    #[error("dictionary install cancelled")]
+    Cancelled,
+
+    /// The requested source entry, option or installed dictionary does not
+    /// exist.
+    #[error("not found: {0}")]
+    NotFound(String),
+
+    /// Another install for the same dictionary is still running.
+    #[error("already running: {0}")]
+    AlreadyRunning(String),
+
+    /// Recording the install failed and restoring the previous dictionary also
+    /// failed.
+    #[error(
+        "failed to record dictionary install: {registry}; also failed to restore previous dictionary: {restore}"
+    )]
+    InstallRecordAndRestore { registry: String, restore: String },
+
+    /// Reconciling the dictionary folders left some entries unprocessed.
+    #[error("dictionary reconciliation failed for {count} item(s): {summary}")]
+    ReconcileIncomplete { count: usize, summary: String },
+}
+
+impl From<crate::http::HttpError> for DictionaryError {
+    fn from(error: crate::http::HttpError) -> Self {
+        Self::Network(error.to_string())
+    }
+}
+
+impl From<crate::http::ChunkedDownloadError> for DictionaryError {
+    fn from(error: crate::http::ChunkedDownloadError) -> Self {
+        match error {
+            crate::http::ChunkedDownloadError::Cancelled => Self::Cancelled,
+            crate::http::ChunkedDownloadError::Io(error) => Self::Storage(error.to_string()),
+            error => Self::Network(error.to_string()),
+        }
+    }
+}
+
+impl From<std::io::Error> for DictionaryError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<sqlx::Error> for DictionaryError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<anyhow::Error> for DictionaryError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for DictionaryError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Damaged(error.to_string())
     }
 }

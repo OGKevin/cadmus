@@ -67,6 +67,14 @@ msgid "![Downloading selected logs, with progress and a Cancel button](screensho
 msgstr ""
 
 #: docs/src/companion.md
+msgid "Dictionaries"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Open **Dictionaries** in Companion to install, update and delete the dictionaries on your e-reader. See [Dictionaries](companion/dictionaries.md) for how it works."
+msgstr ""
+
+#: docs/src/companion.md
 msgid "OTA update"
 msgstr ""
 

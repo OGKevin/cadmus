@@ -44,7 +44,7 @@ export function ConfirmDialog({
       }}
     >
       <Dialog
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-hidden p-6"
+        className="top-1/2 flex max-h-[calc(100dvh-2rem)] -translate-y-1/2 flex-col gap-4 overflow-hidden p-6 sm:top-1/2"
         size="lg"
       >
         <Dialog.Title className="text-lg font-semibold">

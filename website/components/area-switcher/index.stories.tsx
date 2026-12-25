@@ -50,6 +50,7 @@ const AREA_NAMES: Record<SiteArea, string> = {
   settings: "Settings",
   logs: "Logs",
   ota: "OTA update",
+  dictionaries: "Dictionaries",
 };
 
 function triggerName(current: SiteArea) {
@@ -89,6 +90,7 @@ function expectNoCompanionItems() {
   expect(scope.queryByRole("menuitem", { name: "Settings" })).toBeNull();
   expect(scope.queryByRole("menuitem", { name: "Logs" })).toBeNull();
   expect(scope.queryByRole("menuitem", { name: "OTA update" })).toBeNull();
+  expect(scope.queryByRole("menuitem", { name: "Dictionaries" })).toBeNull();
   expect(scope.queryByRole("group", { name: "This device" })).toBeNull();
   expect(scope.getByRole("menuitem", { name: "Docs" })).toBeVisible();
 }
@@ -100,6 +102,7 @@ async function expectCompanionItems() {
     expect(scope.getByRole("menuitem", { name: "Settings" })).toBeVisible();
     expect(scope.getByRole("menuitem", { name: "Logs" })).toBeVisible();
     expect(scope.getByRole("menuitem", { name: "OTA update" })).toBeVisible();
+    expect(scope.getByRole("menuitem", { name: "Dictionaries" })).toBeVisible();
   });
 }
 
@@ -179,6 +182,7 @@ export const HostedCompanionAddress: Story = {
       settings: fn(),
       logs: fn(),
       ota: fn(),
+      dictionaries: fn(),
     },
     deviceCheck: fn(async () => false),
   },
@@ -188,6 +192,7 @@ export const HostedCompanionAddress: Story = {
     expect(args.onSelect?.settings).not.toHaveBeenCalled();
     expect(args.onSelect?.logs).not.toHaveBeenCalled();
     expect(args.onSelect?.ota).not.toHaveBeenCalled();
+    expect(args.onSelect?.dictionaries).not.toHaveBeenCalled();
   },
 };
 
@@ -216,6 +221,9 @@ export const Device: Story = {
       "href",
       "/en/companion/#ota",
     );
+    expect(
+      scope.getByRole("menuitem", { name: "Dictionaries" }),
+    ).toHaveAttribute("href", "/en/companion/#dictionaries");
     expect(scope.getByRole("menuitem", { name: "Docs" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -389,7 +397,7 @@ export const LongMenuScroll: Story = {
     const scope = within(document.body);
     const menu = scope.getByRole("menu");
     expect(menu.scrollHeight).toBeGreaterThan(menu.clientHeight);
-    const last = scope.getByRole("menuitem", { name: "OTA update" });
+    const last = scope.getByRole("menuitem", { name: "Dictionaries" });
     last.scrollIntoView({ block: "nearest" });
     await waitFor(() => {
       expect(menu.scrollTop).toBeGreaterThan(0);
@@ -407,6 +415,7 @@ function companionSpies() {
     settings: fn(),
     logs: fn(),
     ota: fn(),
+    dictionaries: fn(),
   };
 }
 
@@ -444,6 +453,7 @@ export const CompanionOverview: Story = {
     expect(args.onSelect?.settings).not.toHaveBeenCalled();
     expect(args.onSelect?.logs).not.toHaveBeenCalled();
     expect(args.onSelect?.ota).not.toHaveBeenCalled();
+    expect(args.onSelect?.dictionaries).not.toHaveBeenCalled();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     await waitFor(() =>
       expect(within(document.body).queryByRole("menu")).toBeNull(),
@@ -478,6 +488,7 @@ export const CompanionSettings: Story = {
     expect(args.onSelect?.companion).not.toHaveBeenCalled();
     expect(args.onSelect?.logs).not.toHaveBeenCalled();
     expect(args.onSelect?.ota).not.toHaveBeenCalled();
+    expect(args.onSelect?.dictionaries).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(within(document.body).queryByRole("menu")).toBeNull(),
     );
@@ -511,6 +522,7 @@ export const CompanionLogs: Story = {
     expect(args.onSelect?.companion).not.toHaveBeenCalled();
     expect(args.onSelect?.settings).not.toHaveBeenCalled();
     expect(args.onSelect?.ota).not.toHaveBeenCalled();
+    expect(args.onSelect?.dictionaries).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(within(document.body).queryByRole("menu")).toBeNull(),
     );
@@ -544,6 +556,37 @@ export const CompanionOta: Story = {
     expect(args.onSelect?.companion).not.toHaveBeenCalled();
     expect(args.onSelect?.settings).not.toHaveBeenCalled();
     expect(args.onSelect?.logs).not.toHaveBeenCalled();
+    expect(args.onSelect?.dictionaries).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(within(document.body).queryByRole("menu")).toBeNull(),
+    );
+  },
+};
+
+export const CompanionDictionaries: Story = {
+  args: {
+    current: "dictionaries",
+    deviceConnected: true,
+    onSelect: companionSpies(),
+    deviceCheck: fn(async () => false),
+  },
+  play: async ({ args, canvasElement }) => {
+    await openMenu(canvasElement, "dictionaries");
+    const scope = within(document.body);
+    const dictionaries = scope.getByRole("menuitem", { name: "Dictionaries" });
+    expect(dictionaries).toHaveAttribute("aria-current", "page");
+    expect(dictionaries).toHaveAttribute("href", "/en/companion/#dictionaries");
+    for (const name of ["Overview", "Settings", "Logs", "OTA update"]) {
+      expect(scope.getByRole("menuitem", { name })).not.toHaveAttribute(
+        "aria-current",
+      );
+    }
+    await userEvent.click(dictionaries);
+    expect(args.onSelect?.dictionaries).toHaveBeenCalledOnce();
+    expect(args.onSelect?.companion).not.toHaveBeenCalled();
+    expect(args.onSelect?.settings).not.toHaveBeenCalled();
+    expect(args.onSelect?.logs).not.toHaveBeenCalled();
+    expect(args.onSelect?.ota).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(within(document.body).queryByRole("menu")).toBeNull(),
     );

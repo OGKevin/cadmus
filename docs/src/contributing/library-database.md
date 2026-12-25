@@ -6,8 +6,9 @@ thumbnails, and table-of-contents data in SQLite. This page explains where each
 category of library data belongs and how scans move data from disk into the
 database.
 
-Installed-dictionary metadata lives here too. The rebuildable word index lives
-in `dictionary.sqlite` beside the library file; see
+Dictionary sources, their known catalogues and installed dictionaries live here
+in `dictionary_source`, `dictionary_catalogue` and `dictionary_installed`. The
+rebuildable word index lives in `dictionary.sqlite` beside the library file; see
 [SQLite & SQLx](sqlite-sqlx.md).
 
 ## Core Shape
@@ -89,20 +90,20 @@ and any derived data collected during import.
 
 Use these rules when adding or reviewing library database changes:
 
-| Data kind                               | Belongs in                                           |
-| --------------------------------------- | ---------------------------------------------------- |
-| Library root path or display name       | `libraries`                                          |
-| File path inside one scanned library    | `library_books`                                      |
-| File modification or size cache         | `library_books`                                      |
-| Stable book identity or extracted title | `books`                                              |
-| Data shared by all copies of a book     | `books` or a per-book child table                    |
-| Many-to-many metadata                   | Named entity table plus join table                   |
-| Reading progress                        | `reading_states`                                     |
-| Generated cover image                   | `thumbnails`                                         |
-| Nested table of contents                | `toc_entries`, using parent references and positions |
-| Migration bookkeeping                   | Migration tables managed by the migration runner     |
-| Installed dictionary metadata           | Library tables in `cadmus.sqlite`                    |
-| Dictionary word index                   | `dictionary.sqlite`, not this database               |
+| Data kind                                   | Belongs in                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| Library root path or display name           | `libraries`                                                         |
+| File path inside one scanned library        | `library_books`                                                     |
+| File modification or size cache             | `library_books`                                                     |
+| Stable book identity or extracted title     | `books`                                                             |
+| Data shared by all copies of a book         | `books` or a per-book child table                                   |
+| Many-to-many metadata                       | Named entity table plus join table                                  |
+| Reading progress                            | `reading_states`                                                    |
+| Generated cover image                       | `thumbnails`                                                        |
+| Nested table of contents                    | `toc_entries`, using parent references and positions                |
+| Migration bookkeeping                       | Migration tables managed by the migration runner                    |
+| Dictionary sources, catalogues and installs | `dictionary_source`, `dictionary_catalogue`, `dictionary_installed` |
+| Dictionary word index                       | `dictionary.sqlite`, not this database                              |
 
 If data describes a file's current location, put it in library membership. If it
 describes the book identified by its fingerprint, put it in canonical book data

@@ -231,6 +231,8 @@ const otaGetPullRequestUrl = "/cadmus.api.public.v1.Ota/GetPullRequest";
 const otaStartSignInUrl = "/cadmus.api.public.v1.Ota/StartSignIn";
 const otaGetSignInUrl = "/cadmus.api.public.v1.Ota/GetSignIn";
 const otaInstallUrl = "/cadmus.api.public.v1.Ota/Install";
+const dictionariesUrl = (method: string) =>
+  `/cadmus.api.public.v1.Dictionaries/${method}`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1974,5 +1976,381 @@ export async function installOta(
 ): Promise<OtaInstallResponse> {
   return parseOtaInstallResponse(
     await postJson(token, otaInstallUrl, otaInstallBody(target)),
+  );
+}
+
+export type DictionarySource =
+  | "unspecified"
+  | "readerDictMonolingual"
+  | "manual";
+export type InstallPhase =
+  | "unspecified"
+  | "queued"
+  | "downloading"
+  | "unpacking"
+  | "failed";
+export type InstallFailure =
+  | "unspecified"
+  | "download"
+  | "damaged"
+  | "insufficientSpace"
+  | "storage";
+
+export type IndexProgress = {
+  indexed: number;
+  total: number;
+};
+
+export type InstalledDictionary = {
+  id: string;
+  source: DictionarySource;
+  /** Name on the e-reader's lookup screen; empty when unknown. */
+  label: string;
+  fromLanguage: string;
+  toLanguage: string;
+  version: string;
+  /** Set when the source offers another version. */
+  availableVersion: string;
+  sizeBytes: number;
+  etymologies: boolean;
+  /** Set until every word is indexed. */
+  indexing: IndexProgress | null;
+};
+
+export type DictionaryInstall = {
+  id: string;
+  phase: InstallPhase;
+  etymologies: boolean;
+  downloadedBytes: number;
+  /** Zero until known. */
+  totalBytes: number;
+  /** Set while `phase` is `failed`. */
+  failure: InstallFailure;
+};
+
+export type SourceStatus = {
+  source: DictionarySource;
+  /** RFC 3339 time of the last successful check; empty when never loaded. */
+  checked: string;
+  /** The latest check in this Companion session failed. */
+  failed: boolean;
+};
+
+export type DictionariesOverview = {
+  installed: InstalledDictionary[];
+  installs: DictionaryInstall[];
+  sources: SourceStatus[];
+};
+
+export type AvailableDictionary = {
+  id: string;
+  source: DictionarySource;
+  fromLanguage: string;
+  toLanguage: string;
+  headwords: number;
+  version: string;
+  /** RFC 3339 release time; empty when unknown. */
+  released: string;
+  offersEtymologies: boolean;
+  website: string;
+  /** Licence name published with the dictionary. */
+  licence: string;
+};
+
+export type InstallOption = {
+  etymologies: boolean;
+  /** Zero when unknown. */
+  downloadBytes: number;
+};
+
+const DICTIONARY_SOURCES: Record<string, DictionarySource> = {
+  DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL: "readerDictMonolingual",
+  DICTIONARY_SOURCE_MANUAL: "manual",
+};
+
+const INSTALL_PHASES: Record<string, InstallPhase> = {
+  INSTALL_PHASE_QUEUED: "queued",
+  INSTALL_PHASE_DOWNLOADING: "downloading",
+  INSTALL_PHASE_UNPACKING: "unpacking",
+  INSTALL_PHASE_FAILED: "failed",
+};
+
+const INSTALL_FAILURES: Record<string, InstallFailure> = {
+  INSTALL_FAILURE_DOWNLOAD: "download",
+  INSTALL_FAILURE_DAMAGED: "damaged",
+  INSTALL_FAILURE_INSUFFICIENT_SPACE: "insufficientSpace",
+  INSTALL_FAILURE_STORAGE: "storage",
+};
+
+function dictError(
+  path: string,
+  key: string,
+  value: unknown,
+  expected: string,
+): Error {
+  return new Error(
+    `Companion dictionaries response ${path} field ${key} is ${JSON.stringify(value)}; expected ${expected}`,
+  );
+}
+
+function dictRecord(value: unknown, path: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(`Companion dictionaries response ${path} is not an object`);
+  }
+  return value;
+}
+
+function dictString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const value = record[key];
+  if (value === undefined) return "";
+  if (typeof value !== "string") throw dictError(path, key, value, "a string");
+  return value;
+}
+
+function dictBool(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): boolean {
+  const value = record[key];
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") {
+    throw dictError(path, key, value, "a boolean");
+  }
+  return value;
+}
+
+function dictUint64(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number {
+  const value = record[key];
+  if (value === undefined) return 0;
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value)
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw dictError(path, key, value, "an unsigned integer");
+  }
+  return parsed;
+}
+
+function dictList<T>(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  item: (value: unknown) => T,
+): T[] {
+  const value = record[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw dictError(path, key, value, "a list");
+  return value.map((entry: unknown) => item(entry));
+}
+
+function dictMessage(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): Record<string, unknown> | null {
+  const value = record[key];
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) throw dictError(path, key, value, "an object");
+  return value;
+}
+
+/**
+ * Enums are forward compatible: an unknown value means the page cannot act on
+ * it, so it reads as unspecified instead of failing the whole response.
+ */
+function dictEnum<T extends string>(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  names: Record<string, T>,
+): T {
+  const value = record[key];
+  if (value === undefined || value === null) return "unspecified" as T;
+  if (typeof value !== "string") {
+    throw dictError(path, key, value, "an enum name");
+  }
+  return Object.hasOwn(names, value) ? names[value] : ("unspecified" as T);
+}
+
+export function parseIndexProgress(value: unknown): IndexProgress {
+  const record = dictRecord(value, "index progress");
+  return {
+    indexed: dictUint64(record, "indexed", "index progress"),
+    total: dictUint64(record, "total", "index progress"),
+  };
+}
+
+export function parseInstalledDictionary(value: unknown): InstalledDictionary {
+  const record = dictRecord(value, "installed dictionary");
+  const path = "installed dictionary";
+  const indexing = dictMessage(record, "indexing", path);
+  return {
+    id: dictString(record, "id", path),
+    source: dictEnum(record, "source", path, DICTIONARY_SOURCES),
+    label: dictString(record, "label", path),
+    fromLanguage: dictString(record, "fromLanguage", path),
+    toLanguage: dictString(record, "toLanguage", path),
+    version: dictString(record, "version", path),
+    availableVersion: dictString(record, "availableVersion", path),
+    sizeBytes: dictUint64(record, "sizeBytes", path),
+    etymologies: dictBool(record, "etymologies", path),
+    indexing: indexing ? parseIndexProgress(indexing) : null,
+  };
+}
+
+export function parseDictionaryInstall(value: unknown): DictionaryInstall {
+  const record = dictRecord(value, "install");
+  const path = "install";
+  return {
+    id: dictString(record, "id", path),
+    phase: dictEnum(record, "phase", path, INSTALL_PHASES),
+    etymologies: dictBool(record, "etymologies", path),
+    downloadedBytes: dictUint64(record, "downloadedBytes", path),
+    totalBytes: dictUint64(record, "totalBytes", path),
+    failure: dictEnum(record, "failure", path, INSTALL_FAILURES),
+  };
+}
+
+export function parseSourceStatus(value: unknown): SourceStatus {
+  const record = dictRecord(value, "source status");
+  const path = "source status";
+  return {
+    source: dictEnum(record, "source", path, DICTIONARY_SOURCES),
+    checked: dictString(record, "checked", path),
+    failed: dictBool(record, "failed", path),
+  };
+}
+
+export function parseDictionariesOverview(
+  value: unknown,
+): DictionariesOverview {
+  const record = dictRecord(value, "overview");
+  const path = "overview";
+  return {
+    installed: dictList(record, "installed", path, parseInstalledDictionary),
+    installs: dictList(record, "installs", path, parseDictionaryInstall),
+    sources: dictList(record, "sources", path, parseSourceStatus),
+  };
+}
+
+export function parseAvailableDictionary(value: unknown): AvailableDictionary {
+  const record = dictRecord(value, "available dictionary");
+  const path = "available dictionary";
+  return {
+    id: dictString(record, "id", path),
+    source: dictEnum(record, "source", path, DICTIONARY_SOURCES),
+    fromLanguage: dictString(record, "fromLanguage", path),
+    toLanguage: dictString(record, "toLanguage", path),
+    headwords: dictUint64(record, "headwords", path),
+    version: dictString(record, "version", path),
+    released: dictString(record, "released", path),
+    offersEtymologies: dictBool(record, "offersEtymologies", path),
+    website: dictString(record, "website", path),
+    licence: dictString(record, "licence", path),
+  };
+}
+
+export function parseAvailableDictionaries(value: unknown): {
+  dictionaries: AvailableDictionary[];
+} {
+  const record = dictRecord(value, "available dictionaries");
+  return {
+    dictionaries: dictList(
+      record,
+      "dictionaries",
+      "available dictionaries",
+      parseAvailableDictionary,
+    ),
+  };
+}
+
+export function parseInstallOption(value: unknown): InstallOption {
+  const record = dictRecord(value, "install option");
+  const path = "install option";
+  return {
+    etymologies: dictBool(record, "etymologies", path),
+    downloadBytes: dictUint64(record, "downloadBytes", path),
+  };
+}
+
+export function parseInstallOptions(value: unknown): {
+  options: InstallOption[];
+} {
+  const record = dictRecord(value, "install options");
+  return {
+    options: dictList(record, "options", "install options", parseInstallOption),
+  };
+}
+
+export async function getDictionariesOverview(
+  token: string,
+): Promise<DictionariesOverview> {
+  return parseDictionariesOverview(
+    await postJson(token, dictionariesUrl("GetOverview"), {}),
+  );
+}
+
+export async function listAvailableDictionaries(
+  token: string,
+): Promise<AvailableDictionary[]> {
+  return parseAvailableDictionaries(
+    await postJson(token, dictionariesUrl("ListAvailable"), {}),
+  ).dictionaries;
+}
+
+export async function refreshDictionaries(
+  token: string,
+): Promise<DictionariesOverview> {
+  return parseDictionariesOverview(
+    await postJson(token, dictionariesUrl("Refresh"), {}),
+  );
+}
+
+export async function getInstallOptions(
+  token: string,
+  id: string,
+): Promise<InstallOption[]> {
+  return parseInstallOptions(
+    await postJson(token, dictionariesUrl("GetInstallOptions"), { id }),
+  ).options;
+}
+
+export async function installDictionary(
+  token: string,
+  id: string,
+  etymologies: boolean,
+): Promise<DictionariesOverview> {
+  return parseDictionariesOverview(
+    await postJson(token, dictionariesUrl("Install"), { id, etymologies }),
+  );
+}
+
+export async function cancelInstall(
+  token: string,
+  id: string,
+): Promise<DictionariesOverview> {
+  return parseDictionariesOverview(
+    await postJson(token, dictionariesUrl("Cancel"), { id }),
+  );
+}
+
+export async function deleteDictionary(
+  token: string,
+  id: string,
+): Promise<DictionariesOverview> {
+  return parseDictionariesOverview(
+    await postJson(token, dictionariesUrl("Delete"), { id }),
   );
 }

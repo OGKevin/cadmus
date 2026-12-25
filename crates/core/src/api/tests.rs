@@ -1503,12 +1503,11 @@ async fn every_device_editor_row_maps_to_a_document_field() {
         SettingIdentity::EnableKernLog,
         SettingIdentity::EnableDbusLog,
     ]);
-    for row in settings::editor_rows(&harness.context).await {
+    for row in settings::editor_rows(&harness.context) {
         let identity = row.identity();
         if matches!(
             identity,
             SettingIdentity::ForceFullImport
-                | SettingIdentity::DictionaryInfo(_)
                 | SettingIdentity::LibraryInfo(_)
                 | SettingIdentity::LibraryName(_)
                 | SettingIdentity::LibraryPath(_)
@@ -3615,4 +3614,840 @@ async fn refresh_ip_fills_an_address_that_arrived_after_start() {
         harness.context.api.public.as_ref().unwrap().ip,
         Some("192.168.1.128".parse().unwrap())
     );
+}
+
+use crate::view::HubReceiverExt as _;
+async fn dictionaries_call(
+    addr: SocketAddr,
+    authorization: Option<&str>,
+    method: &str,
+    payload: &str,
+) -> String {
+    let port = addr.port();
+    let auth = authorization
+        .map(|value| format!("Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    http_exchange(
+        addr,
+        &format!(
+            "POST /cadmus.api.public.v1.Dictionaries/{method} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dictionaries_require_the_pin_and_are_only_on_the_companion_listener() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    crate::poll_parts!(harness, |hub, _bus, _rq, context, _runtime| {
+        super::start_private(hub, context)
+    });
+    let public = harness.context.api.local_addr().unwrap();
+    let private = harness.context.api.private_addr.unwrap();
+    let token = exposed_token(&harness).expect("token");
+    let authorization = format!("Bearer {token}");
+    let (with_pin, without_pin, on_loopback) = tokio::join!(
+        dictionaries_call(public, Some(&authorization), "GetOverview", "{}"),
+        dictionaries_call(public, None, "GetOverview", "{}"),
+        dictionaries_call(private, None, "GetOverview", "{}")
+    );
+    assert!(with_pin.starts_with("HTTP/1.1 200"), "{with_pin}");
+    assert!(without_pin.starts_with("HTTP/1.1 401"), "{without_pin}");
+    assert!(on_loopback.starts_with("HTTP/1.1 404"), "{on_loopback}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_lists_the_dictionaries_service() {
+    let mut harness = DeviceRuntimeHarness::new().await;
+    arm_wifi(&mut harness, WifiMode::Auto).await;
+    start(&mut harness, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = harness.context.api.local_addr().unwrap();
+    let response = http_get(addr, "/openapi.json").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .expect("headers end");
+    assert!(
+        body.contains("/cadmus.api.public.v1.Dictionaries/GetOverview"),
+        "Dictionaries missing from the document: {body}"
+    );
+}
+
+struct DictReply {
+    status: &'static str,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl DictReply {
+    fn ok(body: Vec<u8>) -> Self {
+        Self {
+            status: "200 OK",
+            headers: Vec::new(),
+            body,
+        }
+    }
+}
+
+async fn spawn_dict_server<F>(handler: F, delay: Duration) -> String
+where
+    F: Fn(&str, &str) -> DictReply + Send + Sync + 'static,
+{
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("dictionary test server");
+    let addr = listener.local_addr().expect("test server address");
+    let handler = std::sync::Arc::new(handler);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let handler = std::sync::Arc::clone(&handler);
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let Ok(count) = stream.read(&mut chunk).await else {
+                        return;
+                    };
+                    if count == 0 {
+                        return;
+                    }
+                    request.extend_from_slice(&chunk[..count]);
+                }
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let method = text
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().next())
+                    .unwrap_or("")
+                    .to_owned();
+                let reply = handler(&method, &text);
+                let mut head = format!(
+                    "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    reply.status,
+                    reply.body.len()
+                );
+                for (name, value) in reply.headers {
+                    head.push_str(&format!("{name}: {value}\r\n"));
+                }
+                head.push_str("\r\n");
+                if stream.write_all(head.as_bytes()).await.is_err() {
+                    return;
+                }
+                let _ = stream.write_all(&reply.body).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn ranged_dict_reply(body: Vec<u8>, method: &str, request: &str) -> DictReply {
+    let total = body.len() as u64;
+    if method == "HEAD" {
+        return DictReply {
+            status: "206 Partial Content",
+            headers: vec![("Content-Range".to_owned(), format!("bytes 0-0/{total}"))],
+            body: Vec::new(),
+        };
+    }
+    let range = request
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("range:"))
+        .and_then(|line| line.split_once('='))
+        .and_then(|(_, value)| value.trim().split_once('-'))
+        .and_then(|(start, end)| start.parse::<u64>().ok().zip(end.parse::<u64>().ok()));
+    let (start, end) = range.unwrap_or((0, total.saturating_sub(1)));
+    let last = total.saturating_sub(1);
+    let start = start.min(last);
+    let end = end.min(last).max(start);
+    let body = if body.is_empty() {
+        Vec::new()
+    } else {
+        body[start as usize..=end as usize].to_vec()
+    };
+    DictReply {
+        status: "206 Partial Content",
+        headers: vec![(
+            "Content-Range".to_owned(),
+            format!("bytes {start}-{end}/{total}"),
+        )],
+        body,
+    }
+}
+
+fn zip_dict_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+
+    let mut bytes = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, content) in entries {
+            zip.start_file(*name, options).expect("zip entry");
+            zip.write_all(content).expect("zip content");
+        }
+        zip.finish().expect("finish zip");
+    }
+    bytes
+}
+
+fn reader_dict_entry(key: &str, version: &str) -> crate::dictionary::CatalogueEntry {
+    crate::dictionary::CatalogueEntry {
+        source: crate::dictionary::SourceId::ReaderDictMonolingual,
+        key: key.to_owned(),
+        from_lang: key.to_owned(),
+        to_lang: key.to_owned(),
+        name: Some("French".to_owned()),
+        native_name: Some("français".to_owned()),
+        words: 100,
+        version: version.to_owned(),
+        released: Some(1_700_000_000),
+    }
+}
+
+struct DictHarness {
+    rpc: std::sync::Arc<super::dictionaries::DictionariesRpc>,
+    session: Option<super::dictionaries::DictionariesSession>,
+    service: crate::dictionary::DictionaryService,
+    pool: sqlx::SqlitePool,
+    dir: tempfile::TempDir,
+    events: crate::view::HubReceiver,
+}
+
+async fn dict_harness(reader_url: Option<String>) -> DictHarness {
+    crate::crypto::init_crypto_provider();
+    let dir = tempfile::TempDir::new().expect("dictionary temp dir");
+    let mut database = crate::db::Database::new(":memory:")
+        .await
+        .expect("library database");
+    database.init_for_test(0).await.expect("migrations");
+    let dictionary_db = crate::dictionary::DictionaryDb::open(":memory:")
+        .await
+        .expect("dictionary database");
+    let service =
+        crate::dictionary::DictionaryService::with_base_urls(&database, dir.path(), reader_url)
+            .expect("dictionary service")
+            .with_buffer_override(crate::memory::BufferPath::InMemory);
+    let (hub, events) = crate::view::hub_channel();
+    let (rpc, session) = super::dictionaries::DictionariesRpc::for_test(
+        service.clone(),
+        dictionary_db.pool().clone(),
+        dir.path().to_path_buf(),
+        hub,
+    );
+    DictHarness {
+        rpc: std::sync::Arc::new(rpc),
+        session: Some(session),
+        service,
+        pool: dictionary_db.pool().clone(),
+        dir,
+        events,
+    }
+}
+
+fn hex_fingerprint(value: u8) -> String {
+    format!("{value:064x}")
+}
+
+async fn seed_index_meta(
+    pool: &sqlx::SqlitePool,
+    path: &std::path::Path,
+    fingerprint: &str,
+    total: i64,
+    indexed: Option<i64>,
+    completed: bool,
+) {
+    let id = sqlx::query_scalar!(
+        "INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines) VALUES (?, ?, ?) RETURNING dict_id",
+        fingerprint,
+        path.display().to_string(),
+        total,
+    )
+    .fetch_one(pool)
+    .await
+    .expect("insert index meta");
+    if let Some(indexed) = indexed {
+        sqlx::query!(
+            "UPDATE dictionary_index_meta SET indexed_lines = ? WHERE dict_id = ?",
+            indexed,
+            id,
+        )
+        .execute(pool)
+        .await
+        .expect("update indexed lines");
+    }
+    if completed {
+        sqlx::query!(
+            "UPDATE dictionary_index_meta SET completed = 1 WHERE dict_id = ?",
+            id,
+        )
+        .execute(pool)
+        .await
+        .expect("complete index");
+    }
+}
+
+async fn wait_for_dictionaries(
+    harness: &DictHarness,
+    predicate: impl Fn(&public_proto::DictionariesOverview) -> bool,
+) {
+    let mut last = harness.rpc.overview().await.expect("overview");
+    for _ in 0..300 {
+        last = harness.rpc.overview().await.expect("overview");
+        if predicate(&last) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("dictionary state did not reach the expected condition: {last:?}");
+}
+
+fn install_for<'a>(
+    overview: &'a public_proto::DictionariesOverview,
+    id: &str,
+) -> Option<&'a public_proto::DictionaryInstall> {
+    overview.installs.iter().find(|install| install.id == id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn overview_shows_index_progress_and_a_failing_source() {
+    let failed_url = spawn_dict_server(
+        |_, _| DictReply {
+            status: "404 Not Found",
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(failed_url)).await;
+    let fr = harness
+        .service
+        .seed_installed_for_test(
+            crate::dictionary::SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-01-01",
+            false,
+        )
+        .await
+        .expect("installed French");
+    seed_index_meta(
+        &harness.pool,
+        &fr.join("seed.index"),
+        &hex_fingerprint(1),
+        100,
+        Some(40),
+        false,
+    )
+    .await;
+    let fresh = harness
+        .service
+        .seed_installed_for_test(
+            crate::dictionary::SourceId::ReaderDictMonolingual,
+            "it",
+            "2026-01-01",
+            false,
+        )
+        .await
+        .expect("fresh Italian");
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+
+    let overview = harness.rpc.refresh().await.expect("refresh");
+    assert_eq!(overview.sources.len(), 1);
+    assert!(overview.sources.iter().any(|source| source.source
+        == public_proto::DictionarySource::ReaderDictMonolingual
+        && source.failed));
+
+    let fr_id = "reader-dict-monolingual:fr".to_owned();
+    let french = overview
+        .installed
+        .iter()
+        .find(|entry| entry.id == fr_id)
+        .expect("French installed");
+    assert_eq!(french.label, "French");
+    assert_eq!(french.from_language, "fr");
+    assert_eq!(french.to_language, "fr");
+    assert_eq!(french.available_version, "2026-04-01");
+    let progress = french.indexing.as_option().expect("indexing French");
+    assert_eq!(progress.indexed, 40);
+    assert_eq!(progress.total, 100);
+
+    let it_id = "reader-dict-monolingual:it".to_owned();
+    let italian = overview
+        .installed
+        .iter()
+        .find(|entry| entry.id == it_id)
+        .expect("Italian installed");
+    let fresh_progress = italian.indexing.as_option().expect("indexing new Italian");
+    assert_eq!(fresh_progress.indexed, 0);
+    assert_eq!(fresh_progress.total, 0);
+
+    let indexed_elsewhere =
+        crate::helpers::Fingerprint::fingerprint(fresh.join("seed.index").as_path())
+            .await
+            .expect("fingerprint Italian");
+    seed_index_meta(
+        &harness.pool,
+        std::path::Path::new("/another/copy.index"),
+        &indexed_elsewhere.to_string(),
+        100,
+        None,
+        true,
+    )
+    .await;
+    let overview = harness.rpc.overview().await.expect("overview");
+    let italian = overview
+        .installed
+        .iter()
+        .find(|entry| entry.id == it_id)
+        .expect("Italian installed");
+    assert!(
+        italian.indexing.as_option().is_none(),
+        "a dictionary whose content is indexed under another path is indexed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_available_uses_the_stored_catalogue_without_a_request() {
+    let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let for_server = std::sync::Arc::clone(&requests);
+    let url = spawn_dict_server(
+        move |_, _| {
+            for_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            DictReply::ok(Vec::new())
+        },
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(url.clone())).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[
+            reader_dict_entry("fr", "2026-04-01"),
+            reader_dict_entry("it", "2026-04-01"),
+        ])
+        .await
+        .expect("seed catalogue");
+    requests.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    let available = harness.rpc.list_available().await.expect("list available");
+    assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(available.dictionaries.len(), 2);
+    let french = available
+        .dictionaries
+        .iter()
+        .find(|entry| entry.id == "reader-dict-monolingual:fr")
+        .expect("French offered");
+    assert_eq!(french.website, "https://www.reader-dict.com");
+    assert_eq!(french.licence, "CC BY-SA 4.0");
+    assert!(french.offers_etymologies);
+    assert_eq!(french.from_language, "fr");
+    assert_eq!(french.version, "2026-04-01");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_options_report_both_reader_sizes() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+
+    let options = harness
+        .rpc
+        .install_options("reader-dict-monolingual:fr")
+        .await
+        .expect("options");
+    assert_eq!(options.options.len(), 2);
+    assert!(!options.options[0].etymologies);
+    assert!(options.options[1].etymologies);
+    assert_eq!(options.options[0].download_bytes, archive.len() as u64);
+    assert_eq!(options.options[1].download_bytes, archive.len() as u64);
+    let error = harness
+        .rpc
+        .install_options("reader-dict-monolingual:missing")
+        .await
+        .expect_err("unknown id");
+    assert_eq!(error.code, connectrpc::ErrorCode::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_installs_run_in_order_and_a_duplicate_is_ignored() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::from_millis(80),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[
+            reader_dict_entry("fr", "2026-04-01"),
+            crate::dictionary::CatalogueEntry {
+                key: "it".to_owned(),
+                from_lang: "it".to_owned(),
+                to_lang: "it".to_owned(),
+                ..reader_dict_entry("it", "2026-04-01")
+            },
+        ])
+        .await
+        .expect("seed catalogue");
+    let fr_id = "reader-dict-monolingual:fr".to_owned();
+    let it_id = "reader-dict-monolingual:it".to_owned();
+
+    harness
+        .rpc
+        .install(&fr_id, false)
+        .await
+        .expect("install fr");
+    wait_for_dictionaries(&harness, |overview| {
+        install_for(overview, &fr_id)
+            .is_some_and(|install| install.phase == public_proto::InstallPhase::Downloading)
+    })
+    .await;
+    harness
+        .rpc
+        .install(&it_id, false)
+        .await
+        .expect("install it");
+    let overview = harness.rpc.overview().await.expect("overview");
+    let ids: Vec<_> = overview
+        .installs
+        .iter()
+        .map(|install| install.id.as_str())
+        .collect();
+    assert_eq!(ids, vec![fr_id.as_str(), it_id.as_str()]);
+    assert_eq!(
+        overview.installs[1].phase,
+        public_proto::InstallPhase::Queued
+    );
+
+    harness.rpc.install(&fr_id, false).await.expect("duplicate");
+    assert_eq!(
+        harness
+            .rpc
+            .overview()
+            .await
+            .expect("overview")
+            .installs
+            .len(),
+        2
+    );
+    wait_for_dictionaries(&harness, |overview| overview.installs.is_empty()).await;
+    let overview = harness.rpc.overview().await.expect("overview");
+    assert!(overview.installed.iter().any(|entry| entry.id == fr_id));
+    assert!(overview.installed.iter().any(|entry| entry.id == it_id));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_removes_a_queued_or_downloading_install() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::from_millis(200),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[
+            reader_dict_entry("fr", "2026-04-01"),
+            crate::dictionary::CatalogueEntry {
+                key: "it".to_owned(),
+                from_lang: "it".to_owned(),
+                to_lang: "it".to_owned(),
+                ..reader_dict_entry("it", "2026-04-01")
+            },
+        ])
+        .await
+        .expect("seed catalogue");
+    let fr_id = "reader-dict-monolingual:fr".to_owned();
+    let it_id = "reader-dict-monolingual:it".to_owned();
+
+    harness
+        .rpc
+        .install(&fr_id, false)
+        .await
+        .expect("install fr");
+    wait_for_dictionaries(&harness, |overview| {
+        install_for(overview, &fr_id)
+            .is_some_and(|install| install.phase == public_proto::InstallPhase::Downloading)
+    })
+    .await;
+    harness
+        .rpc
+        .install(&it_id, false)
+        .await
+        .expect("install it");
+    let overview = harness.rpc.cancel(&it_id).await.expect("cancel queued");
+    assert!(overview.installs.iter().all(|install| install.id != it_id));
+
+    let overview = harness.rpc.cancel(&fr_id).await.expect("cancel running");
+    assert!(overview.installs.is_empty());
+    wait_for_dictionaries(&harness, |overview| overview.installs.is_empty()).await;
+    assert!(!harness.dir.path().join("reader-dict/.fr.partial").exists());
+    assert!(!harness.dir.path().join("reader-dict/.it.partial").exists());
+    assert!(
+        harness
+            .rpc
+            .overview()
+            .await
+            .expect("overview")
+            .installed
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_install_stays_listed_until_a_new_install_retries_it() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let for_server = std::sync::Arc::clone(&attempts);
+    let fail_for_server = std::sync::Arc::clone(&fail);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| {
+                if method == "HEAD" {
+                    return ranged_dict_reply(archive.clone(), method, request);
+                }
+                for_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if fail_for_server.load(std::sync::atomic::Ordering::SeqCst) {
+                    return DictReply {
+                        status: "404 Not Found",
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    };
+                }
+                ranged_dict_reply(archive.clone(), method, request)
+            }
+        },
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+    let id = "reader-dict-monolingual:fr".to_owned();
+
+    harness.rpc.install(&id, false).await.expect("install");
+    wait_for_dictionaries(&harness, |overview| {
+        install_for(overview, &id)
+            .is_some_and(|install| install.phase == public_proto::InstallPhase::Failed)
+    })
+    .await;
+    let overview = harness.rpc.overview().await.expect("overview");
+    assert_eq!(
+        install_for(&overview, &id).expect("failed install").failure,
+        public_proto::InstallFailure::Download
+    );
+    assert!(
+        harness
+            .rpc
+            .overview()
+            .await
+            .expect("overview")
+            .installed
+            .is_empty()
+    );
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    harness.rpc.install(&id, false).await.expect("retry");
+    wait_for_dictionaries(&harness, |overview| {
+        overview.installs.is_empty() && overview.installed.iter().any(|entry| entry.id == id)
+    })
+    .await;
+    assert!(attempts.load(std::sync::atomic::Ordering::SeqCst) > 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_the_session_during_a_download_keeps_the_old_version() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"new-index"),
+        ("dictorg-fr-fr.dict", b"new-dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::from_millis(300),
+    )
+    .await;
+    let mut harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+    let dest = harness
+        .service
+        .seed_installed_for_test(
+            crate::dictionary::SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-01-01",
+            false,
+        )
+        .await
+        .expect("installed French");
+    let id = "reader-dict-monolingual:fr".to_owned();
+    let held_by_request = std::sync::Arc::clone(&harness.rpc);
+    harness.rpc.install(&id, false).await.expect("install");
+    wait_for_dictionaries(&harness, |overview| {
+        install_for(overview, &id)
+            .is_some_and(|install| install.phase == public_proto::InstallPhase::Downloading)
+    })
+    .await;
+
+    harness.session.take();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        harness
+            .rpc
+            .overview()
+            .await
+            .expect("overview")
+            .installs
+            .is_empty()
+    );
+    let overview = harness.rpc.overview().await.expect("overview");
+    let french = overview
+        .installed
+        .iter()
+        .find(|entry| entry.id == id)
+        .expect("old French still installed");
+    assert_eq!(french.version, "2026-01-01");
+    assert_eq!(
+        std::fs::read(dest.join("seed.index")).expect("old index"),
+        b"index"
+    );
+    assert!(!harness.dir.path().join("reader-dict/.fr.partial").exists());
+    assert!(!dest.join("Reader-Dict-fr.index").exists());
+    drop(held_by_request);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_rejects_crafted_or_busy_ids_and_keeps_neighbour_files() {
+    let mut harness = dict_harness(None).await;
+    let folder = harness.dir.path().join("mydicts");
+    std::fs::create_dir_all(&folder).expect("manual folder");
+    for name in ["spanish", "other"] {
+        std::fs::write(folder.join(format!("{name}.index")), b"index").expect("manual index");
+        std::fs::write(folder.join(format!("{name}.dict")), b"dict").expect("manual dict");
+    }
+    std::fs::write(folder.join("notes.txt"), b"keep").expect("note");
+
+    let crafted = harness
+        .rpc
+        .delete("manual:../mydicts/spanish")
+        .await
+        .expect_err("crafted manual id");
+    assert_eq!(crafted.code, connectrpc::ErrorCode::NotFound);
+    let unknown = harness
+        .rpc
+        .delete("reader-dict-monolingual:fr")
+        .await
+        .expect_err("unregistered id");
+    assert_eq!(unknown.code, connectrpc::ErrorCode::NotFound);
+    assert!(folder.join("spanish.index").exists());
+
+    harness
+        .rpc
+        .delete("manual:mydicts/spanish")
+        .await
+        .expect("delete manual dictionary");
+    assert!(!folder.join("spanish.index").exists());
+    assert!(!folder.join("spanish.dict").exists());
+    assert!(folder.join("other.index").exists());
+    assert!(folder.join("notes.txt").exists());
+    assert!(folder.exists());
+    let events: Vec<_> = harness.events.try_iter().collect();
+    assert!(
+        events
+            .iter()
+            .any(|message| matches!(message.event, Event::ReindexDictionaries))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|message| matches!(message.event, Event::ReloadDictionaries))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_while_installing_is_refused() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::from_millis(200),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+    let id = "reader-dict-monolingual:fr".to_owned();
+    harness.rpc.install(&id, false).await.expect("install");
+    let error = harness.rpc.delete(&id).await.expect_err("busy delete");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
 }

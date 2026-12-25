@@ -9,7 +9,6 @@
 //! [`SettingsEvent::UpdateValue`](crate::view::settings_editor::SettingsEvent) to
 //! target the correct [`SettingValue`](crate::view::settings_editor::SettingValue) view.
 
-pub(super) mod dictionary;
 pub(super) mod general;
 pub(super) mod identity;
 pub(super) mod import;

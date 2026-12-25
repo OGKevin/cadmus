@@ -28,10 +28,6 @@ startup-loading = Avvio di Cadmus…
 # Notifications
 
 notification-battery-low = La capacità della batteria sta diventando bassa.
-notification-dictionary-install-failed = Impossibile installare il dizionario per "{ $lang}"
-notification-downloading-dictionary = Scaricamento dizionario per "{ $lang}"
-notification-downloading-dictionary-completed = Download del dizionario per "{ $lang }" completato
-notification-downloading-dictionary-progress = Download { $lang } ({ $downloaded }/{ $total})
 notification-dictionary-indexing = Indicizzazione "{ $name}"
 notification-network-up = Rete attiva ({ $ip }, { $essid}).
 notification-not-online = Il WiFi deve essere connesso per questa azione.
@@ -58,7 +54,6 @@ top-menu-sync-time = Sincronizza Orario
 top-menu-wifi = WiFi
 
 # Companion View
-
 
 # OTA
 
@@ -93,7 +88,6 @@ settings-finished-action-notify = Notifica
 settings-finished-action-close = Chiuso
 settings-finished-action-goto-next = Vai al prossimo
 # Settings - Categories
-settings-category-dictionaries = Dizionari
 settings-category-general = Generale
 settings-category-import = Importa
 settings-category-intermissions = Schermate di pausa
@@ -201,50 +195,10 @@ settings-telemetry-otlp-endpoint = OTLP Endpoint
 settings-telemetry-pyroscope-endpoint = Pyroscope Endpoint
 settings-telemetry-enable-kernel-log = Abilita Log Kernel
 settings-telemetry-enable-dbus-log = Abilita Log D-Bus
-# Settings - Dictionaries
-settings-dictionaries-confirm-download = Scaricamento dizionario per "{ $lang}"?
-settings-dictionaries-confirm-download-cancel = Annulla
-settings-dictionaries-confirm-download-confirm = Scarica
-settings-dictionaries-delete = { delete }
-settings-dictionaries-download = Scarica
-settings-dictionaries-downloading = Download in corso
-settings-dictionaries-installed = Installato
-settings-dictionaries-re-download = Scarica di nuovo
-settings-dictionaries-update = Aggiorna
-settings-dictionaries-update-available = Aggiornamento Disponibile
 # Sketch
 sketch-eraser = Cancella
 sketch-redo = Ripristina
 sketch-undo = Annulla
-# Languages
-catalan = Catalano
-chinese = Cinese
-czech = Ceco
-danish = Danese
-dutch = Olandese
-english = Inglese
-esperanto = Esperanto
-finnish = Finlandese
-french = Francese
-german = Tedesco
-greek = Greco
-italian = Italiano
-japanese = Giapponese
-korean = Coreano
-latin = Latino
-lithuanian = Lituano
-lojban = Lojban
-malagasy = Malgascio
-norwegian = Norvegese
-polish = Polacco
-portuguese = Portoghese
-romanian = Rumeno
-russian = Russo
-spanish = Spagnolo
-swedish = Svedese
-thai = Thailandese
-turkish = Turco
-ukrainian = Ucraino
 
 # Library metadata
 

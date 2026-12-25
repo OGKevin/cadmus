@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ScrollArea } from "@/components/scroll-area";
 import { Section } from "@/components/section";
 import {
   classifyCompanionFailure,
@@ -499,9 +500,13 @@ export function CompanionOta({
   }
 
   return (
-    <div className="@container min-h-0 w-full flex-1 overflow-y-auto p-1">
+    <ScrollArea
+      className="w-full flex-1"
+      contentClassName="@container p-1"
+      edge="gutter"
+    >
       <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 @4xl:grid-cols-[22rem_minmax(0,1fr)] @4xl:items-start @4xl:gap-10">
-        <div className="flex flex-col gap-6 @4xl:sticky @4xl:top-4">
+        <div className="flex flex-col gap-6 @4xl:sticky @4xl:top-5">
           <header className="flex flex-col gap-1">
             <Text as="h1" variant="heading2">
               {t("title")}
@@ -652,6 +657,6 @@ export function CompanionOta({
           onConfirm={() => void confirmInstall()}
         />
       ) : null}
-    </div>
+    </ScrollArea>
   );
 }

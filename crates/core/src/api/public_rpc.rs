@@ -1,12 +1,14 @@
 //! Companion-only handler: the `cadmus.api.public.v1` services.
 //!
 //! [`PublicRpc`] owns the Logs state; its service logic and the log internals
-//! live in [`super::logs`]. The Ota handlers live in [`super::ota`].
+//! live in [`super::logs`]. The Ota handlers live in [`super::ota`], and the
+//! Dictionaries handlers in [`super::dictionaries`].
 
+use super::dictionaries::DictionariesRpc;
 use super::logs::{LogSources, SummaryCache};
 use super::ota::OtaRpc;
 use super::status::CompanionStatus;
-use cadmus_api_proto::cadmus::api::public::v1::{LogsExt, OtaExt, StatusExt};
+use cadmus_api_proto::cadmus::api::public::v1::{DictionariesExt, LogsExt, OtaExt, StatusExt};
 use connectrpc::Router;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -36,6 +38,7 @@ pub(super) fn register(
     router: Router,
     sources: LogSources,
     ota: OtaRpc,
+    dictionaries: DictionariesRpc,
     status: Arc<CompanionStatus>,
 ) -> Router {
     let logs = Arc::new(PublicRpc {
@@ -47,5 +50,6 @@ pub(super) fn register(
     });
     let router = LogsExt::register(logs, router);
     let router = OtaExt::register(Arc::new(ota), router);
+    let router = DictionariesExt::register(Arc::new(dictionaries), router);
     StatusExt::register(status, router)
 }

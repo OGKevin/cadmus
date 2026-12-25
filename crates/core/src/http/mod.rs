@@ -652,11 +652,27 @@ impl Client {
                 #[cfg(feature = "tracing")]
                 let bytes_before_body = *downloaded;
                 let mut chunk_reads = 0u64;
+                let cancel_token = should_cancel
+                    .map(CancelFlag::cancellation_token)
+                    .unwrap_or_default();
                 let read_body = async {
                     let mut body_started = false;
                     let mut interrupted = None;
                     loop {
-                        match response.chunk().await {
+                        let read = tokio::select! {
+                            biased;
+                            () = cancel_token.cancelled() => {
+                                #[cfg(feature = "tracing")]
+                                record_span_fields(
+                                    downloaded.saturating_sub(bytes_before_body),
+                                    chunk_reads,
+                                    "cancelled",
+                                );
+                                return Err(ChunkedDownloadError::Cancelled);
+                            }
+                            read = response.chunk() => read,
+                        };
+                        match read {
                             Ok(Some(bytes)) => {
                                 body_started = true;
                                 chunk_reads += 1;
@@ -1235,6 +1251,50 @@ mod tests {
             )
             .await;
 
+        assert!(matches!(result, Err(ChunkedDownloadError::Cancelled)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn download_to_vec_stops_while_a_body_is_still_arriving() {
+        use tokio::io::AsyncWriteExt as _;
+
+        crate::crypto::init_crypto_provider();
+        let client = Client::new().expect("client");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stalling server");
+        let port = listener.local_addr().expect("server address").port();
+        let server = crate::runtime::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept download");
+            read_request_head(&mut stream).await.expect("request head");
+            stream
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 20\r\nContent-Range: bytes 0-19/20\r\n\r\nfirst bytes",
+                )
+                .await
+                .expect("send the start of the body");
+            std::future::pending::<()>().await;
+        });
+
+        let flag = CancelFlag::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.download_to_vec(
+                &format!("http://127.0.0.1:{port}/artifact.bin"),
+                Some(20),
+                |url| client.get(url),
+                &mut |done, _| {
+                    if done > 0 {
+                        flag.request_cancel();
+                    }
+                },
+                Some(&flag),
+            ),
+        )
+        .await
+        .expect("a cancelled download must not wait for the rest of the body");
+
+        server.abort();
         assert!(matches!(result, Err(ChunkedDownloadError::Cancelled)));
     }
 

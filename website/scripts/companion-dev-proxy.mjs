@@ -62,6 +62,18 @@ const procedures = new Map([
       ["Install", UNARY_TYPE],
     ]),
   ],
+  [
+    "/cadmus.api.public.v1.Dictionaries/",
+    new Map([
+      ["GetOverview", UNARY_TYPE],
+      ["ListAvailable", UNARY_TYPE],
+      ["Refresh", UNARY_TYPE],
+      ["GetInstallOptions", UNARY_TYPE],
+      ["Install", UNARY_TYPE],
+      ["Cancel", UNARY_TYPE],
+      ["Delete", UNARY_TYPE],
+    ]),
+  ],
 ]);
 
 const OPENAPI_PATH = "/openapi.json";

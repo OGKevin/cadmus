@@ -1,0 +1,510 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  cancelInstall,
+  classifyCompanionFailure,
+  deleteDictionary,
+  getDictionariesOverview,
+  getInstallOptions,
+  installDictionary,
+  listAvailableDictionaries,
+  parseAvailableDictionaries,
+  parseAvailableDictionary,
+  parseDictionariesOverview,
+  parseDictionaryInstall,
+  parseIndexProgress,
+  parseInstallOptions,
+  parseInstalledDictionary,
+  parseSourceStatus,
+  refreshDictionaries,
+  type AvailableDictionary,
+  type InstalledDictionary,
+} from "./companion.ts";
+import {
+  availableName,
+  availableSearchText,
+  filterAvailable,
+  formatAge,
+  formatBytes,
+  formatCount,
+  formatDate,
+  installedName,
+  languageLabel,
+  sourceOptions,
+} from "./companion-dictionaries.ts";
+
+const checked = "2026-12-22T08:30:00Z";
+
+function entry(
+  overrides: Partial<AvailableDictionary> = {},
+): AvailableDictionary {
+  return {
+    id: "reader-fr",
+    source: "readerDictMonolingual",
+    fromLanguage: "fr",
+    toLanguage: "fr",
+    headwords: 142_000,
+    version: "2025.01",
+    released: "2025-01-15T00:00:00Z",
+    offersEtymologies: true,
+    website: "https://www.reader-dict.com/",
+    licence: "CC BY-SA 4.0",
+    ...overrides,
+  };
+}
+
+test("parseIndexProgress reads uint64 strings and proto3 defaults", () => {
+  assert.deepEqual(parseIndexProgress({ indexed: "1200", total: "2400" }), {
+    indexed: 1200,
+    total: 2400,
+  });
+  assert.deepEqual(parseIndexProgress({}), { indexed: 0, total: 0 });
+  assert.throws(
+    () => parseIndexProgress({ indexed: -1 }),
+    /expected an unsigned integer/,
+  );
+  assert.throws(
+    () => parseIndexProgress({ total: "many" }),
+    /expected an unsigned integer/,
+  );
+  assert.throws(() => parseIndexProgress([]), /is not an object/);
+});
+
+test("parseInstalledDictionary reads every field and tolerates unknown enums", () => {
+  const parsed = parseInstalledDictionary({
+    id: "reader-fr",
+    source: "DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL",
+    label: "French",
+    fromLanguage: "fr",
+    toLanguage: "fr",
+    version: "2024.09",
+    availableVersion: "2025.01",
+    sizeBytes: "88234567",
+    etymologies: true,
+    indexing: { indexed: "100", total: "100" },
+  });
+  assert.deepEqual(parsed, {
+    id: "reader-fr",
+    source: "readerDictMonolingual",
+    label: "French",
+    fromLanguage: "fr",
+    toLanguage: "fr",
+    version: "2024.09",
+    availableVersion: "2025.01",
+    sizeBytes: 88_234_567,
+    etymologies: true,
+    indexing: { indexed: 100, total: 100 },
+  });
+
+  const bare = parseInstalledDictionary({});
+  assert.deepEqual(bare, {
+    id: "",
+    source: "unspecified",
+    label: "",
+    fromLanguage: "",
+    toLanguage: "",
+    version: "",
+    availableVersion: "",
+    sizeBytes: 0,
+    etymologies: false,
+    indexing: null,
+  });
+  assert.equal(
+    parseInstalledDictionary({ source: "DICTIONARY_SOURCE_NEW" }).source,
+    "unspecified",
+  );
+  assert.equal(
+    parseInstalledDictionary({ source: "DICTIONARY_SOURCE_MANUAL" }).source,
+    "manual",
+  );
+  assert.throws(
+    () => parseInstalledDictionary({ label: 7 }),
+    /expected a string/,
+  );
+  assert.throws(
+    () => parseInstalledDictionary({ indexing: "running" }),
+    /expected an object/,
+  );
+  assert.throws(
+    () => parseInstalledDictionary({ source: 2 }),
+    /expected an enum name/,
+  );
+});
+
+test("parseDictionaryInstall maps phases, failures and omitted defaults", () => {
+  const parsed = parseDictionaryInstall({
+    id: "reader-it",
+    phase: "INSTALL_PHASE_DOWNLOADING",
+    etymologies: false,
+    downloadedBytes: "1800000",
+    totalBytes: "3900000",
+  });
+  assert.deepEqual(parsed, {
+    id: "reader-it",
+    phase: "downloading",
+    etymologies: false,
+    downloadedBytes: 1_800_000,
+    totalBytes: 3_900_000,
+    failure: "unspecified",
+  });
+  assert.deepEqual(parseDictionaryInstall({}), {
+    id: "",
+    phase: "unspecified",
+    etymologies: false,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    failure: "unspecified",
+  });
+  assert.equal(
+    parseDictionaryInstall({
+      phase: "INSTALL_PHASE_FAILED",
+      failure: "INSTALL_FAILURE_INSUFFICIENT_SPACE",
+    }).failure,
+    "insufficientSpace",
+  );
+  assert.equal(
+    parseDictionaryInstall({ phase: "INSTALL_PHASE_QUEUED" }).phase,
+    "queued",
+  );
+  assert.equal(
+    parseDictionaryInstall({ phase: "INSTALL_PHASE_SOMETHING" }).phase,
+    "unspecified",
+  );
+  assert.equal(
+    parseDictionaryInstall({ failure: "INSTALL_FAILURE_SOMETHING" }).failure,
+    "unspecified",
+  );
+  assert.throws(
+    () => parseDictionaryInstall({ downloadedBytes: "1.5" }),
+    /expected an unsigned integer/,
+  );
+});
+
+test("parseSourceStatus reads timestamps and unknown sources", () => {
+  assert.deepEqual(
+    parseSourceStatus({
+      source: "DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL",
+      checked,
+      failed: true,
+    }),
+    { source: "readerDictMonolingual", checked, failed: true },
+  );
+  assert.deepEqual(parseSourceStatus({}), {
+    source: "unspecified",
+    checked: "",
+    failed: false,
+  });
+  assert.equal(
+    parseSourceStatus({ source: "DICTIONARY_SOURCE_FUTURE" }).source,
+    "unspecified",
+  );
+  assert.throws(() => parseSourceStatus({ checked: 12 }), /expected a string/);
+});
+
+test("parseDictionariesOverview nests every message and defaults", () => {
+  const parsed = parseDictionariesOverview({
+    installed: [
+      {
+        id: "manual-spanish",
+        source: "DICTIONARY_SOURCE_MANUAL",
+        label: "Spanish",
+        sizeBytes: "19600000",
+      },
+    ],
+    installs: [
+      {
+        id: "reader-fr",
+        phase: "INSTALL_PHASE_UNPACKING",
+        etymologies: true,
+      },
+    ],
+    sources: [
+      {
+        source: "DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL",
+        checked,
+        failed: false,
+      },
+    ],
+  });
+  assert.equal(parsed.installed[0]?.source, "manual");
+  assert.equal(parsed.installed[0]?.sizeBytes, 19_600_000);
+  assert.equal(parsed.installed[0]?.indexing, null);
+  assert.equal(parsed.installs[0]?.phase, "unpacking");
+  assert.equal(parsed.sources[0]?.checked, checked);
+  assert.deepEqual(parseDictionariesOverview({}), {
+    installed: [],
+    installs: [],
+    sources: [],
+  });
+  assert.throws(
+    () => parseDictionariesOverview({ installed: {} }),
+    /expected a list/,
+  );
+  assert.throws(
+    () => parseDictionariesOverview({ installs: [null] }),
+    /is not an object/,
+  );
+});
+
+test("parseAvailableDictionary and parseAvailableDictionaries read full entries", () => {
+  const parsed = parseAvailableDictionaries({
+    dictionaries: [
+      {
+        id: "reader-de",
+        source: "DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL",
+        fromLanguage: "de",
+        toLanguage: "de",
+        headwords: "184000",
+        version: "2025.02",
+        released: "2025-02-03T00:00:00Z",
+        offersEtymologies: false,
+        website: "https://www.reader-dict.com/",
+        licence: "CC BY-SA 4.0",
+      },
+    ],
+  });
+  assert.deepEqual(parsed.dictionaries[0], {
+    id: "reader-de",
+    source: "readerDictMonolingual",
+    fromLanguage: "de",
+    toLanguage: "de",
+    headwords: 184_000,
+    version: "2025.02",
+    released: "2025-02-03T00:00:00Z",
+    offersEtymologies: false,
+    website: "https://www.reader-dict.com/",
+    licence: "CC BY-SA 4.0",
+  });
+  assert.deepEqual(parseAvailableDictionary({}), {
+    id: "",
+    source: "unspecified",
+    fromLanguage: "",
+    toLanguage: "",
+    headwords: 0,
+    version: "",
+    released: "",
+    offersEtymologies: false,
+    website: "",
+    licence: "",
+  });
+  assert.deepEqual(parseAvailableDictionaries({}), { dictionaries: [] });
+  assert.equal(
+    parseAvailableDictionary({ source: "DICTIONARY_SOURCE_OTHER" }).source,
+    "unspecified",
+  );
+  assert.throws(
+    () => parseAvailableDictionary({ headwords: -5 }),
+    /expected an unsigned integer/,
+  );
+  assert.throws(
+    () => parseAvailableDictionaries({ dictionaries: [3] }),
+    /is not an object/,
+  );
+});
+
+test("parseInstallOptions reads sizes and omitted defaults", () => {
+  assert.deepEqual(
+    parseInstallOptions({
+      options: [
+        { etymologies: false, downloadBytes: "33112000" },
+        { etymologies: true, downloadBytes: "42000000" },
+      ],
+    }),
+    {
+      options: [
+        { etymologies: false, downloadBytes: 33_112_000 },
+        { etymologies: true, downloadBytes: 42_000_000 },
+      ],
+    },
+  );
+  assert.deepEqual(parseInstallOptions({}), { options: [] });
+  assert.deepEqual(parseInstallOptions({ options: [{}] }), {
+    options: [{ etymologies: false, downloadBytes: 0 }],
+  });
+  assert.throws(
+    () => parseInstallOptions({ options: "none" }),
+    /expected a list/,
+  );
+});
+
+type FetchCall = { url: unknown; init: RequestInit };
+
+async function withStubbedFetch(
+  respond: (url: string, init: RequestInit) => Response | Promise<Response>,
+  run: (calls: FetchCall[]) => Promise<void>,
+): Promise<void> {
+  const calls: FetchCall[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    calls.push({ url: input, init: init ?? {} });
+    return respond(String(input), init ?? {});
+  }) as typeof fetch;
+  try {
+    await run(calls);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+function jsonResponse(value: unknown): Response {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function requestBody(call: FetchCall | undefined): unknown {
+  assert.ok(call);
+  assert.equal(typeof call.init.body, "string");
+  return JSON.parse(String(call.init.body));
+}
+
+test("dictionary calls use the Companion procedures and their request bodies", async () => {
+  await withStubbedFetch(
+    () => jsonResponse({ installed: [], installs: [], sources: [] }),
+    async (calls) => {
+      await getDictionariesOverview("123456");
+      await refreshDictionaries("123456");
+      await installDictionary("123456", "reader-fr", true);
+      await cancelInstall("123456", "reader-fr");
+      await deleteDictionary("123456", "reader-fr");
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        [
+          "/cadmus.api.public.v1.Dictionaries/GetOverview",
+          "/cadmus.api.public.v1.Dictionaries/Refresh",
+          "/cadmus.api.public.v1.Dictionaries/Install",
+          "/cadmus.api.public.v1.Dictionaries/Cancel",
+          "/cadmus.api.public.v1.Dictionaries/Delete",
+        ],
+      );
+      assert.deepEqual(requestBody(calls[0]), {});
+      assert.deepEqual(requestBody(calls[2]), {
+        id: "reader-fr",
+        etymologies: true,
+      });
+      assert.deepEqual(requestBody(calls[3]), { id: "reader-fr" });
+      assert.equal(calls[0]?.init.headers?.["Authorization"], "Bearer 123456");
+    },
+  );
+
+  await withStubbedFetch(
+    (url) => {
+      if (url.endsWith("/GetInstallOptions")) return jsonResponse({});
+      return jsonResponse({ dictionaries: [{ id: "reader-fr" }] });
+    },
+    async (calls) => {
+      const listed = await listAvailableDictionaries("123456");
+      assert.deepEqual(listed, [
+        {
+          id: "reader-fr",
+          source: "unspecified",
+          fromLanguage: "",
+          toLanguage: "",
+          headwords: 0,
+          version: "",
+          released: "",
+          offersEtymologies: false,
+          website: "",
+          licence: "",
+        },
+      ]);
+      assert.deepEqual(await getInstallOptions("123456", "reader-fr"), []);
+      assert.equal(
+        calls[0]?.url,
+        "/cadmus.api.public.v1.Dictionaries/ListAvailable",
+      );
+      assert.equal(
+        calls[1]?.url,
+        "/cadmus.api.public.v1.Dictionaries/GetInstallOptions",
+      );
+      assert.deepEqual(requestBody(calls[1]), { id: "reader-fr" });
+    },
+  );
+});
+
+test("dictionary requests keep Connect errors", async () => {
+  await withStubbedFetch(
+    () =>
+      new Response(
+        JSON.stringify({ code: "not_found", message: "no such id" }),
+        {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+    async () => {
+      await assert.rejects(deleteDictionary("123456", "missing"), (error) => {
+        assert.equal(classifyCompanionFailure(error).kind, "visible");
+        return true;
+      });
+    },
+  );
+});
+
+test("language names use the page locale and the native name", () => {
+  assert.equal(languageLabel("fr", "en"), "French · français");
+  assert.equal(languageLabel("fr", "fr"), "français");
+  assert.equal(languageLabel("zz", "en"), "zz");
+  assert.equal(availableName(entry(), "en"), "French · français");
+  const installed: InstalledDictionary = {
+    id: "reader-de",
+    source: "readerDictMonolingual",
+    label: "German",
+    fromLanguage: "de",
+    toLanguage: "de",
+    version: "",
+    availableVersion: "",
+    sizeBytes: 0,
+    etymologies: false,
+    indexing: null,
+  };
+  assert.equal(installedName(installed, "en"), "German · Deutsch");
+  assert.equal(
+    installedName({ ...installed, fromLanguage: "" }, "en"),
+    "German",
+  );
+  assert.equal(
+    installedName({ ...installed, source: "manual", label: "My words" }, "en"),
+    "My words",
+  );
+});
+
+test("search and filters cover translated, native and one language", () => {
+  const entries = [entry(), entry({ id: "reader-de", fromLanguage: "de" })];
+  assert.match(availableSearchText(entries[0] ?? entry(), "en"), /francais/);
+  assert.deepEqual(
+    filterAvailable(
+      entries,
+      { search: "fran", language: null, source: "all" },
+      "en",
+    ).map((item) => item.id),
+    ["reader-fr"],
+  );
+  assert.equal(
+    filterAvailable(
+      entries,
+      { search: "", language: "de", source: "all" },
+      "en",
+    ).length,
+    1,
+  );
+  assert.deepEqual(sourceOptions(entries), ["readerDictMonolingual"]);
+  assert.deepEqual(
+    filterAvailable(
+      entries,
+      { search: "", language: null, source: "readerDictMonolingual" },
+      "en",
+    ).map((item) => item.id),
+    ["reader-fr", "reader-de"],
+  );
+});
+
+test("formatting helpers are locale aware", () => {
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  assert.equal(formatAge("2026-12-22T11:55:00Z", "en", now), "5 minutes ago");
+  assert.equal(formatAge("", "en", now), "");
+  assert.equal(formatBytes(3_984_588), "3.8 MB");
+  assert.equal(formatCount(142_000, "en"), "142,000");
+  assert.match(formatDate("2025-01-15T00:00:00Z", "en"), /Jan.*2025/);
+});

@@ -1,0 +1,179 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Dictionaries on the e-reader and the ones its Dictionary sources offer.
+//
+// Installs run on the e-reader, one at a time, and are cancelled when Companion
+// stops. The page polls `GetOverview` while something installs or indexes.
+//
+// Every dictionary has an opaque `id`. An offered dictionary and its installed
+// copy share it.
+service Dictionaries {
+  // Installed dictionaries, the install queue and the state of each source.
+  // Never uses the network.
+  rpc GetOverview(GetDictionariesOverviewRequest) returns (DictionariesOverview);
+  // Every dictionary the sources offered when they were last checked. Never
+  // uses the network.
+  rpc ListAvailable(ListAvailableRequest) returns (AvailableDictionaries);
+  // Checks every source for changes and downloads only what changed. A source
+  // that fails is reported in the overview and does not fail the call.
+  rpc Refresh(RefreshRequest) returns (DictionariesOverview);
+  // The ways an offered dictionary can be installed.
+  // Fails with `not_found` for an unknown `id`.
+  rpc GetInstallOptions(GetInstallOptionsRequest) returns (InstallOptions);
+  // Queues an install, an update or a repeated download. Does nothing when the
+  // dictionary is already queued or running. Fails with `not_found` for an
+  // unknown `id`.
+  rpc Install(InstallDictionaryRequest) returns (DictionariesOverview);
+  // Cancels a queued or running install, or dismisses a failed one. Does
+  // nothing when there is none, or when the new files are being put in place.
+  rpc Cancel(CancelInstallRequest) returns (DictionariesOverview);
+  // Deletes an installed or manually added dictionary. Fails with `not_found`
+  // for an unknown `id`, and with `failed_precondition` while it is installing.
+  rpc Delete(DeleteDictionaryRequest) returns (DictionariesOverview);
+}
+
+// Empty.
+message GetDictionariesOverviewRequest {}
+
+// Empty.
+message ListAvailableRequest {}
+
+// Empty.
+message RefreshRequest {}
+
+message GetInstallOptionsRequest {
+  string id = 1;
+}
+
+message InstallDictionaryRequest {
+  string id = 1;
+  // Ignored when the source offers no etymologies.
+  bool etymologies = 2;
+}
+
+message CancelInstallRequest {
+  string id = 1;
+}
+
+message DeleteDictionaryRequest {
+  string id = 1;
+}
+
+// Where a dictionary comes from.
+enum DictionarySource {
+  DICTIONARY_SOURCE_UNSPECIFIED = 0;
+  DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL = 1;
+  // Copied to the e-reader by hand: no source, no updates.
+  DICTIONARY_SOURCE_MANUAL = 2;
+}
+
+message DictionariesOverview {
+  repeated InstalledDictionary installed = 1;
+  // Running, queued and failed installs, in the order they run.
+  repeated DictionaryInstall installs = 2;
+  repeated SourceStatus sources = 3;
+}
+
+message InstalledDictionary {
+  string id = 1;
+  DictionarySource source = 2;
+  // File name of a Manually added dictionary. For others, a name to show when
+  // the languages are unknown.
+  string label = 3;
+  // BCP 47 language of the headwords. Empty when unknown.
+  string from_language = 4;
+  // BCP 47 language of the definitions. Equal to `from_language` for a
+  // monolingual dictionary. Empty when unknown.
+  string to_language = 5;
+  // Empty when unknown.
+  string version = 6;
+  // Set when the source offers another version than the installed one.
+  string available_version = 7;
+  // Size of its files on the e-reader.
+  uint64 size_bytes = 8;
+  // Installed with etymologies.
+  bool etymologies = 9;
+  // Set until every word is indexed.
+  IndexProgress indexing = 10;
+}
+
+message IndexProgress {
+  uint64 indexed = 1;
+  // Zero until the index was counted.
+  uint64 total = 2;
+}
+
+message DictionaryInstall {
+  string id = 1;
+  InstallPhase phase = 2;
+  bool etymologies = 3;
+  // Set while downloading.
+  uint64 downloaded_bytes = 4;
+  // Zero until known.
+  uint64 total_bytes = 5;
+  // Set when `phase` is failed.
+  InstallFailure failure = 6;
+}
+
+enum InstallPhase {
+  INSTALL_PHASE_UNSPECIFIED = 0;
+  INSTALL_PHASE_QUEUED = 1;
+  INSTALL_PHASE_DOWNLOADING = 2;
+  INSTALL_PHASE_UNPACKING = 3;
+  INSTALL_PHASE_FAILED = 4;
+}
+
+enum InstallFailure {
+  INSTALL_FAILURE_UNSPECIFIED = 0;
+  // The source could not be reached or refused the download.
+  INSTALL_FAILURE_DOWNLOAD = 1;
+  // The download cannot be unpacked.
+  INSTALL_FAILURE_DAMAGED = 2;
+  INSTALL_FAILURE_INSUFFICIENT_SPACE = 3;
+  // The files could not be written.
+  INSTALL_FAILURE_STORAGE = 4;
+}
+
+message SourceStatus {
+  DictionarySource source = 1;
+  // Last successful check. Unset when the source was never loaded.
+  google.protobuf.Timestamp checked = 2;
+  // The latest check in this Companion session failed.
+  bool failed = 3;
+}
+
+message AvailableDictionaries {
+  repeated AvailableDictionary dictionaries = 1;
+}
+
+message AvailableDictionary {
+  string id = 1;
+  DictionarySource source = 2;
+  // BCP 47 language of the headwords.
+  string from_language = 3;
+  // BCP 47 language of the definitions.
+  string to_language = 4;
+  uint64 headwords = 5;
+  string version = 6;
+  google.protobuf.Timestamp released = 7;
+  // Installing asks whether to include etymologies.
+  bool offers_etymologies = 8;
+  // Web page of the source.
+  string website = 9;
+  // Licence name published by the source. Empty when unknown.
+  string licence = 10;
+}
+
+message InstallOptions {
+  repeated InstallOption options = 1;
+}
+
+message InstallOption {
+  bool etymologies = 1;
+  // Zero when unknown.
+  uint64 download_bytes = 2;
+}

@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.source, i.key, i.version, i.etymologies,\n                              c.version AS \"catalogue_version?\",\n                              c.name AS \"name?\", c.native_name AS \"native_name?\",\n                              c.from_lang AS \"from_lang?\", c.to_lang AS \"to_lang?\"\n                       FROM dictionary_installed i\n                       LEFT JOIN dictionary_catalogue c\n                         ON c.source = i.source AND c.key = i.key\n                       ORDER BY i.source, i.key",
+  "describe": {
+    "columns": [
+      {
+        "name": "source",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "etymologies",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "etymologies"
+          }
+        }
+      },
+      {
+        "name": "catalogue_version?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "name?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "native_name?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "native_name"
+          }
+        }
+      },
+      {
+        "name": "from_lang?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "from_lang"
+          }
+        }
+      },
+      {
+        "name": "to_lang?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_catalogue",
+            "name": "to_lang"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f4b09655427720503dca82f9899311fe3435bb85b84303f94ec725bedba1ed8d"
+}

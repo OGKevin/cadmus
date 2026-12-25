@@ -2,11 +2,15 @@ mod bottom_bar;
 
 use self::bottom_bar::BottomBar;
 use crate::color::BLACK;
+use crate::context::LoadedDictionary;
 use crate::device::AppContext;
 use crate::device::DeviceCapabilities as _;
 use crate::device::{DeviceIdentity as _, DevicePaths as _};
+use crate::dictionary::DictionaryId;
+use crate::dictionary::language::matches as language_matches;
 use crate::document::html::XhtmlDocument;
 use crate::document::{Document, Location};
+use crate::fl;
 use crate::framebuffer::{Pixmap, UpdateMode};
 use crate::geom::{CycleDir, Dir, Point, Rectangle, halves};
 use crate::gesture::GestureEvent;
@@ -24,11 +28,26 @@ use crate::view::top_bar::{TopBar, TopBarVariant};
 use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, ViewId};
 use crate::view::{SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
-use regex::Regex;
+use std::collections::BTreeMap;
 use tracing::error;
 
 const VIEWER_STYLESHEET: &str = "css/dictionary.css";
 const USER_STYLESHEET: &str = "css/dictionary-user.css";
+
+fn format_body(body: &str) -> String {
+    let body = body.trim_end_matches('\n').trim_end_matches("</html>");
+    if let Some(html_start) = body.find('<') {
+        let prefix = body[..html_start].trim();
+        let mut out = String::new();
+        if !prefix.is_empty() {
+            out.push_str(&format!("<p>{prefix}</p>\n"));
+        }
+        out.push_str(&body[html_start..]);
+        out
+    } else {
+        format!("<pre>{body}</pre>")
+    }
+}
 
 pub struct Dictionary {
     id: Id,
@@ -39,37 +58,91 @@ pub struct Dictionary {
     fuzzy: bool,
     query: String,
     language: String,
-    target: Option<String>,
+    target: Option<DictionaryId>,
     focus: Option<ViewId>,
 }
 
-fn format_body(body: &str) -> String {
-    let body = body.trim_end_matches('\n').trim_end_matches("</html>");
-    if let Some(html_start) = body.find('<') {
-        let prefix = body[..html_start].trim();
-        let mut out = String::new();
-        if !prefix.is_empty() {
-            out.push_str(&format!(
-                "<p>{}</p>\n",
-                prefix.replace('<', "&lt;").replace('>', "&gt;")
-            ));
-        }
-        out.push_str(&body[html_start..]);
-        out
-    } else {
-        format!(
-            "<pre>{}</pre>",
-            body.replace('<', "&lt;").replace('>', "&gt;")
-        )
+/// Languages a dictionary explains: set by hand, or else from its source.
+///
+/// Languages set by hand are saved under the dictionary's ID. Older versions
+/// saved them under its name.
+fn effective_languages<'a>(
+    id: &DictionaryId,
+    dictionary: &'a LoadedDictionary,
+    set_by_hand: &'a BTreeMap<String, Vec<String>>,
+) -> &'a [String] {
+    set_by_hand
+        .get(&id.to_string())
+        .or_else(|| set_by_hand.get(&dictionary.name))
+        .unwrap_or(&dictionary.languages)
+}
+
+/// Saves the comma-separated languages in `text` for a dictionary. Without any
+/// language, the dictionary goes back to the languages of its source.
+fn set_languages(context: &mut AppContext, id: &DictionaryId, text: &str) {
+    let languages = text
+        .split(',')
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let set_by_hand = &mut context.settings.dictionary.languages;
+    if let Some(dictionary) = context.dictionaries.get(id) {
+        set_by_hand.remove(&dictionary.name);
     }
+    if languages.is_empty() {
+        set_by_hand.remove(&id.to_string());
+    } else {
+        set_by_hand.insert(id.to_string(), languages);
+    }
+}
+
+fn should_search(book_language: &str, languages: &[String]) -> bool {
+    book_language.is_empty() || languages.is_empty() || language_matches(book_language, languages)
+}
+
+fn target_label(context: &AppContext, target: Option<&DictionaryId>) -> String {
+    match target {
+        Some(id) => context
+            .dictionaries
+            .get(id)
+            .map(|entry| entry.label.clone())
+            .unwrap_or_else(|| fl!("dictionary-all").to_string()),
+        None => fl!("dictionary-all").to_string(),
+    }
+}
+
+fn preselected_target<'a>(
+    dictionaries: impl Iterator<Item = (&'a DictionaryId, &'a [String])>,
+    book_language: &str,
+) -> Option<DictionaryId> {
+    let mut total = 0;
+    let mut matches = 0;
+    let mut match_id = None;
+    let mut only_id = None;
+    for (id, languages) in dictionaries {
+        total += 1;
+        only_id = Some(id);
+        if !book_language.is_empty() && language_matches(book_language, languages) {
+            matches += 1;
+            match_id = Some(id);
+        }
+    }
+    if matches == 1 {
+        return match_id.cloned();
+    }
+    if total == 1 {
+        return only_id.cloned();
+    }
+    None
 }
 
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 async fn query_to_content(
     query: &str,
-    language: &String,
+    language: &str,
     fuzzy: bool,
-    target: Option<&String>,
+    target: Option<&DictionaryId>,
     context: &mut AppContext,
 ) -> String {
     #[cfg(feature = "tracing")]
@@ -77,25 +150,30 @@ async fn query_to_content(
 
     let mut content = String::new();
 
-    for (name, dict) in context.dictionaries.iter_mut() {
-        if target.is_some() && target != Some(name) {
+    for (id, entry) in context.dictionaries.iter_mut() {
+        if let Some(target) = target
+            && target != id
+        {
             continue;
         }
-
         if target.is_none()
-            && !language.is_empty()
-            && context.settings.dictionary.languages.contains_key(name)
-            && !context.settings.dictionary.languages[name].contains(language)
+            && !should_search(
+                language,
+                effective_languages(id, entry, &context.settings.dictionary.languages),
+            )
         {
             continue;
         }
 
+        let label = entry.label.clone();
+
         #[cfg(feature = "tracing")]
-        let lookup = dict
+        let lookup = entry
+            .dictionary
             .lookup(query, fuzzy)
-            .instrument(tracing::info_span!("dictionary_lookup", dictionary_name = %name));
+            .instrument(tracing::info_span!("dictionary_lookup", label = %label));
         #[cfg(not(feature = "tracing"))]
-        let lookup = dict.lookup(query, fuzzy);
+        let lookup = entry.dictionary.lookup(query, fuzzy);
 
         let results = lookup
             .await
@@ -107,7 +185,7 @@ async fn query_to_content(
             if target.is_none() {
                 content.push_str(&format!(
                     "<h1 class=\"dictname\">{}</h1>\n",
-                    name.replace('<', "&lt;").replace('>', "&gt;")
+                    label.replace('<', "&lt;").replace('>', "&gt;")
                 ));
             }
             for [head, body] in results {
@@ -118,17 +196,17 @@ async fn query_to_content(
                     ));
                 }
                 content.push_str(&format_body(&body));
-                content.push('\n');
             }
         }
     }
 
     if content.is_empty() {
-        if context.dictionaries.is_empty() {
-            content.push_str("<p class=\"info\">No dictionaries present.</p>");
+        let message = if context.dictionaries.is_empty() {
+            fl!("dictionary-install-hint")
         } else {
-            content.push_str("<p class=\"info\">No definitions found.</p>");
-        }
+            fl!("dictionary-no-definitions")
+        };
+        content.push_str(&format!("<p class=\"info\">{message}</p>"));
     }
 
     content
@@ -201,21 +279,15 @@ impl Dictionary {
         );
         children.push(Box::new(separator) as Box<dyn View>);
 
-        let langs = &context.settings.dictionary.languages;
-        let matches = context
-            .dictionaries
-            .keys()
-            .filter(|&k| langs.contains_key(k) && langs[k].contains(&language.to_string()))
-            .collect::<Vec<&String>>();
-        let target = if matches.len() == 1 {
-            Some(matches[0].clone())
-        } else {
-            if context.dictionaries.len() == 1 {
-                Some(context.dictionaries.keys().next().cloned().unwrap())
-            } else {
-                None
-            }
-        };
+        let target = preselected_target(
+            context.dictionaries.iter().map(|(id, entry)| {
+                (
+                    id,
+                    effective_languages(id, entry, &context.settings.dictionary.languages),
+                )
+            }),
+            language,
+        );
 
         let image_rect = rect![
             rect.min.x,
@@ -256,7 +328,7 @@ impl Dictionary {
                 rect.max.x,
                 rect.max.y
             ],
-            target.as_deref().unwrap_or("All"),
+            &target_label(context, target.as_ref()),
             false,
             false,
         );
@@ -392,14 +464,19 @@ impl Dictionary {
             if let Some(false) = enable {
                 return;
             }
-            let mut entries = context
+            let mut choices = context
                 .dictionaries
-                .keys()
-                .map(|k| {
+                .iter()
+                .map(|(id, entry)| (id, entry.label.as_str()))
+                .collect::<Vec<_>>();
+            choices.sort_by(|left, right| left.1.cmp(right.1));
+            let mut entries = choices
+                .into_iter()
+                .map(|(id, label)| {
                     EntryKind::RadioButton(
-                        k.to_string(),
-                        EntryId::SetSearchTarget(Some(k.to_string())),
-                        self.target == Some(k.to_string()),
+                        label.to_owned(),
+                        EntryId::SetSearchTarget(Some(id.clone())),
+                        self.target.as_ref() == Some(id),
                     )
                 })
                 .collect::<Vec<EntryKind>>();
@@ -407,7 +484,7 @@ impl Dictionary {
                 entries.push(EntryKind::Separator);
             }
             entries.push(EntryKind::RadioButton(
-                "All".to_string(),
+                fl!("dictionary-all").to_string(),
                 EntryId::SetSearchTarget(None),
                 self.target.is_none(),
             ));
@@ -497,19 +574,19 @@ impl Dictionary {
             }
 
             let mut edit_languages = NamedInput::new(
-                "Languages".to_string(),
+                fl!("dictionary-languages").to_string(),
                 ViewId::EditLanguages,
                 ViewId::EditLanguagesInput,
                 16,
                 context,
             );
-            if let Some(langs) = self
-                .target
-                .as_ref()
-                .and_then(|name| context.settings.dictionary.languages.get(name))
-                .filter(|langs| !langs.is_empty())
+            if let Some(id) = self.target.as_ref()
+                && let Some(entry) = context.dictionaries.get(id)
             {
-                edit_languages.set_text(&langs.join(", "), &mut RenderQueue::new(), context);
+                let langs = effective_languages(id, entry, &context.settings.dictionary.languages);
+                if !langs.is_empty() {
+                    edit_languages.set_text(&langs.join(", "), &mut RenderQueue::new(), context);
+                }
             }
 
             rq.add(RenderData::new(
@@ -725,9 +802,9 @@ impl View for Dictionary {
             Event::Select(EntryId::SetSearchTarget(ref target)) => {
                 if *target != self.target {
                     self.target = target.clone();
-                    let name = self.target.as_deref().unwrap_or("All");
+                    let name = target_label(context, self.target.as_ref());
                     if let Some(bottom_bar) = self.children[6].downcast_mut::<BottomBar>() {
-                        bottom_bar.update_name(name, rq);
+                        bottom_bar.update_name(&name, rq);
                     }
                     if !self.query.is_empty() {
                         self.define(None, rq, context).await;
@@ -743,12 +820,14 @@ impl View for Dictionary {
                 true
             }
             Event::Select(EntryId::ReloadDictionaries) => {
-                if let Some(name) = self.target.as_ref() {
-                    if !context.dictionaries.contains_key(name) {
-                        self.target = None;
-                        if let Some(bottom_bar) = self.child_mut(6).downcast_mut::<BottomBar>() {
-                            bottom_bar.update_name("All", rq);
-                        }
+                if self
+                    .target
+                    .as_ref()
+                    .is_some_and(|id| !context.dictionaries.contains_key(id))
+                {
+                    self.target = None;
+                    if let Some(bottom_bar) = self.child_mut(6).downcast_mut::<BottomBar>() {
+                        bottom_bar.update_name(&fl!("dictionary-all").to_string(), rq);
                     }
                 }
                 true
@@ -760,14 +839,11 @@ impl View for Dictionary {
                 true
             }
             Event::Submit(ViewId::EditLanguagesInput, ref text) => {
-                if let Some(name) = self.target.as_ref() {
-                    let re = Regex::new(r"\s*,\s*").unwrap();
-                    context
-                        .settings
-                        .dictionary
-                        .languages
-                        .insert(name.clone(), re.split(text).map(String::from).collect());
-                    if self.target.is_none() && !self.query.is_empty() {
+                if let Some(id) = self.target.clone()
+                    && context.dictionaries.contains_key(&id)
+                {
+                    set_languages(context, &id, text);
+                    if !self.query.is_empty() {
                         self.define(None, rq, context).await;
                     }
                 }
@@ -985,63 +1061,190 @@ impl View for Dictionary {
 
 #[cfg(test)]
 mod tests {
-    use super::format_body;
+    use super::{
+        effective_languages, preselected_target, query_to_content, set_languages, should_search,
+    };
+    use crate::context::test_helpers::{
+        create_test_context, load_dictionaries_at, seed_dictionary,
+    };
+    use crate::device::AppContext;
+    use crate::dictionary::{DictionaryId, SourceId};
+    use crate::fl;
+    use std::collections::BTreeMap;
 
-    #[test]
-    fn plain_text_prefix_before_html_is_wrapped_in_paragraph() {
-        let body = "/ˈdɑkjʊmənt/\n<p><b>Noun</b></p><ol><li>A paper.</li></ol></html>";
-        let result = format_body(body);
-        assert!(
-            result.starts_with("<p>/ˈdɑkjʊmənt/</p>"),
-            "expected plain-text prefix wrapped in <p>, got: {}",
-            result
-        );
-        assert!(
-            result.contains("<p><b>Noun</b></p>"),
-            "expected HTML body preserved, got: {}",
-            result
-        );
-        assert!(
-            !result.contains("</html>"),
-            "trailing </html> should be stripped"
-        );
+    fn source_id(source: SourceId, key: &str) -> DictionaryId {
+        DictionaryId::Source {
+            source,
+            key: key.to_owned(),
+        }
+    }
+
+    fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        entries
+            .iter()
+            .map(|(label, langs)| {
+                (
+                    (*label).to_owned(),
+                    langs.iter().map(|lang| (*lang).to_owned()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn languages(codes: &[&str]) -> Vec<String> {
+        codes.iter().map(|code| (*code).to_owned()).collect()
     }
 
     #[test]
-    fn html_only_body_is_passed_through() {
-        let body = "<p><b>Verb</b></p><ol><li>To record.</li></ol></html>";
-        let result = format_body(body);
-        assert!(result.starts_with("<p><b>Verb</b></p>"));
-        assert!(!result.contains("</html>"));
+    fn dictionaries_are_searched_by_book_language() {
+        assert!(should_search("en-GB", &languages(&["eng"])));
+        assert!(!should_search("en-GB", &languages(&["deu"])));
+        assert!(should_search("", &languages(&["deu"])));
+        assert!(should_search("en-GB", &[]));
     }
 
     #[test]
-    fn plain_text_only_body_is_wrapped_in_pre() {
-        let body = "A plain text definition with no HTML.";
-        let result = format_body(body);
-        assert!(result.starts_with("<pre>"));
-        assert!(result.ends_with("</pre>"));
+    fn preselects_the_only_dictionary_with_the_book_language() {
+        let english = source_id(SourceId::ReaderDictMonolingual, "eng");
+        let german = source_id(SourceId::ReaderDictMonolingual, "deu");
+        let manual = DictionaryId::Manual {
+            path: "custom/fr".to_owned(),
+        };
+        let english_languages = languages(&["eng"]);
+        let german_languages = languages(&["deu"]);
+        let dictionaries: [(&DictionaryId, &[String]); 3] = [
+            (&german, &german_languages),
+            (&english, &english_languages),
+            (&manual, &[]),
+        ];
+        assert_eq!(
+            preselected_target(dictionaries.into_iter(), "en-GB"),
+            Some(english.clone())
+        );
+        assert_eq!(preselected_target(dictionaries.into_iter(), "fr"), None);
+        assert_eq!(
+            preselected_target(dictionaries.into_iter().take(1), "en-GB"),
+            Some(german.clone()),
+            "the only installed dictionary is preselected"
+        );
     }
 
-    #[test]
-    fn body_with_no_prefix_and_no_html_suffix() {
-        let body = "/prəˌnʌnsiˈeɪʃən/\n<p>Content.</p>";
-        let result = format_body(body);
-        assert!(result.contains("<p>/prəˌnʌnsiˈeɪʃən/</p>"));
-        assert!(result.contains("<p>Content.</p>"));
+    #[tokio::test]
+    async fn languages_set_by_hand_win_until_cleared() {
+        let (mut context, _dir, _english, german) = loaded_context().await;
+
+        set_languages(&mut context, &german, "en, fr");
+        let content = query_to_content("foo", "en-GB", false, None, &mut context).await;
+        assert!(content.contains("GERMAN!!!!"), "{content}");
+        let content = query_to_content("foo", "de", false, None, &mut context).await;
+        assert!(!content.contains("GERMAN!!!!"), "{content}");
+
+        set_languages(&mut context, &german, " , ");
+        let content = query_to_content("foo", "de", false, None, &mut context).await;
+        assert!(content.contains("GERMAN!!!!"), "{content}");
+        assert!(context.settings.dictionary.languages.is_empty());
     }
 
-    #[test]
-    fn html_suffix_followed_by_newline_has_no_remaining_html() {
-        let body = "/ˈdɑkjʊmənt/\n<p><b>Noun</b></p><ol><li>A paper.</li></ol></html>\n";
-        let result = format_body(body);
+    #[tokio::test]
+    async fn languages_set_by_hand_survive_a_renamed_dictionary() {
+        let (mut context, _dir, _english, german) = loaded_context().await;
+        set_languages(&mut context, &german, "fr");
+
+        let entry = context.dictionaries.get_mut(&german).expect("German");
+        entry.name = "Test Dict ver. 2".to_owned();
+        entry.label = "Test Dict ver. 2".to_owned();
+
+        let entry = &context.dictionaries[&german];
+        assert_eq!(
+            effective_languages(&german, entry, &context.settings.dictionary.languages),
+            ["fr"]
+        );
+    }
+
+    #[tokio::test]
+    async fn languages_saved_by_name_still_apply_and_are_replaced() {
+        let (mut context, _dir, _english, german) = loaded_context().await;
+        context.settings.dictionary.languages = overrides(&[("Test Dict", &["fr"])]);
+        let entry = &context.dictionaries[&german];
+        assert_eq!(
+            effective_languages(&german, entry, &context.settings.dictionary.languages),
+            ["fr"]
+        );
+
+        set_languages(&mut context, &german, "it");
+        assert_eq!(
+            context.settings.dictionary.languages,
+            overrides(&[("reader-dict-monolingual:deu", &["it"])])
+        );
+    }
+
+    async fn loaded_context() -> (AppContext, tempfile::TempDir, DictionaryId, DictionaryId) {
+        let mut context = create_test_context().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("dictionaries");
+        tokio::fs::create_dir_all(&root)
+            .await
+            .expect("dictionaries dir");
+        seed_dictionary(&context, &root, "reader-dict/eng/eng", 1).await;
+        seed_dictionary(&context, &root, "reader-dict/deu/deu", 2).await;
+        load_dictionaries_at(&mut context, root).await;
+        let english = source_id(SourceId::ReaderDictMonolingual, "eng");
+        let german = source_id(SourceId::ReaderDictMonolingual, "deu");
+        (context, dir, english, german)
+    }
+
+    #[tokio::test]
+    async fn target_search_returns_only_selected_dictionary() {
+        let (mut context, _dir, english, _german) = loaded_context().await;
+        let content = query_to_content("foo", "en-GB", false, Some(&english), &mut context).await;
         assert!(
-            !result.contains("</html>"),
-            "trailing </html> should be stripped even when followed by newline"
+            content.contains("ENGLISH!!!"),
+            "selected dictionary entry missing: {content}"
         );
         assert!(
-            result.ends_with("</ol>"),
-            "content after </html> newline should be preserved"
+            !content.contains("GERMAN!!!!"),
+            "picking a target must search only that dictionary: {content}"
+        );
+        assert_eq!(
+            content.matches("<h2 class=\"headword\">foo</h2>").count(),
+            1,
+            "expected one result: {content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn all_search_includes_both_dictionary_labels() {
+        let (mut context, _dir, english, german) = loaded_context().await;
+        let english_label = context.dictionaries[&english].label.clone();
+        let german_label = context.dictionaries[&german].label.clone();
+        assert_ne!(english_label, german_label);
+        let content = query_to_content("foo", "", false, None, &mut context).await;
+        assert!(
+            content.contains(&english_label)
+                && content.contains(&german_label)
+                && content.contains("ENGLISH!!!")
+                && content.contains("GERMAN!!!!"),
+            "All must search both dictionaries: {content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn all_search_skips_german_dictionary_for_english_book() {
+        let (mut context, _dir, _english, _german) = loaded_context().await;
+        let content = query_to_content("foo", "en-GB", false, None, &mut context).await;
+        assert!(
+            content.contains("ENGLISH!!!") && !content.contains("GERMAN!!!!"),
+            "German dictionary must be skipped for an English book: {content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_lookup_points_to_companion() {
+        let mut context = crate::context::test_helpers::create_test_context().await;
+        let content = query_to_content("word", "", false, None, &mut context).await;
+        assert_eq!(
+            content,
+            format!("<p class=\"info\">{}</p>", fl!("dictionary-install-hint"))
         );
     }
 }

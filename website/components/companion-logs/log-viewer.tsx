@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import type { LogFile, LogSummary } from "@/lib/companion";
 import { describeLogLine, formatBytes } from "@/lib/companion-logs";
+import { ScrollArea } from "@/components/scroll-area";
 import type { CompanionLogsApi } from "./api";
 import { JsonLine, LogLineSummary } from "./json-line";
 import { LogFilterBar } from "./log-filter-bar";
@@ -179,7 +180,7 @@ export function LogViewer({
         </Text>
       ) : null}
       {error ? <Text variant="secondary">{error}</Text> : null}
-      <div
+      <ScrollArea
         ref={scrollRef}
         onScroll={list.loadOlderAtTop}
         onPointerDown={selection.onListPointerDown}
@@ -187,8 +188,8 @@ export function LogViewer({
         onPointerUp={selection.onListPointerUp}
         onPointerCancel={selection.onListPointerCancel}
         aria-busy={busy !== null}
-        style={{ overflowAnchor: "none" }}
-        className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-kumo-line bg-kumo-base font-mono text-xs"
+        className="flex-1 overflow-hidden rounded-xl border border-kumo-line bg-kumo-base font-mono text-xs [overflow-anchor:none]"
+        edge="inside"
       >
         <div
           style={{
@@ -289,7 +290,7 @@ export function LogViewer({
             );
           })}
         </div>
-      </div>
+      </ScrollArea>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"

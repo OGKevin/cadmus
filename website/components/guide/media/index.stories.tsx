@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
-import { inDialog } from "@/lib/story-test";
+import { inDialog, settle } from "@/lib/story-test";
 import { MermaidDiagram } from "../mermaid.tsx";
 import { DOC_MEDIA_ATTRIBUTE, DOC_MEDIA_IMAGE } from "./markers.ts";
 import { DocZoomImage } from "./doc-image.tsx";
@@ -74,6 +74,7 @@ export const ImageZoomAndPan: Story = {
       await canvas.findByRole("button", { name: IMAGE_NAME }),
     );
     const dialog = await inDialog();
+    await settle();
     const image = await imageContent("Example screenshot");
     const initialWidth = Number.parseFloat(image.style.width);
 
