@@ -769,26 +769,26 @@ impl SortMethod {
         )
     }
 
-    pub fn label(&self) -> &str {
+    pub fn label(&self) -> String {
         match *self {
-            SortMethod::Opened => "Date Opened",
-            SortMethod::Added => "Date Added",
-            SortMethod::Status => "Status",
-            SortMethod::Progress => "Progress",
-            SortMethod::Author => "Author",
-            SortMethod::Title => "Title",
-            SortMethod::Year => "Year",
-            SortMethod::Series => "Series",
-            SortMethod::Size => "File Size",
-            SortMethod::Kind => "File Type",
-            SortMethod::Pages => "Pages Count",
-            SortMethod::FileName => "File Name",
-            SortMethod::FilePath => "File Path",
+            SortMethod::Opened => crate::fl!("sort-method-opened"),
+            SortMethod::Added => crate::fl!("sort-method-added"),
+            SortMethod::Status => crate::fl!("sort-method-status"),
+            SortMethod::Progress => crate::fl!("sort-method-progress"),
+            SortMethod::Author => crate::fl!("sort-method-author"),
+            SortMethod::Title => crate::fl!("sort-method-title"),
+            SortMethod::Year => crate::fl!("sort-method-year"),
+            SortMethod::Series => crate::fl!("sort-method-series"),
+            SortMethod::Size => crate::fl!("sort-method-size"),
+            SortMethod::Kind => crate::fl!("sort-method-kind"),
+            SortMethod::Pages => crate::fl!("sort-method-pages"),
+            SortMethod::FileName => crate::fl!("sort-method-file-name"),
+            SortMethod::FilePath => crate::fl!("sort-method-file-path"),
         }
     }
 
     pub fn title(self) -> String {
-        format!("Sort by: {}", self.label())
+        crate::fl!("sort-by", method = self.label())
     }
 }
 

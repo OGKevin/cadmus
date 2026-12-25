@@ -47,16 +47,18 @@ impl LibraryLabel {
     }
 
     fn text(&self) -> String {
-        let subject = if self.filter {
-            if self.count != 1 { "matches" } else { "match" }
+        if self.filter {
+            crate::fl!(
+                "library-label-matches",
+                name = self.name.as_str(),
+                count = self.count
+            )
         } else {
-            if self.count != 1 { "books" } else { "book" }
-        };
-
-        if self.count == 0 {
-            format!("{} (No {})", self.name, subject)
-        } else {
-            format!("{} ({} {})", self.name, self.count, subject)
+            crate::fl!(
+                "library-label-books",
+                name = self.name.as_str(),
+                count = self.count
+            )
         }
     }
 }
@@ -118,5 +120,50 @@ impl View for LibraryLabel {
 
     fn id(&self) -> Id {
         self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip_isolation(text: &str) -> String {
+        text.chars()
+            .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+            .collect()
+    }
+
+    #[test]
+    fn books_pluralize() {
+        for (count, expected) in [
+            (0, "Name (No books)"),
+            (1, "Name (1 book)"),
+            (12, "Name (12 books)"),
+        ] {
+            let label = LibraryLabel::new(Rectangle::default(), "Name", count, false);
+            let text = label.text();
+            assert_eq!(
+                text,
+                crate::fl!("library-label-books", name = "Name", count = count)
+            );
+            assert_eq!(strip_isolation(&text), expected);
+        }
+    }
+
+    #[test]
+    fn matches_pluralize() {
+        for (count, expected) in [
+            (0, "Name (No matches)"),
+            (1, "Name (1 match)"),
+            (3, "Name (3 matches)"),
+        ] {
+            let label = LibraryLabel::new(Rectangle::default(), "Name", count, true);
+            let text = label.text();
+            assert_eq!(
+                text,
+                crate::fl!("library-label-matches", name = "Name", count = count)
+            );
+            assert_eq!(strip_isolation(&text), expected);
+        }
     }
 }

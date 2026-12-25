@@ -1193,68 +1193,68 @@ impl Home {
             }
             let entries = vec![
                 EntryKind::RadioButton(
-                    "Date Opened".to_string(),
+                    SortMethod::Opened.label(),
                     EntryId::Sort(SortMethod::Opened),
                     self.sort_method == SortMethod::Opened,
                 ),
                 EntryKind::RadioButton(
-                    "Date Added".to_string(),
+                    SortMethod::Added.label(),
                     EntryId::Sort(SortMethod::Added),
                     self.sort_method == SortMethod::Added,
                 ),
                 EntryKind::RadioButton(
-                    "Status".to_string(),
+                    SortMethod::Status.label(),
                     EntryId::Sort(SortMethod::Status),
                     self.sort_method == SortMethod::Status,
                 ),
                 EntryKind::RadioButton(
-                    "Progress".to_string(),
+                    SortMethod::Progress.label(),
                     EntryId::Sort(SortMethod::Progress),
                     self.sort_method == SortMethod::Progress,
                 ),
                 EntryKind::RadioButton(
-                    "Author".to_string(),
+                    SortMethod::Author.label(),
                     EntryId::Sort(SortMethod::Author),
                     self.sort_method == SortMethod::Author,
                 ),
                 EntryKind::RadioButton(
-                    "Title".to_string(),
+                    SortMethod::Title.label(),
                     EntryId::Sort(SortMethod::Title),
                     self.sort_method == SortMethod::Title,
                 ),
                 EntryKind::RadioButton(
-                    "Year".to_string(),
+                    SortMethod::Year.label(),
                     EntryId::Sort(SortMethod::Year),
                     self.sort_method == SortMethod::Year,
                 ),
                 EntryKind::RadioButton(
-                    "Series".to_string(),
+                    SortMethod::Series.label(),
                     EntryId::Sort(SortMethod::Series),
                     self.sort_method == SortMethod::Series,
                 ),
                 EntryKind::RadioButton(
-                    "File Size".to_string(),
+                    SortMethod::Size.label(),
                     EntryId::Sort(SortMethod::Size),
                     self.sort_method == SortMethod::Size,
                 ),
                 EntryKind::RadioButton(
-                    "File Type".to_string(),
+                    SortMethod::Kind.label(),
                     EntryId::Sort(SortMethod::Kind),
                     self.sort_method == SortMethod::Kind,
                 ),
                 EntryKind::RadioButton(
-                    "File Name".to_string(),
+                    SortMethod::FileName.label(),
                     EntryId::Sort(SortMethod::FileName),
                     self.sort_method == SortMethod::FileName,
                 ),
                 EntryKind::RadioButton(
-                    "File Path".to_string(),
+                    SortMethod::FilePath.label(),
                     EntryId::Sort(SortMethod::FilePath),
                     self.sort_method == SortMethod::FilePath,
                 ),
                 EntryKind::Separator,
                 EntryKind::CheckBox(
-                    "Reverse Order".to_string(),
+                    crate::fl!("sort-reverse-order"),
                     EntryId::ReverseOrder,
                     self.reverse_order,
                 ),
