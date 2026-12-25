@@ -894,13 +894,13 @@ pub fn sort_year(i1: &Info, i2: &Info) -> Ordering {
 }
 
 pub fn sort_series(i1: &Info, i2: &Info) -> Ordering {
-    i1.series.cmp(&i2.series).then_with(|| {
-        i1.number
-            .parse::<usize>()
-            .ok()
-            .zip(i2.number.parse::<usize>().ok())
-            .map_or_else(|| i1.number.cmp(&i2.number), |(a, b)| a.cmp(&b))
-    })
+    cmp_series((&i1.series, &i1.number), (&i2.series, &i2.number))
+}
+
+pub(crate) fn cmp_series(left: (&str, &str), right: (&str, &str)) -> Ordering {
+    left.0
+        .cmp(right.0)
+        .then_with(|| natural_cmp(left.1, right.1))
 }
 
 pub fn sort_filename(i1: &Info, i2: &Info) -> Ordering {
@@ -925,11 +925,10 @@ pub fn sort_filepath(i1: &Info, i2: &Info) -> Ordering {
 /// Each string is split into alternating runs of numeric and non-numeric
 /// characters. A numeric token is an integer optionally followed by a decimal
 /// part (`.<digits>`), so `"4.5"` is treated as a single number rather than
-/// the three segments `4`, `.`, `5`. Numeric tokens are compared as `f64`
-/// values, which means leading zeros are ignored ("01" == "1") and fractional
-/// parts are respected ("4" < "4.5" < "5"). Non-numeric runs are compared
-/// lexicographically. When one run is numeric and the other is text, the
-/// numeric segment sorts first.
+/// the three segments `4`, `.`, `5`. Numeric tokens compare exactly by value,
+/// ignoring leading integer zeros and trailing fractional zeros. A sign is
+/// recognized only when the entire string is a number, so `Part-2` still sorts
+/// before `Part-10`. Text runs compare lexicographically and sort after numbers.
 ///
 /// # Examples
 ///
@@ -953,8 +952,18 @@ pub fn sort_filepath(i1: &Info, i2: &Info) -> Ordering {
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(ret(level=tracing::Level::TRACE)))]
 pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut a_rest = a;
-    let mut b_rest = b;
+    if a.is_empty() || b.is_empty() {
+        return a.cmp(b);
+    }
+
+    let (a_negative, mut a_rest) = sign_and_magnitude(a);
+    let (b_negative, mut b_rest) = sign_and_magnitude(b);
+    match (a_negative, b_negative) {
+        (true, false) => return Ordering::Less,
+        (false, true) => return Ordering::Greater,
+        (true, true) => return cmp_numeric_tokens(b_rest, a_rest),
+        (false, false) => {}
+    }
 
     loop {
         if a_rest.is_empty() && b_rest.is_empty() {
@@ -974,9 +983,7 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
             (true, true) => {
                 let a_num_len = numeric_token_len(a_rest);
                 let b_num_len = numeric_token_len(b_rest);
-                let a_num: f64 = a_rest[..a_num_len].parse().unwrap_or(f64::MAX);
-                let b_num: f64 = b_rest[..b_num_len].parse().unwrap_or(f64::MAX);
-                let ord = a_num.partial_cmp(&b_num).unwrap_or(Ordering::Equal);
+                let ord = cmp_numeric_tokens(&a_rest[..a_num_len], &b_rest[..b_num_len]);
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -1001,6 +1008,29 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
             (false, true) => return Ordering::Greater,
         }
     }
+}
+
+fn sign_and_magnitude(value: &str) -> (bool, &str) {
+    if let Some(magnitude) = value.strip_prefix(['+', '-'])
+        && magnitude.starts_with(|c: char| c.is_ascii_digit())
+        && numeric_token_len(magnitude) == magnitude.len()
+    {
+        let nonzero = magnitude.bytes().any(|b| matches!(b, b'1'..=b'9'));
+        (value.starts_with('-') && nonzero, magnitude)
+    } else {
+        (false, value)
+    }
+}
+
+fn cmp_numeric_tokens(left: &str, right: &str) -> Ordering {
+    let (li, lf) = left.split_once('.').unwrap_or((left, ""));
+    let (ri, rf) = right.split_once('.').unwrap_or((right, ""));
+    let li = li.trim_start_matches('0');
+    let ri = ri.trim_start_matches('0');
+    li.len()
+        .cmp(&ri.len())
+        .then_with(|| li.cmp(ri))
+        .then_with(|| lf.trim_end_matches('0').cmp(rf.trim_end_matches('0')))
 }
 
 /// Returns the byte length of a numeric token starting at the beginning of
@@ -1276,6 +1306,70 @@ mod tests {
     }
 
     #[test]
+    fn natural_cmp_orders_signed_decimals_and_precise_integers() {
+        let sorted = [
+            "",
+            "-10.0",
+            "-2",
+            "-0.5",
+            "-0",
+            "+0.5",
+            "2",
+            "2a",
+            "10",
+            "15.0",
+            "9007199254740992",
+            "9007199254740993",
+            "-2a",
+            "-10a",
+            "extra 2",
+            "extra 10",
+        ];
+        for (i, a) in sorted.into_iter().enumerate() {
+            for b in &sorted[i + 1..] {
+                assert_eq!(natural_cmp(a, b), Ordering::Less, "{a} before {b}");
+                assert_eq!(natural_cmp(b, a), Ordering::Greater, "{b} after {a}");
+            }
+        }
+        assert_eq!(natural_cmp("-0.0", "0"), Ordering::Equal);
+        assert_eq!(natural_cmp("+002.50", "2.500"), Ordering::Equal);
+    }
+
+    #[test]
+    fn natural_cmp_is_transitive_on_mixed_values() {
+        let values = [
+            "",
+            "-10",
+            "-2.0",
+            "-0",
+            "00.0",
+            "+1",
+            "1.10",
+            "1.5",
+            "1.50",
+            "2a",
+            "Part-2",
+            "Part-10",
+            "9007199254740992",
+            "9007199254740993",
+            "Vol 9007199254740992",
+            "Vol 9007199254740993",
+        ];
+        for a in values {
+            for b in values {
+                for c in values {
+                    if natural_cmp(a, b).is_le() && natural_cmp(b, c).is_le() {
+                        assert!(natural_cmp(a, c).is_le(), "{a:?} <= {b:?} <= {c:?}");
+                    }
+                }
+            }
+        }
+        assert!(natural_cmp("Part-2", "Part-10").is_lt());
+        assert!(natural_cmp("1.10", "1.5").is_lt());
+        assert!(natural_cmp("Vol 9007199254740992", "Vol 9007199254740993").is_lt());
+    }
+
+    #[test]
     fn natural_cmp_pure_numbers() {
         assert_eq!(natural_cmp("9", "10"), Ordering::Less);
         assert_eq!(natural_cmp("10", "9"), Ordering::Greater);
@@ -1447,5 +1541,14 @@ mod tests {
         let ib = make_info("Banana", "b.epub");
         assert_eq!(sort_title(&ia, &ib), Ordering::Less);
         assert_eq!(sort_title(&ib, &ia), Ordering::Greater);
+    }
+
+    #[test]
+    fn sorters_preserve_natural_order_of_hyphenated_labels() {
+        let a = make_info("Part-2", "Books/Part-2.epub");
+        let b = make_info("Part-10", "Books/Part-10.epub");
+        assert!(sort_title(&a, &b).is_lt());
+        assert!(sort_filename(&a, &b).is_lt());
+        assert!(sort_filepath(&a, &b).is_lt());
     }
 }

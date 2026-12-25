@@ -9,6 +9,7 @@
 //! |---|---|
 //! | [`import_legacy_filesystem_data::MIGRATION_ID`] | `v1_import_legacy_filesystem_data` |
 //! | [`rehash_fingerprints::MIGRATION_ID`] | `v2_rehash_fingerprints` |
+//! | [`recompute_sort_ranks::MIGRATION_ID`] | `v3_recompute_sort_ranks` |
 
 use crate::db::types::OptionalUuid7;
 use crate::db::types::UnixTimestamp;
@@ -17,6 +18,7 @@ use crate::document::SimpleTocEntry;
 use crate::helpers::{Fingerprint, Fp};
 #[cfg(not(feature = "test"))]
 use crate::library::THUMBNAIL_PREVIEWS_DIRNAME;
+use crate::library::db::Db;
 use crate::library::db::conversion::{
     encode_location, extract_authors, info_to_book_row, reader_info_to_reading_state_row,
     rows_to_toc_entries,
@@ -163,6 +165,28 @@ crate::migration!(
         canonicalize_legacy_fingerprints(pool, &books).await?;
 
         Ok(())
+    }
+);
+
+crate::migration!(
+    /// Recomputes the stored sort ranks of every library.
+    ///
+    /// Series volumes used to be ranked as text unless they were whole numbers, so
+    /// `10.0` came before `2.0`. Only the database is read, so libraries on storage
+    /// that is not mounted are covered too. The migration is idempotent. If a library
+    /// fails, the others are still handled and the first error is returned, so the
+    /// migration is retried at the next startup.
+    "v3_recompute_sort_ranks",
+    async fn recompute_sort_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
+        let db = Db::from_pool(ctx.pool);
+        let mut first_error = None;
+        for library_id in db.library_ids().await? {
+            if let Err(e) = db.compute_sort_keys(library_id).await {
+                error!(library_id, error = %e, "failed to recompute sort ranks");
+                first_error.get_or_insert(e);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 );
 
