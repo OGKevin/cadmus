@@ -4742,14 +4742,35 @@ mod tests {
         );
     }
 
+    async fn run_pending_migrations(db: &Database) {
+        db.migration_runner()
+            .run_all(
+                &crate::device::test_device::TestDevice::new(),
+                &mut crate::settings::Settings::default(),
+                &crate::encryption::Encryption::development(),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn assert_series_order(libdb: &Db, id: i64, expected: [&str; 3]) {
+        let (books, _) = libdb
+            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
+            .await
+            .unwrap();
+        let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
+        assert_eq!(numbers, expected);
+        assert!(books.iter().all(|book| book.reader.is_some()));
+    }
+
     #[tokio::test]
-    async fn sort_rank_migration_reorders_every_library_and_keeps_reading_states() {
+    async fn sort_rank_migration_continues_past_a_failed_library_and_retries_it() {
         let (db, libdb) = create_test_db().await;
         let mut libraries = Vec::new();
         let mut seed = 1;
         for path in ["/unmounted/a", "/unmounted/b"] {
             let id = register_test_library(&libdb, path, path).await;
-            for (number, rank) in [("10.0", Some(1000)), ("1.0", Some(2000)), ("2.0", None)] {
+            for (number, rank) in [("10.0", 1000), ("1.0", 2000), ("2.0", 3000)] {
                 let name = format!("{number}.epub");
                 let fp = Fp::from_u64(seed);
                 seed += 1;
@@ -4761,34 +4782,36 @@ mod tests {
                     .save_reading_state(fp, &unfinished_state_opened_at(timestamp(1)))
                     .await
                     .unwrap();
-                set_test_series_rank(&libdb, id, fp, rank).await;
+                set_test_series_rank(&libdb, id, fp, Some(rank)).await;
             }
             libraries.push(id);
         }
+        let [failing, healthy] = libraries[..] else {
+            unreachable!("two libraries were registered")
+        };
 
         let migration = crate::library::migrations::recompute_sort_ranks::MIGRATION_ID;
         sqlx::query!("DELETE FROM _cadmus_migrations WHERE id = ?", migration)
             .execute(&libdb.pool)
             .await
             .unwrap();
-        db.migration_runner()
-            .run_all(
-                &crate::device::test_device::TestDevice::new(),
-                &mut crate::settings::Settings::default(),
-                &crate::encryption::Encryption::development(),
-            )
+        sqlx::query(AssertSqlSafe(format!(
+            "CREATE TRIGGER reject_ranks BEFORE UPDATE ON library_books \
+             WHEN NEW.library_id = {failing} BEGIN SELECT RAISE(ABORT, 'rejected'); END"
+        )))
+        .execute(&libdb.pool)
+        .await
+        .unwrap();
+        run_pending_migrations(&db).await;
+        assert_series_order(&libdb, failing, ["10.0", "1.0", "2.0"]).await;
+        assert_series_order(&libdb, healthy, ["1.0", "2.0", "10.0"]).await;
+
+        sqlx::query("DROP TRIGGER reject_ranks")
+            .execute(&libdb.pool)
             .await
             .unwrap();
-
-        for id in libraries {
-            let (books, _) = libdb
-                .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
-                .await
-                .unwrap();
-            let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
-            assert_eq!(numbers, ["1.0", "2.0", "10.0"]);
-            assert!(books.iter().all(|book| book.reader.is_some()));
-        }
+        run_pending_migrations(&db).await;
+        assert_series_order(&libdb, failing, ["1.0", "2.0", "10.0"]).await;
     }
 
     /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book

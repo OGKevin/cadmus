@@ -173,14 +173,20 @@ crate::migration!(
     ///
     /// Series volumes used to be ranked as text unless they were whole numbers, so
     /// `10.0` came before `2.0`. Only the database is read, so libraries on storage
-    /// that is not mounted are covered too. The migration is idempotent.
+    /// that is not mounted are covered too. The migration is idempotent. If a library
+    /// fails, the others are still handled and the first error is returned, so the
+    /// migration is retried at the next startup.
     "v3_recompute_sort_ranks",
     async fn recompute_sort_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
         let db = Db::from_pool(ctx.pool);
+        let mut first_error = None;
         for library_id in db.library_ids().await? {
-            db.compute_sort_keys(library_id).await?;
+            if let Err(e) = db.compute_sort_keys(library_id).await {
+                error!(library_id, error = %e, "failed to recompute sort ranks");
+                first_error.get_or_insert(e);
+            }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 );
 
