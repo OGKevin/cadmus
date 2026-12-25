@@ -32,29 +32,34 @@ pub fn is_complete(fonts_dir: &Path) -> bool {
     FILES.iter().all(|name| fonts_dir.join(name).exists())
 }
 
-pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
-    if is_complete(fonts_dir) {
+pub async fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
+    let fonts_path = fonts_dir.to_path_buf();
+    if crate::blocking(move || Ok(is_complete(&fonts_path))).await? {
         return Ok(());
     }
 
     let cache_dir = root.join(format!(".cache/source-code-pro/{SOURCE_CODE_RELEASE}"));
-    let archive = util::ensure_cached_release_asset(&cache_dir, VF_ASSET, || {
+    let archive = util::ensure_cached_release_asset(&cache_dir, VF_ASSET, async || {
         println!("Fetching {VF_ASSET} from {REPO} {SOURCE_CODE_RELEASE}…");
-        github::fetch_release_asset(REPO, SOURCE_CODE_RELEASE, VF_ASSET)
-    })?;
+        github::fetch_release_asset(REPO, SOURCE_CODE_RELEASE, VF_ASSET).await
+    })
+    .await?;
 
+    let dest = fonts_dir.to_path_buf();
     util::extract_cached_archive(
         &archive,
-        || {
-            util::ensure_cached_release_asset(&cache_dir, VF_ASSET, || {
+        async || {
+            util::ensure_cached_release_asset(&cache_dir, VF_ASSET, async || {
                 println!("Re-fetching {VF_ASSET} from {REPO} {SOURCE_CODE_RELEASE}…");
-                github::fetch_release_asset(REPO, SOURCE_CODE_RELEASE, VF_ASSET)
+                github::fetch_release_asset(REPO, SOURCE_CODE_RELEASE, VF_ASSET).await
             })
+            .await
             .map(|_| ())
         },
-        |archive| {
-            fs::extract_zip_entries_flat(archive, fonts_dir, ZIP_ENTRIES)
+        move |archive| {
+            fs::extract_zip_entries_flat(archive, &dest, ZIP_ENTRIES)
                 .context("failed to extract Source Code VF fonts")
         },
     )
+    .await
 }

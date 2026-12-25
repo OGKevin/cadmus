@@ -1,12 +1,13 @@
-//! Reusable HTTP client with pre-configured TLS, timeouts, and user agent.
+//! Reusable HTTP client with timeouts, retries, and caller-chosen TLS trust roots.
 //!
-//! This module provides [`Client`] as the recommended base HTTP client for all
-//! network requests in the application. It is pre-configured with:
+//! This crate provides [`Client`] as a base HTTP client for network requests.
+//! The caller chooses the user agent and trust roots via [`Client::new`]. It
+//! provides:
 //!
-//! - TLS using `webpki-roots` certificates (no system cert store required)
+//! - TLS trusting either bundled `webpki-roots` certificates ([`TrustRoots::Bundled`])
+//!   or the host system's certificate store ([`TrustRoots::System`])
 //! - Connect timeout and total request timeout (see [`CLIENT_CONNECT_TIMEOUT_SECS`]
 //!   / [`CLIENT_TIMEOUT_SECS`])
-//! - User agent identifying the application
 //! - Retries for transient failures (connection errors, timeouts, HTTP 408,
 //!   429, and 5xx): three attempts, starting at 1s, doubling, no jitter;
 //!   `Retry-After` on successful responses is honoured (capped)
@@ -21,10 +22,10 @@
 //! # Example
 //!
 //! ```no_run
-//! use cadmus_core::http::Client;
+//! use cadmus_http::{Client, TrustRoots};
 //!
 //! async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = Client::new()?;
+//!     let client = Client::new("my-app/1.0", TrustRoots::System)?;
 //!     client.get("https://example.com").send().await?;
 //!     Ok(())
 //! }
@@ -33,8 +34,10 @@
 mod cancel;
 mod retry;
 
+use http::{HeaderMap, HeaderValue, header};
 use reqwest::Client as ReqwestClient;
-use reqwest_middleware::{ClientWithMiddleware, RequestBuilder};
+use reqwest_middleware::ClientWithMiddleware;
+pub use reqwest_middleware::RequestBuilder;
 use rustls::RootCertStore;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -47,7 +50,14 @@ use retry::client_with_retry;
 pub const CLIENT_TIMEOUT_SECS: u64 = 30;
 pub const CLIENT_CONNECT_TIMEOUT_SECS: u64 = 10;
 
-pub(crate) const USER_AGENT: &str = concat!("github.com/OGKevin/cadmus/", env!("GIT_VERSION"));
+/// Certificates the client trusts for TLS connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustRoots {
+    /// Certificates compiled into the binary. Needed where the system has no store.
+    Bundled,
+    /// Certificates trusted by the host system.
+    System,
+}
 
 #[derive(Error, Debug)]
 pub enum HttpError {
@@ -94,13 +104,12 @@ impl From<reqwest_middleware::Error> for ChunkedDownloadError {
     }
 }
 
-/// Pre-configured HTTP client for making network requests.
+/// HTTP client for making network requests.
 ///
-/// This client should be used as the base for all HTTP requests rather than
-/// constructing raw `reqwest` clients. It comes with:
-/// - TLS using `webpki-roots` certificates (works on Kobo devices without system cert store)
+/// The caller chooses the user agent sent with each request and the trust
+/// roots used for TLS. The client comes with:
 /// - Connect and total request timeouts
-/// - User agent header set
+/// - User agent header set from the value passed to [`Client::new`]
 /// - Transient-failure retries on every request (header/`send()` level), honouring
 ///   `Retry-After` when present
 /// - Request spans when the `tracing` feature is enabled
@@ -108,10 +117,10 @@ impl From<reqwest_middleware::Error> for ChunkedDownloadError {
 /// # Example
 ///
 /// ```no_run
-/// use cadmus_core::http::Client;
+/// use cadmus_http::{Client, TrustRoots};
 ///
 /// async fn example() -> Result<(), Box<dyn std::error::Error>> {
-///     let client = Client::new()?;
+///     let client = Client::new("my-app/1.0", TrustRoots::System)?;
 ///     client.get("https://api.github.com").send().await?;
 ///     Ok(())
 /// }
@@ -122,20 +131,28 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new() -> Result<Self, HttpError> {
-        let root_store = build_root_store();
+    /// Builds a client with the given user agent and TLS trust roots.
+    ///
+    /// Installs the `ring` rustls crypto provider when the process has none.
+    pub fn new(user_agent: &str, roots: TrustRoots) -> Result<Self, HttpError> {
+        install_crypto_provider();
 
-        let tls_config = rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-
-        let raw = ReqwestClient::builder()
-            .use_preconfigured_tls(tls_config)
-            .user_agent(USER_AGENT)
+        let builder = ReqwestClient::builder()
+            .user_agent(user_agent)
             .connect_timeout(Duration::from_secs(CLIENT_CONNECT_TIMEOUT_SECS))
-            .timeout(Duration::from_secs(CLIENT_TIMEOUT_SECS))
-            .build()
-            .map_err(HttpError::Build)?;
+            .timeout(Duration::from_secs(CLIENT_TIMEOUT_SECS));
+
+        let builder = match roots {
+            TrustRoots::Bundled => {
+                let tls_config = rustls::ClientConfig::builder()
+                    .with_root_certificates(build_root_store())
+                    .with_no_client_auth();
+                builder.use_preconfigured_tls(tls_config)
+            }
+            TrustRoots::System => builder,
+        };
+
+        let raw = builder.build().map_err(HttpError::Build)?;
         let client = client_with_retry(raw.clone());
 
         tracing::debug!("HTTP client built successfully");
@@ -154,11 +171,11 @@ impl Client {
         self.client.post(url)
     }
 
-    /// Returns the middleware client used for application requests.
+    /// Returns the middleware client used for requests through this client.
     ///
     /// Includes transient retries and, when the `tracing` feature is enabled,
     /// a span per attempt. The raw client from [`Self::into_reqwest`] does not.
-    pub(crate) fn middleware(&self) -> ClientWithMiddleware {
+    pub fn middleware(&self) -> ClientWithMiddleware {
         self.client.clone()
     }
 
@@ -189,6 +206,10 @@ impl Client {
     /// bytes in flight rather than the whole chunk. A chunk whose body keeps
     /// being interrupted fails after a bounded number of retries.
     ///
+    /// Every range must carry the `ETag` of the first one, so a file replaced on
+    /// the server mid-download fails instead of mixing two versions. Servers that
+    /// send no `ETag` are not checked.
+    ///
     /// `progress_callback` is called after each successful chunk with
     /// `(bytes_downloaded_so_far, total_bytes)`.
     ///
@@ -214,11 +235,11 @@ impl Client {
     /// # Example
     ///
     /// ```no_run
-    /// use cadmus_core::http::Client;
+    /// use cadmus_http::{Client, TrustRoots};
     /// use std::path::PathBuf;
     ///
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = Client::new()?;
+    /// let client = Client::new("my-app/1.0", TrustRoots::System)?;
     /// let dest = PathBuf::from("/tmp/downloaded_file");
     ///
     /// client.download(
@@ -254,7 +275,7 @@ impl Client {
 
         let staging = download_staging_path(dest);
         tracing::debug!(path = ?staging, "Download staging");
-        let mut unpublished = crate::fs::RemovePathOnDrop::file(staging.clone());
+        let mut unpublished = cadmus_fs::RemovePathOnDrop::file(staging.clone());
         let result: Result<(), ChunkedDownloadError> = async {
             let mut file = tokio::fs::File::create(&staging).await?;
             self.download_into(
@@ -392,6 +413,7 @@ impl Client {
 
         let mut downloaded = 0u64;
         let mut chunk_size = INITIAL_CHUNK_SIZE;
+        let mut etag = None;
 
         if total_size > 0 {
             let whole_end = total_size - 1;
@@ -404,6 +426,7 @@ impl Client {
             let whole_chunk = self.stream_chunk(
                 sink,
                 &mut downloaded,
+                &mut etag,
                 whole_end,
                 total_size,
                 url,
@@ -474,6 +497,7 @@ impl Client {
             let adaptive_chunk = self.stream_chunk(
                 sink,
                 &mut downloaded,
+                &mut etag,
                 chunk_end,
                 total_size,
                 url,
@@ -534,7 +558,7 @@ impl Client {
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(
-            skip(self, request_builder, progress_callback, sink, should_cancel),
+            skip(self, request_builder, progress_callback, sink, should_cancel, etag),
             fields(
                 range_start = *downloaded,
                 range_end = chunk_end,
@@ -556,6 +580,7 @@ impl Client {
         &self,
         sink: &mut W,
         downloaded: &mut u64,
+        etag: &mut Option<HeaderValue>,
         chunk_end: u64,
         total_size: u64,
         url: &str,
@@ -636,7 +661,14 @@ impl Client {
                     )));
                 }
 
-                if let Some(header) = response.headers().get(http::header::CONTENT_RANGE) {
+                let same_file = check_same_file(response.headers(), *downloaded, etag);
+                #[cfg(feature = "tracing")]
+                let same_file = same_file.inspect_err(|_| {
+                    record_span_fields(0, 0, "etag_mismatch");
+                });
+                same_file?;
+
+                if let Some(header) = response.headers().get(header::CONTENT_RANGE) {
                     let header = header.to_str().map_err(|_| {
                         ChunkedDownloadError::Failed("invalid Content-Range header".to_owned())
                     })?;
@@ -821,7 +853,11 @@ impl Clone for Client {
     }
 }
 
-pub(crate) fn reqwest_error(error: reqwest_middleware::Error) -> Result<reqwest::Error, String> {
+/// Extracts the underlying [`reqwest::Error`] from a middleware error.
+///
+/// Retry and other middleware wrappers are unwrapped; an error that is not a
+/// `reqwest` error is returned as its message.
+pub fn reqwest_error(error: reqwest_middleware::Error) -> Result<reqwest::Error, String> {
     match error {
         reqwest_middleware::Error::Reqwest(error) => Ok(error),
         reqwest_middleware::Error::Middleware(error) => {
@@ -898,6 +934,38 @@ fn parse_content_range_span(header: &str) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+/// Checks that a range response comes from the same file as the ranges before it.
+///
+/// The response that supplies the first byte sets `etag`. Later responses must
+/// repeat it.
+fn check_same_file(
+    headers: &HeaderMap,
+    downloaded: u64,
+    etag: &mut Option<HeaderValue>,
+) -> Result<(), ChunkedDownloadError> {
+    let current = headers.get(header::ETAG);
+    if downloaded == 0 {
+        *etag = current.cloned();
+        return Ok(());
+    }
+    if etag.is_some() && etag.as_ref() != current {
+        return Err(ChunkedDownloadError::Failed(
+            "the file changed on the server during the download".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Installs the ring rustls crypto provider when the process has none.
+///
+/// Building a rustls client panics without a process-wide provider. An ignored
+/// error means another thread installed one first, which is just as good.
+fn install_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+}
+
 fn build_root_store() -> RootCertStore {
     let mut store = RootCertStore::empty();
     store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -948,6 +1016,62 @@ fn download_staging_path(dest: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEST_USER_AGENT: &str = "cadmus-http-test/1.0";
+
+    fn test_client() -> Client {
+        Client::new(TEST_USER_AGENT, TrustRoots::Bundled).expect("client")
+    }
+
+    #[test]
+    fn both_trust_roots_build_without_prior_provider_setup() {
+        Client::new(TEST_USER_AGENT, TrustRoots::Bundled).expect("bundled client");
+        Client::new(TEST_USER_AGENT, TrustRoots::System).expect("system client");
+    }
+
+    #[tokio::test]
+    async fn client_sends_the_given_user_agent() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let request = read_request_head(&mut stream).await.expect("request head");
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await;
+            let _ = stream.flush().await;
+            request
+        });
+
+        let client = test_client();
+        let url = format!("http://127.0.0.1:{port}/");
+        let response = client.get(&url).send().await.expect("request");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+        let request = server.await.expect("server task");
+        assert_eq!(
+            request_header(&request, "user-agent"),
+            Some(TEST_USER_AGENT)
+        );
+    }
+
+    fn request_header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+        request
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .trim()
+                    .eq_ignore_ascii_case(name)
+                    .then(|| value.trim())
+            })
+    }
 
     #[test]
     fn parse_content_range_span_reads_byte_range() {
@@ -1056,10 +1180,12 @@ mod tests {
     /// restarts the whole chunk on a short body would loop forever, while a
     /// client that resumes from the last byte written finishes. Body bytes are
     /// a function of their absolute offset, so the caller can compare the
-    /// assembled payload. Returns the port, a counter of requests served, and
-    /// the server task.
+    /// assembled payload. `etag` maps the number of requests already served to
+    /// the `ETag` of the next response. Returns the port, a counter of requests
+    /// served, and the server task.
     async fn serve_truncating_ranges(
         total: u64,
+        etag: fn(usize) -> &'static str,
     ) -> (
         u16,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1094,8 +1220,9 @@ mod tests {
                     end.min(start.saturating_add(TRUNCATED_BODY_BYTES - 1)),
                 );
                 let header = format!(
-                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\r\n",
-                    body.len()
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nETag: \"{}\"\r\n\r\n",
+                    body.len(),
+                    etag(served_by_task.load(Ordering::SeqCst))
                 );
                 let _ = stream.write_all(header.as_bytes()).await;
                 let _ = stream.write_all(&body).await;
@@ -1111,8 +1238,7 @@ mod tests {
     async fn chunked_download_resumes_after_a_short_body() {
         use std::sync::atomic::Ordering;
 
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-resume-")
             .tempdir()
@@ -1120,7 +1246,7 @@ mod tests {
         let dest = temp_dir.path().join("artifact.bin");
 
         let total = 64 * 1024u64;
-        let (port, served, server) = serve_truncating_ranges(total).await;
+        let (port, served, server) = serve_truncating_ranges(total, |_| "v1").await;
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let result = client
@@ -1148,10 +1274,41 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn download_fails_when_the_file_changes_between_ranges() {
+        let client = test_client();
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let dest = temp_dir.path().join("artifact.bin");
+
+        let total = 64 * 1024u64;
+        let (port, _served, server) =
+            serve_truncating_ranges(total, |served| if served == 0 { "v1" } else { "v2" }).await;
+        let url = format!("http://127.0.0.1:{port}/artifact.bin");
+
+        let result = client
+            .download(
+                &url,
+                Some(total),
+                &dest,
+                |url| client.get(url),
+                &mut |_, _| {},
+                None,
+            )
+            .await;
+
+        server.abort();
+        let error = result.expect_err("two versions must not be joined");
+        assert!(
+            error.to_string().contains("changed on the server"),
+            "unexpected error: {error}"
+        );
+        assert!(!tokio::fs::try_exists(&dest).await.expect("dest check"));
+        assert!(leftover_partials(temp_dir.path()).is_empty());
+    }
+
     #[tokio::test]
     async fn download_returns_cancelled_before_first_chunk() {
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-cancel-")
             .tempdir()
@@ -1188,11 +1345,10 @@ mod tests {
     async fn chunked_download_to_vec_resumes_after_a_short_body() {
         use std::sync::atomic::Ordering;
 
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
 
         let total = 64 * 1024u64;
-        let (port, served, server) = serve_truncating_ranges(total).await;
+        let (port, served, server) = serve_truncating_ranges(total, |_| "v1").await;
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let bytes = client
@@ -1220,8 +1376,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_to_vec_returns_cancelled_before_first_chunk() {
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let flag = CancelFlag::new();
         flag.request_cancel();
 
@@ -1240,8 +1395,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_returns_cancelled_before_publish() {
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-cancel-publish-")
             .tempdir()
@@ -1276,8 +1430,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_publish_leaves_cancel_flag_uncommitted() {
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-no-commit-")
             .tempdir()
@@ -1309,6 +1462,11 @@ mod tests {
     ///
     /// `DefaultGuard` is not allowed across an await point, so the download is
     /// driven through a synchronous `block_on` while the guard is set.
+    ///
+    /// While only one dispatcher exists, tracing caches a new callsite's interest
+    /// from the thread that reaches it first, so a parallel test without a
+    /// subscriber would disable `stream_chunk` for this one. The second
+    /// dispatcher makes tracing ask every dispatcher instead.
     #[cfg(feature = "tracing")]
     #[test]
     fn download_spans_record_declared_fields() {
@@ -1326,8 +1484,7 @@ mod tests {
             }
         }
 
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-span-fields-")
             .tempdir()
@@ -1339,7 +1496,7 @@ mod tests {
             .enable_all()
             .build()
             .expect("current-thread runtime");
-        let (port, _served, server) = runtime.block_on(serve_truncating_ranges(total));
+        let (port, _served, server) = runtime.block_on(serve_truncating_ranges(total, |_| "v1"));
         let url = format!("http://127.0.0.1:{port}/artifact.bin");
 
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -1354,6 +1511,8 @@ mod tests {
             .with_max_level(tracing::Level::TRACE)
             .finish();
 
+        let _second_dispatcher =
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let guard = tracing::subscriber::set_default(subscriber);
         let result = runtime.block_on(async {
             client
@@ -1392,8 +1551,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use tokio::io::AsyncWriteExt;
 
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-head-")
             .tempdir()
@@ -1461,8 +1619,7 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use tokio::io::AsyncWriteExt;
 
-        crate::crypto::init_crypto_provider();
-        let client = Client::new().expect("client");
+        let client = test_client();
         let temp_dir = tempfile::Builder::new()
             .prefix("cadmus-http-whole-file-")
             .tempdir()

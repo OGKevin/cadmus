@@ -86,7 +86,7 @@
     },
     {
       "title": "Crate Structure",
-      "purpose": "Document the Rust workspace layout: each crate (cadmus-core, cadmus, cadmus-api-proto, emulator, importer, fetcher, xtask, build-deps), their roles, the binaries they produce, and the inter-crate dependency graph. Cover shared workspace dependencies such as rustls and the release-minsized build profile. The build-deps crate is shared between cadmus-core's build.rs and xtask, and owns all thirdparty C/C++ build orchestration (native and Kobo recipes, MuPDF source preparation, mupdf_wrapper compilation). cadmus-api-proto holds the ConnectRPC types, the OpenAPI document generated from the proto/ tree, and the locale proto generated from the `website/messages/*.json` locale list.",
+      "purpose": "Document the Rust workspace layout: each crate (cadmus-core, cadmus, cadmus-api-proto, cadmus-fs, cadmus-http, emulator, importer, fetcher, xtask, build-deps), their roles, the binaries they produce, and the inter-crate dependency graph. Cover shared workspace dependencies such as rustls and the release-minsized build profile. The build-deps crate is shared between cadmus-core's build.rs and xtask, and owns all thirdparty C/C++ build orchestration (native and Kobo recipes, MuPDF source preparation, mupdf_wrapper compilation). cadmus-api-proto holds the ConnectRPC types, the OpenAPI document generated from the proto/ tree, and the locale proto generated from the `website/messages/*.json` locale list. cadmus-fs holds the staging cleanup guards and directory helpers shared by the other crates. cadmus-http holds the HTTP client, retries, cancellation and resumable range downloads.",
       "parent": "Contributor Guide",
       "page_notes": [
         {

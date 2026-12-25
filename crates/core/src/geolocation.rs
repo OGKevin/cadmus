@@ -1,10 +1,9 @@
 use anyhow::Error;
+use cadmus_http::Client as HttpClient;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
-
-use crate::http::Client as HttpClient;
 
 /// Geographic coordinates expressed as latitude and longitude in degrees.
 ///

@@ -28,13 +28,21 @@ pub mod source_code;
 ///
 /// Returns an error if a font submodule is not at its pinned commit or any
 /// source fails to download or extract.
-pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
-    ensure_font_submodules(root).context("failed to initialise font submodules")?;
-    ebook::install(root, fonts_dir)?;
-    libertinus::install(root, fonts_dir)?;
-    noto::install(root, fonts_dir)?;
-    source_code::install(root, fonts_dir)?;
-    google::install(root, fonts_dir)?;
+pub async fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
+    let root_path = root.to_path_buf();
+    crate::blocking(move || {
+        ensure_font_submodules(&root_path).context("failed to initialise font submodules")
+    })
+    .await?;
+    ebook::install(root, fonts_dir).await?;
+    libertinus::install(root, fonts_dir).await?;
+    let root_path = root.to_path_buf();
+    let fonts_path = fonts_dir.to_path_buf();
+    crate::blocking(move || noto::install(&root_path, &fonts_path)).await?;
+    source_code::install(root, fonts_dir).await?;
+    let root_path = root.to_path_buf();
+    let fonts_path = fonts_dir.to_path_buf();
+    crate::blocking(move || google::install(&root_path, &fonts_path)).await?;
     Ok(())
 }
 

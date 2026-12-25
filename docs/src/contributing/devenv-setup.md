@@ -127,8 +127,8 @@ ready, exited, never-started, and `gave_up` processes; use
 
 Run `cadmuscli --help` to see all available subcommands, or `cadmuscli <cmd> --help` for
 options on a specific command. `cargo xtask` still works as a debug `cargo run` alias.
-Entering the devenv shell installs a release `cadmuscli` onto `PATH` when `xtask/` sources
-change or the binary is missing (`devenv tasks run cadmuscli:install`).
+Entering the devenv shell installs a release `cadmuscli` onto `PATH` when `xtask/` or a crate it
+uses changes, or the binary is missing (`devenv tasks run cadmuscli:install`).
 
 Devenv sets `CADMUS_WORKSPACE_ROOT` to the workspace root (same as
 `TEST_ROOT_DIR`). Set it yourself only when running a PATH `cadmuscli`
@@ -168,8 +168,8 @@ Tasks are defined in `devenv.nix` and `nix/setup-tasks.nix` and can be run with
 `agent-plugins:install` run before `devenv:enterShell`. The `setup:*` tasks do
 too, but exist only when setup is enabled (the default; `slim` disables it);
 setup failures report the error and do not block the shell. `cadmuscli:install`
-also runs before `docs:build`, and reruns when xtask sources change or the PATH
-binary is missing. `docs:build` also waits for `root:install` and
+also runs before `docs:build`, and reruns when the sources of xtask or a crate it
+uses change or the PATH binary is missing. `docs:build` also waits for `root:install` and
 `website:install`.
 
 ### How Tasks Work

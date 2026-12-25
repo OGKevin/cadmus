@@ -16,6 +16,8 @@ path = "src/main.rs"
 anyhow = "1.0.105"
 build-deps = { path = "../crates/build-deps" }
 bytesize = { workspace = true }
+cadmus-fs = { path = "../crates/fs" }
+cadmus-http = { path = "../crates/http" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4.6.12"
 flate2 = "1.1.11"
@@ -27,12 +29,8 @@ lzma-rust2 = { workspace = true, features = [
     "optimization",
 ] }
 mdns-sd = { workspace = true }
+nix = { workspace = true, features = ["signal"] }
 oc-rsync-core = { workspace = true }
-reqwest = { version = "0.13.5", default-features = false, features = [
-    "blocking",
-    "json",
-    "rustls",
-] }
 russh = { workspace = true }
 russh-config = { workspace = true }
 serde = { workspace = true }
@@ -54,6 +52,7 @@ wildmatch = "2.7.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

@@ -240,7 +240,7 @@ impl FileChooser {
 
         match tokio::fs::read_dir(path).await {
             Ok(mut read_dir) => {
-                while let Some(entry) = crate::fs::next_dir_entry(&mut read_dir).await {
+                while let Some(entry) = cadmus_fs::next_dir_entry(&mut read_dir).await {
                     if let Ok(metadata) = entry.metadata().await {
                         if metadata.is_dir() {
                             continue;

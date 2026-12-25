@@ -509,7 +509,7 @@ in
     # Match `RUST_MIN_STACK_BYTES` in xtask `test.rs` (3 * 1024 * 1024 bytes).
     RUST_MIN_STACK = toString (3 * 1024 * 1024);
 
-    RUST_LOG = "cadmus_core=trace,cadmus=trace";
+    RUST_LOG = "cadmus_core=trace,cadmus_fs=trace,cadmus_http=trace,cadmus=trace";
     RUST_BACKTRACE = "1";
     # Resolved from `processes.*.ports` so the shell and the running stack
     # agree even when a base port is taken. Docs point at these, not literals.
@@ -1212,7 +1212,7 @@ in
       before = [ "devenv:enterShell" ];
     };
 
-    # Release cadmuscli on PATH; rebuild when xtask sources change.
+    # Release cadmuscli on PATH; rebuild when xtask or a crate it uses changes.
     "cadmuscli:install" = {
       exec = ''
         cargo build -p xtask --release
@@ -1230,6 +1230,8 @@ in
       execIfModified = [
         "xtask/**"
         "crates/build-deps/**"
+        "crates/fs/**"
+        "crates/http/**"
         "Cargo.lock"
         "Cargo.toml"
         "${config.env.DEVENV_STATE}/bin/cadmuscli"

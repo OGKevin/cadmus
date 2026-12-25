@@ -62,53 +62,74 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 ///
 /// Returns an error if the GitHub API request fails, the download fails, or
 /// extraction fails.
-pub fn run() -> Result<()> {
-    let root = workspace::root()?;
-    let cache_dir = root.join(format!(".cache/plato-assets/{PLATO_VERSION}"));
-
-    let missing: Vec<&str> = ASSET_DIRS
-        .iter()
-        .copied()
-        .filter(|dir| !root.join(dir).exists())
-        .collect();
+pub async fn run() -> Result<()> {
+    let (root, missing) = crate::blocking(|| {
+        let root = workspace::root()?;
+        let missing: Vec<&'static str> = ASSET_DIRS
+            .iter()
+            .copied()
+            .filter(|dir| !root.join(dir).exists())
+            .collect();
+        Ok((root, missing))
+    })
+    .await?;
 
     if missing.is_empty() {
         println!("All asset directories already present, skipping download.");
         return Ok(());
     }
 
-    if cache_dir.exists() && all_dirs_cached(&cache_dir) {
-        println!("Restoring assets from cache (.cache/plato-assets/{PLATO_VERSION})…");
-        copy_from_cache(&cache_dir, &root, &missing)?;
+    let cache_dir = root.join(format!(".cache/plato-assets/{PLATO_VERSION}"));
+
+    let restored = crate::blocking({
+        let root = root.clone();
+        let cache_dir = cache_dir.clone();
+        let missing = missing.clone();
+        move || -> Result<bool> {
+            if cache_dir.exists() && all_dirs_cached(&cache_dir) {
+                println!("Restoring assets from cache (.cache/plato-assets/{PLATO_VERSION})…");
+                copy_from_cache(&cache_dir, &root, &missing)?;
+                return Ok(true);
+            }
+            Ok(false)
+        }
+    })
+    .await?;
+
+    if restored {
         return Ok(());
     }
 
     let asset_name = format!("plato-{PLATO_VERSION}.zip");
-    let asset = github::fetch_release_asset(PLATO_REPO, PLATO_VERSION, &asset_name)?;
+    let asset = github::fetch_release_asset(PLATO_REPO, PLATO_VERSION, &asset_name).await?;
 
     println!("Downloading {asset_name} from Plato {PLATO_VERSION}…");
 
     let archive = root.join(&asset_name);
-    github::download_asset(&asset, &archive).context("failed to download Plato release archive")?;
+    github::download_asset(&asset, &archive)
+        .await
+        .context("failed to download Plato release archive")?;
 
-    if cache_dir.symlink_metadata().is_ok() && !all_dirs_cached(&cache_dir) {
-        std::fs::remove_dir_all(&cache_dir)
-            .with_context(|| format!("failed to replace partial {}", cache_dir.display()))?;
-    }
-    let extracted = populate_atomically(&cache_dir, |temp| {
-        fs::extract_zip_paths(&archive, temp, ASSET_DIRS)
-            .context("failed to extract asset directories from Plato release archive")
-    });
-    std::fs::remove_file(&archive).ok();
-    extracted?;
+    crate::blocking(move || {
+        if cache_dir.symlink_metadata().is_ok() && !all_dirs_cached(&cache_dir) {
+            std::fs::remove_dir_all(&cache_dir)
+                .with_context(|| format!("failed to replace partial {}", cache_dir.display()))?;
+        }
+        let extracted = populate_atomically(&cache_dir, |temp| {
+            fs::extract_zip_paths(&archive, temp, ASSET_DIRS)
+                .context("failed to extract asset directories from Plato release archive")
+        });
+        std::fs::remove_file(&archive).ok();
+        extracted?;
 
-    copy_from_cache(&cache_dir, &root, &missing)?;
+        copy_from_cache(&cache_dir, &root, &missing)?;
 
-    for dir in &missing {
-        println!("Extracted {dir}/");
-    }
-
-    Ok(())
+        for dir in &missing {
+            println!("Extracted {dir}/");
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Returns `true` if every asset directory is present in `cache_dir`.

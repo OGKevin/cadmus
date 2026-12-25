@@ -8,9 +8,7 @@ use std::path::PathBuf;
 ///
 /// Mirrors the `flatten()` behaviour the synchronous directory listings had, so
 /// one unreadable entry does not hide every later one.
-pub(crate) async fn next_dir_entry(
-    read_dir: &mut tokio::fs::ReadDir,
-) -> Option<tokio::fs::DirEntry> {
+pub async fn next_dir_entry(read_dir: &mut tokio::fs::ReadDir) -> Option<tokio::fs::DirEntry> {
     loop {
         match read_dir.next_entry().await {
             Ok(entry) => return entry,
@@ -32,7 +30,7 @@ enum UnpublishedKind {
 /// Use this around extract/download/rename so a `?` or panic cannot leave a
 /// staging file or directory behind.
 #[derive(Debug)]
-pub(crate) struct RemovePathOnDrop {
+pub struct RemovePathOnDrop {
     path: PathBuf,
     kind: UnpublishedKind,
     armed: bool,
@@ -41,7 +39,7 @@ pub(crate) struct RemovePathOnDrop {
 impl RemovePathOnDrop {
     /// Removes `path` with [`fs::remove_file`] if still armed.
     #[cfg_attr(feature = "tracing", tracing::instrument(fields(path = %path.display())))]
-    pub(crate) fn file(path: PathBuf) -> Self {
+    pub fn file(path: PathBuf) -> Self {
         Self {
             path,
             kind: UnpublishedKind::File,
@@ -51,7 +49,7 @@ impl RemovePathOnDrop {
 
     /// Removes `path` with [`fs::remove_dir_all`] if still armed.
     #[cfg_attr(feature = "tracing", tracing::instrument(fields(path = %path.display())))]
-    pub(crate) fn dir(path: PathBuf) -> Self {
+    pub fn dir(path: PathBuf) -> Self {
         Self {
             path,
             kind: UnpublishedKind::Dir,
@@ -63,7 +61,7 @@ impl RemovePathOnDrop {
         feature = "tracing",
         tracing::instrument(skip(self), fields(path = %self.path.display()))
     )]
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.armed = false;
     }
 
@@ -72,7 +70,7 @@ impl RemovePathOnDrop {
         feature = "tracing",
         tracing::instrument(skip(self), fields(path = %self.path.display()))
     )]
-    pub(crate) async fn remove_if_armed(mut self) {
+    pub async fn remove_if_armed(mut self) {
         if !self.armed {
             return;
         }
@@ -129,7 +127,7 @@ fn remove_unpublished_sync(path: &PathBuf, kind: UnpublishedKind) {
 /// Use this after moving a published path aside so a failed replacement can
 /// put the previous copy back.
 #[derive(Debug)]
-pub(crate) struct RestorePathOnDrop {
+pub struct RestorePathOnDrop {
     from: PathBuf,
     to: PathBuf,
     armed: bool,
@@ -140,7 +138,7 @@ impl RestorePathOnDrop {
         feature = "tracing",
         tracing::instrument(fields(from = %from.display(), to = %to.display()))
     )]
-    pub(crate) fn new(from: PathBuf, to: PathBuf) -> Self {
+    pub fn new(from: PathBuf, to: PathBuf) -> Self {
         Self {
             from,
             to,
@@ -152,7 +150,7 @@ impl RestorePathOnDrop {
         feature = "tracing",
         tracing::instrument(skip(self), fields(from = %self.from.display(), to = %self.to.display()))
     )]
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.armed = false;
     }
 }

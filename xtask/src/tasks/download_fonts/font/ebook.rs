@@ -64,35 +64,56 @@ const EXTRA_FILES: &[&str] = &[
 
 const EXTRA_FAMILY_PREFIXES: &[&str] = &["NV_Disleksio", "NV_Libertinus"];
 
-pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
-    if is_complete(fonts_dir) {
+pub async fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
+    let fonts_path = fonts_dir.to_path_buf();
+    let complete = crate::blocking(move || {
+        if is_complete(&fonts_path) {
+            return Ok(true);
+        }
+        if !markers::is_version_current(&fonts_path, EBOOK_FONTS_VERSION) {
+            remove_managed_files(&fonts_path)?;
+        }
+        Ok(false)
+    })
+    .await?;
+    if complete {
         return Ok(());
-    }
-
-    if !markers::is_version_current(fonts_dir, EBOOK_FONTS_VERSION) {
-        remove_managed_files(fonts_dir)?;
     }
 
     let cache_dir = root.join(format!(".cache/ebook-fonts/{EBOOK_FONTS_VERSION}"));
 
-    let core_archive = download_release_asset(&cache_dir, CORE_ASSET)?;
+    let core_archive = download_release_asset(&cache_dir, CORE_ASSET).await?;
+    let core_dest = fonts_dir.to_path_buf();
     util::extract_cached_archive(
         &core_archive,
-        || download_release_asset(&cache_dir, CORE_ASSET).map(|_| ()),
-        |archive| {
-            fs::extract_zip_matching_flat(archive, fonts_dir, "", ".ttf")
+        async || {
+            download_release_asset(&cache_dir, CORE_ASSET)
+                .await
+                .map(|_| ())
+        },
+        move |archive| {
+            fs::extract_zip_matching_flat(archive, &core_dest, "", ".ttf")
                 .context("failed to extract core fonts from ebook-fonts archive")
         },
-    )?;
+    )
+    .await?;
 
-    let extra_archive = download_release_asset(&cache_dir, EXTRA_ASSET)?;
+    let extra_archive = download_release_asset(&cache_dir, EXTRA_ASSET).await?;
+    let extra_dest = fonts_dir.to_path_buf();
     util::extract_cached_archive(
         &extra_archive,
-        || download_release_asset(&cache_dir, EXTRA_ASSET).map(|_| ()),
-        |archive| extract_extra_fonts(archive, fonts_dir),
-    )?;
+        async || {
+            download_release_asset(&cache_dir, EXTRA_ASSET)
+                .await
+                .map(|_| ())
+        },
+        move |archive| extract_extra_fonts(archive, &extra_dest),
+    )
+    .await?;
 
-    markers::mark_version(fonts_dir, "ebook-fonts", EBOOK_FONTS_VERSION)?;
+    let fonts_path = fonts_dir.to_path_buf();
+    crate::blocking(move || markers::mark_version(&fonts_path, "ebook-fonts", EBOOK_FONTS_VERSION))
+        .await?;
     Ok(())
 }
 
@@ -125,11 +146,12 @@ fn remove_managed_files(fonts_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn download_release_asset(cache_dir: &Path, asset: &str) -> Result<std::path::PathBuf> {
-    util::ensure_cached_release_asset(cache_dir, asset, || {
+async fn download_release_asset(cache_dir: &Path, asset: &str) -> Result<std::path::PathBuf> {
+    util::ensure_cached_release_asset(cache_dir, asset, async || {
         println!("Fetching {asset} from {REPO} {EBOOK_FONTS_VERSION}…");
-        github::fetch_release_asset(REPO, EBOOK_FONTS_VERSION, asset)
+        github::fetch_release_asset(REPO, EBOOK_FONTS_VERSION, asset).await
     })
+    .await
 }
 
 #[cfg(test)]
@@ -157,6 +179,14 @@ mod tests {
         for name in managed_files() {
             fs::write(fonts_dir.join(name), contents).unwrap();
         }
+    }
+
+    fn mark_ebook_version(fonts_dir: &Path, version: &str) {
+        markers::mark_version(fonts_dir, "ebook-fonts", version).unwrap();
+    }
+
+    fn is_version_current(fonts_dir: &Path) -> bool {
+        markers::is_version_current(fonts_dir, EBOOK_FONTS_VERSION)
     }
 
     fn seed_ebook_cache(root: &Path, libron_contents: &[u8]) {
@@ -187,7 +217,7 @@ mod tests {
     fn is_complete_false_when_version_stale() {
         let fonts_dir = tempfile::tempdir().unwrap();
         touch_managed_files(fonts_dir.path(), b"font");
-        markers::mark_version(fonts_dir.path(), "ebook-fonts", "v2020.01.01").unwrap();
+        mark_ebook_version(fonts_dir.path(), "v2020.01.01");
 
         assert!(!is_complete(fonts_dir.path()));
     }
@@ -196,34 +226,37 @@ mod tests {
     fn is_complete_true_when_up_to_date() {
         let fonts_dir = tempfile::tempdir().unwrap();
         touch_managed_files(fonts_dir.path(), b"font");
-        markers::mark_version(fonts_dir.path(), "ebook-fonts", EBOOK_FONTS_VERSION).unwrap();
+        mark_ebook_version(fonts_dir.path(), EBOOK_FONTS_VERSION);
 
         assert!(is_complete(fonts_dir.path()));
     }
 
-    #[test]
-    fn install_refreshes_on_stale_version() {
+    #[tokio::test]
+    async fn install_refreshes_on_stale_version() {
         let root = tempfile::tempdir().unwrap();
         let fonts_dir = tempfile::tempdir().unwrap();
         seed_ebook_cache(root.path(), b"fresh");
 
-        fs::write(fonts_dir.path().join("Libron-Regular.ttf"), b"stale").unwrap();
-        markers::mark_version(fonts_dir.path(), "ebook-fonts", "v2020.01.01").unwrap();
+        tokio::fs::write(fonts_dir.path().join("Libron-Regular.ttf"), b"stale")
+            .await
+            .unwrap();
+        mark_ebook_version(fonts_dir.path(), "v2020.01.01");
 
-        install(root.path(), fonts_dir.path()).unwrap();
+        install(root.path(), fonts_dir.path()).await.unwrap();
 
         assert_eq!(
-            fs::read(fonts_dir.path().join("Libron-Regular.ttf")).unwrap(),
+            tokio::fs::read(fonts_dir.path().join("Libron-Regular.ttf"))
+                .await
+                .unwrap(),
             b"fresh"
         );
         assert_eq!(
-            fs::read(fonts_dir.path().join("NV_Disleksio-Regular.ttf")).unwrap(),
+            tokio::fs::read(fonts_dir.path().join("NV_Disleksio-Regular.ttf"))
+                .await
+                .unwrap(),
             b"extra"
         );
-        assert!(markers::is_version_current(
-            fonts_dir.path(),
-            EBOOK_FONTS_VERSION
-        ));
+        assert!(is_version_current(fonts_dir.path()));
         assert!(is_complete(fonts_dir.path()));
     }
 }

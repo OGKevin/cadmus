@@ -23,14 +23,15 @@ use crate::github::GithubClient;
 use crate::github::device_flow;
 use crate::github::token_store::TokenStore;
 use crate::ota::{
-    CancelFlag, CancelFunc, DeployOutcome, DownloadedArtifact, OtaClient, OtaError, OtaProgress,
-    clean_bundled_files, cleanup_ota_cancel,
+    DeployOutcome, DownloadedArtifact, OtaClient, OtaError, OtaProgress, clean_bundled_files,
+    cleanup_ota_cancel,
 };
 use crate::unit::scale_by_dpi;
 use crate::version::VersionComparison;
 use crate::view::BIG_BAR_HEIGHT;
 use crate::view::filler::Filler;
 use crate::view::github::{GithubEvent, StableReleaseCheckOutcome};
+use cadmus_http::{CancelFlag, CancelFunc};
 use secrecy::SecretString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -2066,7 +2067,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancel_after_commit_still_requests_reboot() {
-        use crate::http::CancelFlag;
+        use cadmus_http::CancelFlag;
         use std::time::Duration;
 
         let flag = CancelFlag::new();
@@ -2340,7 +2341,7 @@ mod tests {
             status_label_index: None,
             progress_bar_index: None,
             cancel_button_index: None,
-            cancelled: Arc::new(crate::http::CancelFlag::new()),
+            cancelled: Arc::new(cadmus_http::CancelFlag::new()),
             download_in_progress: true,
             download_committed: false,
             download_job,

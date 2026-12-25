@@ -663,7 +663,7 @@ impl CategoryEditor {
             job.cancel();
         }
 
-        let download_cancel = crate::http::CancelFlag::new();
+        let download_cancel = cadmus_http::CancelFlag::new();
         let span = tracing::info_span!(parent: &parent_span, "dictionary_install_async");
         self.dictionary_download_job = Some(crate::runtime::Job::with_token(
             download_cancel.cancellation_token(),

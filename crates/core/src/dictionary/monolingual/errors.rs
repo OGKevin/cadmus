@@ -5,7 +5,7 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum MonolingualError {
     #[error("HTTP request failed: {0}")]
-    Http(#[from] crate::http::HttpError),
+    Http(#[from] cadmus_http::HttpError),
 
     #[error("Failed to deserialize API response: {0}")]
     Deserialization(#[from] serde_json::Error),

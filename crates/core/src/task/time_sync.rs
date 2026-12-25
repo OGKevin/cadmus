@@ -3,7 +3,6 @@ use std::sync::Arc;
 use crate::device::rtc::{AlarmManager, Rtc};
 use crate::device::wifi::WifiSession;
 use crate::geolocation::fetch_geolocation;
-use crate::http::Client;
 use crate::network_address::NetworkAddress;
 use crate::task::{BackgroundTask, TaskId};
 use crate::time_manager::TimeManager;
@@ -81,7 +80,7 @@ impl<R: Rtc + Send + 'static> BackgroundTask for TimeSyncTask<R> {
             return;
         }
 
-        let geo = match Client::new() {
+        let geo = match crate::http::client() {
             Ok(client) => match fetch_geolocation(&client).await {
                 Ok(geo) => Some(geo),
                 Err(e) => {

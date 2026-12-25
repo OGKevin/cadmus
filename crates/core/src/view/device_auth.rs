@@ -22,10 +22,10 @@ use crate::gesture::GestureEvent;
 use crate::github::GithubClient;
 use crate::github::device_flow::{DeviceFlowJob, DeviceFlowReport};
 use crate::github::token_store::TokenStore;
-use crate::http::CancelFlag;
 use crate::unit::scale_by_dpi;
 use crate::view::github::GithubEvent;
 use crate::view::ota::OtaViewId;
+use cadmus_http::CancelFlag;
 use std::sync::Arc;
 
 /// Displays the GitHub device auth flow user code and polls for authorization.

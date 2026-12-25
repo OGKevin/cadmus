@@ -25,6 +25,7 @@ docs/book/
 /cadmus-*.tar.gz
 /plato-*.tar.gz
 /plato-*.zip
+/plato-*.zip.*
 /thirdparty/*/*
 !/thirdparty/*/*kobo*
 /thirdparty/**/.source-ready

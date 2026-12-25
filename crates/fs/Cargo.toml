@@ -1,0 +1,20 @@
+[package]
+name = "cadmus-fs"
+version = "0.13.0"
+edition = "2024"
+description = "Filesystem helpers shared by the Cadmus crates"
+
+[dependencies]
+tokio = { workspace = true, features = ["fs"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[features]
+default = []
+tracing = []
+
+[lints]
+workspace = true

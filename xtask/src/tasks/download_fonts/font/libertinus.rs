@@ -27,8 +27,9 @@ pub fn is_complete(fonts_dir: &Path) -> bool {
     FILES.iter().all(|name| fonts_dir.join(name).exists())
 }
 
-pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
-    if is_complete(fonts_dir) {
+pub async fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
+    let fonts_path = fonts_dir.to_path_buf();
+    if crate::blocking(move || Ok(is_complete(&fonts_path))).await? {
         return Ok(());
     }
 
@@ -38,10 +39,11 @@ pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
         .unwrap_or(LIBERTINUS_VERSION);
     let asset_name = format!("Libertinus-{archive_version}.zip");
 
-    let archive = util::ensure_cached_release_asset(&cache_dir, &asset_name, || {
+    let archive = util::ensure_cached_release_asset(&cache_dir, &asset_name, async || {
         println!("Fetching {asset_name} from {REPO} {LIBERTINUS_VERSION}…");
-        github::fetch_release_asset(REPO, LIBERTINUS_VERSION, &asset_name)
-    })?;
+        github::fetch_release_asset(REPO, LIBERTINUS_VERSION, &asset_name).await
+    })
+    .await?;
 
     let otf_prefix = format!("Libertinus-{archive_version}/static/OTF/");
     let entries: Vec<(String, String)> = FILES
@@ -49,18 +51,21 @@ pub fn install(root: &Path, fonts_dir: &Path) -> Result<()> {
         .map(|name| (format!("{otf_prefix}{name}"), (*name).to_string()))
         .collect();
 
+    let dest = fonts_dir.to_path_buf();
     util::extract_cached_archive(
         &archive,
-        || {
-            util::ensure_cached_release_asset(&cache_dir, &asset_name, || {
+        async || {
+            util::ensure_cached_release_asset(&cache_dir, &asset_name, async || {
                 println!("Re-fetching {asset_name} from {REPO} {LIBERTINUS_VERSION}…");
-                github::fetch_release_asset(REPO, LIBERTINUS_VERSION, &asset_name)
+                github::fetch_release_asset(REPO, LIBERTINUS_VERSION, &asset_name).await
             })
+            .await
             .map(|_| ())
         },
-        |archive| {
-            fs::extract_zip_entries_flat(archive, fonts_dir, &entries)
+        move |archive| {
+            fs::extract_zip_entries_flat(archive, &dest, &entries)
                 .context("failed to extract Libertinus fonts")
         },
     )
+    .await
 }

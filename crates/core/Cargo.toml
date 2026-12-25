@@ -37,6 +37,8 @@ paragraph-breaker = "0.4.4"
 xi-unicode = "0.3.0"
 septem = "1.1.0"
 byteorder = "1.5.1"
+cadmus-fs = { path = "../fs" }
+cadmus-http = { path = "../http" }
 cadmus-macros = { path = "../macros" }
 flate2 = "1.1.11"
 gix-hash = { workspace = true }
@@ -45,13 +47,13 @@ lzma-rust2 = { workspace = true, features = ["std", "xz", "optimization"] }
 futures-lite = "2.7.0"
 memchr = { workspace = true }
 levenshtein = "1.0.5"
-nix = { version = "0.32.0", features = ["fs", "inotify", "ioctl", "mount", "poll", "time", "user"] }
+nix = { workspace = true, features = ["fs", "inotify", "ioctl", "mount", "poll", "time", "user"] }
 indexmap = { version = "2.14.2", features = ["serde"] }
 arc-swap = "1.9.5"
-anyhow = "1.0.105"
+anyhow = { workspace = true }
 async-trait = { workspace = true }
 async_zip = { workspace = true }
-thiserror = "2.0.21"
+thiserror = { workspace = true }
 secrecy = { version = "0.10.3", features = ["serde"] }
 sysinfo = { workspace = true }
 walkdir = "2.5.1"
@@ -87,18 +89,11 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 mdns-sd = { workspace = true }
 octocrab = { workspace = true }
-reqwest = { version = "0.13.5", default-features = false, features = [
-    "form",
-    "json",
-    "rustls-no-provider",
-] }
+reqwest = { workspace = true, features = ["form", "json"] }
 reqwest-middleware = { workspace = true }
-reqwest-retry = { workspace = true }
-reqwest-tracing = { workspace = true, optional = true }
 tower = { workspace = true }
 rustls = { workspace = true }
 sntpc = { version = "0.11", features = ["std"] }
-webpki-roots = "1.0.12"
 tempfile = { workspace = true }
 
 ctor = "1.0.14"
@@ -114,9 +109,9 @@ tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt", 
 tokio-util = { workspace = true }
 sdl3 = { workspace = true, optional = true }
 
-tracing = "0.1.44"
+tracing = { workspace = true }
 tracing-log = "0.2"
-tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
+tracing-subscriber = { workspace = true, features = ["json", "env-filter"] }
 tracing-appender = "0.2.5"
 tracing-opentelemetry = { version = "0.34", optional = true }
 opentelemetry-appender-tracing = { version = "0.33.1", optional = true }
@@ -170,7 +165,7 @@ blake3 = "1.8.9"
 build-deps = { path = "../build-deps" }
 cc = { workspace = true }
 gethostname = { workspace = true }
-nix = { version = "0.32.0", default-features = false, features = ["user"] }
+nix = { workspace = true, features = ["user"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 uuid = { workspace = true }
@@ -186,6 +181,8 @@ kobo = ["procfs", "zbus", "futures-util", "device"]
 test = []
 bench = []
 tracing = [
+    "cadmus-fs/tracing",
+    "cadmus-http/tracing",
     "tracing-opentelemetry",
     "opentelemetry",
     "opentelemetry-otlp",
@@ -193,9 +190,6 @@ tracing = [
     "opentelemetry_sdk",
     "opentelemetry-semantic-conventions",
     "gethostname",
-    "reqwest-tracing",
-    "reqwest-tracing/opentelemetry_0_32",
-    "reqwest-retry/tracing",
 ]
 profiling = ["pyroscope", "tikv-jemallocator"]
 telemetry = ["tracing", "profiling"]

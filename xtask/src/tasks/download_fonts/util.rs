@@ -5,6 +5,7 @@
 //! [`crate::tasks::util::fs`].
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use build_deps::markers;
@@ -99,28 +100,34 @@ pub(crate) fn install_from_submodule(
 ///
 /// Returns an error if the cache directory cannot be created or the download
 /// fails.
-pub(crate) fn ensure_cached_release_asset(
+pub(crate) async fn ensure_cached_release_asset(
     cache_dir: &Path,
     asset_name: &str,
-    fetch: impl FnOnce() -> Result<Asset>,
+    fetch: impl AsyncFnOnce() -> Result<Asset>,
 ) -> Result<PathBuf> {
-    ensure_cached_release_asset_with(cache_dir, asset_name, fetch, github::download_asset)
+    ensure_cached_release_asset_with(cache_dir, asset_name, fetch, github::download_asset).await
 }
 
-pub(crate) fn ensure_cached_release_asset_with(
+pub(crate) async fn ensure_cached_release_asset_with(
     cache_dir: &Path,
     asset_name: &str,
-    fetch: impl FnOnce() -> Result<Asset>,
-    download: impl FnOnce(&Asset, &Path) -> Result<()>,
+    fetch: impl AsyncFnOnce() -> Result<Asset>,
+    download: impl AsyncFnOnce(&Asset, &Path) -> Result<()>,
 ) -> Result<PathBuf> {
-    std::fs::create_dir_all(cache_dir)
+    tokio::fs::create_dir_all(cache_dir)
+        .await
         .with_context(|| format!("failed to create cache dir {}", cache_dir.display()))?;
 
     let archive = cache_dir.join(asset_name);
-    if !archive.exists() {
-        let asset = fetch()?;
+    let exists = tokio::fs::try_exists(&archive)
+        .await
+        .with_context(|| format!("failed to check cached asset {}", archive.display()))?;
+    if !exists {
+        let asset = fetch().await?;
         println!("Downloading {asset_name}…");
-        download(&asset, &archive).with_context(|| format!("failed to download {asset_name}"))?;
+        download(&asset, &archive)
+            .await
+            .with_context(|| format!("failed to download {asset_name}"))?;
     } else {
         println!("Using cached {asset_name}");
     }
@@ -133,30 +140,42 @@ pub(crate) fn ensure_cached_release_asset_with(
 /// # Errors
 ///
 /// Returns an error if download or extraction fails after one retry.
-pub(crate) fn extract_cached_archive<F>(
+pub(crate) async fn extract_cached_archive<F>(
     archive: &Path,
-    redownload: impl FnOnce() -> Result<()>,
+    redownload: impl AsyncFnOnce() -> Result<()>,
     extract: F,
 ) -> Result<()>
 where
-    F: Fn(&Path) -> Result<()>,
+    F: Fn(&Path) -> Result<()> + Send + Sync + 'static,
 {
-    match extract(archive) {
+    let archive_path = archive.to_path_buf();
+    let extract = Arc::new(extract);
+
+    let first = {
+        let extract = Arc::clone(&extract);
+        let archive = archive_path.clone();
+        crate::blocking(move || extract.as_ref()(&archive)).await
+    };
+    match first {
         Ok(()) => Ok(()),
         Err(first) => {
-            std::fs::remove_file(archive).ok();
-            redownload().with_context(|| {
+            tokio::fs::remove_file(&archive_path).await.ok();
+            redownload().await.with_context(|| {
                 format!(
                     "failed to re-download {} after corrupt cache",
-                    archive.display()
+                    archive_path.display()
                 )
             })?;
-            extract(archive).with_context(|| {
-                format!(
-                    "failed to extract {} after re-download: {first:#}",
-                    archive.display()
-                )
-            })
+            let extract = Arc::clone(&extract);
+            let archive = archive_path.clone();
+            crate::blocking(move || extract.as_ref()(&archive))
+                .await
+                .with_context(|| {
+                    format!(
+                        "failed to extract {} after re-download: {first:#}",
+                        archive_path.display()
+                    )
+                })
         }
     }
 }
@@ -179,24 +198,26 @@ mod tests {
         "ofl/varelaround/VarelaRound-Regular.ttf",
     );
 
-    fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut writer = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-
-        for (name, contents) in entries {
-            writer.start_file(*name, options).unwrap();
-            std::io::Write::write_all(&mut writer, contents).unwrap();
-        }
-
-        writer.finish().unwrap();
+    async fn write_test_zip(path: &Path, name: &'static str, contents: &'static [u8]) {
+        let path = path.to_path_buf();
+        crate::blocking(move || {
+            let mut writer = zip::ZipWriter::new(fs::File::create(path)?);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file(name, options)?;
+            std::io::Write::write_all(&mut writer, contents)?;
+            writer.finish()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     fn dummy_asset() -> Asset {
         Asset {
             browser_download_url: "https://example.com/asset.zip".to_owned(),
             name: "asset.zip".to_owned(),
+            size: 0,
             digest: None,
         }
     }
@@ -211,102 +232,112 @@ mod tests {
         markers::mark_version(&marker_dir, GOOGLE_MARKER, sha).unwrap();
     }
 
-    #[test]
-    fn extract_succeeds_on_valid_archive() {
+    #[tokio::test]
+    async fn extract_succeeds_on_valid_archive() {
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("fonts.zip");
-        write_test_zip(&archive, &[("Libron-Regular.ttf", b"font")]);
+        write_test_zip(&archive, "Libron-Regular.ttf", b"font").await;
 
         let extract_dir = tmp.path().join("out");
+        let dest = extract_dir.clone();
         extract_cached_archive(
             &archive,
-            || Ok(()),
-            |path| extract_zip_matching_flat(path, &extract_dir, "", ".ttf"),
+            async || Ok(()),
+            move |path| extract_zip_matching_flat(path, &dest, "", ".ttf"),
         )
+        .await
         .unwrap();
 
-        assert!(archive.exists());
+        assert!(tokio::fs::try_exists(&archive).await.unwrap());
         assert_eq!(
-            fs::read(extract_dir.join("Libron-Regular.ttf")).unwrap(),
+            tokio::fs::read(extract_dir.join("Libron-Regular.ttf"))
+                .await
+                .unwrap(),
             b"font"
         );
     }
 
-    #[test]
-    fn extract_retries_after_corrupt_archive() {
+    #[tokio::test]
+    async fn extract_retries_after_corrupt_archive() {
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("fonts.zip");
-        fs::write(&archive, b"not a zip").unwrap();
+        tokio::fs::write(&archive, b"not a zip").await.unwrap();
 
         let extract_dir = tmp.path().join("out");
+        let dest = extract_dir.clone();
         extract_cached_archive(
             &archive,
-            || {
-                write_test_zip(&archive, &[("Libron-Regular.ttf", b"fresh")]);
+            async || {
+                write_test_zip(&archive, "Libron-Regular.ttf", b"fresh").await;
                 Ok(())
             },
-            |path| extract_zip_matching_flat(path, &extract_dir, "", ".ttf"),
+            move |path| extract_zip_matching_flat(path, &dest, "", ".ttf"),
         )
+        .await
         .unwrap();
 
         assert_eq!(
-            fs::read(extract_dir.join("Libron-Regular.ttf")).unwrap(),
+            tokio::fs::read(extract_dir.join("Libron-Regular.ttf"))
+                .await
+                .unwrap(),
             b"fresh"
         );
     }
 
-    #[test]
-    fn ensure_cached_uses_existing_file() {
+    #[tokio::test]
+    async fn ensure_cached_uses_existing_file() {
         let tmp = tempfile::tempdir().unwrap();
         let cache_dir = tmp.path().join("cache");
         let asset_name = "other-core-fonts.zip";
         let archive = cache_dir.join(asset_name);
-        fs::create_dir_all(&cache_dir).unwrap();
-        fs::write(&archive, b"cached").unwrap();
+        tokio::fs::create_dir_all(&cache_dir).await.unwrap();
+        tokio::fs::write(&archive, b"cached").await.unwrap();
 
         let fetch_called = Cell::new(false);
         let path = ensure_cached_release_asset_with(
             &cache_dir,
             asset_name,
-            || {
+            async || {
                 fetch_called.set(true);
                 Ok(dummy_asset())
             },
-            |_, _| Ok(()),
+            async |_asset: &Asset, _dest: &Path| Ok(()),
         )
+        .await
         .unwrap();
 
         assert_eq!(path, archive);
         assert!(!fetch_called.get());
-        assert_eq!(fs::read(&archive).unwrap(), b"cached");
+        assert_eq!(tokio::fs::read(&archive).await.unwrap(), b"cached");
     }
 
-    #[test]
-    fn ensure_cached_downloads_when_missing() {
+    #[tokio::test]
+    async fn ensure_cached_downloads_when_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let cache_dir = tmp.path().join("cache");
         let asset_name = "other-core-fonts.zip";
         let fixture = tmp.path().join("fixture.zip");
-        write_test_zip(&fixture, &[("Libron-Regular.ttf", b"downloaded")]);
+        write_test_zip(&fixture, "Libron-Regular.ttf", b"downloaded").await;
 
         let fetch_called = Cell::new(false);
         let path = ensure_cached_release_asset_with(
             &cache_dir,
             asset_name,
-            || {
+            async || {
                 fetch_called.set(true);
                 Ok(dummy_asset())
             },
-            |_, dest| {
-                fs::copy(&fixture, dest)?;
+            async move |_asset: &Asset, dest: &Path| {
+                tokio::fs::copy(&fixture, dest).await?;
                 Ok(())
             },
         )
+        .await
         .unwrap();
 
         assert!(fetch_called.get());
         assert_eq!(path, cache_dir.join(asset_name));
-        assert!(path.exists());
+        assert!(tokio::fs::try_exists(&path).await.unwrap());
     }
 
     #[test]

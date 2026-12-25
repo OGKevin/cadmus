@@ -698,6 +698,8 @@ dependencies = [
  "byteorder",
  "bytes",
  "cadmus-api-proto",
+ "cadmus-fs",
+ "cadmus-http",
  "cadmus-macros",
  "cc",
  "chacha20poly1305",
@@ -755,8 +757,6 @@ dependencies = [
  "regex",
  "reqwest",
  "reqwest-middleware",
- "reqwest-retry",
- "reqwest-tracing",
  "rust-embed",
  "rustc-hash",
  "rustls",
@@ -788,11 +788,42 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "walkdir",
- "webpki-roots",
  "xi-unicode",
  "xml5ever",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "cadmus-fs"
+version = "0.13.0"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "cadmus-http"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "cadmus-fs",
+ "http",
+ "reqwest",
+ "reqwest-middleware",
+ "reqwest-retry",
+ "reqwest-tracing",
+ "rustls",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -8579,6 +8610,8 @@ dependencies = [
  "anyhow",
  "build-deps",
  "bytesize",
+ "cadmus-fs",
+ "cadmus-http",
  "clap",
  "clap_complete",
  "core",
@@ -8586,7 +8619,7 @@ dependencies = [
  "io_tee",
  "lzma-rust2 0.26.0",
  "mdns-sd",
- "reqwest",
+ "nix 0.32.0",
  "russh",
  "russh-config",
  "serde",
