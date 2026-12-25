@@ -26,7 +26,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 
-use super::util::{fs, github, http, workspace};
+use super::util::{fs, github, workspace};
 /// The NickelMenu release version to bundle.
 pub const NICKEL_VERSION: &str = "0.6.0";
 
@@ -56,35 +56,40 @@ pub struct BundleArgs {
 ///
 /// Returns an error if `dist/` does not exist, the NickelMenu download fails,
 /// or archive creation fails.
-pub fn run(args: BundleArgs) -> Result<()> {
-    let root = workspace::root()?;
+pub async fn run(args: BundleArgs) -> Result<()> {
+    let root = crate::blocking(|| {
+        let root = workspace::root()?;
 
-    let dist_dir = root.join("dist");
-    if !dist_dir.exists() {
-        bail!("dist/ not found. Run `cadmuscli dist` first.");
-    }
+        let dist_dir = root.join("dist");
+        if !dist_dir.exists() {
+            bail!("dist/ not found. Run `cadmuscli dist` first.");
+        }
 
-    let bundle_dir = root.join("bundle");
-    if bundle_dir.exists() {
-        std::fs::remove_dir_all(&bundle_dir).context("failed to remove existing bundle/")?;
-    }
+        let bundle_dir = root.join("bundle");
+        if bundle_dir.exists() {
+            std::fs::remove_dir_all(&bundle_dir).context("failed to remove existing bundle/")?;
+        }
+
+        Ok(root)
+    })
+    .await?;
 
     if args.no_nickel {
-        create_bundle_cadmus_only(&root, args.test, args.xz)?;
+        crate::blocking(move || create_bundle_cadmus_only(&root, args.test, args.xz)).await?;
     } else {
-        let archive = ensure_nickel_menu(&root, args.skip_download)?;
-        create_bundle_with_nickel(&root, &archive, args.test)?;
+        let archive = ensure_nickel_menu(&root, args.skip_download).await?;
+        crate::blocking(move || create_bundle_with_nickel(&root, &archive, args.test)).await?;
     }
 
     Ok(())
 }
 
 /// Returns the path to the NickelMenu archive, downloading it if necessary.
-fn ensure_nickel_menu(root: &Path, skip_download: bool) -> Result<std::path::PathBuf> {
+async fn ensure_nickel_menu(root: &Path, skip_download: bool) -> Result<std::path::PathBuf> {
     let cache_dir = root.join(".cache/nickelmenu");
     let archive = cache_dir.join(format!("NickelMenu-{NICKEL_VERSION}-KoboRoot.tgz"));
 
-    if archive.exists() {
+    if tokio::fs::try_exists(&archive).await? {
         println!("Using cached NickelMenu v{NICKEL_VERSION}");
         return Ok(archive);
     }
@@ -97,31 +102,25 @@ fn ensure_nickel_menu(root: &Path, skip_download: bool) -> Result<std::path::Pat
         );
     }
 
-    download_nickel_menu(&cache_dir, &archive)?;
+    download_nickel_menu(&archive).await?;
     Ok(archive)
 }
 
-/// Downloads the NickelMenu release archive from GitHub with checksum verification.
-fn download_nickel_menu(cache_dir: &Path, archive: &Path) -> Result<()> {
-    std::fs::create_dir_all(cache_dir)?;
-
+/// Downloads the NickelMenu release archive from GitHub, checking its digest
+/// when the release metadata provides one.
+async fn download_nickel_menu(archive: &Path) -> Result<()> {
     println!("Downloading NickelMenu v{NICKEL_VERSION}…");
 
     let asset = github::fetch_release_asset(
         "pgaskin/NickelMenu",
         &format!("v{NICKEL_VERSION}"),
         "KoboRoot.tgz",
-    )?;
+    )
+    .await?;
 
-    match asset.sha256() {
-        Some(expected) => {
-            http::download_verified(&asset.browser_download_url, archive, expected)?;
-        }
-        None => {
-            http::download(&asset.browser_download_url, archive)
-                .context("failed to download NickelMenu archive")?;
-        }
-    }
+    github::download_asset(&asset, archive)
+        .await
+        .context("failed to download NickelMenu archive")?;
 
     println!("Downloaded NickelMenu to {}", archive.display());
     Ok(())

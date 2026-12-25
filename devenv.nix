@@ -1212,7 +1212,7 @@ in
       before = [ "devenv:enterShell" ];
     };
 
-    # Release cadmuscli on PATH; rebuild when xtask sources change.
+    # Release cadmuscli on PATH; rebuild when xtask or a crate it uses changes.
     "cadmuscli:install" = {
       exec = ''
         cargo build -p xtask --release
@@ -1230,6 +1230,8 @@ in
       execIfModified = [
         "xtask/**"
         "crates/build-deps/**"
+        "crates/fs/**"
+        "crates/http/**"
         "Cargo.lock"
         "Cargo.toml"
         "${config.env.DEVENV_STATE}/bin/cadmuscli"

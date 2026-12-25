@@ -30,26 +30,35 @@ pub use font::source_code::SOURCE_CODE_RELEASE;
 /// # Errors
 ///
 /// Returns an error if any download or extraction step fails.
-pub fn run() -> Result<()> {
+pub async fn run() -> Result<()> {
     let root = workspace::root()?;
     let fonts_dir = root.join("fonts");
 
-    if all_fonts_present(&root, &fonts_dir) {
+    let check_root = root.clone();
+    let check_fonts = fonts_dir.clone();
+    if crate::blocking(move || Ok(all_fonts_present(&check_root, &check_fonts))).await? {
         println!("All font files already present in fonts/, skipping download.");
         return Ok(());
     }
 
-    std::fs::create_dir_all(&fonts_dir).context("failed to create fonts/ directory")?;
+    tokio::fs::create_dir_all(&fonts_dir)
+        .await
+        .context("failed to create fonts/ directory")?;
 
-    font::install(&root, &fonts_dir)?;
+    font::install(&root, &fonts_dir).await?;
 
-    if !all_fonts_present(&root, &fonts_dir) {
+    let check_root = root.clone();
+    let check_fonts = fonts_dir.clone();
+    if !crate::blocking(move || Ok(all_fonts_present(&check_root, &check_fonts))).await? {
         bail!("fonts/ is still incomplete after download-fonts");
     }
 
-    let file_count = std::fs::read_dir(&fonts_dir)
-        .map(|entries| entries.filter_map(Result::ok).count())
-        .unwrap_or(0);
+    let file_count = crate::blocking(move || {
+        Ok(std::fs::read_dir(&fonts_dir)
+            .map(|entries| entries.filter_map(Result::ok).count())
+            .unwrap_or(0))
+    })
+    .await?;
     println!("fonts/ is ready ({file_count} files).");
     Ok(())
 }

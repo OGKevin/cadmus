@@ -43,9 +43,11 @@
 //!
 //! Each command lives in its own module under [`tasks`].  The `tasks::util::cmd`
 //! helper wraps [`std::process::Command`] with consistent error reporting so
-//! every task fails fast with a clear message.  The `tasks::util::http` module
-//! provides pure-Rust download and archive helpers replacing `curl`, `wget`,
-//! `tar`, and `sha256sum` subprocess calls.
+//! every task fails fast with a clear message.  Release assets are fetched by
+//! `tasks::util::github` through the `cadmus-http` crate, which retries, resumes
+//! and trusts the system certificates; archives are handled by
+//! `tasks::util::fs`.  Commands that download are async and send their file work
+//! through `blocking`.
 
 pub mod tasks;
 
@@ -126,15 +128,15 @@ pub async fn run() -> Result<()> {
         Command::Bench(args) => blocking(move || tasks::bench::run(args)).await?,
         Command::BuildKobo(args) => blocking(move || tasks::build_kobo::run(args)).await?,
         Command::BuildLibs => blocking(tasks::build_libs::run).await?,
-        Command::Bundle(args) => blocking(move || tasks::bundle::run(args)).await?,
+        Command::Bundle(args) => tasks::bundle::run(args).await?,
         Command::Ci(args) => blocking(move || tasks::ci::run(args)).await?,
         Command::Clippy(args) => blocking(move || tasks::clippy::run(args)).await?,
         Command::Completions(args) => blocking(move || tasks::completions::run(args)).await?,
         Command::CopyFromMain => blocking(tasks::copy_from_main::run).await?,
         Command::Dist(args) => blocking(move || tasks::dist::run(args)).await?,
         Command::Docs(args) => blocking(move || tasks::docs::run(args)).await?,
-        Command::DownloadAssets => blocking(tasks::download_assets::run).await?,
-        Command::DownloadFonts => blocking(tasks::download_fonts::run).await?,
+        Command::DownloadAssets => tasks::download_assets::run().await?,
+        Command::DownloadFonts => tasks::download_fonts::run().await?,
         Command::Fmt(args) => blocking(move || tasks::fmt::run(args)).await?,
         Command::InitSubmodules => blocking(tasks::init_submodules::run).await?,
         Command::InstallImporter(args) => {
@@ -153,8 +155,9 @@ pub async fn run() -> Result<()> {
 
 /// Runs a blocking task on the blocking pool and propagates its result.
 ///
-/// Every existing task shells out to `cargo` or similar and blocks until the
-/// child exits, so they all go through here instead of the async worker pool.
+/// Most tasks shell out to `cargo` or similar and block until the child exits,
+/// and the async ones unpack, copy and hash files, so that work goes through here
+/// instead of the async worker pool.
 pub(crate) async fn blocking<T, F>(task: F) -> Result<T>
 where
     T: Send + 'static,

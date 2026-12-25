@@ -1,7 +1,8 @@
 name: Install cadmuscli
 description: >
   Put the cadmuscli release binary on PATH. `source: build` restores a
-  single-ELF cache keyed on xtask sources and compiles on miss.
+  single-ELF cache keyed on the sources of xtask and the crates it uses, and
+  compiles on miss.
   `source: artifact` downloads the cadmuscli artifact from this workflow.
   Save is restore-only on pull requests when callers pass `mode: restore`.
 
@@ -32,7 +33,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .cache/cadmuscli/cadmuscli
-        key: ${{ runner.os }}-cadmuscli-${{ inputs.rust-cachekey }}-${{ hashFiles('xtask/**', 'crates/build-deps/**', 'Cargo.lock', 'Cargo.toml') }}
+        key: ${{ runner.os }}-cadmuscli-${{ inputs.rust-cachekey }}-${{ hashFiles('xtask/**', 'crates/build-deps/**', 'crates/fs/**', 'crates/http/**', 'Cargo.lock', 'Cargo.toml') }}
 
     - name: Save cadmuscli cache
       if: inputs.source == 'build' && inputs.mode == 'save'
@@ -40,7 +41,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .cache/cadmuscli/cadmuscli
-        key: ${{ runner.os }}-cadmuscli-${{ inputs.rust-cachekey }}-${{ hashFiles('xtask/**', 'crates/build-deps/**', 'Cargo.lock', 'Cargo.toml') }}
+        key: ${{ runner.os }}-cadmuscli-${{ inputs.rust-cachekey }}-${{ hashFiles('xtask/**', 'crates/build-deps/**', 'crates/fs/**', 'crates/http/**', 'Cargo.lock', 'Cargo.toml') }}
 
     - name: Build cadmuscli
       if: >-
