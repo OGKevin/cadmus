@@ -1526,6 +1526,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_library_does_not_stop_the_import_of_later_libraries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let good = dir.path().join("good");
+        std::fs::create_dir(&good).expect("mkdir");
+        std::fs::write(good.join("book.epub"), b"epub content").expect("write");
+        let blocker = dir.path().join("not-a-directory");
+        std::fs::write(&blocker, b"x").expect("write");
+        let mut context = create_test_context().await;
+        context.settings.libraries = vec![
+            library_settings(&blocker.join("library")),
+            library_settings(&good),
+        ];
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut task = import::ImportTask::new(
+            context.database.clone(),
+            context.settings.clone(),
+            None,
+            false,
+            context.device.install_dir(),
+            context.inhibitor.clone(),
+        );
+        task.run(&hub, &CancellationToken::new()).await;
+
+        assert!(matches!(
+            task.finished_event(),
+            Some(Event::ImportFailed {
+                library_index: None
+            })
+        ));
+        let library = crate::library::Library::new(&good, &context.database, "good")
+            .await
+            .expect("open library");
+        let handles = library
+            .db
+            .list_book_handles(library.library_id)
+            .await
+            .expect("list books");
+        assert_eq!(handles.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn failed_import_advances_queued_import_without_scheduling_thumbnails() {
         let dir = tempfile::tempdir().expect("tempdir");
         let good = dir.path().join("good");

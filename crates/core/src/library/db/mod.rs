@@ -22,6 +22,7 @@ use sqlx::AssertSqlSafe;
 use sqlx::sqlite::SqlitePool;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub use models::{BookHandle, PathUpdate};
@@ -88,6 +89,28 @@ fn sort_key_update_sql(col: &str) -> String {
     format!("UPDATE library_books SET {col} = ? WHERE library_id = ? AND book_fingerprint = ?")
 }
 
+/// Returns the file name of `path` as a sort key, or an empty key if it has none.
+fn file_name_sort_key(path: &Path) -> Cow<'_, str> {
+    path.file_name().map_or_else(
+        || {
+            tracing::warn!(path = %path.display(), "could not derive file name from book path");
+            Cow::Borrowed("")
+        },
+        OsStr::to_string_lossy,
+    )
+}
+
+/// Returns the file stem of `path` as a sort key, or an empty key if it has none.
+fn file_stem_sort_key(path: &Path) -> Cow<'_, str> {
+    path.file_stem().map_or_else(
+        || {
+            tracing::warn!(path = %path.display(), "could not derive file stem from book path");
+            Cow::Borrowed("")
+        },
+        OsStr::to_string_lossy,
+    )
+}
+
 /// Lightweight row fetched by [`Db::fetch_title_sort_rows`] for binary search.
 #[derive(sqlx::FromRow)]
 struct TitleSortRow {
@@ -101,10 +124,7 @@ impl TitleSortRow {
     fn sort_key(&self) -> Cow<'_, str> {
         let title = alphabetic_title(&self.title, &self.language);
         if title.is_empty() {
-            Path::new(&self.file_path)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy())
-                .unwrap_or_default()
+            file_stem_sort_key(Path::new(&self.file_path))
         } else {
             Cow::Borrowed(title)
         }
@@ -134,10 +154,7 @@ struct FileNameSortRow {
 
 impl FileNameSortRow {
     fn sort_key(&self) -> Cow<'_, str> {
-        Path::new(&self.file_path)
-            .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
+        file_name_sort_key(Path::new(&self.file_path))
     }
 }
 
@@ -248,6 +265,19 @@ impl Db {
             .await?;
 
         Ok(id)
+    }
+
+    /// Returns the id and path of every registered library.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
+    pub(super) async fn list_libraries(&self) -> Result<Vec<(i64, PathBuf)>, Error> {
+        let rows = sqlx::query!(r#"SELECT id AS "id!: i64", path FROM libraries ORDER BY id"#)
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, PathBuf::from(row.path)))
+            .collect())
     }
 
     #[inline]
@@ -1225,7 +1255,7 @@ impl Db {
         if needs_full_recompute {
             tracing::debug!(
                 library_id,
-                "no valid insertion rank, falling back to full recompute"
+                "sort rank gaps exhausted, falling back to full recompute"
             );
             self.compute_sort_keys(library_id).await?;
         }
@@ -1235,8 +1265,8 @@ impl Db {
 
     /// Attempts to insert sort ranks for a single book by midpoint assignment.
     ///
-    /// Returns `true` if a rank cannot be inserted into an existing ordered
-    /// gap, `false` if all ranks were assigned successfully.
+    /// Returns `true` if any column has gaps too small to split (i.e. a full
+    /// recompute is needed), `false` if all ranks were assigned successfully.
     async fn try_insert_sort_rank(
         &self,
         library_id: i64,
@@ -1367,12 +1397,7 @@ impl Db {
         fp_str: &str,
         info: &Info,
     ) -> Result<Option<i64>, Error> {
-        let key = info
-            .file
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let key = file_name_sort_key(&info.file.path);
         let rows = self.fetch_filename_sort_rows(library_id, fp_str).await?;
         let pos = rows.partition_point(|row| natural_cmp(&row.sort_key(), &key).is_lt());
         Ok(midpoint_rank(
@@ -1397,22 +1422,11 @@ impl Db {
         ))
     }
 
+    /// Returns `true` if any active book has no series rank, or if the stored
+    /// ranks do not follow the current series order.
     pub(super) async fn series_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
         let rows = self.fetch_series_sort_rows(library_id, "").await?;
         Ok(SeriesSortRow::ranks_need_refresh(&rows))
-    }
-
-    pub(super) async fn natural_ranks_need_refresh(&self, library_id: i64) -> Result<bool, Error> {
-        let titles = self.fetch_title_sort_rows(library_id, "").await?;
-        if !titles.is_sorted_by(|a, b| natural_cmp(&a.sort_key(), &b.sort_key()).is_le()) {
-            return Ok(true);
-        }
-        let paths = self.fetch_filepath_sort_rows(library_id, "").await?;
-        if !paths.is_sorted_by(|a, b| natural_cmp(&a.file_path, &b.file_path).is_le()) {
-            return Ok(true);
-        }
-        let names = self.fetch_filename_sort_rows(library_id, "").await?;
-        Ok(!names.is_sorted_by(|a, b| natural_cmp(&a.sort_key(), &b.sort_key()).is_le()))
     }
 
     async fn fetch_title_sort_rows(
@@ -3046,7 +3060,7 @@ mod tests {
             .expect("failed to register library")
     }
 
-    async fn set_test_series_rank(libdb: &Db, id: i64, fp: Fp, rank: i64) {
+    async fn set_test_series_rank(libdb: &Db, id: i64, fp: Fp, rank: Option<i64>) {
         let fp_str = fp.to_string();
         sqlx::query!(
             "UPDATE library_books SET sort_series = ? WHERE library_id = ? AND book_fingerprint = ?",
@@ -4747,305 +4761,148 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn opening_readded_library_migrates_untouched_files_and_keeps_excluded_progress() {
+    /// Registers a library of one EPUB per entry of `volumes`, given as the volume
+    /// number and its stored series rank. The first book has a reading state.
+    async fn create_library_with_series_ranks(
+        libdb: &Db,
+        volumes: Vec<(String, Option<i64>)>,
+    ) -> (tempfile::TempDir, i64) {
         use crate::helpers::Fingerprint;
-        use crate::settings::{LibrarySettings, Settings};
 
-        let (db, libdb) = create_test_db().await;
         let dir = tempfile::tempdir().unwrap();
-        let id = register_test_library(&libdb, dir.path().to_str().unwrap(), "Series").await;
-        let mut books = Vec::new();
-        for (name, kind, number) in [
-            ("ten.epub", FileExtension::Epub, "10.0"),
-            ("two.pdf", FileExtension::Pdf, "2.0"),
-        ] {
-            let path = dir.path().join(name);
-            tokio::fs::write(&path, number).await.unwrap();
+        let id = register_test_library(libdb, dir.path().to_str().unwrap(), "Series").await;
+        let mut ranks = Vec::new();
+        for (idx, (number, rank)) in volumes.into_iter().enumerate() {
+            let name = format!("{idx}.epub");
+            let path = dir.path().join(&name);
+            let contents = format!("{id}:{number}");
+            tokio::fs::write(&path, &contents).await.unwrap();
             let fp = path.fingerprint().await.unwrap();
-            let stamp = path.stamp().unwrap();
-            let mut info = make_info(name, "Book", "Author");
+            let mut info = make_info(&name, &number, "Author");
+            info.file.mtime = path.stamp().unwrap().mtime;
+            info.file.absolute_path = path;
+            info.file.size = contents.len() as u64;
             info.series = "Series".into();
-            info.number = number.into();
-            info.file.kind = Some(kind);
-            info.file.size = number.len() as u64;
-            info.file.mtime = stamp.mtime;
-            info.file.absolute_path = path.clone();
+            info.number = number;
             libdb.insert_book(id, fp, &info).await.unwrap();
-            books.push((fp, path, stamp));
+            ranks.push((fp, rank));
         }
-        libdb.compute_sort_keys(id).await.unwrap();
-        for (idx, (fp, _, _)) in books.iter().enumerate() {
-            set_test_series_rank(&libdb, id, *fp, (idx as i64 + 1) * SORT_RANK_STRIDE).await;
-        }
-        let excluded_fp = books[1].0;
         libdb
-            .save_reading_state(excluded_fp, &unfinished_state_opened_at(timestamp(1)))
+            .save_reading_state(ranks[0].0, &unfinished_state_opened_at(timestamp(1)))
             .await
             .unwrap();
-        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
-
-        let migration_id = crate::library::migrations::refresh_series_ranks::MIGRATION_ID;
-        let scoped_id = format!("{migration_id}:{id}");
-        let runner = db.migration_runner();
-        let completed = runner.completed_ids().await.unwrap();
-        assert!(completed.iter().any(|key| key == migration_id));
-        assert!(!completed.contains(&scoped_id));
-
-        let mut settings = Settings::default();
-        settings.import.allowed_kinds.remove(&FileExtension::Pdf);
-        settings.import.metadata_kinds.clear();
-        settings.libraries = vec![LibrarySettings {
-            path: dir.path().to_path_buf(),
-            ..Default::default()
-        }];
-        let library =
-            crate::library::Library::open(&settings.libraries[0], &db, &settings, Path::new(""))
-                .await
-                .unwrap();
-        assert_eq!(library.library_id, id);
-        assert!(runner.completed_ids().await.unwrap().contains(&scoped_id));
-
-        let (ranked, total) = libdb
-            .page_books(id, Path::new(""), SortMethod::Series, false, 10, 0)
-            .await
-            .unwrap();
-        assert_eq!(total, 2);
-        let numbers: Vec<_> = ranked.iter().map(|book| book.number.as_str()).collect();
-        assert_eq!(numbers, ["2.0", "10.0"]);
-        assert_eq!(ranked[0].fp, Some(excluded_fp));
-        assert_eq!(ranked[0].reader.as_ref().unwrap().current_page, 10);
-        for (fp, path, stamp) in books {
-            assert!(path.stamp().unwrap().is_unchanged_from(&stamp));
-            assert_eq!(path.fingerprint().await.unwrap(), fp);
+        libdb.compute_sort_keys(id).await.unwrap();
+        for (fp, rank) in ranks {
+            set_test_series_rank(libdb, id, fp, rank).await;
         }
+        (dir, id)
     }
 
-    #[tokio::test]
-    async fn startup_series_migration_rechecks_ranks_after_a_shared_book_changes() {
-        use crate::device::test_device::TestDevice;
-        use crate::encryption::Encryption;
-        use crate::helpers::Fingerprint;
-        use crate::settings::{LibrarySettings, Settings};
-        use std::io::Write;
-
-        let (db, libdb) = create_test_db().await;
-        let a = tempfile::tempdir().unwrap();
-        let b = tempfile::tempdir().unwrap();
-        let id_a = register_test_library(&libdb, a.path().to_str().unwrap(), "A").await;
-        let id_b = register_test_library(&libdb, b.path().to_str().unwrap(), "B").await;
-        let archive = {
-            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            zip.start_file("ComicInfo.xml", zip::write::SimpleFileOptions::default())
-                .unwrap();
-            zip.write_all(b"<ComicInfo><Series>Series</Series><Number>3.0</Number></ComicInfo>")
-                .unwrap();
-            zip.finish().unwrap().into_inner()
-        };
-
-        let name = "shared.cbz";
-        let mut shared = make_info(name, "Shared", "");
-        shared.series = "Series".into();
-        shared.number = "1.0".into();
-        shared.file.kind = Some(FileExtension::Cbz);
-        shared.file.size = archive.len() as u64;
-        shared.file.absolute_path = a.path().join(name);
-        tokio::fs::write(&shared.file.absolute_path, &archive)
+    async fn series_numbers_and_ranks(libdb: &Db, id: i64) -> Vec<(String, Option<i64>)> {
+        libdb
+            .fetch_series_sort_rows(id, "")
             .await
-            .unwrap();
-        let fp = shared.file.absolute_path.fingerprint().await.unwrap();
-        libdb.insert_book(id_a, fp, &shared).await.unwrap();
-        shared.file.absolute_path = b.path().join(name);
-        tokio::fs::write(&shared.file.absolute_path, &archive)
-            .await
-            .unwrap();
-        libdb.link_book_to_library(id_b, fp, &shared).await.unwrap();
-
-        for (id, dir, bytes) in [(id_a, &a, b"A"), (id_b, &b, b"B")] {
-            let mut other = make_info("other.epub", "Other", "");
-            other.series = "Series".into();
-            other.number = "2.0".into();
-            other.file.absolute_path = dir.path().join(&other.file.path);
-            other.file.size = bytes.len() as u64;
-            tokio::fs::write(&other.file.absolute_path, bytes)
-                .await
-                .unwrap();
-            let other_fp = other.file.absolute_path.fingerprint().await.unwrap();
-            libdb.insert_book(id, other_fp, &other).await.unwrap();
-            libdb.compute_sort_keys(id).await.unwrap();
-        }
-        set_test_series_rank(&libdb, id_b, fp, 3 * SORT_RANK_STRIDE).await;
-        assert!(!libdb.series_ranks_need_refresh(id_a).await.unwrap());
-        assert!(libdb.series_ranks_need_refresh(id_b).await.unwrap());
-        tokio::fs::write(a.path().join("not-imported.epub"), b"unscanned")
-            .await
-            .unwrap();
-
-        let mut settings = Settings::default();
-        settings.import.metadata_kinds = [FileExtension::Cbz].into_iter().collect();
-        settings.libraries = [a.path(), b.path()]
+            .unwrap()
             .into_iter()
-            .map(|path| LibrarySettings {
-                path: path.to_path_buf(),
-                ..Default::default()
-            })
-            .collect();
-        sqlx::query("DELETE FROM _cadmus_migrations WHERE id = ?")
-            .bind(crate::library::migrations::refresh_series_ranks::MIGRATION_ID)
+            .map(|row| (row.number, row.sort_series))
+            .collect()
+    }
+
+    fn ranked(numbers: [&str; 3], stride: i64) -> Vec<(String, Option<i64>)> {
+        numbers
+            .into_iter()
+            .zip(1..)
+            .map(|(number, rank)| (number.to_string(), Some(rank * stride)))
+            .collect()
+    }
+
+    async fn forget_series_migration(libdb: &Db) {
+        let id = crate::library::migrations::refresh_series_ranks::MIGRATION_ID;
+        sqlx::query!("DELETE FROM _cadmus_migrations WHERE id = ?", id)
             .execute(&libdb.pool)
             .await
             .unwrap();
+    }
+
+    async fn run_pending_migrations(db: &Database) {
+        let mut settings = crate::settings::Settings::default();
+        settings.import.metadata_kinds.clear();
         db.migration_runner()
             .run_all(
-                &TestDevice::new(),
+                &crate::device::test_device::TestDevice::new(),
                 &mut settings,
-                &Encryption::development(),
+                &crate::encryption::Encryption::development(),
             )
             .await
             .unwrap();
-
-        for id in [id_a, id_b] {
-            let rows = libdb.fetch_series_sort_rows(id, "").await.unwrap();
-            let numbers: Vec<_> = rows.iter().map(|row| row.number.as_str()).collect();
-            assert_eq!(numbers, ["2.0", "3.0"]);
-        }
     }
 
     #[tokio::test]
-    async fn startup_migration_imports_only_libraries_with_stale_series_ranks() {
-        use crate::device::test_device::TestDevice;
-        use crate::encryption::Encryption;
-        use crate::helpers::Fingerprint;
-        use crate::settings::{LibrarySettings, Settings};
-
+    async fn series_migration_imports_only_libraries_with_stale_ranks() {
         let (db, libdb) = create_test_db().await;
-        let mut settings = Settings::default();
-        settings.import.metadata_kinds.clear();
-        let mut ids = Vec::new();
-        let mut dirs = Vec::new();
-        for numbers in [
-            ["1.0", "10.0", "2.0"],
-            ["1.0", "2.0", "10.0"],
-            ["1.0", "2.0", "10.0"],
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let id = register_test_library(&libdb, dir.path().to_str().unwrap(), "Series").await;
-            let mut fingerprints = Vec::new();
-            for (idx, number) in numbers.into_iter().enumerate() {
-                let name = format!("{idx}.epub");
-                let path = dir.path().join(&name);
-                let contents = format!("{}:{number}", ids.len());
-                tokio::fs::write(&path, &contents).await.unwrap();
-                let fp = path.fingerprint().await.unwrap();
-                let title = if ids.len() == 2 {
-                    ["9007199254740993", "9007199254740992", "9007199254740994"][idx]
-                } else {
-                    number
-                };
-                let mut info = make_info(&name, title, "Author");
-                info.file.absolute_path = path;
-                info.file.size = contents.len() as u64;
-                info.series = "Series".into();
-                info.number = number.into();
-                libdb.insert_book(id, fp, &info).await.unwrap();
-                if number == "2.0" {
-                    libdb
-                        .save_reading_state(fp, &unfinished_state_opened_at(timestamp(1)))
-                        .await
-                        .unwrap();
-                }
-                fingerprints.push(fp);
-            }
-            libdb.compute_sort_keys(id).await.unwrap();
-            for (idx, fp) in fingerprints.iter().enumerate() {
-                let rank = (idx as i64 + 1) * 17;
-                let fp_str = fp.to_string();
-                sqlx::query!(
-                    "UPDATE library_books SET sort_series = ? WHERE library_id = ? AND book_fingerprint = ?",
-                    rank, id, fp_str
-                )
-                .execute(&libdb.pool)
-                .await
-                .unwrap();
-                if ids.len() == 2 {
-                    let title_rank = Some(rank);
-                    sqlx::query!(
-                        "UPDATE library_books SET sort_title = ? WHERE library_id = ? AND book_fingerprint = ?",
-                        title_rank, id, fp_str
-                    )
-                    .execute(&libdb.pool)
-                    .await
-                    .unwrap();
-                }
-            }
-            settings.libraries.push(LibrarySettings {
-                path: dir.path().to_path_buf(),
-                ..Default::default()
-            });
-            ids.push(id);
-            dirs.push(dir);
-        }
+        let (stale_dir, stale) =
+            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
+        let (_clean_dir, clean) =
+            create_library_with_series_ranks(&libdb, ranked(["1.0", "2.0", "10.0"], 17)).await;
+        let mut missing_rank = ranked(["1.0", "2.0", "10.0"], 17);
+        missing_rank[2].1 = None;
+        let (_unranked_dir, unranked) =
+            create_library_with_series_ranks(&libdb, missing_rank).await;
+        let (removed_dir, removed) =
+            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
+        removed_dir.close().unwrap();
 
-        assert!(libdb.series_ranks_need_refresh(ids[0]).await.unwrap());
-        assert!(!libdb.series_ranks_need_refresh(ids[1]).await.unwrap());
-        assert!(!libdb.series_ranks_need_refresh(ids[2]).await.unwrap());
-        assert!(libdb.natural_ranks_need_refresh(ids[2]).await.unwrap());
-        tokio::fs::write(dirs[2].path().join("new.epub"), "new")
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM _cadmus_migrations WHERE id = ?")
-            .bind(crate::library::migrations::refresh_series_ranks::MIGRATION_ID)
-            .execute(&libdb.pool)
-            .await
-            .unwrap();
-        let runner = db.migration_runner();
-        let device = TestDevice::new();
-        let encryption = Encryption::development();
-        runner
-            .run_all(&device, &mut settings, &encryption)
-            .await
-            .unwrap();
+        forget_series_migration(&libdb).await;
+        run_pending_migrations(&db).await;
 
+        let refreshed = ranked(["1.0", "2.0", "10.0"], SORT_RANK_STRIDE);
+        assert_eq!(series_numbers_and_ranks(&libdb, stale).await, refreshed);
+        assert_eq!(series_numbers_and_ranks(&libdb, unranked).await, refreshed);
+        assert_eq!(
+            series_numbers_and_ranks(&libdb, clean).await,
+            ranked(["1.0", "2.0", "10.0"], 17),
+            "a library that is already in order must not be imported"
+        );
+        assert_eq!(
+            series_numbers_and_ranks(&libdb, removed).await,
+            refreshed,
+            "an unavailable library must keep its books and get new ranks"
+        );
         let (books, _) = libdb
-            .page_books(ids[0], Path::new(""), SortMethod::Series, false, 10, 0)
+            .page_books(stale, Path::new(""), SortMethod::Series, false, 10, 0)
             .await
             .unwrap();
-        let numbers: Vec<_> = books.iter().map(|book| book.number.as_str()).collect();
-        assert_eq!(numbers, ["1.0", "2.0", "10.0"]);
-        assert_eq!(books[1].reader.as_ref().unwrap().current_page, 10);
-        let clean = libdb.fetch_series_sort_rows(ids[1], "").await.unwrap();
-        assert_eq!(
-            clean
-                .iter()
-                .map(|row| row.sort_series.unwrap())
-                .collect::<Vec<_>>(),
-            [17, 34, 51]
-        );
-        let (titles, total) = libdb
-            .page_books(ids[2], Path::new(""), SortMethod::Title, false, 10, 0)
-            .await
-            .unwrap();
-        assert_eq!(total, 3);
-        assert_eq!(
-            titles
-                .iter()
-                .map(|book| book.title.as_str())
-                .collect::<Vec<_>>(),
-            ["9007199254740992", "9007199254740993", "9007199254740994"]
-        );
+        assert_eq!(books[2].reader.as_ref().unwrap().current_page, 10);
 
-        tokio::fs::write(dirs[0].path().join("new.epub"), "new")
+        tokio::fs::write(stale_dir.path().join("new.epub"), "new")
             .await
             .unwrap();
-        runner
-            .run_all(&device, &mut settings, &encryption)
-            .await
-            .unwrap();
-        let (_, total) = libdb
-            .page_books(ids[0], Path::new(""), SortMethod::Series, false, 10, 0)
-            .await
-            .unwrap();
-        assert_eq!(total, 3);
+        forget_series_migration(&libdb).await;
+        run_pending_migrations(&db).await;
+        assert_eq!(
+            series_numbers_and_ranks(&libdb, stale).await,
+            refreshed,
+            "a second run must not import again"
+        );
+    }
+
+    #[tokio::test]
+    async fn series_migration_is_retried_after_a_failed_import() {
+        let (db, libdb) = create_test_db().await;
+        let (_dir, id) =
+            create_library_with_series_ranks(&libdb, ranked(["10.0", "1.0", "2.0"], 17)).await;
+        forget_series_migration(&libdb).await;
+
+        let fail = flush_fail_point::arm(flush_fail_point::Point::BeforeSortKeys);
+        run_pending_migrations(&db).await;
+        assert!(libdb.series_ranks_need_refresh(id).await.unwrap());
+        drop(fail);
+
+        run_pending_migrations(&db).await;
+        assert_eq!(
+            series_numbers_and_ranks(&libdb, id).await,
+            ranked(["1.0", "2.0", "10.0"], SORT_RANK_STRIDE)
+        );
     }
 
     /// Alpha and Beta start as adjacent stride ranks; each inserted `Am*` book

@@ -11,7 +11,6 @@
 //! | [`rehash_fingerprints::MIGRATION_ID`] | `v2_rehash_fingerprints` |
 //! | [`refresh_series_ranks::MIGRATION_ID`] | `v3_refresh_series_ranks` |
 
-use crate::db::migrations::MigrationRunner;
 use crate::db::types::OptionalUuid7;
 use crate::db::types::UnixTimestamp;
 use crate::db::types::Uuid7;
@@ -28,7 +27,6 @@ use crate::library::db::models::TocEntryRow;
 use crate::library::importer::{self, ImportOutcome};
 use crate::library::{METADATA_FILENAME, READING_STATES_DIRNAME};
 use crate::metadata::Info;
-use crate::settings::Settings;
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 use sqlx::{Sqlite, Transaction};
@@ -37,106 +35,6 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tokio::fs;
 use tracing::{error, info, warn};
-
-crate::migration!(
-    /// Re-imports configured libraries whose saved series ranks are stale.
-    "v3_refresh_series_ranks",
-    async fn refresh_series_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
-        refresh_pending_series_ranks(ctx.pool, ctx.settings, &ctx.device.install_dir, None).await
-    }
-);
-
-pub(super) async fn refresh_pending_series_ranks(
-    pool: &sqlx::SqlitePool,
-    settings: &Settings,
-    install_dir: &Path,
-    opened_library: Option<i64>,
-) -> Result<(), anyhow::Error> {
-    let db = Db::from_pool(pool);
-    let runner = MigrationRunner::new(pool.clone());
-    let completed = runner.completed_ids().await?;
-    if opened_library.is_some_and(|id| completed.contains(&series_migration_key(id))) {
-        return Ok(());
-    }
-
-    let mut seen = HashSet::new();
-    let mut checked = Vec::new();
-    let mut imports = Vec::new();
-
-    for library in &settings.libraries {
-        let Some(id) = db
-            .get_library_by_path(&library.path.to_string_lossy())
-            .await?
-        else {
-            continue;
-        };
-        if !seen.insert(id) {
-            continue;
-        }
-        let key = series_migration_key(id);
-        if !completed.contains(&key) && opened_library.is_none_or(|opened| id == opened) {
-            if db.series_ranks_need_refresh(id).await? {
-                imports.push((id, &library.path, key));
-            } else {
-                checked.push((id, key));
-            }
-        }
-    }
-
-    let mut failed = false;
-    let mut imported = false;
-    for (id, path, key) in imports {
-        if !fs::metadata(path)
-            .await
-            .is_ok_and(|metadata| metadata.is_dir())
-        {
-            warn!(path = %path.display(), "library unavailable for series rank refresh");
-            failed = true;
-            continue;
-        }
-        let outcome =
-            importer::run_for_rank_migration(&db, id, path, install_dir, &settings.import).await;
-        if outcome == ImportOutcome::Completed {
-            imported = true;
-            checked.push((id, key));
-        } else {
-            failed = true;
-        }
-    }
-
-    // Imports can change metadata shared with other libraries.
-    if imported {
-        let prefix = format!("{}:", refresh_series_ranks::MIGRATION_ID);
-        for id in completed
-            .iter()
-            .filter_map(|key| key.strip_prefix(&prefix)?.parse().ok())
-        {
-            check_sort_ranks(&db, id, true).await?;
-        }
-    }
-    for (id, _) in &checked {
-        check_sort_ranks(&db, *id, imported).await?;
-    }
-    for (_, key) in checked {
-        runner.record_status(&key, true).await?;
-    }
-
-    anyhow::ensure!(!failed, "could not refresh every stale series order");
-    Ok(())
-}
-
-fn series_migration_key(id: i64) -> String {
-    format!("{}:{id}", refresh_series_ranks::MIGRATION_ID)
-}
-
-async fn check_sort_ranks(db: &Db, id: i64, check_series: bool) -> Result<(), anyhow::Error> {
-    if (check_series && db.series_ranks_need_refresh(id).await?)
-        || db.natural_ranks_need_refresh(id).await?
-    {
-        db.compute_sort_keys(id).await?;
-    }
-    Ok(())
-}
 
 crate::migration!(
     /// Imports book metadata from `.metadata.json` and reading progress from
@@ -267,6 +165,45 @@ crate::migration!(
 
         canonicalize_legacy_fingerprints(pool, &books).await?;
 
+        Ok(())
+    }
+);
+
+crate::migration!(
+    /// Runs a full import for every library whose stored series order is out of date.
+    ///
+    /// Series volumes used to be ranked as text unless they were whole numbers, so
+    /// `10.0` came before `2.0`. A library whose ranks are already in order is
+    /// skipped, which makes the migration idempotent. If an import fails, the other
+    /// libraries are still handled and the migration is retried at the next startup.
+    "v3_refresh_series_ranks",
+    async fn refresh_series_ranks(ctx: &mut crate::db::migrations::MigrationContext<'_>) {
+        let db = Db::from_pool(ctx.pool);
+        let mut failed = 0_usize;
+
+        for (library_id, path) in db.list_libraries().await? {
+            if !db.series_ranks_need_refresh(library_id).await? {
+                continue;
+            }
+
+            let outcome = importer::run_from_migration(
+                &db,
+                library_id,
+                &path,
+                &ctx.device.install_dir,
+                &ctx.settings.import,
+            )
+            .await;
+            if outcome != ImportOutcome::Completed {
+                error!(library_id, path = %path.display(), outcome = ?outcome, "failed to refresh series order");
+                failed += 1;
+            }
+        }
+
+        anyhow::ensure!(
+            failed == 0,
+            "could not refresh the series order of {failed} libraries"
+        );
         Ok(())
     }
 );

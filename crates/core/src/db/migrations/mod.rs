@@ -191,31 +191,8 @@ pub struct MigrationRunner {
 }
 
 impl MigrationRunner {
-    pub(crate) fn new(pool: SqlitePool) -> Self {
+    pub(super) fn new(pool: SqlitePool) -> Self {
         Self { pool }
-    }
-
-    pub(crate) async fn completed_ids(&self) -> Result<Vec<String>, Error> {
-        Ok(
-            sqlx::query_scalar!("SELECT id FROM _cadmus_migrations WHERE status = 'success'")
-                .fetch_all(&self.pool)
-                .await?,
-        )
-    }
-
-    pub(crate) async fn record_status(&self, id: &str, succeeded: bool) -> Result<(), Error> {
-        let status = if succeeded { "success" } else { "failed" };
-        let executed_at = UnixTimestamp::now();
-        sqlx::query!(
-            "INSERT INTO _cadmus_migrations (id, executed_at, status) VALUES (?, ?, ?)
-                 ON CONFLICT(id) DO UPDATE SET executed_at = excluded.executed_at, status = excluded.status",
-            id,
-            executed_at,
-            status,
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Execute all pending registered migrations against the database.
@@ -238,7 +215,10 @@ impl MigrationRunner {
             return Ok(());
         }
 
-        let already_run = self.completed_ids().await?;
+        let already_run: Vec<String> =
+            sqlx::query_scalar!("SELECT id FROM _cadmus_migrations WHERE status = 'success'")
+                .fetch_all(&self.pool)
+                .await?;
 
         let mut pending: Vec<(&'static str, MigrationFn)> = registry
             .into_iter()
@@ -264,7 +244,22 @@ impl MigrationRunner {
                 encryption: encryption.clone(),
             };
             let result = migration_fn(&mut ctx).await;
-            self.record_status(id, result.is_ok()).await?;
+            let status = match &result {
+                Ok(_) => "success",
+                Err(_) => "failed",
+            };
+
+            let executed_at = UnixTimestamp::now();
+
+            sqlx::query!(
+                "INSERT INTO _cadmus_migrations (id, executed_at, status) VALUES (?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET executed_at = excluded.executed_at, status = excluded.status",
+                id,
+                executed_at,
+                status,
+            )
+            .execute(&self.pool)
+            .await?;
 
             match result {
                 Ok(_) => tracing::info!(migration_id = id, "migration succeeded"),

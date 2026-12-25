@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM _cadmus_migrations WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7640556c2cd4051d9ad3d2c56808b9d187ab424ecdfdac9151afc4c40bd394d7"
+}

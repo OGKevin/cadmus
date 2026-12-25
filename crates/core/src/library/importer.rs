@@ -25,7 +25,8 @@ pub enum ImportOutcome {
     Completed,
     /// Shutdown stopped the scan before results were recorded.
     Interrupted,
-    /// The library could not be opened or the scan could not start.
+    /// The library could not be opened, the scan could not start, or its results
+    /// could not be recorded.
     Failed,
 }
 
@@ -91,7 +92,6 @@ struct ScanContext<'a> {
     hub: &'a crate::view::Hub,
     notif_id: ViewId,
     shutdown: &'a CancellationToken,
-    keep_disallowed: bool,
 }
 
 struct BookWrite {
@@ -332,7 +332,7 @@ async fn process_scan_entry<'a>(
         .get(relat)
         .is_some_and(|fp| pending_fps.contains(fp));
 
-    if allowed_kind.is_none() && (!is_known_to_db || ctx.keep_disallowed) {
+    if !is_known_to_db && allowed_kind.is_none() {
         send_progress(ctx.hub, ctx.notif_id, tracker, idx, total);
         return ScanIterResult::Continue;
     }
@@ -906,7 +906,6 @@ pub async fn run(
         hub,
         notif_id,
         shutdown,
-        keep_disallowed: false,
     };
     let outcome = {
         let _progress = PinnedProgress::show(hub, notif_id, fl!("importer-importing-library"));
@@ -928,7 +927,13 @@ pub async fn run(
     outcome
 }
 
-pub(super) async fn run_for_rank_migration(
+/// Runs a full import from a runtime migration.
+///
+/// Runtime migrations run during startup, before the view hub and the task
+/// manager exist. This calls [`run`] with `force` enabled, a hub that nobody
+/// listens to and a shutdown token that is never cancelled, so notifications are
+/// dropped and the import cannot be interrupted.
+pub(super) async fn run_from_migration(
     db: &LibraryDb,
     library_id: i64,
     home: &Path,
@@ -936,13 +941,18 @@ pub(super) async fn run_for_rank_migration(
     settings: &ImportSettings,
 ) -> ImportOutcome {
     let (hub, _) = crate::view::hub_channel();
-    let ctx = ScanContext {
-        hub: &hub,
-        notif_id: ViewId::MessageNotif(0),
-        shutdown: &CancellationToken::new(),
-        keep_disallowed: true,
-    };
-    run_scan(db, library_id, home, install_dir, settings, true, &ctx).await
+    run(
+        db,
+        library_id,
+        home,
+        install_dir,
+        settings,
+        true,
+        &hub,
+        ViewId::MessageNotif(0),
+        &CancellationToken::new(),
+    )
+    .await
 }
 
 async fn run_scan(
@@ -986,16 +996,13 @@ async fn run_scan(
         .map(|h| h.fp)
         .collect();
 
-    let purged_fps = if ctx.keep_disallowed {
-        Vec::new()
-    } else {
-        db.purge_disallowed_books_and_thumbnails(library_id, &settings.allowed_kinds)
-            .await
-            .unwrap_or_else(|e| {
-                error!(error = %e, "failed to purge disallowed books");
-                Vec::new()
-            })
-    };
+    let purged_fps = db
+        .purge_disallowed_books_and_thumbnails(library_id, &settings.allowed_kinds)
+        .await
+        .unwrap_or_else(|e| {
+            error!(error = %e, "failed to purge disallowed books");
+            Vec::new()
+        });
 
     for fp in &purged_fps {
         pending_fps.remove(fp);
@@ -1019,9 +1026,6 @@ async fn run_scan(
             roots = unreadable.len(),
             "scan could not read part of the library; books under it are kept"
         );
-        if ctx.keep_disallowed && unreadable.contains(Path::new("")) {
-            return ImportOutcome::Failed;
-        }
     }
 
     let mut tracker = ProgressTracker::new();

@@ -1621,12 +1621,11 @@ impl Home {
         context: &mut AppContext,
     ) -> Result<(), Error> {
         let library_settings = &context.settings.libraries[index];
-        let mut library = Library::open(
-            library_settings,
+        let mut library = (Library::new(
+            &library_settings.path,
             &context.database,
-            &context.settings,
-            &context.device.install_dir(),
-        )
+            &library_settings.name,
+        ))
         .await?;
         context.library.copy_to(path, &mut library).await?;
         Ok(())
@@ -1640,12 +1639,11 @@ impl Home {
         context: &mut AppContext,
     ) -> Result<(), Error> {
         let library_settings = &context.settings.libraries[index];
-        let mut library = Library::open(
-            library_settings,
+        let mut library = (Library::new(
+            &library_settings.path,
             &context.database,
-            &context.settings,
-            &context.device.install_dir(),
-        )
+            &library_settings.name,
+        ))
         .await?;
         context.library.move_to(path, &mut library).await?;
         self.refresh_visibles(true, false, rq, context).await;
@@ -1706,19 +1704,16 @@ impl Home {
         rq: &mut RenderQueue,
         context: &mut AppContext,
     ) {
-        let library_settings = context.settings.libraries[index].clone();
-        if index == context.settings.selected_library
-            && context.library.home == library_settings.path
-        {
+        if index == context.settings.selected_library {
             return;
         }
 
-        let library = Library::open(
-            &library_settings,
+        let library_settings = context.settings.libraries[index].clone();
+        let library = (Library::new(
+            &library_settings.path,
             &context.database,
-            &context.settings,
-            &context.device.install_dir(),
-        )
+            &library_settings.name,
+        ))
         .await
         .map_err(|e| error!("Can't load library: {:#}.", e));
 
