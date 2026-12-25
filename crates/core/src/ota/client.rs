@@ -1279,7 +1279,7 @@ impl OtaClient {
         (
             PathBuf,
             PathBuf,
-            crate::fs::RemovePathOnDrop,
+            cadmus_fs::RemovePathOnDrop,
             tokio::fs::File,
         ),
         OtaError,
@@ -1289,7 +1289,7 @@ impl OtaClient {
         self.ensure_deploy_dir(&deploy_path).await?;
         let deploy_dir = deploy_dir(&deploy_path)?;
         check_disk_space(&deploy_dir, expected_len).await?;
-        let unpublished = crate::fs::RemovePathOnDrop::file(staging_path.clone());
+        let unpublished = cadmus_fs::RemovePathOnDrop::file(staging_path.clone());
         let staging = tokio::fs::File::create(&staging_path).await?;
         Ok((deploy_path, staging_path, unpublished, staging))
     }
@@ -1347,7 +1347,7 @@ impl OtaClient {
         &self,
         deploy_path: PathBuf,
         staging_path: PathBuf,
-        unpublished: &mut crate::fs::RemovePathOnDrop,
+        unpublished: &mut cadmus_fs::RemovePathOnDrop,
         staging: &mut tokio::fs::File,
         should_cancel: CancelFunc<'_>,
     ) -> Result<DeployOutcome, OtaError> {

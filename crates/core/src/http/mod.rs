@@ -254,7 +254,7 @@ impl Client {
 
         let staging = download_staging_path(dest);
         tracing::debug!(path = ?staging, "Download staging");
-        let mut unpublished = crate::fs::RemovePathOnDrop::file(staging.clone());
+        let mut unpublished = cadmus_fs::RemovePathOnDrop::file(staging.clone());
         let result: Result<(), ChunkedDownloadError> = async {
             let mut file = tokio::fs::File::create(&staging).await?;
             self.download_into(

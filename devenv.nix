@@ -509,7 +509,7 @@ in
     # Match `RUST_MIN_STACK_BYTES` in xtask `test.rs` (3 * 1024 * 1024 bytes).
     RUST_MIN_STACK = toString (3 * 1024 * 1024);
 
-    RUST_LOG = "cadmus_core=trace,cadmus=trace";
+    RUST_LOG = "cadmus_core=trace,cadmus_fs=trace,cadmus=trace";
     RUST_BACKTRACE = "1";
     # Resolved from `processes.*.ports` so the shell and the running stack
     # agree even when a base port is taken. Docs point at these, not literals.

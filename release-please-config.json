@@ -38,6 +38,12 @@
       "skip-github-release": true,
       "skip-changelog": true
     },
+    "crates/fs": {
+      "release-type": "rust",
+      "component": "cadmus-fs",
+      "skip-github-release": true,
+      "skip-changelog": true
+    },
     "crates/macros": {
       "release-type": "rust",
       "component": "cadmus-macros",
@@ -67,6 +73,7 @@
         "cadmus-core",
         "cadmus-bin",
         "cadmus-api-proto",
+        "cadmus-fs",
         "cadmus-macros",
         "importer",
         "fetcher",

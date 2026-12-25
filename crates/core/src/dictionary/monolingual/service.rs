@@ -316,7 +316,7 @@ impl MonolingualDictionaryService {
             tokio::fs::remove_dir_all(&staging).await?;
         }
         tokio::fs::create_dir_all(&staging).await?;
-        let mut staging_guard = crate::fs::RemovePathOnDrop::dir(staging.clone());
+        let mut staging_guard = cadmus_fs::RemovePathOnDrop::dir(staging.clone());
         let temp_path = staging.join(DOWNLOAD_TMP_NAME);
 
         self.client
@@ -764,7 +764,7 @@ async fn commit_extracted_dictionary(
     dest: &Path,
     staging: &Path,
     lang: &str,
-    staging_guard: &mut crate::fs::RemovePathOnDrop,
+    staging_guard: &mut cadmus_fs::RemovePathOnDrop,
 ) -> Result<Option<PathBuf>, MonolingualError> {
     if !has_dict_pair(staging).await {
         return Err(MonolingualError::Extraction(
@@ -782,7 +782,7 @@ async fn publish_extracted_dictionary(
     dest: &Path,
     staging: &Path,
     lang: &str,
-    staging_guard: &mut crate::fs::RemovePathOnDrop,
+    staging_guard: &mut cadmus_fs::RemovePathOnDrop,
 ) -> Result<Option<PathBuf>, io::Error> {
     let aside = dest
         .parent()
@@ -796,7 +796,7 @@ async fn publish_extracted_dictionary(
     let mut previous = None;
     if tokio::fs::try_exists(dest).await? {
         tokio::fs::rename(dest, &aside).await?;
-        restore = Some(crate::fs::RestorePathOnDrop::new(
+        restore = Some(cadmus_fs::RestorePathOnDrop::new(
             aside.clone(),
             dest.to_path_buf(),
         ));
@@ -852,7 +852,7 @@ async fn has_dict_pair(dir: &Path) -> bool {
         return false;
     };
 
-    while let Some(entry) = crate::fs::next_dir_entry(&mut entries).await {
+    while let Some(entry) = cadmus_fs::next_dir_entry(&mut entries).await {
         let path = entry.path();
         let name = match path.file_name().and_then(|n| n.to_str()) {
             Some(n) => n.to_string(),
@@ -1384,7 +1384,7 @@ mod tests {
         fs::create_dir_all(&staging).unwrap();
         fs::write(staging.join("dict.index"), b"new").unwrap();
 
-        let mut guard = crate::fs::RemovePathOnDrop::dir(staging.clone());
+        let mut guard = cadmus_fs::RemovePathOnDrop::dir(staging.clone());
         let err = commit_extracted_dictionary(&dest, &staging, "en", &mut guard)
             .await
             .expect_err("incomplete extract must not publish");
@@ -1415,7 +1415,7 @@ mod tests {
         fs::write(staging.join("dict.index"), b"new").unwrap();
         fs::write(staging.join("dict.dict"), b"new").unwrap();
 
-        let mut guard = crate::fs::RemovePathOnDrop::dir(staging.clone());
+        let mut guard = cadmus_fs::RemovePathOnDrop::dir(staging.clone());
         let previous = publish_extracted_dictionary(&dest, &staging, "en", &mut guard)
             .await
             .unwrap();
@@ -1444,7 +1444,7 @@ mod tests {
         fs::write(staging.join("dict.index"), b"new").unwrap();
         fs::write(staging.join("dict.dict"), b"new").unwrap();
 
-        let mut guard = crate::fs::RemovePathOnDrop::dir(staging.clone());
+        let mut guard = cadmus_fs::RemovePathOnDrop::dir(staging.clone());
         let previous = publish_extracted_dictionary(&dest, &staging, "en", &mut guard)
             .await
             .unwrap();

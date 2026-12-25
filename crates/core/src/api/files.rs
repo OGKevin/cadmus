@@ -152,7 +152,7 @@ async fn list_device_directory(
     let mut reader = tokio::fs::read_dir(&opened.read_from)
         .await
         .map_err(|_| ConnectError::invalid_argument("invalid path"))?;
-    while let Some(entry) = crate::fs::next_dir_entry(&mut reader).await {
+    while let Some(entry) = cadmus_fs::next_dir_entry(&mut reader).await {
         let Ok(metadata) = entry.metadata().await else {
             continue;
         };

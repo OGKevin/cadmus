@@ -6,6 +6,7 @@ members = [
   "crates/core",
   "crates/cadmus",
   "crates/fetcher",
+  "crates/fs",
   "crates/importer",
   "crates/macros",
   "xtask",
@@ -79,6 +80,7 @@ tokio = "1.54.1"
 tokio-util = { version = "0.7.20", default-features = false, features = ["compat", "rt"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false }
+tracing = "0.1.44"
 uuid = { version = "1.29.3", features = ["v7"] }
 zip = { version = "9.9.0", default-features = false }
 

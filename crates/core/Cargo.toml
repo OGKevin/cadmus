@@ -37,6 +37,7 @@ paragraph-breaker = "0.4.4"
 xi-unicode = "0.3.0"
 septem = "1.1.0"
 byteorder = "1.5.1"
+cadmus-fs = { path = "../fs" }
 cadmus-macros = { path = "../macros" }
 flate2 = "1.1.11"
 gix-hash = { workspace = true }
@@ -114,7 +115,7 @@ tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt", 
 tokio-util = { workspace = true }
 sdl3 = { workspace = true, optional = true }
 
-tracing = "0.1.44"
+tracing = { workspace = true }
 tracing-log = "0.2"
 tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
 tracing-appender = "0.2.5"
@@ -186,6 +187,7 @@ kobo = ["procfs", "zbus", "futures-util", "device"]
 test = []
 bench = []
 tracing = [
+    "cadmus-fs/tracing",
     "tracing-opentelemetry",
     "opentelemetry",
     "opentelemetry-otlp",
