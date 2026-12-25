@@ -480,7 +480,8 @@
     "loading": "Searching…",
     "error": "Search is unavailable right now. The index could not be loaded.",
     "retry": "Try again",
-    "empty": "No results found."
+    "empty": "No results found.",
+    "close": "Close"
   },
   "changelog": {
     "title": "Changelog",

@@ -34,7 +34,7 @@
     "format:fix": "biome format --write ."
   },
   "dependencies": {
-    "@cloudflare/kumo": "^2.6.0",
+    "@cloudflare/kumo": "2.22.0",
     "@phosphor-icons/react": "^2.1.10",
     "@tanstack/react-virtual": "^3.14.28",
     "entities": "^2.2.0",

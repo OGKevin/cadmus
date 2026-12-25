@@ -605,8 +605,9 @@ export const ListStatusLoading: Story = {
     await expect(canvas.queryByText("Ready")).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: /#428/ }));
     const dialog = await inDialog();
-    await expect(dialog.getByText("PR #428")).toBeVisible();
-    await expect(dialog.getByText("PR #428 Build")).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: "PR #428" }),
+    ).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
     await expect(
       dialog.queryByRole("button", { name: "Install and hand off" }),

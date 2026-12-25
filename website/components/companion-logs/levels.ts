@@ -19,11 +19,3 @@ export const LEVEL_PRESSED: Record<LogSeverity, string> = {
   warn: "bg-kumo-warning-tint ring ring-kumo-warning/40",
   error: "bg-kumo-danger-tint ring ring-kumo-danger/40",
 };
-
-/** Colours for the highlighted JSON tokens of an expanded entry. */
-export const JSON_TOKEN_TEXT: Record<string, string> = {
-  key: "text-kumo-info",
-  string: "text-kumo-success",
-  number: "text-kumo-warning",
-  literal: "text-kumo-danger",
-};

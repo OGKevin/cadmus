@@ -1,7 +1,7 @@
 "use client";
 
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { LinkButton } from "@cloudflare/kumo/components/button";
+import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { Text } from "@cloudflare/kumo/components/text";
 import { ArrowSquareOutIcon, WarningIcon } from "@phosphor-icons/react";
 import { useTranslations } from "next-intl";
@@ -37,93 +37,83 @@ export function ConfirmDialog({
   const pr = target.kind === "pr" ? target.pr : undefined;
   const installable = targetInstallable(target);
   return (
-    <Dialog.Root
+    <LayerDialog.Root
       open
+      dismissDisabled={installing}
       onOpenChange={(next) => {
-        if (!next && !installing) onCancel();
+        if (!next) onCancel();
       }}
     >
-      <Dialog
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-hidden p-6"
-        size="lg"
-      >
-        <Dialog.Title className="text-lg font-semibold">
+      <LayerDialog.Content size="lg" closeLabel={t("close")}>
+        <LayerDialog.Title>
           {installable
             ? t("confirmTitle", { target: label })
             : t("confirmTitlePr", { number: pr?.number ?? 0 })}
-        </Dialog.Title>
-        <Dialog.Description className="sr-only">{label}</Dialog.Description>
-        {pr ? (
-          <div className="flex min-h-0 flex-col gap-2 overflow-hidden">
-            <Text DANGEROUS_className="line-clamp-2 break-words">
-              {pr.title}
-            </Text>
-            <Text variant="secondary" size="sm">
-              @{pr.author} · <code>{shortSha(pr.headSha)}</code>
-            </Text>
-            <PrBadges pr={pr} />
-            {layout === "compact" ? (
-              <>
-                <p className="line-clamp-4 break-words whitespace-pre-line text-sm text-kumo-subtle">
-                  {pr.description}
-                </p>
-                <BuildProgress status={pr.status} />
-              </>
-            ) : null}
-            {pr.fork && installable ? (
-              <div className="flex gap-2 rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-warning">
-                <WarningIcon className="shrink-0" size={18} />
-                <span>{t("forkWarning", { author: pr.author })}</span>
+        </LayerDialog.Title>
+        <LayerDialog.Body>
+          <div className="flex flex-col gap-4">
+            {pr ? (
+              <div className="flex flex-col gap-2">
+                <Text DANGEROUS_className="line-clamp-2 break-words">
+                  {pr.title}
+                </Text>
+                <Text variant="secondary" size="sm">
+                  @{pr.author} · <code>{shortSha(pr.headSha)}</code>
+                </Text>
+                <PrBadges pr={pr} />
+                {layout === "compact" ? (
+                  <>
+                    <p className="line-clamp-4 break-words whitespace-pre-line text-sm text-kumo-subtle">
+                      {pr.description}
+                    </p>
+                    <BuildProgress status={pr.status} />
+                  </>
+                ) : null}
+                {pr.fork && installable ? (
+                  <div className="flex gap-2 rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-warning">
+                    <WarningIcon className="shrink-0" size={18} />
+                    <span>{t("forkWarning", { author: pr.author })}</span>
+                  </div>
+                ) : null}
               </div>
             ) : null}
+            {installable ? (
+              <Text variant="secondary" size="sm">
+                {t("handOffNote")}
+              </Text>
+            ) : null}
+            {error ? (
+              <Text variant="error" size="sm">
+                {error}
+              </Text>
+            ) : null}
+            {pr ? (
+              <div className="self-start">
+                <LinkButton
+                  external
+                  href={`${REPO_URL}/pull/${pr.number}`}
+                  icon={ArrowSquareOutIcon}
+                  variant="ghost"
+                >
+                  {t("github")}
+                </LinkButton>
+              </div>
+            ) : null}
+            {installing ? (
+              <Text variant="secondary" size="sm">
+                {t("installing")}
+              </Text>
+            ) : null}
           </div>
-        ) : null}
+        </LayerDialog.Body>
         {installable ? (
-          <Text variant="secondary" size="sm">
-            {t("handOffNote")}
-          </Text>
-        ) : null}
-        {error ? (
-          <Text variant="error" size="sm">
-            {error}
-          </Text>
-        ) : null}
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          {pr ? (
-            <LinkButton
-              external
-              href={`${REPO_URL}/pull/${pr.number}`}
-              icon={ArrowSquareOutIcon}
-              variant="ghost"
-            >
-              {t("github")}
-            </LinkButton>
-          ) : null}
-          <Button
-            disabled={installing}
-            type="button"
-            variant="secondary"
-            onClick={onCancel}
-          >
-            {installable ? tCommon("cancel") : t("close")}
-          </Button>
-          {installable ? (
-            <Button
-              disabled={installing}
-              type="button"
-              variant="primary"
-              onClick={onConfirm}
-            >
+          <LayerDialog.Actions dismissLabel={tCommon("cancel")}>
+            <LayerDialog.Action disabled={installing} onClick={onConfirm}>
               {t("installAndHandOff")}
-            </Button>
-          ) : null}
-        </div>
-        {installing ? (
-          <Text variant="secondary" size="sm">
-            {t("installing")}
-          </Text>
+            </LayerDialog.Action>
+          </LayerDialog.Actions>
         ) : null}
-      </Dialog>
-    </Dialog.Root>
+      </LayerDialog.Content>
+    </LayerDialog.Root>
   );
 }
