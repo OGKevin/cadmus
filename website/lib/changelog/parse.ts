@@ -1,10 +1,5 @@
 export type ChangelogSectionKind =
-  | "breaking"
-  | "features"
-  | "fixes"
-  | "performance"
-  | "refactoring"
-  | "other";
+  "breaking" | "features" | "fixes" | "performance" | "refactoring" | "other";
 
 export type ChangelogSection = {
   id: string;
