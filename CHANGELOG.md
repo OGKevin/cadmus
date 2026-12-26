@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.14.0](https://github.com/OGKevin/cadmus/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+### ⚠ BREAKING CHANGES
+
+- contributors need Bun instead of npm; run bun install in the root and in website/.
+- **docs:** `cadmuscli docs --mdbook-only` is now `--epub-only`, and `cadmus-translate` and `cadmus-docs-mdbook` are gone.
+
+### Features
+
+- **docs:** replace mdBook with a Fumadocs site ([#1332](https://github.com/OGKevin/cadmus/issues/1332)) ([7c652ba](https://github.com/OGKevin/cadmus/commit/7c652bab8a8a4ff335cb3d08e510c7d83c6885ee))
+- **i18n:** make library and page labels translatable ([#1339](https://github.com/OGKevin/cadmus/issues/1339)) ([28735a6](https://github.com/OGKevin/cadmus/commit/28735a68e1d2b099838632dbbd3d88e323092039))
+- **website:** add device demo and one shared top bar ([#1340](https://github.com/OGKevin/cadmus/issues/1340)) ([bbe924a](https://github.com/OGKevin/cadmus/commit/bbe924af37e94e6d6f004f9862b34062392902d4))
+
+### Bug Fixes
+
+- **core:** sort series volumes numerically ([#1326](https://github.com/OGKevin/cadmus/issues/1326)) ([9949e7e](https://github.com/OGKevin/cadmus/commit/9949e7e7e92e7b6bfefd9a71300217a752c4d3af))
+- **html:** place lines with several images correctly ([#1333](https://github.com/OGKevin/cadmus/issues/1333)) ([e6fc020](https://github.com/OGKevin/cadmus/commit/e6fc020d8d200b556680344f2ed962b0c4d0c436))
+- **kobo:** keep MTK devices awake on external power ([#1330](https://github.com/OGKevin/cadmus/issues/1330)) ([3742d04](https://github.com/OGKevin/cadmus/commit/3742d042f97fc134335891d2f2634f230dad0eb5))
+
+### Build System
+
+- move JS tooling to Bun, Biome and oxlint ([#1337](https://github.com/OGKevin/cadmus/issues/1337)) ([70a5e9d](https://github.com/OGKevin/cadmus/commit/70a5e9d14db3cd41effc6234991c193d645829fe))
+
 ## [0.13.0](https://github.com/OGKevin/cadmus/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 ### ⚠ BREAKING CHANGES
