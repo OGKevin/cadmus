@@ -6,6 +6,9 @@ the loopback listener does not route it (see [API](../api.md)). The RPCs and
 messages are defined in
 [`dictionaries.proto`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/public/v1/dictionaries.proto).
 
+The reader.dict catalogue, prices, updates and purchases are described in
+[reader.dict](reader-dict.md).
+
 ```mermaid
 sequenceDiagram
     participant Page as Companion page
@@ -26,6 +29,17 @@ sequenceDiagram
     Page->>Svc: GetOverview while installing or indexing
     Svc-->>Page: phase, downloaded bytes, installed list
 ```
+
+## Catalogue checks and updates
+
+Each source defines its own update rule through
+<a href="/api/cadmus_core/dictionary/source/trait.DictionarySource.html#tymethod.check_installed">`DictionarySource::check_installed`</a>.
+
+### Daily check
+
+The check time moves only when every part of a check succeeded, so a partly
+failed check stays due and runs again on the next page open instead of a day
+later.
 
 ## Uploads
 
@@ -97,14 +111,22 @@ Installing, unpacking and bookkeeping in `crates/core/src/dictionary/` work the
 same for every source.
 
 1. Add the file with the `SourceInfo` and the `DictionarySource`
-   implementation. The check must be cheap when nothing changed.
-2. Add a `SourceId` variant, list it in `ALL`, and return the new source from
-   `info()` and `open_at()`. Add it to the `Source` enum; the compiler lists
-   what is missing.
+   implementation. The check must be cheap when nothing changed, and
+   <a href="/api/cadmus_core/dictionary/source/trait.DictionarySource.html#tymethod.check_installed">`check_installed`</a>
+   must state how updates are found for that source.
+2. Add a `SourceId` variant, list it in
+   <a href="/api/cadmus_core/dictionary/source/enum.SourceId.html#associatedconstant.ALL">`ALL`</a>,
+   and return the new source from
+   <a href="/api/cadmus_core/dictionary/source/enum.SourceId.html#method.open_at">`open_at()`</a>.
+   Add it to the
+   <a href="/api/cadmus_core/dictionary/source/enum.Source.html">`Source`</a>
+   enum; the compiler lists what is missing.
 3. The shared unpacker keeps only `.index`, `.dict` and `.dict.dz` files from
    a ZIP archive and renames them to the source's file stem.
 4. Add the enum value to `dictionaries.proto` and regenerate the API types and
-   OpenAPI document. Map it in `proto_source` in
-   `crates/core/src/api/dictionaries.rs` and add its name to the page.
+   OpenAPI document. Map it in
+   <a href="/api/cadmus_core/api/dictionaries/fn.proto_source.html">`proto_source`</a>
+   in `crates/core/src/api/dictionaries.rs` and add its name to the page.
 5. Add loopback tests for an unchanged check, a changed catalogue, a failed
-   download, the archive layout and an install through the queue.
+   download, the archive layout, an install through the queue and the source's
+   update rule.

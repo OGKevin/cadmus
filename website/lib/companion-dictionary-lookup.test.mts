@@ -608,41 +608,21 @@ test("cache never stores answers with problems", () => {
 });
 
 test("cache drops entries when dictionaries or versions change", () => {
-  const first = lookUpCacheSignature([
-    { id: "reader-en", version: "1", indexing: null },
-    { id: "reader-fr", version: "1", indexing: null },
-  ]);
-  const reordered = lookUpCacheSignature([
-    { id: "reader-fr", version: "1", indexing: null },
-    { id: "reader-en", version: "1", indexing: null },
-  ]);
+  const en = { id: "reader-en", version: "1", fileDate: "", indexing: null };
+  const fr = { ...en, id: "reader-fr" };
+  const indexing = { indexed: 1, total: 2 };
+  const first = lookUpCacheSignature([en, fr]);
+  const reordered = lookUpCacheSignature([fr, en]);
   assert.equal(first, reordered);
-  assert.notEqual(
-    first,
-    lookUpCacheSignature([
-      { id: "reader-en", version: "2", indexing: null },
-      { id: "reader-fr", version: "1", indexing: null },
-    ]),
-  );
-  assert.notEqual(
-    first,
-    lookUpCacheSignature([
-      { id: "reader-en", version: "1", indexing: { indexed: 1, total: 2 } },
-      { id: "reader-fr", version: "1", indexing: null },
-    ]),
-  );
+  assert.notEqual(first, lookUpCacheSignature([{ ...en, version: "2" }, fr]));
+  assert.notEqual(first, lookUpCacheSignature([{ ...en, indexing }, fr]));
   const cache = new LookUpCache(10);
   cache.sync(first);
   cache.set(first, "running", { dictionaries: [], similar: [] });
   assert.ok(cache.get("running"));
   cache.sync(reordered);
   assert.ok(cache.get("running"));
-  cache.sync(
-    lookUpCacheSignature([
-      { id: "reader-en", version: "1", indexing: { indexed: 1, total: 2 } },
-      { id: "reader-fr", version: "1", indexing: null },
-    ]),
-  );
+  cache.sync(lookUpCacheSignature([{ ...en, indexing }, fr]));
   assert.equal(cache.get("running"), undefined);
 });
 
@@ -654,6 +634,19 @@ test("cache skips an answer that started under an old signature", () => {
   assert.equal(cache.size, 0);
   cache.set("new", "running", { dictionaries: [], similar: [] });
   assert.ok(cache.get("running"));
+});
+
+test("cache signature changes when only the file date does", () => {
+  const dictionary = {
+    id: "reader-en",
+    version: "2026-12-01",
+    fileDate: "2026-12-02T00:00:00Z",
+    indexing: null,
+  };
+  assert.notEqual(
+    lookUpCacheSignature([dictionary]),
+    lookUpCacheSignature([{ ...dictionary, fileDate: "2026-12-09T00:00:00Z" }]),
+  );
 });
 
 test("lookup problem enum values map to their names", () => {

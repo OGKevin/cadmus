@@ -23,6 +23,7 @@ const FAILURE_KEYS: Record<InstallFailure, string> = {
   insufficientSpace: "insufficientSpace",
   storage: "storage",
   notIncluded: "notIncluded",
+  licenseRejected: "licenseRejected",
   unspecified: "unspecified",
 };
 
@@ -53,12 +54,13 @@ export function InProgress({
 }) {
   const t = useTranslations("companion.dictionaries");
   const locale = useLocale();
+  const universal = t("universal");
 
   function nameFor(install: DictionaryInstall): string {
     const onDevice = installed.find((item) => item.id === install.id);
-    if (onDevice) return installedName(onDevice, locale);
+    if (onDevice) return installedName(onDevice, locale, universal);
     const offered = available.find((entry) => entry.id === install.id);
-    return offered ? availableName(offered, locale) : install.id;
+    return offered ? availableName(offered, locale, universal) : install.id;
   }
 
   return (

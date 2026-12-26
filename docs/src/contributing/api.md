@@ -52,6 +52,7 @@ Good to know:
 | Logs         | [Companion logs](companion/logs.md)                 |
 | Ota          | [Companion OTA](companion/ota.md)                   |
 | Dictionaries | [Companion dictionaries](companion/dictionaries.md) |
+| ReaderDict   | [reader.dict](companion/reader-dict.md)             |
 
 ## Exploring the API
 

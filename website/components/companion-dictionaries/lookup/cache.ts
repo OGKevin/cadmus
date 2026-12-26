@@ -3,6 +3,7 @@ import type { LookUpResponse } from "../../../lib/companion-dictionary-lookup.ts
 export type CacheDictionary = {
   id: string;
   version: string;
+  fileDate: string;
   indexing: { indexed: number; total: number } | null;
 };
 
@@ -18,6 +19,7 @@ export function lookUpCacheSignature(
       .map((dictionary) => [
         dictionary.id,
         dictionary.version,
+        dictionary.fileDate,
         dictionary.indexing === null ? "ready" : "indexing",
       ])
       .sort((first, second) =>
