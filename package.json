@@ -9,9 +9,9 @@
     "postinstall": "bun scripts/install-chrome-headless-shell.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.11",
     "@mermaid-js/mermaid-cli": "^12.2.0",
-    "oxlint": "1.97.0",
+    "oxlint": "1.98.0",
     "puppeteer": "^26.1.0"
   },
   "overrides": {

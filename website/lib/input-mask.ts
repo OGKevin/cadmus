@@ -1,12 +1,7 @@
 import type { ClipboardEvent, FormEvent, KeyboardEvent } from "react";
 
 export type TextMode =
-  | "text"
-  | "integer"
-  | "number"
-  | "hostname"
-  | "coordinates"
-  | "rate";
+  "text" | "integer" | "number" | "hostname" | "coordinates" | "rate";
 
 export function draftAllowed(mode: TextMode, value: string) {
   if (mode === "integer") return /^\d*$/.test(value);

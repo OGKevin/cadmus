@@ -34,13 +34,7 @@ import {
 } from "@/lib/device-menu";
 
 export type SiteArea =
-  | "home"
-  | "docs"
-  | "api"
-  | "companion"
-  | "settings"
-  | "logs"
-  | "ota";
+  "home" | "docs" | "api" | "companion" | "settings" | "logs" | "ota";
 
 export type AreaSwitcherProps = {
   current: SiteArea;

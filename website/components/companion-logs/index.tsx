@@ -30,8 +30,7 @@ const liveApi: CompanionLogsApi = {
 };
 
 type DownloadState =
-  | { state: "idle" }
-  | { state: "running"; read: number; total: number };
+  { state: "idle" } | { state: "running"; read: number; total: number };
 
 /** Bundle name when the device does not name one. */
 const BUNDLE_NAME = "cadmus-logs.zip";
