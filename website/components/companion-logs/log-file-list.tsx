@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useTranslations } from "next-intl";
 import { formatBytes } from "@/lib/companion-logs";
@@ -36,13 +37,12 @@ export function LogFileList({
             className="absolute inset-0 cursor-pointer rounded-xl focus:outline-hidden focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:ring-inset"
             onClick={() => onOpen(log)}
           />
-          <input
-            type="checkbox"
+          <Checkbox
             className="relative z-10"
             aria-label={log.name}
             disabled={busy}
             checked={selected.has(log.id)}
-            onChange={() => onToggle(log.id)}
+            onCheckedChange={() => onToggle(log.id)}
           />
           <div className="flex min-w-0 flex-1 flex-col">
             <Text>

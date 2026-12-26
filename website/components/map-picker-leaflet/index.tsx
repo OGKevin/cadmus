@@ -3,7 +3,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { useTranslations } from "next-intl";
 import { draftReady } from "@/lib/input-mask";
@@ -46,55 +46,53 @@ function PickerDialog({
     : null;
 
   return (
-    <Dialog.Root
+    <LayerDialog.Root
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
-      <Dialog className="flex flex-col gap-4 p-6" size="xl">
-        <Dialog.Title className="text-lg font-semibold">
-          {t("pickLocation")}
-        </Dialog.Title>
-        <Dialog.Description className="text-sm text-kumo-subtle">
+      <LayerDialog.Content size="xl">
+        <LayerDialog.Title>{t("pickLocation")}</LayerDialog.Title>
+        <LayerDialog.Description>
           {t("pickLocationHint")}
-        </Dialog.Description>
-        <PlaceSearch
-          onPlace={(place) => {
-            setPoint(place);
-            setFocus(place);
-          }}
-        />
-        <LeafletMap
-          focus={focus}
-          initial={initial}
-          point={point}
-          onPoint={setPoint}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-sm text-kumo-subtle">
-            {formatted ?? "-"}
-          </span>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={onClose}>
-              {t("cancel")}
-            </Button>
-            <Button
-              disabled={!formatted}
-              type="button"
-              variant="primary"
-              onClick={() => {
-                if (!formatted) return;
-                onPick(formatted);
-                onClose();
+        </LayerDialog.Description>
+        <LayerDialog.Body>
+          <div className="flex flex-col gap-4">
+            <PlaceSearch
+              onPlace={(place) => {
+                setPoint(place);
+                setFocus(place);
               }}
-            >
-              {t("useLocation")}
-            </Button>
+            />
+            <span className="font-mono text-sm text-kumo-subtle">
+              {formatted ?? "-"}
+            </span>
+            <div data-base-ui-swipe-ignore="">
+              <LeafletMap
+                focus={focus}
+                initial={initial}
+                point={point}
+                onPoint={setPoint}
+              />
+            </div>
           </div>
-        </div>
-      </Dialog>
-    </Dialog.Root>
+        </LayerDialog.Body>
+        <LayerDialog.Actions dismissLabel={t("cancel")}>
+          <LayerDialog.Action
+            disabled={!formatted}
+            type="button"
+            onClick={() => {
+              if (!formatted) return;
+              onPick(formatted);
+              onClose();
+            }}
+          >
+            {t("useLocation")}
+          </LayerDialog.Action>
+        </LayerDialog.Actions>
+      </LayerDialog.Content>
+    </LayerDialog.Root>
   );
 }
 

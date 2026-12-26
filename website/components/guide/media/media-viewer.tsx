@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Dialog } from "@cloudflare/kumo/primitives/dialog";
 import {
   ArrowsInIcon,
   MagnifyingGlassMinusIcon,
@@ -16,7 +16,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
@@ -364,6 +363,7 @@ export function MediaViewer({
     }
     const [a, b] = points;
     const current = viewRef.current;
+    const rect = element.getBoundingClientRect();
     pinchRef.current = {
       dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
       midX: (a.x + b.x) / 2,
@@ -371,8 +371,8 @@ export function MediaViewer({
       scale: current.scale,
       tx: current.tx,
       ty: current.ty,
-      cx: element.clientWidth / 2,
-      cy: element.clientHeight / 2,
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
     };
   }
 
@@ -382,11 +382,7 @@ export function MediaViewer({
     }
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point = {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
+    const point = { x: event.clientX, y: event.clientY };
     pointersRef.current.set(event.pointerId, point);
     if (pointersRef.current.size === 1) {
       dragRef.current = {
@@ -406,11 +402,7 @@ export function MediaViewer({
     if (!pointersRef.current.has(event.pointerId)) {
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point = {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
+    const point = { x: event.clientX, y: event.clientY };
     pointersRef.current.set(event.pointerId, point);
 
     if (pointersRef.current.size >= 2 && pinchRef.current) {
@@ -463,149 +455,131 @@ export function MediaViewer({
   const title =
     media.kind === "image" ? media.alt || t("imagePreview") : t("diagramTitle");
   const contentTransform = `translate(-50%, -50%) translate(${view.tx}px, ${view.ty}px)`;
-  const dialogStyle: CSSProperties = {
-    inset: "clamp(0.25rem, 1vw, 0.75rem)",
-    width: "auto",
-    height: "auto",
-    maxWidth: "none",
-    maxHeight: "none",
-    transform: "none",
-    translate: "none",
-    padding: 0,
-    overflow: "hidden",
-    display: "flex",
-    flexDirection: "column",
-  };
 
   return (
     <>
       <Dialog.Root open={open} onOpenChange={handleOpenChange}>
-        <Dialog container={portalContainer ?? undefined} style={dialogStyle}>
-          <div className="flex shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 py-2">
-            <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium text-kumo-default">
-              {title}
-            </Dialog.Title>
-            <Dialog.Description className="sr-only">
-              {t("dialogHint")}
-            </Dialog.Description>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                shape="square"
-                size="base"
-                aria-label={t("zoomOut")}
-                title={t("zoomOut")}
-                icon={<MagnifyingGlassMinusIcon size={16} />}
-                disabled={view.scale <= MIN_ZOOM + 0.001}
-                onClick={() => zoomBy(1 / ZOOM_STEP)}
-              />
-              <span
-                className="hidden min-w-10 text-center text-sm tabular-nums text-kumo-subtle sm:inline"
-                aria-live="polite"
-              >
-                {t("zoomPercent", { percent: Math.round(view.scale * 100) })}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                shape="square"
-                size="base"
-                aria-label={t("zoomIn")}
-                title={t("zoomIn")}
-                icon={<MagnifyingGlassPlusIcon size={16} />}
-                disabled={view.scale >= MAX_ZOOM - 0.001}
-                onClick={() => zoomBy(ZOOM_STEP)}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                shape="square"
-                size="base"
-                aria-label={t("resetZoom")}
-                title={t("resetZoom")}
-                icon={<ArrowsInIcon size={16} />}
-                onClick={() => setView({ scale: 1, tx: 0, ty: 0 })}
-              />
-              <Dialog.Close
-                render={(closeProps) => (
-                  <Button
-                    {...closeProps}
-                    type="button"
-                    variant="ghost"
-                    shape="square"
-                    size="base"
-                    aria-label={t("close")}
-                    title={t("close")}
-                    icon={<XIcon size={18} />}
-                  />
-                )}
-              />
-            </div>
-          </div>
-          <div
-            ref={setViewportElement}
-            className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-kumo-tint active:cursor-grabbing"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerEnd}
-            onPointerCancel={handlePointerEnd}
-            onDragStart={(event) => event.preventDefault()}
-          >
-            {media.kind === "diagram" ? (
-              base ? (
-                <div
-                  className="pointer-events-none absolute left-1/2 top-1/2 select-none [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
-                  style={{
-                    width: base.width * view.scale,
-                    height: base.height * view.scale,
-                    transform: contentTransform,
-                  }}
-                  dangerouslySetInnerHTML={{ __html: dialogSvg }}
+        <Dialog.Portal container={portalContainer ?? undefined}>
+          <Dialog.Backdrop className="fixed inset-0 bg-kumo-recessed opacity-80 transition-all duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+          <Dialog.Popup className="fixed inset-[clamp(0.25rem,1vw,0.75rem)] flex flex-col overflow-hidden rounded-xl bg-kumo-base text-kumo-default shadow-m ring ring-kumo-line duration-150 transition-[scale,opacity] ease-[var(--default-transition-timing-function)] data-ending-style:scale-90 data-ending-style:opacity-0 data-starting-style:scale-90 data-starting-style:opacity-0">
+            <div className="flex shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 py-2">
+              <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium text-kumo-default">
+                {title}
+              </Dialog.Title>
+              <Dialog.Description className="sr-only">
+                {t("dialogHint")}
+              </Dialog.Description>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  shape="square"
+                  size="base"
+                  aria-label={t("zoomOut")}
+                  title={t("zoomOut")}
+                  icon={<MagnifyingGlassMinusIcon size={16} />}
+                  disabled={view.scale <= MIN_ZOOM + 0.001}
+                  onClick={() => zoomBy(1 / ZOOM_STEP)}
                 />
-              ) : null
-            ) : base ? (
-              <img
-                src={media.src}
-                alt={media.alt ?? ""}
-                draggable={false}
-                onLoad={(event) => {
-                  const image = event.currentTarget;
-                  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-                    setNatural({
-                      src: currentSrc,
-                      width: image.naturalWidth,
-                      height: image.naturalHeight,
-                    });
+                <span
+                  className="hidden min-w-10 text-center text-sm tabular-nums text-kumo-subtle sm:inline"
+                  aria-live="polite"
+                >
+                  {t("zoomPercent", { percent: Math.round(view.scale * 100) })}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  shape="square"
+                  size="base"
+                  aria-label={t("zoomIn")}
+                  title={t("zoomIn")}
+                  icon={<MagnifyingGlassPlusIcon size={16} />}
+                  disabled={view.scale >= MAX_ZOOM - 0.001}
+                  onClick={() => zoomBy(ZOOM_STEP)}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  shape="square"
+                  size="base"
+                  aria-label={t("resetZoom")}
+                  title={t("resetZoom")}
+                  icon={<ArrowsInIcon size={16} />}
+                  onClick={() => setView({ scale: 1, tx: 0, ty: 0 })}
+                />
+                <Dialog.Close
+                  render={(closeProps) => (
+                    <Button
+                      {...closeProps}
+                      type="button"
+                      variant="ghost"
+                      shape="square"
+                      size="base"
+                      aria-label={t("close")}
+                      title={t("close")}
+                      icon={<XIcon size={18} />}
+                    />
+                  )}
+                />
+              </div>
+            </div>
+            <div
+              ref={setViewportElement}
+              className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-kumo-tint active:cursor-grabbing"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerEnd}
+              onPointerCancel={handlePointerEnd}
+              onDragStart={(event) => event.preventDefault()}
+            >
+              {media.kind === "diagram" ? (
+                base ? (
+                  <div
+                    className="pointer-events-none absolute left-1/2 top-1/2 select-none [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                    style={{
+                      width: base.width * view.scale,
+                      height: base.height * view.scale,
+                      transform: contentTransform,
+                    }}
+                    dangerouslySetInnerHTML={{ __html: dialogSvg }}
+                  />
+                ) : null
+              ) : (
+                /* biome-ignore lint/performance/noImgElement: static export has no image optimizer */
+                <img
+                  src={media.src}
+                  alt={media.alt ?? ""}
+                  draggable={false}
+                  onLoad={(event) => {
+                    const image = event.currentTarget;
+                    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+                      setNatural({
+                        src: currentSrc,
+                        width: image.naturalWidth,
+                        height: image.naturalHeight,
+                      });
+                    }
+                  }}
+                  className={`pointer-events-none absolute left-1/2 top-1/2 select-none ${
+                    base
+                      ? "max-w-none"
+                      : "max-h-[calc(100%-3rem)] max-w-[calc(100%-3rem)] -translate-x-1/2 -translate-y-1/2"
+                  }`}
+                  style={
+                    base
+                      ? {
+                          width: base.width * view.scale,
+                          height: base.height * view.scale,
+                          transform: contentTransform,
+                        }
+                      : undefined
                   }
-                }}
-                className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none"
-                style={{
-                  width: base.width * view.scale,
-                  height: base.height * view.scale,
-                  transform: contentTransform,
-                }}
-              />
-            ) : (
-              <img
-                src={media.src}
-                alt={media.alt ?? ""}
-                draggable={false}
-                onLoad={(event) => {
-                  const image = event.currentTarget;
-                  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-                    setNatural({
-                      src: currentSrc,
-                      width: image.naturalWidth,
-                      height: image.naturalHeight,
-                    });
-                  }
-                }}
-                className="pointer-events-none absolute left-1/2 top-1/2 max-h-[calc(100%-3rem)] max-w-[calc(100%-3rem)] -translate-x-1/2 -translate-y-1/2 select-none"
-              />
-            )}
-          </div>
-        </Dialog>
+                />
+              )}
+            </div>
+          </Dialog.Popup>
+        </Dialog.Portal>
       </Dialog.Root>
       <span ref={anchorRef} aria-hidden />
     </>

@@ -1,8 +1,8 @@
 "use client";
 
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
+import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useTranslations } from "next-intl";
 import {
@@ -49,7 +49,6 @@ export function GuideSearch({
   const [active, setActive] = useState(0);
   const attempted = useRef(false);
   const requestId = useRef(0);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
 
@@ -75,12 +74,6 @@ export function GuideSearch({
 
   useEffect(() => {
     if (!dialogOpen) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [dialogOpen]);
-
-  useEffect(() => {
-    if (!dialogOpen) return;
     openDialogCount += 1;
     return () => {
       openDialogCount -= 1;
@@ -91,9 +84,6 @@ export function GuideSearch({
     (next: boolean) => {
       if (controlledOpen === undefined) setInternalOpen(next);
       onOpenChange?.(next);
-      if (!next) {
-        window.setTimeout(() => triggerRef.current?.focus(), 0);
-      }
     },
     [controlledOpen, onOpenChange],
   );
@@ -177,13 +167,12 @@ export function GuideSearch({
   }
 
   return (
-    <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
+    <LayerDialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
       {hideTrigger ? null : (
-        <Dialog.Trigger
+        <LayerDialog.Trigger
           render={(props) => (
             <Button
               {...props}
-              ref={triggerRef}
               aria-label={t("trigger")}
               icon={<MagnifyingGlassIcon size={18} />}
               shape="square"
@@ -193,95 +182,99 @@ export function GuideSearch({
           )}
         />
       )}
-      <Dialog
-        className="flex max-h-[calc(100dvh-2rem)] w-[min(46rem,calc(100vw-2rem))] flex-col gap-3 overflow-hidden p-4"
-        size="lg"
+      <LayerDialog.Content
+        size="xl"
+        closeLabel={t("close")}
+        initialFocus={inputRef}
       >
-        <Dialog.Title className="text-base font-semibold">
-          {t("title")}
-        </Dialog.Title>
-        <Input
-          aria-activedescendant={
-            activeHit ? `${listId}-hit-${safeActive}` : undefined
-          }
-          aria-controls={listId}
-          aria-label={t("input")}
-          autoFocus
-          autoComplete="off"
-          onKeyDown={onInputKeyDown}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          placeholder={t("placeholder")}
-          ref={inputRef}
-          value={query}
-        />
-        {query.trim().length === 0 ? (
-          <p className="px-1 py-3 text-sm text-kumo-subtle">{t("hint")}</p>
-        ) : status === "loading" ? (
-          <p className="px-1 py-3 text-sm text-kumo-subtle">{t("loading")}</p>
-        ) : status === "error" ? (
-          <div
-            className="flex flex-wrap items-center gap-3 rounded-lg bg-kumo-danger-tint px-3 py-3 text-sm text-kumo-danger"
-            role="alert"
-          >
-            <span>{t("error")}</span>
-            <Button onClick={requestLoad} size="sm" variant="secondary">
-              {t("retry")}
-            </Button>
-          </div>
-        ) : hits.length === 0 ? (
-          <p className="px-1 py-3 text-sm text-kumo-subtle">{t("empty")}</p>
-        ) : (
-          <div
-            className="min-h-0 max-h-[55vh] overflow-y-auto"
-            id={listId}
-            role="listbox"
-          >
-            {rows.map(({ group, hits: groupHits }) => (
+        <LayerDialog.Title>{t("title")}</LayerDialog.Title>
+        <LayerDialog.Body>
+          <div className="flex flex-col gap-3">
+            <Input
+              aria-activedescendant={
+                activeHit ? `${listId}-hit-${safeActive}` : undefined
+              }
+              aria-controls={listId}
+              aria-label={t("input")}
+              autoComplete="off"
+              onKeyDown={onInputKeyDown}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setActive(0);
+              }}
+              placeholder={t("placeholder")}
+              ref={inputRef}
+              value={query}
+            />
+            {query.trim().length === 0 ? (
+              <p className="px-1 py-3 text-sm text-kumo-subtle">{t("hint")}</p>
+            ) : status === "loading" ? (
+              <p className="px-1 py-3 text-sm text-kumo-subtle">
+                {t("loading")}
+              </p>
+            ) : status === "error" ? (
               <div
-                key={group.page.id}
-                role="group"
-                aria-label={group.page.title}
+                className="flex flex-wrap items-center gap-3 rounded-lg bg-kumo-danger-tint px-3 py-3 text-sm text-kumo-danger"
+                role="alert"
               >
-                <p className="px-3 pb-1 pt-3 text-xs font-medium text-kumo-subtle">
-                  {group.page.title} · {group.page.section}
-                </p>
-                {groupHits.map(({ hit, position }) => (
-                  <a
-                    aria-selected={position === safeActive}
-                    className={`block rounded-lg px-3 py-2 text-sm ${
-                      position === safeActive
-                        ? "bg-kumo-tint text-kumo-default"
-                        : "text-kumo-strong"
-                    }`}
-                    data-active={position === safeActive}
-                    data-guide-search-hit=""
-                    href={hit.url}
-                    id={`${listId}-hit-${position}`}
-                    key={hit.id}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      openHit(hit);
-                    }}
-                    role="option"
+                <span>{t("error")}</span>
+                <Button onClick={requestLoad} size="sm" variant="secondary">
+                  {t("retry")}
+                </Button>
+              </div>
+            ) : hits.length === 0 ? (
+              <p className="px-1 py-3 text-sm text-kumo-subtle">{t("empty")}</p>
+            ) : (
+              <div
+                className="min-h-0 max-h-[55vh] overflow-y-auto"
+                id={listId}
+                role="listbox"
+              >
+                {rows.map(({ group, hits: groupHits }) => (
+                  <div
+                    key={group.page.id}
+                    role="group"
+                    aria-label={group.page.title}
                   >
-                    <span className="block font-medium">
-                      {cleanSearchText(hit.title)}
-                    </span>
-                    {hit.content ? (
-                      <span className="mt-0.5 block text-xs text-kumo-subtle">
-                        {hit.content}
-                      </span>
-                    ) : null}
-                  </a>
+                    <p className="px-3 pb-1 pt-3 text-xs font-medium text-kumo-subtle">
+                      {group.page.title} · {group.page.section}
+                    </p>
+                    {groupHits.map(({ hit, position }) => (
+                      <a
+                        aria-selected={position === safeActive}
+                        className={`block rounded-lg px-3 py-2 text-sm ${
+                          position === safeActive
+                            ? "bg-kumo-tint text-kumo-default"
+                            : "text-kumo-strong"
+                        }`}
+                        data-active={position === safeActive}
+                        data-guide-search-hit=""
+                        href={hit.url}
+                        id={`${listId}-hit-${position}`}
+                        key={hit.id}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          openHit(hit);
+                        }}
+                        role="option"
+                      >
+                        <span className="block font-medium">
+                          {cleanSearchText(hit.title)}
+                        </span>
+                        {hit.content ? (
+                          <span className="mt-0.5 block text-xs text-kumo-subtle">
+                            {hit.content}
+                          </span>
+                        ) : null}
+                      </a>
+                    ))}
+                  </div>
                 ))}
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </Dialog>
-    </Dialog.Root>
+        </LayerDialog.Body>
+      </LayerDialog.Content>
+    </LayerDialog.Root>
   );
 }

@@ -7,7 +7,7 @@ import {
   ImageIcon,
 } from "@phosphor-icons/react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Text } from "@cloudflare/kumo/components/text";
@@ -97,96 +97,95 @@ export function DirectoryBrowser({
   const shown = fileMode ? entries : entries.filter((entry) => entry.directory);
 
   return (
-    <Dialog.Root
+    <LayerDialog.Root
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
-      <Dialog className="flex flex-col gap-4 p-6" size="lg">
-        <Dialog.Title className="text-lg font-semibold">
+      <LayerDialog.Content size="lg" closeLabel={t("cancel")}>
+        <LayerDialog.Title>
           {fileMode ? t("selectImage") : t("browseFolder")}
-        </Dialog.Title>
-        <Dialog.Description className="sr-only">
-          {current || (fileMode ? t("browseImage") : t("browse"))}
-        </Dialog.Description>
-        <CrumbNav
-          crumbs={visibleCrumbs(pathCrumbs(current, root || undefined))}
-          onOpen={setPath}
-        />
-        {error ? <Text variant="error">{t("browseError")}</Text> : null}
-        {errorMessage ? <Text variant="secondary">{errorMessage}</Text> : null}
-        <div
-          aria-busy={loading}
-          className={
-            fileMode
-              ? "max-h-[28rem] min-h-48 overflow-y-auto rounded-lg bg-kumo-tint [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              : "max-h-72 min-h-40 overflow-y-auto rounded-lg bg-kumo-tint [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          }
-        >
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader />
-            </div>
-          ) : null}
-          {!loading && !error && shown.length === 0 ? (
-            <Empty
-              icon={fileMode ? <ImageIcon /> : <FolderSimpleIcon />}
-              size="sm"
-              title={fileMode ? t("emptyImages") : t("emptyFolder")}
+        </LayerDialog.Title>
+        <LayerDialog.Body>
+          <div className="flex flex-col gap-4 contain-inline-size">
+            <CrumbNav
+              crumbs={visibleCrumbs(pathCrumbs(current, root || undefined))}
+              onOpen={setPath}
             />
-          ) : null}
-          {!loading && shown.length > 0 ? (
-            fileMode ? (
-              <FileBrowserGrid
-                entries={shown}
-                onGetFile={onGetFile}
-                onOpenDir={setPath}
-                onSelect={onSelect}
-              />
-            ) : (
-              <ul className="flex flex-col p-1">
-                {shown.map((entry) => (
-                  <li key={entry.path}>
-                    <Button
-                      className="w-full justify-start"
-                      icon={FolderSimpleIcon}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setPath(entry.path)}
-                    >
-                      <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                        <span className="truncate">{entry.name}</span>
-                        <CaretRightIcon
-                          aria-hidden
-                          className="text-kumo-subtle"
-                          size={16}
-                        />
-                      </span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : null}
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          {fileMode ? null : (
-            <Button
+            {error ? <Text variant="error">{t("browseError")}</Text> : null}
+            {errorMessage ? (
+              <Text variant="secondary">{errorMessage}</Text>
+            ) : null}
+            <div
+              aria-busy={loading}
+              className={
+                fileMode
+                  ? "max-h-[28rem] min-h-48 overflow-y-auto rounded-lg bg-kumo-tint [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  : "max-h-72 min-h-40 overflow-y-auto rounded-lg bg-kumo-tint [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              }
+            >
+              {loading ? (
+                <div className="flex justify-center py-8">
+                  <Loader />
+                </div>
+              ) : null}
+              {!loading && !error && shown.length === 0 ? (
+                <Empty
+                  icon={fileMode ? <ImageIcon /> : <FolderSimpleIcon />}
+                  size="sm"
+                  title={fileMode ? t("emptyImages") : t("emptyFolder")}
+                />
+              ) : null}
+              {!loading && shown.length > 0 ? (
+                fileMode ? (
+                  <FileBrowserGrid
+                    entries={shown}
+                    onGetFile={onGetFile}
+                    onOpenDir={setPath}
+                    onSelect={onSelect}
+                  />
+                ) : (
+                  <ul className="flex flex-col p-1">
+                    {shown.map((entry) => (
+                      <li key={entry.path}>
+                        <Button
+                          className="w-full justify-start"
+                          icon={FolderSimpleIcon}
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setPath(entry.path)}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <span className="truncate">{entry.name}</span>
+                            <CaretRightIcon
+                              aria-hidden
+                              className="text-kumo-subtle"
+                              size={16}
+                            />
+                          </span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : null}
+            </div>
+          </div>
+        </LayerDialog.Body>
+        {fileMode ? null : (
+          <LayerDialog.Actions dismissLabel={t("cancel")}>
+            <LayerDialog.Action
               disabled={!current || loading || error}
               type="button"
-              variant="primary"
               onClick={() => onSelect(current)}
             >
               {t("selectFolder")}
-            </Button>
-          )}
-        </div>
-      </Dialog>
-    </Dialog.Root>
+            </LayerDialog.Action>
+          </LayerDialog.Actions>
+        )}
+      </LayerDialog.Content>
+    </LayerDialog.Root>
   );
 }
 

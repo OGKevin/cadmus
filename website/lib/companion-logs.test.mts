@@ -13,7 +13,6 @@ import {
   forwardPage,
   formatBytes,
   formatSnapshotTime,
-  highlightJson,
   LOG_PAGE_LIMIT,
   MAX_LOADED_LINES,
   newerCursor,
@@ -318,84 +317,6 @@ test("non-JSON and non-object lines are plain text", () => {
   assert.equal(describeLogLine("INFO plain text"), null);
   assert.equal(describeLogLine("[1,2,3]"), null);
   assert.equal(describeLogLine("42"), null);
-});
-
-test("highlightJson joins back to the input and marks each kind", () => {
-  const text = JSON.stringify(
-    {
-      timestamp: "2026-01-02T03:04:05Z",
-      level: "TRACE",
-      fields: { message: 'say "hi"', count: 3, ok: true, none: null },
-      target: "a::b",
-    },
-    null,
-    2,
-  );
-  const tokens = highlightJson(text);
-  assert.equal(tokens.map((token) => token.text).join(""), text);
-  assert.deepEqual(
-    tokens.filter((token) => token.kind === "key").map((token) => token.text),
-    [
-      '"timestamp"',
-      '"level"',
-      '"fields"',
-      '"message"',
-      '"count"',
-      '"ok"',
-      '"none"',
-      '"target"',
-    ],
-  );
-  assert.equal(
-    tokens
-      .filter((token) => token.kind === "string")
-      .map((token) => token.text)
-      .includes('"TRACE"'),
-    true,
-  );
-  assert.deepEqual(
-    tokens
-      .filter((token) => token.kind === "number")
-      .map((token) => token.text),
-    ["3"],
-  );
-  assert.deepEqual(
-    tokens
-      .filter((token) => token.kind === "literal")
-      .map((token) => token.text),
-    ["true", "null"],
-  );
-  assert.equal(
-    tokens
-      .filter((token) => token.kind === "punctuation")
-      .map((token) => token.text)
-      .join("")
-      .includes("{"),
-    true,
-  );
-  assert.equal(
-    tokens.find(
-      (token) => token.kind === "string" && token.text.includes("say"),
-    )?.text,
-    JSON.stringify('say "hi"'),
-  );
-});
-
-test("highlightJson keeps escaped quotes and backslashes inside strings", () => {
-  const value = 'back\\slash and "quotes"';
-  const text = JSON.stringify({ message: value }, null, 2);
-  const tokens = highlightJson(text);
-  assert.equal(tokens.map((token) => token.text).join(""), text);
-  assert.equal(
-    tokens.find((token) => token.kind === "string")?.text,
-    JSON.stringify(value),
-  );
-});
-
-test("highlightJson leaves plain text as one token", () => {
-  assert.deepEqual(highlightJson("info log line"), [
-    { kind: "plain", text: "info log line" },
-  ]);
 });
 
 test("formatSnapshotTime pads hours, minutes and seconds", () => {

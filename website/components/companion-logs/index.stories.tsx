@@ -569,6 +569,9 @@ export const ViewerExpanded: Story = {
     const rowScope = within(row);
     const hide = rowScope.getByRole("button", { name: /Hide entry/ });
     expect(hide).toBeVisible();
+    await waitFor(() =>
+      expect(row.querySelector(".kumo-shiki")).not.toBeNull(),
+    );
     expect(row.querySelector("pre")?.textContent).toContain(
       '"message": "Cadmus started with ID test"',
     );
@@ -651,7 +654,7 @@ export const DownloadProgress: Story = {
     expect(canvas.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(
       canvas.getByRole("checkbox", { name: olderRun.name }),
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-disabled", "true");
     expect(canvas.getByRole("button", { name: "Refresh" })).toBeDisabled();
     const list = canvasElement.querySelector("ul[aria-busy]");
     expect(list).toHaveAttribute("aria-busy", "true");
@@ -669,7 +672,9 @@ export const DownloadProgress: Story = {
     expect(signal?.aborted).toBe(true);
     expect(canvas.getByRole("button", { name: "Download" })).toBeEnabled();
     expect(list).toHaveAttribute("aria-busy", "false");
-    expect(canvas.getByRole("checkbox", { name: olderRun.name })).toBeEnabled();
+    expect(
+      canvas.getByRole("checkbox", { name: olderRun.name }),
+    ).not.toHaveAttribute("aria-disabled", "true");
     expect(canvas.getByRole("button", { name: "Refresh" })).toBeEnabled();
     expect(canvas.queryByText("Could not prepare the logs.")).toBeNull();
   },
