@@ -12,8 +12,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@oh-my-pi/pi-coding-agent": "19.7.0",
-    "@opencode/plugin": "2.5.1",
+    "@oh-my-pi/pi-coding-agent": "19.8.2",
+    "@opencode/plugin": "2.6.4",
     "@types/node": "^26.0.0"
   }
 }
