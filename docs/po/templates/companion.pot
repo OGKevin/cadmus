@@ -43,15 +43,87 @@ msgid "The page lists the logs with the Current run first, then older runs newes
 msgstr ""
 
 #: docs/src/companion.md
-msgid "![A log open in the viewer, with level colours and target pills](screenshots/companion-logs-viewer.png)"
+msgid "![A log open in the viewer, with two filters and two Log fields as columns](screenshots/companion-logs-viewer.png)"
 msgstr ""
 
 #: docs/src/companion.md
-msgid "Tap **Show entry** under a line to see its full JSON record."
+msgid "Tap a line to see its details."
 msgstr ""
 
 #: docs/src/companion.md
-msgid "![An expanded log entry showing its JSON fields](screenshots/companion-logs-entry.png)"
+msgid "![A line with its details open, showing its Log fields](screenshots/companion-logs-entry.png)"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Searching and filtering"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Type in the search box and press Enter to find text in the messages and Log fields. A Log field is an extra named value on a line, such as the `path` of a file."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "To filter instead, type a name, `=` and a value. **Tab** completes the name. Use `!=` to hide the matching lines."
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Type"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "To see"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`wifi`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "lines with `wifi` in the message or a Log field"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`level=error`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "errors only"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`target=cadmus`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "lines from `cadmus` and everything below it"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`target!=xml5ever`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "all lines except those from `xml5ever` and below"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`value=0`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "lines whose Log field `value` is exactly `0`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "`path=`"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "a list of known values to pick from"
+msgstr ""
+
+#: docs/src/companion.md
+msgid "Two values of the same name show lines with either one. Filters on different names must all match."
 msgstr ""
 
 #: docs/src/companion.md

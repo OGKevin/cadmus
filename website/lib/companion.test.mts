@@ -574,6 +574,12 @@ test("log reads send level names, targets, direction and cursor", async () => {
         filter: {
           levels: ["warn", "error"],
           targets: ["cadmus", "cadmus_core::device"],
+          hiddenTargets: ["cadmus_core::noise"],
+          fields: [
+            { key: "path", match: "is", value: "/a" },
+            { key: "path", match: "isNot", value: "/b" },
+            { key: "target", match: "present", value: "" },
+          ],
           text: "",
         },
       });
@@ -597,8 +603,57 @@ test("log reads send level names, targets, direction and cursor", async () => {
           levels: ["LOG_LEVEL_WARN", "LOG_LEVEL_ERROR"],
           targets: ["cadmus", "cadmus_core::device"],
           text: "",
+          fields: [
+            { key: "path", match: "FIELD_MATCH_IS", value: "/a" },
+            { key: "path", match: "FIELD_MATCH_IS_NOT", value: "/b" },
+            { key: "target", match: "FIELD_MATCH_PRESENT", value: "" },
+          ],
+          hiddenTargets: ["cadmus_core::noise"],
         },
       });
+    },
+  );
+});
+
+test("log reads pass the abort signal and reject when it aborts", async () => {
+  const request = {
+    logId: "run-1",
+    fromEnd: false,
+    cursor: 0,
+    direction: "forward" as const,
+    limit: 200,
+    filter: {
+      levels: [],
+      targets: [],
+      hiddenTargets: [],
+      fields: [],
+      text: "",
+    },
+  };
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await withStubbedFetch(
+    () => jsonResponse({}),
+    async (calls) => {
+      await assert.rejects(readLogPage("1234", request, preAborted.signal));
+      assert.equal(calls.length, 0);
+    },
+  );
+  const controller = new AbortController();
+  await withStubbedFetch(
+    (init) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+        controller.abort();
+      }),
+    async (calls) => {
+      await assert.rejects(readLogPage("1234", request, controller.signal));
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].init.signal, controller.signal);
     },
   );
 });
@@ -614,6 +669,7 @@ test("summary streams cumulative snapshots", async () => {
       JSON.stringify({
         targets: [{ target: "cadmus::app", lines: "7" }],
         levels: [{ level: "LOG_LEVEL_WARN", lines: "3" }],
+        fields: [{ key: "path", lines: "5" }],
         lines: "10",
         firstTimestamp: "2025-01-01T00:00:00Z",
         lastTimestamp: "2025-01-01T00:00:09Z",
@@ -635,6 +691,7 @@ test("summary streams cumulative snapshots", async () => {
     {
       targets: [],
       levels: [],
+      fields: [],
       lines: 10,
       firstTimestamp: "",
       lastTimestamp: "",
@@ -645,6 +702,7 @@ test("summary streams cumulative snapshots", async () => {
     {
       targets: [{ target: "cadmus::app", lines: 7 }],
       levels: [{ level: "warn", lines: 3 }],
+      fields: [{ key: "path", lines: 5 }],
       lines: 10,
       firstTimestamp: "2025-01-01T00:00:00Z",
       lastTimestamp: "2025-01-01T00:00:09Z",

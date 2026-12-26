@@ -903,24 +903,31 @@ async function postJson(
   url: string,
   body: unknown,
   probe = false,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  return withPin(token, probe, async () => {
-    const response = await fetch(url, {
-      method: "POST",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-      },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw await requestError(response);
-    const text = await response.text();
-    if (!text) return {};
-    return JSON.parse(text) as unknown;
-  });
+  return withPin(
+    token,
+    probe,
+    async () => {
+      const response = await fetch(url, {
+        method: "POST",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (!response.ok) throw await requestError(response);
+      const text = await response.text();
+      if (!text) return {};
+      return JSON.parse(text) as unknown;
+    },
+    signal,
+  );
 }
 
 export async function getFile(token: string, path: string): Promise<Blob> {
@@ -1293,7 +1300,20 @@ export type LogFile = {
 export type LogFilter = {
   levels: LogSeverity[];
   targets: string[];
+  hiddenTargets: string[];
+  fields: FieldFilter[];
   text: string;
+};
+
+/** How a Field filter treats its Log field. */
+export type FieldMatch = "is" | "isNot" | "present";
+
+/** A rule that keeps or hides log lines by one Log field. */
+export type FieldFilter = {
+  key: string;
+  match: FieldMatch;
+  /** Empty for `present`. */
+  value: string;
 };
 
 export type LogLine = {
@@ -1324,6 +1344,8 @@ export type LogReadRequest = {
 export type LogSummary = {
   targets: { target: string; lines: number }[];
   levels: { level: LogSeverity; lines: number }[];
+  /** Log fields seen so far, most lines first. */
+  fields: { key: string; lines: number }[];
   lines: number;
   firstTimestamp: string;
   lastTimestamp: string;
@@ -1358,6 +1380,12 @@ const LOG_LEVEL_SEVERITIES: Record<string, LogSeverity> = {
   LOG_LEVEL_INFO: "info",
   LOG_LEVEL_WARN: "warn",
   LOG_LEVEL_ERROR: "error",
+};
+
+const FIELD_MATCH_NAMES: Record<FieldMatch, string> = {
+  is: "FIELD_MATCH_IS",
+  isNot: "FIELD_MATCH_IS_NOT",
+  present: "FIELD_MATCH_PRESENT",
 };
 
 export function companionErrorCode(error: unknown): string | undefined {
@@ -1501,6 +1529,13 @@ function parseLogSummary(value: unknown): LogSummary {
       }
       return { level: name, lines: uint64Field(level, "lines") };
     }),
+    fields: listField(record, "fields").map((entry) => {
+      const field = expectRecord(entry, "field count");
+      return {
+        key: textField(field, "key"),
+        lines: uint64Field(field, "lines"),
+      };
+    }),
     lines: uint64Field(record, "lines"),
     firstTimestamp: textField(record, "firstTimestamp"),
     lastTimestamp: textField(record, "lastTimestamp"),
@@ -1561,23 +1596,36 @@ export async function listLogs(token: string): Promise<LogFile[]> {
 export async function readLogPage(
   token: string,
   request: LogReadRequest,
+  signal?: AbortSignal,
 ): Promise<LogPage> {
   return parseLogPage(
-    await postJson(token, logsReadUrl, {
-      logId: request.logId,
-      fromEnd: request.fromEnd,
-      cursor: request.cursor,
-      direction:
-        request.direction === "forward"
-          ? "READ_DIRECTION_FORWARD"
-          : "READ_DIRECTION_BACKWARD",
-      limit: request.limit,
-      filter: {
-        levels: request.filter.levels.map((level) => LOG_LEVEL_NAMES[level]),
-        targets: request.filter.targets,
-        text: request.filter.text,
+    await postJson(
+      token,
+      logsReadUrl,
+      {
+        logId: request.logId,
+        fromEnd: request.fromEnd,
+        cursor: request.cursor,
+        direction:
+          request.direction === "forward"
+            ? "READ_DIRECTION_FORWARD"
+            : "READ_DIRECTION_BACKWARD",
+        limit: request.limit,
+        filter: {
+          levels: request.filter.levels.map((level) => LOG_LEVEL_NAMES[level]),
+          targets: request.filter.targets,
+          text: request.filter.text,
+          fields: request.filter.fields.map((field) => ({
+            key: field.key,
+            match: FIELD_MATCH_NAMES[field.match],
+            value: field.value,
+          })),
+          hiddenTargets: request.filter.hiddenTargets,
+        },
       },
-    }),
+      false,
+      signal,
+    ),
   );
 }
 

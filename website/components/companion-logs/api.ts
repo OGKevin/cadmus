@@ -8,7 +8,11 @@ import type {
 
 export type CompanionLogsApi = {
   listLogs: (token: string) => Promise<LogFile[]>;
-  readLogPage: (token: string, request: LogReadRequest) => Promise<LogPage>;
+  readLogPage: (
+    token: string,
+    request: LogReadRequest,
+    signal?: AbortSignal,
+  ) => Promise<LogPage>;
   summarizeLog: (
     token: string,
     logId: string,
