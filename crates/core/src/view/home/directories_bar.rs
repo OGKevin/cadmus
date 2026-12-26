@@ -528,6 +528,9 @@ impl DirectoriesBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for DirectoriesBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for DirectoriesBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

@@ -3,7 +3,9 @@
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, ItemFn, LitStr, Token, parse_macro_input};
+use syn::{DeriveInput, Expr, ItemFn, LitStr, Token, parse_macro_input};
+
+mod component;
 
 enum AcquireMode {
     /// `acquire` returns the lease value directly.
@@ -122,4 +124,19 @@ pub fn lease(attr: TokenStream, item: TokenStream) -> TokenStream {
     });
 
     TokenStream::from(quote! { #input_fn })
+}
+
+/// Derives `Children` for a struct, visiting its `#[child]` fields in declaration
+/// order, dispatching them in reverse, and exposing its `#[rect]` field.
+/// `#[child]` accepts `T`, `Option<T>` and `Vec<T>`. A child wired with
+/// `#[child(on = path)]` delivers its outputs to that owner handler; an unwired
+/// child must have `Output = Infallible`.
+/// `#[component(interactive)]` declares that the component's repaints are interactive.
+/// `#[component(output = Type)]` also implements `Component` with that output type,
+/// and a field marked `#[style]` supplies `Component::style` by cloning it.
+#[proc_macro_derive(Component, attributes(child, rect, style, component))]
+pub fn derive_component(input: TokenStream) -> TokenStream {
+    component::expand(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

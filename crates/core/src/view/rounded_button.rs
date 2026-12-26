@@ -31,6 +31,9 @@ impl RoundedButton {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for RoundedButton {}
+
 #[async_trait::async_trait(?Send)]
 impl View for RoundedButton {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, rq, _context), fields(event = ?evt

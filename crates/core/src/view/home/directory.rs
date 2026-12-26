@@ -44,6 +44,9 @@ impl Directory {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Directory {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Directory {
     #[cfg_attr(feature = "tracing", tracing::instrument(

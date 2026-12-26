@@ -41,6 +41,9 @@ impl SelectionBox {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SelectionBox {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SelectionBox {
     #[cfg_attr(feature = "tracing", tracing::instrument(
@@ -350,6 +353,9 @@ impl Toggle {
         self.enabled
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for Toggle {}
 
 #[async_trait::async_trait(?Send)]
 impl View for Toggle {

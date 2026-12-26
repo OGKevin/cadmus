@@ -49,6 +49,9 @@ impl Book {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Book {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Book {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt

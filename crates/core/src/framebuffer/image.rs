@@ -1,4 +1,4 @@
-use super::{Framebuffer, UpdateMode};
+use super::{Framebuffer, UpdateMode, is_clipped};
 use crate::color::{Color, WHITE};
 use crate::geom::{Rectangle, lerp};
 use anyhow::{Context, Error, format_err};
@@ -40,6 +40,7 @@ pub struct Pixmap {
     pub height: u32,
     pub samples: usize,
     pub data: Vec<u8>,
+    pub(crate) clip: Option<Rectangle>,
 }
 
 impl Pixmap {
@@ -50,6 +51,7 @@ impl Pixmap {
             height,
             samples,
             data: vec![WHITE.gray(); len],
+            clip: None,
         }
     }
 
@@ -63,6 +65,7 @@ impl Pixmap {
             height,
             samples,
             data,
+            clip: None,
         })
     }
 
@@ -72,6 +75,7 @@ impl Pixmap {
             height,
             samples,
             data: Vec::new(),
+            clip: None,
         }
     }
 
@@ -155,6 +159,9 @@ impl Framebuffer for Pixmap {
         if x >= self.width || y >= self.height {
             return;
         }
+        if is_clipped(self.clip, x, y) {
+            return;
+        }
         if self.data.is_empty() {
             return;
         }
@@ -173,6 +180,9 @@ impl Framebuffer for Pixmap {
             return;
         }
         if x >= self.width || y >= self.height {
+            return;
+        }
+        if is_clipped(self.clip, x, y) {
             return;
         }
         if self.data.is_empty() {
@@ -299,6 +309,14 @@ impl Framebuffer for Pixmap {
 
     fn height(&self) -> u32 {
         self.height
+    }
+
+    fn clip(&self) -> Option<Rectangle> {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        self.clip = clip;
     }
 }
 

@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+  --> tests/ui/handler_output_mismatch.rs:20:18
+   |
+20 |     #[child(on = Self::on_leaf)]
+   |                  ^^^^---------
+   |                  |
+   |                  expected `String`, found `u8`
+   |                  arguments to this function are incorrect
+   |
+note: method defined here
+  --> tests/ui/handler_output_mismatch.rs:25:14
+   |
+25 |     async fn on_leaf(&mut self, _output: String, _ctx: &mut Ctx<Infallible>) {}
+   |              ^^^^^^^            ---------------
+help: try using a conversion method
+   |
+20 |     #[child(on = Self.to_string()::on_leaf)]
+   |                      ++++++++++++

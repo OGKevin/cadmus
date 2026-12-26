@@ -142,6 +142,9 @@ impl MarginCropper {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for MarginCropper {}
+
 #[async_trait::async_trait(?Send)]
 impl View for MarginCropper {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, rq, _context), fields(event = ?evt

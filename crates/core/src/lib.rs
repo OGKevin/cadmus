@@ -2,12 +2,15 @@
     docsrs,
     allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links)
 )]
+#![recursion_limit = "256"]
 
 #[cfg(all(not(test), not(feature = "device")))]
 compile_error!("A device feature must be enabled");
 
 #[cfg(all(feature = "test", not(any(feature = "kobo", feature = "emulator"))))]
 compile_error!("The test feature requires a device feature flag");
+
+extern crate self as cadmus_core;
 
 #[macro_use]
 pub mod geom;
@@ -35,6 +38,7 @@ pub mod github;
 pub mod helpers;
 pub mod http;
 pub mod i18n;
+pub mod icons;
 pub mod input;
 pub mod lease;
 pub mod library;

@@ -212,6 +212,9 @@ impl Notification {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Notification {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Notification {
     #[cfg_attr(feature = "tracing", tracing::instrument(
