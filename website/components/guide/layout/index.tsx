@@ -6,7 +6,6 @@ import { GuideShell } from "./shell";
 import type { GuideSectionView } from "./types";
 
 export { GuideShell } from "./shell";
-export { GuideScrollbar } from "./scrollbar";
 export { GuideBreadcrumbs } from "./breadcrumbs";
 export { DocsFrame } from "./frame";
 export {

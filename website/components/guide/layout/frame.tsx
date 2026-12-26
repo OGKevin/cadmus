@@ -8,8 +8,8 @@ import { useTranslations } from "next-intl";
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import * as PageTree from "fumadocs-core/page-tree";
 import { DocsLayout, type DocsSlots } from "fumadocs-ui/layouts/docs";
+import { Scrollbar } from "@/components/scrollbar/index";
 import { SiteTopbar } from "@/components/site-header/index";
-import { GuideScrollbar } from "./scrollbar";
 import {
   DocsSidebarConfigProvider,
   containsUrl,
@@ -119,7 +119,7 @@ export function DocsFrame({
         searchToggle={{ enabled: false }}
         themeSwitch={{ enabled: false }}
       >
-        <GuideScrollbar />
+        <Scrollbar />
         {children}
       </DocsLayout>
     </DocsSidebarConfigProvider>
