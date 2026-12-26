@@ -4,12 +4,16 @@
 //! complete line, which is how the Current run's summary resumes after the log
 //! grew and how a snapshot is streamed while the scan runs.
 
-use super::filter::level_from_name;
+use super::filter::{JsonString, level_from_name};
 use buffa_types::google::protobuf::Timestamp;
-use cadmus_api_proto::cadmus::api::public::v1::{LevelCount, LogLevel, LogSummary, TargetCount};
+use cadmus_api_proto::cadmus::api::public::v1::{
+    FieldCount, LevelCount, LogLevel, LogSummary, TargetCount,
+};
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::borrow::Cow;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -21,7 +25,8 @@ const BLOCK: usize = 1024 * 1024;
 /// Bytes scanned between two streamed snapshots.
 const SNAPSHOT_EVERY: u64 = 8 * 1024 * 1024;
 
-#[derive(Deserialize)]
+/// The facts of one line apart from its Log fields.
+#[derive(Default, Deserialize)]
 struct Head<'a> {
     #[serde(borrow, default)]
     timestamp: Cow<'a, str>,
@@ -31,10 +36,149 @@ struct Head<'a> {
     target: Cow<'a, str>,
 }
 
+/// Counts the lines that carry each name.
+///
+/// Neighbouring lines mostly come from the same place in the code and carry the
+/// same names in the same order, so a name is first compared with the previous
+/// line's name at its position and hashed only when it differs.
+#[derive(Clone, Default, Debug)]
+struct LineCounts {
+    slots: FxHashMap<String, usize>,
+    names: Vec<(String, u64)>,
+    /// Slots of the line being read. A malformed line never commits them.
+    pending: Vec<usize>,
+    previous: Vec<usize>,
+}
+
+impl PartialEq for LineCounts {
+    fn eq(&self, other: &Self) -> bool {
+        self.sorted() == other.sorted()
+    }
+}
+
+impl LineCounts {
+    fn note(&mut self, name: Cow<'_, str>) {
+        let slot = match self.previous.get(self.pending.len()) {
+            Some(slot) if self.names[*slot].0 == name => *slot,
+            _ => self.slot(name),
+        };
+        if !self.pending.contains(&slot) {
+            self.pending.push(slot);
+        }
+    }
+
+    fn slot(&mut self, name: Cow<'_, str>) -> usize {
+        if let Some(slot) = self.slots.get(name.as_ref()) {
+            return *slot;
+        }
+        let slot = self.names.len();
+        self.names.push((name.clone().into_owned(), 0));
+        self.slots.insert(name.into_owned(), slot);
+        slot
+    }
+
+    fn commit(&mut self) {
+        for slot in &self.pending {
+            self.names[*slot].1 += 1;
+        }
+        std::mem::swap(&mut self.pending, &mut self.previous);
+        self.pending.clear();
+    }
+
+    /// Most lines first, then by name.
+    fn sorted(&self) -> Vec<(&str, u64)> {
+        let mut counts: Vec<(&str, u64)> = self
+            .names
+            .iter()
+            .filter(|(_, lines)| *lines > 0)
+            .map(|(name, lines)| (name.as_str(), *lines))
+            .collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        counts
+    }
+}
+
+/// Reads a line's [`Head`] and notes its Log fields in the same pass.
+struct LineSeed<'a>(&'a mut LineCounts);
+
+impl<'de> DeserializeSeed<'de> for LineSeed<'_> {
+    type Value = Head<'de>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Head<'de>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for LineSeed<'_> {
+    type Value = Head<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a log line")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Head<'de>, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut head = Head::default();
+        while let Some(JsonString(key)) = map.next_key()? {
+            match key.as_ref() {
+                "timestamp" => head.timestamp = map.next_value::<JsonString>()?.0,
+                "level" => head.level = map.next_value::<JsonString>()?.0,
+                "target" => head.target = map.next_value::<JsonString>()?.0,
+                "fields" => map.next_value_seed(FieldsSeed(&mut *self.0))?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(head)
+    }
+}
+
+struct FieldsSeed<'a>(&'a mut LineCounts);
+
+impl<'de> DeserializeSeed<'de> for FieldsSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for FieldsSeed<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an object of Log fields")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<(), A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while let Some(JsonString(key)) = map.next_key()? {
+            map.next_value::<IgnoredAny>()?;
+            if key != "message" {
+                self.0.note(key);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What the scan has seen up to `offset`, the end of the last complete line.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(super) struct Tally {
-    targets: FxHashMap<String, u64>,
+    targets: LineCounts,
+    /// Direct children of `fields` other than `message`.
+    fields: LineCounts,
     levels: [u64; 6],
     lines: u64,
     first_timestamp: String,
@@ -48,19 +192,15 @@ impl Tally {
         if line.first() != Some(&b'{') {
             return;
         }
-        let Ok(head) = serde_json::from_slice::<Head>(line) else {
+        let Some(head) = self.read(line) else {
             return;
         };
         if let Some(level) = level_from_name(head.level.as_bytes()) {
             self.levels[level as usize] += 1;
         }
         if !head.target.is_empty() {
-            match self.targets.get_mut(head.target.as_ref()) {
-                Some(count) => *count += 1,
-                None => {
-                    self.targets.insert(head.target.into_owned(), 1);
-                }
-            }
+            self.targets.note(head.target);
+            self.targets.commit();
         }
         if !head.timestamp.is_empty() {
             if self.first_timestamp.is_empty() {
@@ -71,6 +211,24 @@ impl Tally {
         }
     }
 
+    /// Reads a line and counts its Log fields. Checking UTF-8 once for the whole
+    /// line is cheaper than once per string. A line whose `fields` is not an
+    /// object, or that is not UTF-8 throughout, can still have a [`Head`].
+    fn read<'a>(&mut self, line: &'a [u8]) -> Option<Head<'a>> {
+        self.fields.pending.clear();
+        let head = std::str::from_utf8(line).ok().and_then(|line| {
+            let mut json = serde_json::Deserializer::from_str(line);
+            let head = LineSeed(&mut self.fields).deserialize(&mut json).ok()?;
+            json.end().ok()?;
+            Some(head)
+        });
+        if head.is_none() {
+            return serde_json::from_slice(line).ok();
+        }
+        self.fields.commit();
+        head
+    }
+
     /// End of the last complete line counted.
     pub(super) fn offset(&self) -> u64 {
         self.offset
@@ -78,34 +236,42 @@ impl Tally {
 
     /// The snapshot to send. `size` is the file size the scan is working to.
     pub(super) fn to_proto(&self, size: u64, done: bool) -> LogSummary {
-        let mut targets: Vec<TargetCount> = self
-            .targets
-            .iter()
-            .map(|(target, lines)| TargetCount {
-                target: target.clone(),
-                lines: *lines,
+        LogSummary {
+            targets: self
+                .targets
+                .sorted()
+                .into_iter()
+                .map(|(target, lines)| TargetCount {
+                    target: target.to_owned(),
+                    lines,
+                    ..Default::default()
+                })
+                .collect(),
+            fields: self
+                .fields
+                .sorted()
+                .into_iter()
+                .map(|(key, lines)| FieldCount {
+                    key: key.to_owned(),
+                    lines,
+                    ..Default::default()
+                })
+                .collect(),
+            levels: [
+                LogLevel::LOG_LEVEL_TRACE,
+                LogLevel::LOG_LEVEL_DEBUG,
+                LogLevel::LOG_LEVEL_INFO,
+                LogLevel::LOG_LEVEL_WARN,
+                LogLevel::LOG_LEVEL_ERROR,
+            ]
+            .into_iter()
+            .filter(|level| self.levels[*level as usize] > 0)
+            .map(|level| LevelCount {
+                level: level.into(),
+                lines: self.levels[level as usize],
                 ..Default::default()
             })
-            .collect();
-        targets.sort_by(|a, b| b.lines.cmp(&a.lines).then_with(|| a.target.cmp(&b.target)));
-        let levels = [
-            LogLevel::LOG_LEVEL_TRACE,
-            LogLevel::LOG_LEVEL_DEBUG,
-            LogLevel::LOG_LEVEL_INFO,
-            LogLevel::LOG_LEVEL_WARN,
-            LogLevel::LOG_LEVEL_ERROR,
-        ]
-        .into_iter()
-        .filter(|level| self.levels[*level as usize] > 0)
-        .map(|level| LevelCount {
-            level: level.into(),
-            lines: self.levels[level as usize],
-            ..Default::default()
-        })
-        .collect();
-        LogSummary {
-            targets,
-            levels,
+            .collect(),
             lines: self.lines,
             first_timestamp: timestamp_of(&self.first_timestamp).into(),
             last_timestamp: timestamp_of(&self.last_timestamp).into(),
@@ -360,7 +526,7 @@ mod tests {
         writeln!(file, ",\"target\":\"b\"}}").unwrap();
         let tally = scanned(file.path(), tally);
         assert_eq!(tally.lines, 2);
-        assert_eq!(tally.targets.get("b"), Some(&1));
+        assert_eq!(tally.targets.sorted(), [("a", 1), ("b", 1)]);
     }
 
     #[test]
@@ -382,6 +548,168 @@ mod tests {
         let (stopped, finished) = scan(file.path(), Tally::default(), |_| false).unwrap();
         assert!(!finished);
         assert!(stopped.lines < tally.lines);
+    }
+
+    fn fields_of(summary: &LogSummary) -> Vec<(&str, u64)> {
+        summary
+            .fields
+            .iter()
+            .map(|field| (field.key.as_str(), field.lines))
+            .collect()
+    }
+
+    #[test]
+    fn counts_fields_most_lines_first_then_by_name() {
+        let file = log_of(&[
+            r#"{"level":"INFO","fields":{"message":"m","z":1,"b":1,"a":1},"target":"t"}"#
+                .to_owned(),
+            r#"{"level":"INFO","fields":{"c":1,"b":1,"a":1},"target":"t"}"#.to_owned(),
+            r#"{"level":"INFO","fields":{"a":1},"target":"t"}"#.to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(
+            fields_of(&summary),
+            [("a", 3), ("b", 2), ("c", 1), ("z", 1)]
+        );
+    }
+
+    #[test]
+    fn message_is_not_listed_as_a_field() {
+        let file =
+            log_of(&[r#"{"level":"INFO","fields":{"message":"m"},"target":"t"}"#.to_owned()]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert!(summary.fields.is_empty());
+    }
+
+    #[test]
+    fn a_nested_object_counts_only_its_own_key() {
+        let file = log_of(&[
+            r#"{"level":"INFO","fields":{"outer":{"inner":1,"deeper":{"leaf":2}}},"target":"t"}"#
+                .to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(fields_of(&summary), [("outer", 1)]);
+    }
+
+    #[test]
+    fn lines_without_an_object_fields_map_still_count_level_and_target() {
+        let file = log_of(&[
+            r#"{"level":"WARN","target":"a"}"#.to_owned(),
+            r#"{"level":"ERROR","fields":["x"],"target":"b"}"#.to_owned(),
+            r#"{"level":"INFO","fields":null,"target":"c"}"#.to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(summary.lines, 3);
+        assert!(summary.fields.is_empty());
+        let targets: Vec<(&str, u64)> = summary
+            .targets
+            .iter()
+            .map(|target| (target.target.as_str(), target.lines))
+            .collect();
+        assert_eq!(targets, [("a", 1), ("b", 1), ("c", 1)]);
+        let levels: Vec<(LogLevel, u64)> = summary
+            .levels
+            .iter()
+            .map(|level| (level.level.as_known().unwrap(), level.lines))
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                (LogLevel::LOG_LEVEL_INFO, 1),
+                (LogLevel::LOG_LEVEL_WARN, 1),
+                (LogLevel::LOG_LEVEL_ERROR, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_or_truncated_lines_add_no_fields() {
+        let file = log_of(&[
+            r#"{"level":"INFO","fields":{"a":1},"target":"t"}"#.to_owned(),
+            r#"{"level":"INFO","fields":{"b":2},"target":"t"} trailing"#.to_owned(),
+            r#"{"level":"INFO","fields":{"a":1}"#.to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(summary.lines, 3);
+        assert_eq!(fields_of(&summary), [("a", 1)]);
+        let targets: Vec<(&str, u64)> = summary
+            .targets
+            .iter()
+            .map(|target| (target.target.as_str(), target.lines))
+            .collect();
+        assert_eq!(targets, [("t", 1)]);
+        let levels: Vec<(LogLevel, u64)> = summary
+            .levels
+            .iter()
+            .map(|level| (level.level.as_known().unwrap(), level.lines))
+            .collect();
+        assert_eq!(levels, [(LogLevel::LOG_LEVEL_INFO, 1)]);
+    }
+
+    #[test]
+    fn a_repeated_key_counts_its_line_once() {
+        let line = r#"{"level":"INFO","fields":{"tag":"a","tag":"b","path":"x"},"target":"t"}"#;
+        let file = log_of(&[line.to_owned(), line.to_owned()]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(fields_of(&summary), [("path", 2), ("tag", 2)]);
+    }
+
+    #[test]
+    fn a_dotted_key_is_one_field_name() {
+        let file = log_of(&[
+            r#"{"level":"INFO","fields":{"log.target":"x","a.b":"y"},"target":"t"}"#.to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(fields_of(&summary), [("a.b", 1), ("log.target", 1)]);
+    }
+
+    #[test]
+    fn an_escaped_key_is_decoded() {
+        let file = log_of(&[
+            r#"{"level":"INFO","fields":{"a\u002eb":1,"line\nbreak":2},"target":"t"}"#.to_owned(),
+        ]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(fields_of(&summary), [("a.b", 1), ("line\nbreak", 1)]);
+    }
+
+    #[test]
+    fn a_resumed_summary_adds_field_counts_and_equals_a_fresh_scan() {
+        let mut file =
+            log_of(&[r#"{"level":"INFO","fields":{"a":1,"b":2},"target":"t"}"#.to_owned()]);
+        let first = scanned(file.path(), Tally::default());
+        assert_eq!(fields_of(&first.to_proto(0, false)), [("a", 1), ("b", 1)]);
+        writeln!(
+            file,
+            r#"{{"level":"INFO","fields":{{"a":1,"c":3}},"target":"t"}}"#
+        )
+        .unwrap();
+        let resumed = scanned(file.path(), first);
+        assert_eq!(
+            fields_of(&resumed.to_proto(0, true)),
+            [("a", 2), ("b", 1), ("c", 1)]
+        );
+        assert_eq!(resumed, scanned(file.path(), Tally::default()));
+    }
+
+    #[test]
+    fn a_plain_text_line_adds_no_fields() {
+        let file = log_of(&["plain launcher output".to_owned()]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(summary.lines, 1);
+        assert!(summary.fields.is_empty());
+    }
+
+    #[test]
+    fn the_json_helpers_decoy_target_field_is_a_log_field() {
+        let file = log_of(&[json("INFO", "a::b", "t1"), json("INFO", "c", "t2")]);
+        let summary = scanned(file.path(), Tally::default()).to_proto(0, true);
+        assert_eq!(fields_of(&summary), [("target", 2)]);
+        let targets: Vec<(&str, u64)> = summary
+            .targets
+            .iter()
+            .map(|target| (target.target.as_str(), target.lines))
+            .collect();
+        assert_eq!(targets, [("a::b", 1), ("c", 1)]);
     }
 
     #[test]
