@@ -92,8 +92,9 @@ fn attach_request_spans(builder: ClientBuilder) -> ClientBuilder {
     }
 }
 
-/// Caps `Retry-After` so a hostile or misconfigured server cannot stall the
-/// client for minutes on each attempt.
+/// The longest `Retry-After` the client waits for by itself. A response that
+/// asks for more goes to the caller at once: asking again earlier would ignore
+/// the server, and waiting longer would stall the caller.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(20);
 
 /// Parses a `Retry-After` header value as delay-seconds (HTTP-date forms are
@@ -105,7 +106,29 @@ pub(super) fn retry_after_delay(response: &Response) -> Option<Duration> {
         .to_str()
         .ok()?;
     let secs: u64 = raw.trim().parse().ok()?;
-    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
+    Some(Duration::from_secs(secs))
+}
+
+/// The wait a response asks for when it is longer than the client waits by
+/// itself.
+pub(super) fn long_retry_after(response: &Response) -> Option<Duration> {
+    retry_after_delay(response).filter(|after| *after > MAX_RETRY_AFTER)
+}
+
+/// How long to wait before the next attempt, or `None` when the current result
+/// goes to the caller.
+fn retry_wait(decision: RetryDecision, retry_after: Option<Duration>) -> Option<Duration> {
+    let RetryDecision::Retry { execute_after } = decision else {
+        return None;
+    };
+    let policy_delay = execute_after
+        .duration_since(SystemTime::now())
+        .unwrap_or_default();
+    match retry_after {
+        Some(after) if after > MAX_RETRY_AFTER => None,
+        Some(after) => Some(policy_delay.max(after)),
+        None => Some(policy_delay),
+    }
 }
 
 struct DefaultStrategy;
@@ -120,7 +143,8 @@ impl RetryableStrategy for DefaultStrategy {
 }
 
 /// Like [`reqwest_retry::RetryTransientMiddleware`], but sleeps at least as long
-/// as a successful response's `Retry-After` when present (e.g. HTTP 429).
+/// as a successful response's short `Retry-After` (e.g. HTTP 429); a response
+/// asking for longer than [`MAX_RETRY_AFTER`] is returned to the caller.
 struct RetryTransientWithRetryAfter<T> {
     retry_policy: T,
     strategy: DefaultStrategy,
@@ -179,14 +203,7 @@ where
                 }
                 let retry_after = result.as_ref().ok().and_then(retry_after_delay);
                 let retry_decision = self.retry_policy.should_retry(start_time, n_past_retries);
-                if let RetryDecision::Retry { execute_after } = retry_decision {
-                    let policy_delay = execute_after
-                        .duration_since(SystemTime::now())
-                        .unwrap_or_default();
-                    let duration = match retry_after {
-                        Some(after) => policy_delay.max(after),
-                        None => policy_delay,
-                    };
+                if let Some(duration) = retry_wait(retry_decision, retry_after) {
                     tracing::debug!(
                         n_past_retries,
                         ?duration,
@@ -252,15 +269,23 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_caps_large_values() {
-        let response = Response::from(
-            http::Response::builder()
-                .status(StatusCode::TOO_MANY_REQUESTS)
-                .header(reqwest::header::RETRY_AFTER, "9999")
-                .body("")
-                .unwrap(),
+    fn retry_waits_for_a_short_retry_after_and_gives_up_on_a_long_one() {
+        let retry = || RetryDecision::Retry {
+            execute_after: SystemTime::now(),
+        };
+        let short = Duration::from_secs(5);
+
+        assert_eq!(retry_wait(retry(), Some(short)), Some(short));
+        assert_eq!(
+            retry_wait(retry(), Some(MAX_RETRY_AFTER)),
+            Some(MAX_RETRY_AFTER)
         );
-        assert_eq!(retry_after_delay(&response), Some(MAX_RETRY_AFTER));
+        assert_eq!(
+            retry_wait(retry(), Some(MAX_RETRY_AFTER + Duration::from_secs(1))),
+            None
+        );
+        assert!(retry_wait(retry(), None).is_some());
+        assert_eq!(retry_wait(RetryDecision::DoNotRetry, Some(short)), None);
     }
 
     #[test]

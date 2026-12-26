@@ -255,6 +255,7 @@ impl From<ChunkedDownloadError> for OtaError {
         match e {
             ChunkedDownloadError::Cancelled => OtaError::Cancelled,
             ChunkedDownloadError::Request(r) if r.status().is_some() => api_error(r),
+            ChunkedDownloadError::RetryLater { error, .. } => api_error(error),
             ChunkedDownloadError::Request(r) => OtaError::Request(r),
             ChunkedDownloadError::Failed(message) => OtaError::Api(message),
             ChunkedDownloadError::Io(e) => OtaError::Io(e),

@@ -10,7 +10,8 @@
 //!   / [`CLIENT_TIMEOUT_SECS`])
 //! - Retries for transient failures (connection errors, timeouts, HTTP 408,
 //!   429, and 5xx): three attempts, starting at 1s, doubling, no jitter;
-//!   `Retry-After` on successful responses is honoured (capped)
+//!   `Retry-After` in seconds is honoured up to 20s; a response that asks for
+//!   longer is returned without a retry. A `Retry-After` with a date is ignored
 //! - Optional per-request cancellation during those retries via a
 //!   [`CancelFlag`] passed to [`Client::download`], surfaced to the retry
 //!   middleware as a [`cancel::RequestCancel`]
@@ -82,6 +83,16 @@ const MAX_BODY_RESUMES: usize = 3;
 pub enum ChunkedDownloadError {
     #[error("HTTP request error: {0}")]
     Request(#[from] reqwest::Error),
+    /// The server refused the request and asked for a longer wait than the
+    /// client waits by itself. Nothing was requested again.
+    #[error("HTTP request error: {error}; the server asks to wait {}s", .after.as_secs())]
+    RetryLater {
+        /// How long the server asks to wait.
+        after: Duration,
+        /// The refused request, with its status.
+        #[source]
+        error: reqwest::Error,
+    },
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Download cancelled")]
@@ -104,6 +115,17 @@ impl From<reqwest_middleware::Error> for ChunkedDownloadError {
     }
 }
 
+/// Turns an error status into an error that keeps a long `Retry-After`.
+fn check_status(response: reqwest::Response) -> Result<reqwest::Response, ChunkedDownloadError> {
+    let retry_after = retry::long_retry_after(&response);
+    response
+        .error_for_status()
+        .map_err(|error| match retry_after {
+            Some(after) => ChunkedDownloadError::RetryLater { after, error },
+            None => ChunkedDownloadError::Request(error),
+        })
+}
+
 /// HTTP client for making network requests.
 ///
 /// The caller chooses the user agent sent with each request and the trust
@@ -111,7 +133,8 @@ impl From<reqwest_middleware::Error> for ChunkedDownloadError {
 /// - Connect and total request timeouts
 /// - User agent header set from the value passed to [`Client::new`]
 /// - Transient-failure retries on every request (header/`send()` level), honouring
-///   `Retry-After` when present
+///   a short `Retry-After` and returning a response that asks for a long one.
+///   Only a `Retry-After` in seconds counts; one with a date is ignored
 /// - Request spans when the `tracing` feature is enabled
 ///
 /// # Example
@@ -227,6 +250,8 @@ impl Client {
     /// all retry attempts for any chunk fail. Returns
     /// `ChunkedDownloadError::Cancelled` when `should_cancel` reports cancellation
     /// between chunks, during retry backoff, or before the file is published.
+    /// Returns `ChunkedDownloadError::RetryLater` as soon as the server asks for a
+    /// longer wait than the client waits by itself, without another request.
     ///
     /// Cancellation uses [`CancelFlag`] so the check can live in request
     /// extensions. A borrowed [`CancelFunc::Check`] cannot; pass a flag (or
@@ -324,6 +349,8 @@ impl Client {
     /// Returns `ChunkedDownloadError::Request` if all retry attempts for any
     /// chunk fail, and `ChunkedDownloadError::Cancelled` when `should_cancel`
     /// reports cancellation between chunks or during a chunk resume.
+    /// Returns `ChunkedDownloadError::RetryLater` as soon as the server asks for a
+    /// longer wait than the client waits by itself, without another request.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self, request_builder, progress_callback))
@@ -367,7 +394,7 @@ impl Client {
     /// `request_builder`, so it cannot send an `Authorization` header. Pass the
     /// size explicitly (`Some`) for authenticated downloads.
     async fn resolve_total_size(&self, url: &str) -> Result<u64, ChunkedDownloadError> {
-        let response = self.head(url).send().await?.error_for_status()?;
+        let response = check_status(self.head(url).send().await?)?;
         response
             .headers()
             .get(reqwest::header::CONTENT_LENGTH)
@@ -387,7 +414,8 @@ impl Client {
     /// **single** whole-file range request `bytes=0-(total_size - 1)` that does
     /// not retry the same range on a mid-body interruption; if it fails or stops
     /// early, the remainder is fetched with adaptive chunk windows resuming from
-    /// the last byte written. Progress is throttled to tenths by
+    /// the last byte written. A refusal with a long `Retry-After` is returned
+    /// instead, without another request. Progress is throttled to tenths by
     /// [`TenthsProgress`] on every body read, including during a whole-file
     /// request.
     async fn download_into<W, B, F>(
@@ -456,6 +484,7 @@ impl Client {
                         "Whole-file range download stopped early; continuing with chunked download"
                     );
                 }
+                Err(error @ ChunkedDownloadError::RetryLater { .. }) => return Err(error),
                 Err(error) => {
                     tracing::debug!(
                         error = %error,
@@ -644,12 +673,12 @@ impl Client {
                 if let Some(flag) = should_cancel {
                     request = request.with_extension(RequestCancel::from_flag(flag));
                 }
-                let response = match request.send().await?.error_for_status() {
+                let response = match check_status(request.send().await?) {
                     Ok(response) => response,
                     Err(error) => {
                         #[cfg(feature = "tracing")]
                         record_span_fields(0, 0, "request_failed");
-                        return Err(ChunkedDownloadError::Request(error));
+                        return Err(error);
                     }
                 };
                 if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -1694,6 +1723,60 @@ mod tests {
             expected,
             "the chunked fallback must assemble the artifact in order"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_long_retry_after_ends_the_download_without_another_request() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::AsyncWriteExt;
+
+        let client = test_client();
+        for status in [
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let requests_srv = Arc::clone(&requests);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let server = tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    if read_request_head(&mut stream).await.is_none() {
+                        continue;
+                    }
+                    requests_srv.fetch_add(1, Ordering::SeqCst);
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nRetry-After: 60\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                }
+            });
+
+            let url = format!("http://127.0.0.1:{port}/artifact.bin");
+            let result = client
+                .download_to_vec(
+                    &url,
+                    Some(1024),
+                    |url| client.get(url),
+                    &mut |_, _| {},
+                    None,
+                )
+                .await;
+            server.abort();
+
+            assert!(
+                matches!(
+                    &result,
+                    Err(ChunkedDownloadError::RetryLater { after, error })
+                        if *after == Duration::from_secs(60) && error.status() == Some(status)
+                ),
+                "{status}: {result:?}"
+            );
+            assert_eq!(requests.load(Ordering::SeqCst), 1, "{status}");
+        }
     }
 
     fn leftover_partials(dir: &Path) -> Vec<String> {
