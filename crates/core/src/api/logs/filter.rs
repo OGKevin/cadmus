@@ -420,8 +420,7 @@ impl LineFilter {
             return false;
         }
         match &self.text {
-            Some(text) if text.lower.is_ascii() => text.in_bytes(line),
-            Some(_) if line.is_ascii() => false,
+            Some(text) if line.is_ascii() => text.lower.is_ascii() && text.in_bytes(line),
             Some(text) => text.in_str(&String::from_utf8_lossy(line)),
             None => true,
         }
@@ -806,6 +805,17 @@ mod tests {
         assert!(!filter(&[], &[], "absent").matches(plain));
         assert!(!filter(&[LogLevel::LOG_LEVEL_INFO], &[], "").matches(plain));
         assert!(!filter(&[], &["cadmus"], "").matches(plain));
+    }
+
+    #[test]
+    fn a_plain_line_with_accents_matches_only_text_it_holds() {
+        let line = "cannot open /mnt/onboard/Caf\u{e9}.epub".as_bytes();
+        assert!(filter(&[], &[], "CANNOT").matches(line));
+        assert!(filter(&[], &[], "caf\u{c9}").matches(line));
+        assert!(!filter(&[], &[], "nowhere").matches(line));
+        assert!(!filter(&[], &[], "caf\u{e9}").matches(b"plain cafe"));
+        assert!(filter(&[], &[], "bad").matches(b"bad byte \xff"));
+        assert!(!filter(&[], &[], "nowhere").matches(b"bad byte \xff"));
     }
 
     #[test]
