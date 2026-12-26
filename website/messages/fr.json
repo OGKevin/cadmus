@@ -35,6 +35,55 @@
     "rustApi": {
       "label": "",
       "description": ""
+    },
+    "switcher": {
+      "menu": "",
+      "home": "",
+      "docs": "",
+      "overview": "",
+      "device": "",
+      "label": ""
+    }
+  },
+  "deviceDemo": {
+    "device": "",
+    "imitation": "",
+    "sortBy": "",
+    "sortMethodOpened": "",
+    "categories": {
+      "essays": "",
+      "history": "",
+      "novels": "",
+      "plays": "",
+      "science": ""
+    },
+    "shelfLabel": "",
+    "pageLabel": "",
+    "libraryLocation": "",
+    "bookLocation": "",
+    "previousPage": "",
+    "nextPage": "",
+    "previousPageTap": "",
+    "nextPageTap": "",
+    "previousPageArrow": "",
+    "nextPageArrow": "",
+    "previousBooks": "",
+    "nextBooks": "",
+    "toggleBars": "",
+    "back": "",
+    "switchToBlack": "",
+    "switchToWhite": "",
+    "invert": "",
+    "play": "",
+    "pause": "",
+    "homeHint": "",
+    "readerHint": "",
+    "steps": {
+      "turn": "",
+      "open": "",
+      "hold": "",
+      "bars": "",
+      "back": ""
     }
   },
   "footer": {
@@ -51,15 +100,90 @@
   "guide": {
     "sections": {
       "userGuide": "Guide de l'utilisateur",
-      "contributorGuide": "Guide du contributeur"
+      "contributorGuide": "Guide du contributeur",
+      "architectureDecisions": "",
+      "investigations": ""
     },
     "pageLabels": {
       "overview": "Vue d'ensemble",
+      "manuallyInstallPrBuilds": "",
+      "usingWithKFMon": "",
       "importing": "Importation en cours",
+      "developmentEnvironment": "",
+      "patchTiers": "",
+      "ssh": "",
+      "logs": "",
+      "forDevelopers": "",
+      "index": "",
+      "intro": "",
+      "thirdPartyLibraries": "",
+      "sqlite": "",
+      "benchmarks": "",
+      "codeStyle": "",
+      "eventSystem": "",
+      "inputPipeline": "",
+      "wifiLeases": "",
+      "device": "",
+      "timeAndRtc": "",
+      "suspend": "",
+      "suspendOrchestrator": "",
+      "softSuspend": "",
+      "inhibitor": "",
+      "koboSuspend": "",
       "logging": "Logs",
+      "tracing": "",
+      "profiling": "",
       "website": "Site web",
-      "translations": "Traductions"
+      "userGuide": "",
+      "translations": "Traductions",
+      "libraryDatabase": "",
+      "runtimeMigrations": "",
+      "adr0001": "",
+      "dhcpIpChanges": "",
+      "dhcpcdDbusNetworkInfo": "",
+      "autosleepWakeLock": ""
+    },
+    "openNavigation": "",
+    "expandNavigation": "",
+    "navigation": "",
+    "resizeNavigation": "",
+    "collapseNavigation": "",
+    "skipToContent": "",
+    "noHeadings": "",
+    "onThisPage": "",
+    "breadcrumb": "",
+    "editPage": "",
+    "previousPage": "",
+    "nextPage": "",
+    "notTranslated": "",
+    "callouts": {
+      "note": "",
+      "tip": "",
+      "important": "",
+      "warning": "",
+      "caution": ""
+    },
+    "theme": {
+      "change": "",
+      "light": "",
+      "dark": "",
+      "system": ""
     }
+  },
+  "guideMedia": {
+    "openImage": "",
+    "openImageFallback": "",
+    "openDiagram": "",
+    "openDiagramWithName": "",
+    "imagePreview": "",
+    "diagramTitle": "",
+    "diagramAlt": "",
+    "dialogHint": "",
+    "close": "",
+    "zoomIn": "",
+    "zoomOut": "",
+    "resetZoom": "",
+    "zoomPercent": ""
   },
   "companion": {
     "instructions": "",
@@ -338,11 +462,35 @@
   },
   "apiExplorer": {
     "title": "",
+    "overview": "",
     "description": "",
     "tokenHint": "",
     "loading": "",
     "loadError": "",
-    "version": "",
-    "operations": ""
+    "version": ""
+  },
+  "guideSearch": {
+    "trigger": "",
+    "label": "",
+    "overview": "",
+    "title": "",
+    "input": "",
+    "placeholder": "",
+    "hint": "",
+    "loading": "",
+    "error": "",
+    "retry": "",
+    "empty": "",
+    "close": ""
+  },
+  "changelog": {
+    "title": "",
+    "viewOnGithub": "",
+    "breaking": "",
+    "showAll": "",
+    "showLess": "",
+    "copyAnchor": "",
+    "copied": "",
+    "empty": ""
   }
 }

@@ -1,14 +1,21 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: cadmus\n"
 "Report-Msgid-Bugs-To: \n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: \n"
+"Language-Team: Italian\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Translate Toolkit 3.21.4\n"
-"Language: it\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Crowdin-Project: cadmus\n"
+"X-Crowdin-Project-ID: 906735\n"
+"X-Crowdin-Language: it\n"
+"X-Crowdin-File: /docs/po/templates/fonts.pot\n"
+"X-Crowdin-File-ID: 67\n"
+"Language: it_IT\n"
+"PO-Revision-Date: 2026-12-24 17:35\n"
 
 #: docs/src/fonts.md
 msgid "Fonts"
@@ -40,7 +47,7 @@ msgstr "ebook-fonts (collezione core)"
 
 #: docs/src/fonts.md
 msgid "Font"
-msgstr "Font"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Style"
@@ -48,7 +55,7 @@ msgstr "Stile"
 
 #: docs/src/fonts.md
 msgid "Libron"
-msgstr "Libron"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Serif (default)"
@@ -56,27 +63,27 @@ msgstr "Serif (predefinito)"
 
 #: docs/src/fonts.md
 msgid "Sourcerer"
-msgstr "Sourcerer"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Serif"
-msgstr "Serif"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Cartisse"
-msgstr "Cartisse"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Charis"
-msgstr "NV Charis"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Garamond"
-msgstr "NV Garamond"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Bitter"
-msgstr "NV Bitter"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Slab serif"
@@ -84,19 +91,19 @@ msgstr "Slab Serif"
 
 #: docs/src/fonts.md
 msgid "NV Palatium"
-msgstr "NV Palatium"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Jost"
-msgstr "NV Jost"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Sans"
-msgstr "Sans"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Legible Next"
-msgstr "NV Legible Next"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Sans (accessibility)"
@@ -108,7 +115,7 @@ msgstr "ebook-fonts (collezione core)"
 
 #: docs/src/fonts.md
 msgid "NV Disleksio"
-msgstr "NV Disleksio"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Sans (dyslexia)"
@@ -116,27 +123,27 @@ msgstr "Sans (dislessia)"
 
 #: docs/src/fonts.md
 msgid "Libertinus"
-msgstr "Libertinus"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "NV Libertinus"
-msgstr "NV Libertinus"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Libertinus Serif"
-msgstr "Libertinus Serif"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Libertinus Sans"
-msgstr "Libertinus Sans"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Libertinus Mono"
-msgstr "Libertinus Mono"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Monospace"
-msgstr "Monospace"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Other packaged fonts"
@@ -152,7 +159,7 @@ msgstr "Usato per"
 
 #: docs/src/fonts.md
 msgid "Noto Sans"
-msgstr "Noto Sans"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Menus, settings, and other app text"
@@ -160,7 +167,7 @@ msgstr "Menu, impostazioni e altro testo dell'app"
 
 #: docs/src/fonts.md
 msgid "Noto Serif"
-msgstr "Noto Serif"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Serif text in the app interface"
@@ -168,7 +175,7 @@ msgstr "Testo Serif nell'interfaccia app"
 
 #: docs/src/fonts.md
 msgid "Source Code Pro"
-msgstr "Source Code Pro"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Monospace in the app and code blocks in books"
@@ -176,7 +183,7 @@ msgstr "Spaziatura fissa nell'app e nel codice a blocchi nei libri"
 
 #: docs/src/fonts.md
 msgid "Varela Round"
-msgstr "Varela Round"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "On-screen keyboard"
@@ -184,7 +191,7 @@ msgstr "Tastiera sullo schermo"
 
 #: docs/src/fonts.md
 msgid "Cormorant"
-msgstr "Cormorant"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Startup and intermission screens"
@@ -192,7 +199,7 @@ msgstr "Schermi di avvio e di pausa"
 
 #: docs/src/fonts.md
 msgid "Parisienne"
-msgstr "Parisienne"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Decorative cursive text in EPUB/HTML content"
@@ -200,7 +207,7 @@ msgstr "Corsivo decorativo nel contenuto EPUB/HTML"
 
 #: docs/src/fonts.md
 msgid "Delius"
-msgstr "Delius"
+msgstr ""
 
 #: docs/src/fonts.md
 msgid "Decorative fantasy text in EPUB/HTML content"
@@ -285,3 +292,4 @@ msgstr ""
 #: docs/src/fonts.md
 msgid "Under normal use, your custom fonts live in a **separate directory** ([`reader.font-path`](settings/index.md#readerfont-path), default `/mnt/onboard/fonts/`) and are never touched by OTA. Packaged fonts stay in Cadmus's install directory."
 msgstr ""
+

@@ -1,14 +1,21 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: cadmus\n"
 "Report-Msgid-Bugs-To: \n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: \n"
+"Language-Team: Italian\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Translate Toolkit 3.21.4\n"
-"Language: it\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Crowdin-Project: cadmus\n"
+"X-Crowdin-Project-ID: 906735\n"
+"X-Crowdin-Language: it\n"
+"X-Crowdin-File: /docs/po/templates/installation/migration.pot\n"
+"X-Crowdin-File-ID: 81\n"
+"Language: it_IT\n"
+"PO-Revision-Date: 2026-12-24 17:35\n"
 
 #: docs/src/installation/migration.md
 msgid "Migrating from Plato"
@@ -44,7 +51,7 @@ msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/onboard/.adds/cadmus/Settings.toml`"
-msgstr "`/mnt/onboard/.adds/cadmus/Settings.toml`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Test"
@@ -88,7 +95,7 @@ msgstr "Cosa ha importato"
 
 #: docs/src/installation/migration.md
 msgid "`.metadata.json`"
-msgstr "`.metadata.json`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Book metadata (title, author, …) and reading progress"
@@ -96,11 +103,11 @@ msgstr "Metadati del libro (titolo, autore, …) e progressi di lettura"
 
 #: docs/src/installation/migration.md
 msgid "`.reading-states/<fp>.json`"
-msgstr "`.reading-states/<fp>.json`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Reading progress for books not already covered by the above"
-msgstr "Reading progress for books not already covered by the above"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Both database mode and filesystem mode libraries are handled. Cadmus reads `.reading-states/` in all cases, so current page, bookmarks, and annotations carry over regardless of which mode you used in Plato."
@@ -144,11 +151,11 @@ msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus/cadmus.sqlite`"
-msgstr "`/mnt/sd/.cadmus/cadmus.sqlite`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/onboard/.adds/cadmus/cadmus.sqlite`"
-msgstr "`/mnt/onboard/.adds/cadmus/cadmus.sqlite`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus-tst/cadmus.sqlite`"
@@ -208,11 +215,11 @@ msgstr "Cartella impostazioni"
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/onboard/.adds/cadmus/Settings/`"
-msgstr "`/mnt/onboard/.adds/cadmus/Settings/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus/Settings/`"
-msgstr "`/mnt/sd/.cadmus/Settings/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Settings file"
@@ -220,19 +227,19 @@ msgstr "File delle impostazioni"
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus/Settings.toml`"
-msgstr "`/mnt/sd/.cadmus/Settings.toml`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Logs"
-msgstr "Logs"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/onboard/.adds/cadmus/logs/`"
-msgstr "`/mnt/onboard/.adds/cadmus/logs/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus/logs/`"
-msgstr "`/mnt/sd/.cadmus/logs/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Dictionaries"
@@ -240,15 +247,15 @@ msgstr "Dizionari"
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/onboard/.adds/cadmus/dictionaries/`"
-msgstr "`/mnt/onboard/.adds/cadmus/dictionaries/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "`/mnt/sd/.cadmus/dictionaries/`"
-msgstr "`/mnt/sd/.cadmus/dictionaries/`"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "Database"
-msgstr "Database"
+msgstr ""
 
 #: docs/src/installation/migration.md
 msgid "[!NOTE] Use the test paths (`cadmus-tst` / `.cadmus-tst`) if you are on a test build."
@@ -257,3 +264,4 @@ msgstr "[!NOTE] Usa i percorsi di test (`cadmus-tst` / `.cadmus-tst`) se sei su 
 #: docs/src/installation/migration.md
 msgid "Restart Cadmus. It will pick up the files from the SD card automatically."
 msgstr "Riavvia Cadmus. Riceverà automaticamente i file dalla scheda SD."
+

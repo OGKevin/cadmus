@@ -5,8 +5,8 @@
 -wifi-idle-timeout = WiFi Idle Timeout
 build-attributes =
     Built { $timestamp }
-    di { $user }@{ $host}
-build-features = Funzionalità: { $features}
+    di { $user }@{ $host }
+build-features = Funzionalità: { $features }
 build-kind-main = Principale
 build-kind-test = Test
 
@@ -28,12 +28,12 @@ startup-loading = Avvio di Cadmus…
 # Notifications
 
 notification-battery-low = La capacità della batteria sta diventando bassa.
-notification-dictionary-install-failed = Impossibile installare il dizionario per "{ $lang}"
-notification-downloading-dictionary = Scaricamento dizionario per "{ $lang}"
+notification-dictionary-install-failed = Impossibile installare il dizionario per "{ $lang }"
+notification-downloading-dictionary = Scaricamento dizionario per "{ $lang }"
 notification-downloading-dictionary-completed = Download del dizionario per "{ $lang }" completato
-notification-downloading-dictionary-progress = Download { $lang } ({ $downloaded }/{ $total})
-notification-dictionary-indexing = Indicizzazione "{ $name}"
-notification-network-up = Rete attiva ({ $ip }, { $essid}).
+notification-downloading-dictionary-progress = Download { $lang } ({ $downloaded }/{ $total })
+notification-dictionary-indexing = Indicizzazione "{ $name }"
+notification-network-up = Rete attiva ({ $ip }, { $essid }).
 notification-not-online = Il WiFi deve essere connesso per questa azione.
 notification-refresh-rate-invalid = La frequenza di aggiornamento deve essere un numero compreso tra 0 e 255.
 notification-time-sync-failed = Sincronizzazione orario fallita
@@ -44,8 +44,8 @@ cancel = Annulla
 delete = Elimina
 # GitHub device authorization
 device-auth-connecting = Connessione a GitHub…
-device-auth-go-to-uri = Vai a: { $uri}
-device-auth-enter-code = Inserisci il codice: { $code}
+device-auth-go-to-uri = Vai a: { $uri }
+device-auth-enter-code = Inserisci il codice: { $code }
 device-auth-cancelled-on-github = Autorizzazione annullata
 top-menu-exit = Esci
 top-menu-reboot-device = Riavvia il Dispositivo
@@ -53,7 +53,7 @@ top-menu-restart-app = Riavvia { -app-name }
 top-menu-suspend = Sospendi
 top-menu-quit = Esci
 top-menu-power-off = Spegni
-top-menu-switch-to = Passa a { $build}
+top-menu-switch-to = Passa a { $build }
 top-menu-sync-time = Sincronizza Orario
 top-menu-wifi = WiFi
 
@@ -73,9 +73,9 @@ ota-deployment-failed = Distribuzione fallita
 ota-download-cancel = { cancel }
 ota-download-canceling = Annullamento…
 ota-download-failed = Download fallito
-ota-downloading-default-branch = Download versione principale branch… { $percent}%
-ota-downloading-pr = Download PR #{ $pr_number } build… { $percent}%
-ota-downloading-stable-release = Download versione stabile… { $percent}%
+ota-downloading-default-branch = Download versione principale branch… { $percent }%
+ota-downloading-pr = Download PR #{ $pr_number } build… { $percent }%
+ota-downloading-stable-release = Download versione stabile… { $percent }%
 ota-installing-and-rebooting = Installazione e riavvio…
 ota-invalid-pr-number = Numero PR non valido
 ota-pr-input-title = Scarica Build da PR
@@ -202,7 +202,7 @@ settings-telemetry-pyroscope-endpoint = Pyroscope Endpoint
 settings-telemetry-enable-kernel-log = Abilita Log Kernel
 settings-telemetry-enable-dbus-log = Abilita Log D-Bus
 # Settings - Dictionaries
-settings-dictionaries-confirm-download = Scaricamento dizionario per "{ $lang}"?
+settings-dictionaries-confirm-download = Scaricamento dizionario per "{ $lang }"?
 settings-dictionaries-confirm-download-cancel = Annulla
 settings-dictionaries-confirm-download-confirm = Scarica
 settings-dictionaries-delete = { delete }
@@ -251,7 +251,7 @@ ukrainian = Ucraino
 untitled = Senza titolo
 # Calendar intermission
 calendar-date-line = { $day } { $month } { $year } - { $weekday }
-calendar-poweroff = Spegnimento automatico in { $duration}
+calendar-poweroff = Spegnimento automatico in { $duration }
 calendar-month-january = Gennaio
 calendar-month-february = Febbraio
 calendar-month-march = Marzo
