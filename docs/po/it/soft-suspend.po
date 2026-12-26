@@ -1,14 +1,21 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: cadmus\n"
 "Report-Msgid-Bugs-To: \n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: \n"
+"Language-Team: Italian\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Translate Toolkit 3.21.4\n"
-"Language: it\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Crowdin-Project: cadmus\n"
+"X-Crowdin-Project-ID: 906735\n"
+"X-Crowdin-Language: it\n"
+"X-Crowdin-File: /docs/po/templates/soft-suspend.pot\n"
+"X-Crowdin-File-ID: 107\n"
+"Language: it_IT\n"
+"PO-Revision-Date: 2026-12-24 17:35\n"
 
 #: docs/src/soft-suspend.md
 msgid "Soft Suspend"
@@ -99,6 +106,18 @@ msgid "When soft suspend is available, **Soft Suspend Release Grace** under **Se
 msgstr ""
 
 #: docs/src/soft-suspend.md
+msgid "On a charger or computer"
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "On Kobo Libra Colour, Clara BW and Clara Colour, pressing the power button or reaching Auto Suspend while connected to a charger or computer shows the sleep screen, turns off the front light and Wi-Fi, and leaves the status LED on, but the device does not actually sleep. Sleeping on external power can freeze the screen on these models until a restart. Unplugging makes the device sleep with the sleep screen still showing; the power button wakes it as usual, and Auto Power Off still applies. This happens whether or not soft suspend is on. While connected, soft suspend also stops sleeping between taps on these models. Other models sleep as before."
+msgstr ""
+
+#: docs/src/soft-suspend.md
+msgid "While Cadmus shares its storage with a computer, the power button does nothing and Auto Suspend waits until sharing ends, so the sleep screen does not appear."
+msgstr ""
+
+#: docs/src/soft-suspend.md
 msgid "Soft suspend vs Auto Suspend"
 msgstr ""
 
@@ -161,3 +180,4 @@ msgstr ""
 #: docs/src/soft-suspend.md
 msgid "If the kernel refuses that deep sleep, Cadmus falls back to the normal suspend cycle instead of repeatedly asking the kernel to autosleep."
 msgstr ""
+
