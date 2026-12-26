@@ -8,6 +8,21 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Reuse
+
+Reuse as much as possible. Before writing a component, hook, helper or style, look for one in this order:
+
+1. Kumo.
+2. `components/` and `lib/`, including the parts of other sections such as the guide.
+3. A package that is already in `package.json`.
+
+- When something almost fits, extend it and use that one everywhere. Move it out of its section
+  (`Generic/` in Storybook) and switch its existing callers in the same change.
+- Do not write a second version of something the site already has, and do not copy its styles or
+  behavior. When Kumo and an existing component both cover a need, keep the one that can serve every
+  caller.
+- When nothing can be reused, say in the design or the PR what you looked at and why it did not fit.
+
 ## Kumo
 
 - Load the `kumo-design` skill before designing or reviewing UI. It is not committed: devenv
