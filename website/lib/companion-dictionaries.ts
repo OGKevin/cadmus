@@ -7,6 +7,7 @@ import type {
 /** Sources that offer a catalogue; a Manually added dictionary has none. */
 export const CATALOGUE_SOURCES: readonly DictionarySource[] = [
   "readerDictMonolingual",
+  "readerDictPaid",
 ];
 
 export function formatBytes(bytes: number): string {

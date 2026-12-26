@@ -1,0 +1,45 @@
+{
+  "name": "files-not-modified-r1",
+  "priority": 20,
+  "request": {
+    "method": "ANY",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      },
+      "If-Modified-Since": {
+        "equalTo": "Sun, 01 Nov 2026 00:00:00 GMT"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "and": [
+          {
+            "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{request.pathSegments.[4]}}",
+            "property": {
+              "status": {
+                "equalTo": "active"
+              }
+            }
+          },
+          {
+            "hasContext": "rev/{{request.pathSegments.[4]}}",
+            "property": {
+              "rev": {
+                "equalTo": "1"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "Last-Modified": "Sun, 01 Nov 2026 00:00:00 GMT"
+    }
+  }
+}

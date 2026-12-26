@@ -1,0 +1,20 @@
+{
+  "name": "json-not-acceptable",
+  "priority": 1,
+  "request": {
+    "method": "ANY",
+    "urlPathPattern": "/api/v1/(dictionaries|prices|license(/(purchases|restores))?)",
+    "headers": {
+      "Accept": {
+        "doesNotContain": "application/json"
+      }
+    }
+  },
+  "response": {
+    "status": 406,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"not_acceptable\",\"message\":\"Send this header with every request: Accept: application/json\"}"
+  }
+}

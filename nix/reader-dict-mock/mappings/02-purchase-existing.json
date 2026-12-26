@@ -1,0 +1,71 @@
+{
+  "name": "purchase-existing-token",
+  "priority": 110,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{{#assign 'pur'}}{{randomValue length=20 type='ALPHANUMERIC'}}{{/assign}}{{#assign 'cde'}}{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}-{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}{{/assign}}{\"purchase\":\"{{pur}}\",\"code\":\"{{cde}}\",\"url\":\"{{request.baseUrl}}/device/{{cde}}?lang=auto\"}"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}",
+        "list": {
+          "addLast": {
+            "dictionary": "{{jsonPath request.body '$.dictionary'}}",
+            "purchase": "{{jsonPath response.body '$.purchase'}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{jsonPath response.body '$.purchase'}}",
+        "state": {
+          "status": "pending",
+          "dictionary": "{{jsonPath request.body '$.dictionary'}}",
+          "token": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{jsonPath response.body '$.code'}}",
+        "state": {
+          "purchase": "{{jsonPath response.body '$.purchase'}}",
+          "token": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}",
+          "dictionary": "{{jsonPath request.body '$.dictionary'}}"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{jsonPath request.body '$.dictionary'}}",
+        "state": {
+          "status": "pending"
+        }
+      }
+    }
+  ]
+}

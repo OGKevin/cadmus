@@ -1416,6 +1416,44 @@ mod tests {
         (context, dir, english, german)
     }
 
+    async fn paid_context(relative: &str) -> (AppContext, tempfile::TempDir, DictionaryId) {
+        let mut context = create_test_context().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("dictionaries");
+        tokio::fs::create_dir_all(&root)
+            .await
+            .expect("dictionaries dir");
+        seed_dictionary(&context, &root, relative, 1).await;
+        load_dictionaries_at(&mut context, root).await;
+        let key = relative
+            .strip_prefix("reader-dict-paid/")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(key, _)| key)
+            .expect("paid dictionary key");
+        (context, dir, source_id(SourceId::ReaderDictPaid, key))
+    }
+
+    #[tokio::test]
+    async fn bilingual_dictionary_is_searched_for_its_source_language_only() {
+        let (mut context, _dir, _id) = paid_context("reader-dict-paid/es-fr/es-fr").await;
+        let spanish = query_to_content("foo", "es", false, None, &mut context).await;
+        assert!(spanish.contains("GERMAN!!!!"), "{spanish}");
+        let french = query_to_content("foo", "fr", false, None, &mut context).await;
+        assert!(!french.contains("GERMAN!!!!"), "{french}");
+    }
+
+    #[tokio::test]
+    async fn universal_dictionary_is_searched_for_every_book_language() {
+        let (mut context, _dir, id) = paid_context("reader-dict-paid/all-fr/all-fr").await;
+        let spanish = query_to_content("foo", "es", false, None, &mut context).await;
+        assert!(spanish.contains("GERMAN!!!!"), "{spanish}");
+        assert!(
+            context.dictionaries.current().by_id[&id]
+                .languages
+                .is_empty()
+        );
+    }
+
     #[tokio::test]
     async fn target_search_returns_only_selected_dictionary() {
         let (mut context, _dir, english, _german) = loaded_context().await;

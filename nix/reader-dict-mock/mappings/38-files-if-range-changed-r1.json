@@ -1,0 +1,50 @@
+{
+  "name": "files-if-range-changed-r1",
+  "priority": 20,
+  "request": {
+    "method": "GET",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      },
+      "If-Range": {
+        "matches": "^(?!Sun, 01 Nov 2026 00:00:00 GMT$).+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "and": [
+          {
+            "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{request.pathSegments.[4]}}",
+            "property": {
+              "status": {
+                "equalTo": "active"
+              }
+            }
+          },
+          {
+            "hasContext": "rev/{{request.pathSegments.[4]}}",
+            "property": {
+              "rev": {
+                "equalTo": "1"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/zip",
+      "Last-Modified": "Sun, 01 Nov 2026 00:00:00 GMT"
+    },
+    "bodyFileName": "dictorg-1.zip",
+    "transformerParameters": {
+      "disableBodyFileTemplating": true
+    }
+  }
+}

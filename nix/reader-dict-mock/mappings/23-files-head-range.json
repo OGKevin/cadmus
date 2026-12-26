@@ -1,0 +1,37 @@
+{
+  "name": "files-head-range-size",
+  "priority": 21,
+  "request": {
+    "method": "HEAD",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      },
+      "Range": {
+        "equalTo": "bytes=0-0"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{request.pathSegments.[4]}}",
+        "property": {
+          "status": {
+            "equalTo": "active"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 206,
+    "headers": {
+      "Content-Type": "application/zip",
+      "Content-Range": "bytes 0-0/518",
+      "Content-Length": "1",
+      "Last-Modified": "{{#eq (state context=(stringFormat 'rev/%s' request.pathSegments.[4]) property='rev' default='0') '0'}}Thu, 01 Oct 2026 00:00:00 GMT{{else}}Sun, 01 Nov 2026 00:00:00 GMT{{/eq}}"
+    },
+    "body": "x"
+  }
+}

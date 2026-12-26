@@ -1,0 +1,15 @@
+{
+  "name": "device-page",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/html; charset=utf-8"
+    },
+    "body": "<!doctype html><html><head><title>Device {{request.pathSegments.[1]}}</title></head><body><h1>Device {{request.pathSegments.[1]}}</h1>{{#if (state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='restore' default='')}}<p>Add a purchase to this e-reader:</p><ul><li><a href=\"/device/{{request.pathSegments.[1]}}/restore/es-fr\">Restore Spanish to French</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/restore/all-fr\">Restore Universal to French</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/restore/fr-fr\">Restore French, a free dictionary from a bundle</a></li>{{#if (state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary' default='')}}<li><a href=\"/device/{{request.pathSegments.[1]}}/refund\">Refund {{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary' default=''}}, restored last</a></li>{{/if}}<li><a href=\"/device/{{request.pathSegments.[1]}}/expire\">Expire</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/reject\">Reject</a></li></ul>{{else}}<p>Dictionary: {{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary' default=''}}</p><ul><li><a href=\"/device/{{request.pathSegments.[1]}}/pay\">Pay</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/expire\">Expire</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/refund\">Refund</a></li><li><a href=\"/device/{{request.pathSegments.[1]}}/reject\">Reject</a></li></ul>{{/if}}</body></html>"
+  }
+}

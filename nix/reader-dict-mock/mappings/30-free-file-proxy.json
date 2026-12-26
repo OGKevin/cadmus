@@ -1,0 +1,10 @@
+{
+  "name": "free-file-proxy",
+  "request": {
+    "method": "ANY",
+    "urlPathPattern": "/file/.*"
+  },
+  "response": {
+    "proxyBaseUrl": "https://www.reader-dict.com"
+  }
+}

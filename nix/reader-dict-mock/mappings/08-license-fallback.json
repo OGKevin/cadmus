@@ -1,0 +1,15 @@
+{
+  "name": "license-fallback-unauthorized",
+  "priority": 900,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/license"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_token\",\"message\":\"The token is missing or invalid.\"}"
+  }
+}

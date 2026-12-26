@@ -1,0 +1,43 @@
+{
+  "name": "restore-new-token",
+  "priority": 100,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/restores",
+    "headers": {
+      "Authorization": {
+        "absent": true
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{{#assign 'tok'}}rd_{{randomValue length=24 type='ALPHANUMERIC'}}{{/assign}}{{#assign 'cde'}}{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}-{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}{{/assign}}{\"token\":\"{{tok}}\",\"code\":\"{{cde}}\"}"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "{{jsonPath response.body '$.token'}}",
+        "state": {
+          "valid": "1"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{jsonPath response.body '$.code'}}",
+        "state": {
+          "token": "{{jsonPath response.body '$.token'}}",
+          "purchase": "",
+          "dictionary": "",
+          "restore": "1"
+        }
+      }
+    }
+  ]
+}

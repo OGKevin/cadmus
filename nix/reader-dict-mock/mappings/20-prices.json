@@ -1,0 +1,15 @@
+{
+  "name": "prices",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/prices"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"currency\":\"EUR\",\"prices\":{\"single\":499,\"universal\":1999,\"bundle\":799,\"bundle-xxl\":2499}}"
+  }
+}

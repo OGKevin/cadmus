@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT type AS kind, cents, currency FROM reader_dict_price",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_price",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "name": "cents",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_price",
+            "name": "cents"
+          }
+        }
+      },
+      {
+        "name": "currency",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_price",
+            "name": "currency"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4965379226de1c734dc6c8ca3a54ae47b47f5d56eae8a3c117a693a67d32cae9"
+}

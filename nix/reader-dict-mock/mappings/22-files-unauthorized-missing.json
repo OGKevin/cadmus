@@ -1,0 +1,20 @@
+{
+  "name": "files-unauthorized-missing-token",
+  "priority": 10,
+  "request": {
+    "method": "ANY",
+    "urlPathPattern": "/api/v1/license/files/[^/]+/dictorg",
+    "headers": {
+      "Authorization": {
+        "absent": true
+      }
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_token\",\"message\":\"The token is missing or invalid.\"}"
+  }
+}

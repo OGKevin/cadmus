@@ -3841,6 +3841,29 @@ fn reader_dict_entry(key: &str, version: &str) -> crate::dictionary::CatalogueEn
     }
 }
 
+fn catalogue_handler(
+    gets: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> impl Fn(&str, &str) -> DictReply + Send + Sync {
+    move |method, request| {
+        let first_line = request.lines().next().unwrap_or("");
+        if method == "GET" && first_line.starts_with("GET /api/v1/dictionaries ") {
+            gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return DictReply::ok(
+                br#"{"en":{"en":{"formats":"dictorg","updated":"2026-04-01","words":10,"name":"English"}}}"#
+                    .to_vec(),
+            );
+        }
+        if method == "GET" && first_line.starts_with("GET /api/v1/prices ") {
+            return DictReply::ok(br#"{"currency":"EUR","prices":{}}"#.to_vec());
+        }
+        DictReply {
+            status: "404 Not Found",
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+}
+
 struct DictHarness {
     rpc: std::sync::Arc<super::dictionaries::DictionariesRpc>,
     session: Option<super::dictionaries::DictionariesSession>,
@@ -3998,7 +4021,7 @@ async fn overview_shows_index_progress_and_a_failing_source() {
         .expect("seed catalogue");
 
     let overview = harness.rpc.refresh().await.expect("refresh");
-    assert_eq!(overview.sources.len(), 1);
+    assert_eq!(overview.sources.len(), 2);
     assert!(overview.sources.iter().any(|source| source.source
         == public_proto::DictionarySource::ReaderDictMonolingual
         && source.failed));
@@ -4064,12 +4087,8 @@ async fn overview_shows_index_progress_and_a_failing_source() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupted_refresh_runs_another_check() {
     let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let for_server = std::sync::Arc::clone(&gets);
     let url = spawn_dict_server(
-        move |_, _| {
-            for_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            DictReply::ok(b"{}".to_vec())
-        },
+        catalogue_handler(std::sync::Arc::clone(&gets)),
         Duration::ZERO,
     )
     .await;
@@ -4093,8 +4112,8 @@ async fn interrupted_refresh_runs_another_check() {
     assert!(!overview.sources.is_empty());
     assert!(overview.sources.iter().all(|source| !source.failed));
     assert!(
-        gets.load(std::sync::atomic::Ordering::SeqCst) >= 1,
-        "the second call checks the source itself"
+        gets.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "the second call checks both sources itself"
     );
 }
 
@@ -4134,6 +4153,136 @@ async fn list_available_uses_the_stored_catalogue_without_a_request() {
     assert!(french.offers_etymologies);
     assert_eq!(french.from_language, "fr");
     assert_eq!(french.version, "2026-04-01");
+    assert_eq!(french.kind, public_proto::DictionaryKind::Monolingual);
+    assert!(french.price.as_option().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_available_shows_paid_kinds_languages_and_prices() {
+    let harness = dict_harness(None).await;
+    let bilingual = crate::dictionary::CatalogueEntry {
+        source: crate::dictionary::SourceId::ReaderDictPaid,
+        key: "es-fr".to_owned(),
+        from_lang: "es".to_owned(),
+        to_lang: "fr".to_owned(),
+        ..reader_dict_entry("es-fr", "2026-04-01")
+    };
+    let universal = crate::dictionary::CatalogueEntry {
+        source: crate::dictionary::SourceId::ReaderDictPaid,
+        key: "all-fr".to_owned(),
+        from_lang: "all".to_owned(),
+        to_lang: "fr".to_owned(),
+        ..reader_dict_entry("all-fr", "2026-04-01")
+    };
+    harness
+        .service
+        .seed_catalogue_for_test(&[bilingual, universal])
+        .await
+        .expect("seed catalogue");
+
+    let available = harness.rpc.list_available().await.expect("list available");
+    let bilingual_entry = available
+        .dictionaries
+        .iter()
+        .find(|entry| entry.id == "reader-dict-paid:es-fr")
+        .expect("Bilingual offered");
+    assert_eq!(
+        bilingual_entry.source,
+        public_proto::DictionarySource::ReaderDictPaid
+    );
+    assert_eq!(
+        bilingual_entry.kind,
+        public_proto::DictionaryKind::Bilingual
+    );
+    assert_eq!(bilingual_entry.from_language, "es");
+    assert_eq!(bilingual_entry.to_language, "fr");
+    assert!(bilingual_entry.price.as_option().is_none());
+    let universal_entry = available
+        .dictionaries
+        .iter()
+        .find(|entry| entry.id == "reader-dict-paid:all-fr")
+        .expect("Universal offered");
+    assert_eq!(
+        universal_entry.kind,
+        public_proto::DictionaryKind::Universal
+    );
+    assert_eq!(universal_entry.from_language, "");
+    assert_eq!(universal_entry.to_language, "fr");
+    assert!(universal_entry.price.as_option().is_none());
+
+    harness
+        .service
+        .seed_prices_for_test(&[
+            (
+                crate::dictionary::DictionaryKind::Bilingual,
+                crate::dictionary::Price {
+                    cents: 499,
+                    currency: "EUR".to_owned(),
+                },
+            ),
+            (
+                crate::dictionary::DictionaryKind::Universal,
+                crate::dictionary::Price {
+                    cents: 1999,
+                    currency: "EUR".to_owned(),
+                },
+            ),
+        ])
+        .await
+        .expect("seed prices");
+
+    let available = harness.rpc.list_available().await.expect("list available");
+    let bilingual_entry = available
+        .dictionaries
+        .iter()
+        .find(|entry| entry.id == "reader-dict-paid:es-fr")
+        .expect("Bilingual offered");
+    let price = bilingual_entry.price.as_option().expect("Bilingual price");
+    assert_eq!(price.cents, 499);
+    assert_eq!(price.currency, "EUR");
+    let universal_entry = available
+        .dictionaries
+        .iter()
+        .find(|entry| entry.id == "reader-dict-paid:all-fr")
+        .expect("Universal offered");
+    let price = universal_entry.price.as_option().expect("Universal price");
+    assert_eq!(price.cents, 1999);
+    assert_eq!(price.currency, "EUR");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_of_a_paid_dictionary_is_refused_before_queueing() {
+    let harness = dict_harness(None).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[crate::dictionary::CatalogueEntry {
+            source: crate::dictionary::SourceId::ReaderDictPaid,
+            key: "es-fr".to_owned(),
+            from_lang: "es".to_owned(),
+            to_lang: "fr".to_owned(),
+            ..reader_dict_entry("es-fr", "2026-04-01")
+        }])
+        .await
+        .expect("seed catalogue");
+    let error = harness
+        .rpc
+        .install("reader-dict-paid:es-fr", false)
+        .await
+        .expect_err("paid install");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    assert_eq!(
+        error.message.as_deref(),
+        Some("dictionary is not purchased")
+    );
+    assert!(
+        harness
+            .rpc
+            .overview()
+            .await
+            .expect("overview")
+            .installs
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,0 +1,26 @@
+{
+  "name": "device-restore-expired",
+  "priority": 20,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/restore/[^/]+",
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "code/{{request.pathSegments.[1]}}",
+        "property": {
+          "expired": {
+            "equalTo": "1"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 410,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"expired\",\"message\":\"This code has expired.\"}"
+  }
+}

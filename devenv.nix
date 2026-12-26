@@ -39,6 +39,15 @@ let
   translateToolkitVersion = "3.21.4";
   markdownItPyVersion = "4.4.0";
 
+  # WireMock state extension jar used by the reader.dict mock.
+  # Renovate bumps the version only; after a bump, refresh `hash` from the nix
+  # error; the build fails until it matches.
+  wiremockStateExtensionVersion = "0.11.1";
+  wiremockStateExtensionJar = pkgs.fetchurl {
+    url = "https://repo1.maven.org/maven2/org/wiremock/extensions/wiremock-state-extension-standalone/${wiremockStateExtensionVersion}/wiremock-state-extension-standalone-${wiremockStateExtensionVersion}.jar";
+    hash = "sha256-uNaLbFpYH9xPO439Ig1snq2JKk/+CLSD8PhKMAquMfs=";
+  };
+
   openHtml =
     path:
     if isLinux then
@@ -293,6 +302,7 @@ let
   websitePorts = config.processes.website.ports;
   storybookPorts = config.processes.storybook.ports;
   docsPreviewPorts = config.processes.docs-preview.ports;
+  readerDictMockPorts = config.processes.reader-dict-mock.ports;
 
   # The native manager publishes its pid here; a different pid means the
   # stack was replaced and every allocated port may have moved.
@@ -522,6 +532,7 @@ in
     WEBSITE_URL = "http://127.0.0.1:${toString websitePorts.http.value}";
     STORYBOOK_URL = "http://127.0.0.1:${toString storybookPorts.http.value}";
     DOCS_PREVIEW_URL = "http://127.0.0.1:${toString docsPreviewPorts.http.value}";
+    READER_DICT_MOCK_URL = "http://127.0.0.1:${toString readerDictMockPorts.http.value}";
     NEXTEST_NO_TESTS = "pass";
 
     # Biome's launcher cannot execute its prebuilt binary on NixOS; point it
@@ -1096,6 +1107,37 @@ in
       '';
     };
 
+    # WireMock for the reader.dict purchase API, started only by name.
+    # The nixpkgs wiremock launcher runs `java -jar`, which ignores the class
+    # path, so java is started by hand to load the state extension.
+    reader-dict-mock = {
+      start.enable = false;
+      ports.http.allocate = 8089;
+
+      ready = {
+        initial_delay = 2;
+        period = 2;
+        failure_threshold = 15;
+        http.get = {
+          port = readerDictMockPorts.http.value;
+          path = "/__admin/health";
+        };
+      };
+
+      # Listens on every interface so a Kobo with a test build can reach it.
+      # State lasts a week because the extension forgets it after 60 minutes,
+      # which would drop purchases during a session.
+      exec = ''
+        export WIREMOCK_STATE_EXTENSION_CONTEXT_EXPIRATION_SEC=604800
+        exec ${pkgs.jre_headless}/bin/java -cp ${wiremockStateExtensionJar}:${pkgs.wiremock}/share/wiremock/wiremock.jar wiremock.Run \
+          --port ${toString readerDictMockPorts.http.value} \
+          --bind-address 0.0.0.0 \
+          --root-dir ${config.devenv.root}/nix/reader-dict-mock \
+          --global-response-templating \
+          --disable-banner
+      '';
+    };
+
   };
 
   # Tasks for building components with proper dependencies
@@ -1291,7 +1333,8 @@ in
       echo "URLs:"
       for name in \
         OTEL_EXPORTER_OTLP_ENDPOINT PYROSCOPE_SERVER_URL LOKI_URL TEMPO_URL \
-        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL STORYBOOK_URL DOCS_PREVIEW_URL; do
+        PROMETHEUS_URL GRAFANA_URL WEBSITE_URL STORYBOOK_URL DOCS_PREVIEW_URL \
+        READER_DICT_MOCK_URL; do
         printf '  %-26s %s\n' "$name" "$(printenv "$name" || true)"
       done
       echo ""
@@ -1313,26 +1356,31 @@ in
         fi
       done
 
-      # docs-preview starts only by name; when it is not started its status
-      # is not a failure and its health check is skipped.
+      # docs-preview and reader-dict-mock start only by name; when not started
+      # their status is not a failure and their health check is skipped.
       docs_preview_health=0
-      name=docs-preview
-      if detail=$(devenv processes status "$name" 2>&1); then
-        phase=$(printf '%s\n' "$detail" | sed -n 's/^Phase: *//p')
-        printf '  %-26s %s\n' "$name" "$phase"
-        case "$phase" in
-          not_started|stopped) ;;
-          *)
-            docs_preview_health=1
-            if [ "$phase" != "ready" ]; then
-              status=1
-            fi
-            ;;
-        esac
-      else
-        printf '  %-26s not running (%s; logs: $DEVENV_STATE/logs/%s.stdout.log)\n' \
-          "$name" "$detail" "$name"
-      fi
+      reader_dict_mock_health=0
+      for name in docs-preview reader-dict-mock; do
+        if detail=$(devenv processes status "$name" 2>&1); then
+          phase=$(printf '%s\n' "$detail" | sed -n 's/^Phase: *//p')
+          printf '  %-26s %s\n' "$name" "$phase"
+          case "$phase" in
+            not_started|stopped) ;;
+            *)
+              case "$name" in
+                docs-preview) docs_preview_health=1 ;;
+                reader-dict-mock) reader_dict_mock_health=1 ;;
+              esac
+              if [ "$phase" != "ready" ]; then
+                status=1
+              fi
+              ;;
+          esac
+        else
+          printf '  %-26s not running (%s; logs: $DEVENV_STATE/logs/%s.stdout.log)\n' \
+            "$name" "$detail" "$name"
+        fi
+      done
       echo ""
 
       echo "Health:"
@@ -1358,6 +1406,9 @@ in
       check storybook "$STORYBOOK_URL/"
       if [ "$docs_preview_health" = 1 ]; then
         check docs-preview "$DOCS_PREVIEW_URL/en/"
+      fi
+      if [ "$reader_dict_mock_health" = 1 ]; then
+        check reader-dict-mock "$READER_DICT_MOCK_URL/__admin/health"
       fi
 
       if [ "$(manager_pid)" != "''${CADMUS_DEVENV_MANAGER_PID-}" ]; then
@@ -1610,6 +1661,9 @@ in
     echo "  cadmus-docs-serve        - Next dev server ($WEBSITE_URL)"
     echo "  cadmus-storybook         - Storybook ($STORYBOOK_URL)"
     echo "  cadmus-docs-preview      - Full site, built first ($DOCS_PREVIEW_URL)"
+    echo ""
+    echo "reader.dict mock:"
+    echo "  devenv up reader-dict-mock - Start the reader.dict mock ($READER_DICT_MOCK_URL)"
     echo ""
     echo "Build cache (sccache, incremental compilation disabled):"
     echo "  cadmus-sccache        - stats|reset|restart|log"

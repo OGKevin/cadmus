@@ -22,6 +22,7 @@ const FAILURE_KEYS: Record<InstallFailure, string> = {
   damaged: "damaged",
   insufficientSpace: "insufficientSpace",
   storage: "storage",
+  notIncluded: "notIncluded",
   unspecified: "unspecified",
 };
 

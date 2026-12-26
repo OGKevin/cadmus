@@ -9,8 +9,8 @@
 use crate::db::Database;
 use crate::db::types::{FileSize, UnixTimestamp};
 use crate::dictionary::{
-    CatalogueEntry, DictionaryError, DictionaryId, DictionaryService, InstallProgress, SourceId,
-    language,
+    CatalogueEntry, DictionaryError, DictionaryId, DictionaryKind, DictionaryService,
+    InstallProgress, Price, SourceId, language,
 };
 use crate::helpers::FingerprintStamp;
 
@@ -19,10 +19,11 @@ use crate::view::{Event, Hub};
 use buffa_types::google::protobuf::Timestamp;
 use cadmus_api_proto::cadmus::api::public::v1::{
     AvailableDictionaries, AvailableDictionary, CancelInstallRequest, DeleteDictionaryRequest,
-    Dictionaries, DictionariesOverview, DictionaryInstall, DictionarySource as ProtoSource,
-    GetDictionariesOverviewRequest, GetInstallOptionsRequest, IndexProgress,
-    InstallDictionaryRequest, InstallFailure as ProtoFailure, InstallOption, InstallOptions,
-    InstallPhase as ProtoPhase, ListAvailableRequest, RefreshRequest, SourceStatus,
+    Dictionaries, DictionariesOverview, DictionaryInstall, DictionaryKind as ProtoKind,
+    DictionarySource as ProtoSource, GetDictionariesOverviewRequest, GetInstallOptionsRequest,
+    IndexProgress, InstallDictionaryRequest, InstallFailure as ProtoFailure, InstallOption,
+    InstallOptions, InstallPhase as ProtoPhase, ListAvailableRequest, Price as ProtoPrice,
+    RefreshRequest, SourceStatus,
 };
 use cadmus_http::CancelFlag;
 use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
@@ -256,6 +257,7 @@ fn install_failure(error: &DictionaryError) -> ProtoFailure {
         DictionaryError::Network(_) => ProtoFailure::Download,
         DictionaryError::Damaged(_) => ProtoFailure::Damaged,
         DictionaryError::InsufficientSpace { .. } => ProtoFailure::InsufficientSpace,
+        DictionaryError::NotIncluded(_) => ProtoFailure::NotIncluded,
         DictionaryError::Storage(_)
         | DictionaryError::Cancelled
         | DictionaryError::NotFound(_)
@@ -270,6 +272,9 @@ fn service_error(error: DictionaryError) -> ConnectError {
         DictionaryError::NotFound(_) => ConnectError::not_found("dictionary not found"),
         DictionaryError::AlreadyRunning(_) => {
             ConnectError::failed_precondition("dictionary is being installed or deleted")
+        }
+        DictionaryError::NotIncluded(_) => {
+            ConnectError::failed_precondition("dictionary is not purchased")
         }
         other => {
             tracing::warn!(error = %other, "dictionary service call failed");
@@ -576,7 +581,13 @@ impl DictionariesRpc {
         let mut installed_proto = Vec::with_capacity(installed.len());
         for entry in installed {
             let dir = self.installed_dir(&entry.id);
-            let from = language_text(entry.from_lang.as_deref());
+            let kind = entry.source.and_then(|source| source.kind(&entry.key));
+            let universal = kind == Some(DictionaryKind::Universal);
+            let from = if universal {
+                String::new()
+            } else {
+                language_text(entry.from_lang.as_deref())
+            };
             let to = language_text(entry.to_lang.as_deref());
             let label = match entry.source {
                 Some(_) => source_label(
@@ -609,6 +620,7 @@ impl DictionariesRpc {
                     size_bytes: entry.size_on_disk,
                     etymologies: entry.etymologies,
                     indexing: self.index_progress(&entry.id, &dir).await?.into(),
+                    kind: proto_kind(kind).into(),
                     ..Default::default()
                 },
             );
@@ -632,8 +644,27 @@ impl DictionariesRpc {
 
     pub(super) async fn list_available(&self) -> Result<AvailableDictionaries, ConnectError> {
         let entries = self.service.list_available().await.map_err(service_error)?;
+        let prices = if entries.iter().any(|entry| entry.source.info().paid) {
+            self.service.prices().await.map_err(service_error)?
+        } else {
+            Default::default()
+        };
+        let dictionaries = entries
+            .into_iter()
+            .map(|entry| {
+                let kind = entry.kind();
+                let price = entry
+                    .source
+                    .info()
+                    .paid
+                    .then_some(kind)
+                    .flatten()
+                    .and_then(|kind| prices.get(&kind).cloned());
+                available_proto(entry, price)
+            })
+            .collect();
         Ok(AvailableDictionaries {
-            dictionaries: entries.into_iter().map(available_proto).collect(),
+            dictionaries,
             ..Default::default()
         })
     }
@@ -720,6 +751,11 @@ impl DictionariesRpc {
         {
             return Err(ConnectError::not_found("dictionary not found"));
         }
+        if source.info().paid {
+            return Err(ConnectError::failed_precondition(
+                "dictionary is not purchased",
+            ));
+        }
         let etymologies = etymologies && source.info().offers_etymologies;
         let Some(queue) = self.queue.upgrade() else {
             return Err(ConnectError::unavailable("companion stopped"));
@@ -805,7 +841,25 @@ fn timestamp(seconds: i64) -> Option<Timestamp> {
 fn proto_source(source: Option<SourceId>) -> ProtoSource {
     match source {
         Some(SourceId::ReaderDictMonolingual) => ProtoSource::ReaderDictMonolingual,
+        Some(SourceId::ReaderDictPaid) => ProtoSource::ReaderDictPaid,
         None => ProtoSource::Manual,
+    }
+}
+
+fn proto_kind(kind: Option<DictionaryKind>) -> ProtoKind {
+    match kind {
+        Some(DictionaryKind::Monolingual) => ProtoKind::Monolingual,
+        Some(DictionaryKind::Bilingual) => ProtoKind::Bilingual,
+        Some(DictionaryKind::Universal) => ProtoKind::Universal,
+        None => ProtoKind::Unspecified,
+    }
+}
+
+fn proto_price(price: Price) -> ProtoPrice {
+    ProtoPrice {
+        cents: price.cents,
+        currency: price.currency,
+        ..Default::default()
     }
 }
 
@@ -826,9 +880,14 @@ fn manual_label(id: &DictionaryId) -> String {
     }
 }
 
-fn available_proto(entry: CatalogueEntry) -> AvailableDictionary {
+fn available_proto(entry: CatalogueEntry, price: Option<Price>) -> AvailableDictionary {
     let source = entry.source.info();
-    let from = language_text(Some(&entry.from_lang));
+    let kind = entry.kind();
+    let from = if kind == Some(DictionaryKind::Universal) {
+        String::new()
+    } else {
+        language_text(Some(&entry.from_lang))
+    };
     let to = language_text(Some(&entry.to_lang));
     AvailableDictionary {
         id: DictionaryId::Source {
@@ -845,6 +904,8 @@ fn available_proto(entry: CatalogueEntry) -> AvailableDictionary {
         offers_etymologies: source.offers_etymologies,
         website: source.website.to_owned(),
         licence: source.licence.unwrap_or_default().to_owned(),
+        kind: proto_kind(kind).into(),
+        price: price.map(proto_price).into(),
         ..Default::default()
     }
 }

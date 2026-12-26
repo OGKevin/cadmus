@@ -1,0 +1,31 @@
+{
+  "name": "files-refunded",
+  "priority": 25,
+  "request": {
+    "method": "ANY",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{request.pathSegments.[4]}}",
+        "property": {
+          "status": {
+            "equalTo": "revoked"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"refunded\",\"message\":\"The purchase was refunded.\"}"
+  }
+}

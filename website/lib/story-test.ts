@@ -1,8 +1,14 @@
-import { screen, userEvent, within } from "storybook/test";
+import { expect, screen, userEvent, waitFor, within } from "storybook/test";
 
-/** Queries scoped to the open Kumo dialog, which portals outside the story canvas. */
+/**
+ * Queries scoped to the open Kumo dialog, which portals outside the story
+ * canvas. Waits until the dialog has begun to fade in, because nothing inside
+ * it counts as visible before.
+ */
 export async function inDialog() {
-  return within(await screen.findByRole("dialog"));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(dialog).toBeVisible());
+  return within(dialog);
 }
 
 /** Replaces the text of an input the way a user would: clear, then type. */

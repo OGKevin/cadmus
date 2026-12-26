@@ -102,6 +102,10 @@ pub enum DictionaryError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    /// The license does not include this dictionary.
+    #[error("dictionary is not included: {0}")]
+    NotIncluded(String),
+
     /// Another install for the same dictionary is still running.
     #[error("already running: {0}")]
     AlreadyRunning(String),

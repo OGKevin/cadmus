@@ -1,0 +1,34 @@
+{
+  "name": "files-unsupported-range",
+  "priority": 22,
+  "request": {
+    "method": "ANY",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      },
+      "Range": {
+        "matches": ".+"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{request.pathSegments.[4]}}",
+        "property": {
+          "status": {
+            "equalTo": "active"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 416,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"unsupported_range\",\"message\":\"This range is not supported.\"}"
+  }
+}

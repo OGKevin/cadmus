@@ -1,0 +1,26 @@
+{
+  "name": "dev-improve",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/dev/improve/[^/]+"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "improved"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "rev/{{request.pathSegments.[2]}}",
+        "state": {
+          "rev": "{{#eq (state context=(stringFormat 'rev/%s' request.pathSegments.[2]) property='rev' default='0') '0'}}1{{else}}0{{/eq}}"
+        }
+      }
+    }
+  ]
+}

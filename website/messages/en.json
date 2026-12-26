@@ -512,6 +512,7 @@
       "availableTab": "Available {count}",
       "sources": {
         "readerDictMonolingual": "reader.dict monolingual",
+        "readerDictPaid": "reader.dict paid",
         "manual": "Added manually",
         "unspecified": "Unknown Dictionary source"
       },
@@ -527,6 +528,7 @@
         "damaged": "The download is damaged and could not be unpacked.",
         "insufficientSpace": "There is not enough space on the e-reader.",
         "storage": "The files could not be written to the e-reader.",
+        "notIncluded": "This dictionary is not included in your reader.dict license.",
         "unspecified": "The e-reader could not finish the install."
       },
       "progress": {

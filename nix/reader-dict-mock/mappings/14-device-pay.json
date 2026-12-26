@@ -1,0 +1,35 @@
+{
+  "name": "device-pay",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/pay"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "paid"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='purchase'}}",
+        "state": {
+          "status": "active"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary'}}",
+        "state": {
+          "status": "active"
+        }
+      }
+    }
+  ]
+}

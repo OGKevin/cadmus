@@ -1,0 +1,15 @@
+{
+  "name": "purchase-fallback-unauthorized",
+  "priority": 900,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_token\",\"message\":\"The token is missing or invalid.\"}"
+  }
+}

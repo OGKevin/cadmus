@@ -14,8 +14,8 @@ use super::errors::DictionaryError;
 use super::id::{DictionaryId, dictionary_id_from_relative_path, valid_manual_path};
 use super::registry::{Db, InstalledRow, SourceRow};
 use super::source::{
-    CatalogueEntry, CheckOutcome, DictionarySource, DownloadSpec, Source, SourceId, probe_size,
-    valid_source_key,
+    CatalogueEntry, CheckOutcome, DictionaryKind, DictionarySource, DownloadSpec, Price, Source,
+    SourceId, SourceLanguages, probe_size, valid_source_key,
 };
 use crate::db::Database;
 use crate::db::types::UnixTimestamp;
@@ -157,6 +157,18 @@ impl DictionaryService {
             .catalogue_entry(*source, key)
             .await?
             .ok_or_else(|| DictionaryError::NotFound(id.to_string()))?;
+        if source.info().paid {
+            return Ok(vec![
+                InstallOption {
+                    etymologies: false,
+                    size: None,
+                },
+                InstallOption {
+                    etymologies: true,
+                    size: None,
+                },
+            ]);
+        }
         let Some(client) = self.sources.get(source) else {
             return Err(DictionaryError::NotFound(id.to_string()));
         };
@@ -198,6 +210,29 @@ impl DictionaryService {
         key: &str,
     ) -> Result<Option<CatalogueEntry>, DictionaryError> {
         self.db.catalogue_entry(source, key).await
+    }
+
+    /// Returns the last known prices without making a network request.
+    pub async fn prices(&self) -> Result<HashMap<DictionaryKind, Price>, DictionaryError> {
+        let mut prices = HashMap::new();
+        for row in self.db.list_prices().await? {
+            let kind = match row.kind.as_str() {
+                "single" => DictionaryKind::Bilingual,
+                "universal" => DictionaryKind::Universal,
+                _ => continue,
+            };
+            let Ok(cents) = u32::try_from(row.cents) else {
+                continue;
+            };
+            prices.insert(
+                kind,
+                Price {
+                    cents,
+                    currency: row.currency,
+                },
+            );
+        }
+        Ok(prices)
     }
 
     /// Lists installed dictionaries with their disk size and known update.
@@ -275,24 +310,10 @@ impl DictionaryService {
             return self.source_state(source, row, Some(failure));
         };
 
-        let checked = async {
-            let now = UnixTimestamp::now();
-            match client.check(validator).await? {
-                CheckOutcome::Unchanged => {
-                    self.db.touch_source(source, validator, now).await?;
-                }
-                CheckOutcome::Changed {
-                    entries,
-                    validator: new_validator,
-                } => {
-                    self.db
-                        .replace_source_catalogue(source, new_validator.as_deref(), now, &entries)
-                        .await?;
-                }
-            }
-            Ok::<UnixTimestamp, DictionaryError>(now)
-        }
-        .await;
+        let previous = row.as_ref().map(|row| row.checked_at);
+        let checked = self
+            .check_and_store(source, client, validator, previous)
+            .await;
 
         match checked {
             Ok(now) => {
@@ -306,9 +327,46 @@ impl DictionaryService {
             Err(error) => {
                 let failure = error.to_string();
                 self.record_failure(source, &failure);
+                let row = self.db.source_row(source).await.ok().flatten().or(row);
                 self.source_state(source, row, Some(failure))
             }
         }
+    }
+
+    /// Asks the source for everything it knows and stores what arrived.
+    ///
+    /// The check time moves only when every part succeeded, so a source whose
+    /// prices failed is asked again the next time instead of a day later. A
+    /// source that never had a complete check is stored with time zero.
+    async fn check_and_store(
+        &self,
+        source: SourceId,
+        client: &Source,
+        validator: Option<&str>,
+        previous: Option<UnixTimestamp>,
+    ) -> Result<UnixTimestamp, DictionaryError> {
+        let catalogue = client.check(validator).await?;
+        let prices = client.prices().await;
+        let now = UnixTimestamp::now();
+        let checked_at = if prices.is_ok() {
+            now
+        } else {
+            previous.unwrap_or(UnixTimestamp::from(0))
+        };
+        match catalogue {
+            CheckOutcome::Unchanged => {
+                self.db.touch_source(source, validator, checked_at).await?;
+            }
+            CheckOutcome::Changed { entries, validator } => {
+                self.db
+                    .replace_source_catalogue(source, validator.as_deref(), checked_at, &entries)
+                    .await?;
+            }
+        }
+        if let Some(prices) = prices? {
+            self.db.replace_prices(&prices).await?;
+        }
+        Ok(now)
     }
 
     /// Returns the persisted check time and last failure of every source.
@@ -330,7 +388,9 @@ impl DictionaryService {
     ) -> SourceState {
         SourceState {
             source,
-            checked_at: row.map(|row| i64::from(row.checked_at)),
+            checked_at: row
+                .map(|row| i64::from(row.checked_at))
+                .filter(|checked_at| *checked_at != 0),
             failure,
         }
     }
@@ -363,6 +423,9 @@ impl DictionaryService {
         F: FnMut(InstallProgress),
     {
         let (source, key) = source_key(id)?;
+        if source.info().paid {
+            return Err(DictionaryError::NotIncluded(id.to_string()));
+        }
         let reservation = self.reserve(id)?;
         if !valid_source_key(key) {
             return Err(DictionaryError::NotFound(key.to_owned()));
@@ -722,6 +785,24 @@ impl DictionaryService {
     }
 
     #[cfg(test)]
+    pub(crate) async fn seed_prices_for_test(
+        &self,
+        prices: &[(DictionaryKind, Price)],
+    ) -> Result<(), DictionaryError> {
+        let mut rows = HashMap::new();
+        for (kind, price) in prices {
+            let stored = match kind {
+                DictionaryKind::Bilingual => "single",
+                DictionaryKind::Universal => "universal",
+                DictionaryKind::Monolingual => continue,
+            };
+            rows.insert(stored.to_owned(), price.clone());
+        }
+        self.db.replace_prices(&rows).await?;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) async fn seed_installed_for_test(
         &self,
         source: SourceId,
@@ -812,9 +893,11 @@ fn installed_dictionary(row: InstalledRow, size_on_disk: u64) -> InstalledDictio
         source: row.source,
         key: row.key.clone(),
     };
-    let (from_lang, to_lang) = (row.source.info().languages)(&row.key)
-        .map(|(from, to)| (Some(from), Some(to)))
-        .unwrap_or((row.from_lang, row.to_lang));
+    let (from_lang, to_lang) = match (row.source.info().languages)(&row.key) {
+        Some(SourceLanguages::Pair { from, to }) => (Some(from), Some(to)),
+        Some(SourceLanguages::Universal { to }) => (Some("all".to_owned()), Some(to)),
+        None => (row.from_lang, row.to_lang),
+    };
     InstalledDictionary {
         id,
         source: Some(row.source),
@@ -1240,6 +1323,146 @@ mod tests {
         assert!(states.iter().any(
             |state| state.source == SourceId::ReaderDictMonolingual && state.failure.is_some()
         ));
+    }
+
+    const PAID_CATALOGUE: &str = r#"{
+        "en": {
+            "en": {"formats": "dictorg", "updated": "2026-04-01", "words": 10, "name": "English"},
+            "fr": {"formats": "dictorg", "updated": "2026-04-01", "words": 20, "name": "English - French"}
+        },
+        "all": {
+            "fr": {"formats": "dictorg", "updated": "2026-04-01", "words": 40, "name": "Universal"}
+        }
+    }"#;
+
+    #[tokio::test]
+    async fn paid_check_stores_known_prices_and_ignores_unknown_types() {
+        let base_url = spawn_server(|_, request| {
+            if request.starts_with("GET /api/v1/prices") {
+                return Reply::ok(
+                    br#"{"currency":"EUR","prices":{"single":499,"universal":1999,"bundle":799,"bundle-xxl":2499}}"#
+                        .to_vec(),
+                );
+            }
+            Reply::ok(PAID_CATALOGUE.as_bytes().to_vec())
+        })
+        .await;
+        let (service, _dir, _db) = service_for_reader(base_url).await;
+
+        let state = service.check_source(SourceId::ReaderDictPaid).await;
+        assert!(state.failure.is_none(), "{:?}", state.failure);
+        let prices = service.prices().await.expect("prices");
+        assert_eq!(prices.len(), 2);
+        assert_eq!(
+            prices[&DictionaryKind::Bilingual],
+            Price {
+                cents: 499,
+                currency: "EUR".to_owned(),
+            }
+        );
+        assert_eq!(
+            prices[&DictionaryKind::Universal],
+            Price {
+                cents: 1999,
+                currency: "EUR".to_owned(),
+            }
+        );
+        let available = service.list_available().await.expect("catalogue");
+        assert_eq!(
+            available
+                .iter()
+                .filter(|entry| entry.source == SourceId::ReaderDictPaid)
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["all-fr", "en-fr"]
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_prices_store_the_catalogue_and_keep_old_prices() {
+        let base_url = spawn_server(|_, request| {
+            if request.starts_with("GET /api/v1/prices") {
+                return Reply {
+                    status: "500 Internal Server Error",
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                };
+            }
+            Reply::ok(PAID_CATALOGUE.as_bytes().to_vec())
+        })
+        .await;
+        let (service, _dir, _db) = service_for_reader(base_url).await;
+        service
+            .seed_prices_for_test(&[(
+                DictionaryKind::Bilingual,
+                Price {
+                    cents: 400,
+                    currency: "EUR".to_owned(),
+                },
+            )])
+            .await
+            .expect("seed prices");
+
+        let state = service.check_source(SourceId::ReaderDictPaid).await;
+        assert!(state.failure.is_some());
+        assert_eq!(state.checked_at, None, "an incomplete check is due again");
+        let prices = service.prices().await.expect("prices");
+        assert_eq!(prices[&DictionaryKind::Bilingual].cents, 400);
+        assert!(!prices.contains_key(&DictionaryKind::Universal));
+        let available = service.list_available().await.expect("catalogue");
+        assert_eq!(
+            available
+                .iter()
+                .filter(|entry| entry.source == SourceId::ReaderDictPaid)
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["all-fr", "en-fr"]
+        );
+    }
+
+    #[tokio::test]
+    async fn install_of_a_paid_dictionary_is_refused_without_a_request() {
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let requests_for_server = Arc::clone(&requests);
+        let base_url = spawn_server(move |_, _| {
+            requests_for_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Reply::ok(Vec::new())
+        })
+        .await;
+        let (service, _dir, _db) = service_for_reader(base_url).await;
+        seed(
+            &service,
+            CatalogueEntry {
+                source: SourceId::ReaderDictPaid,
+                key: "es-fr".to_owned(),
+                from_lang: "es".to_owned(),
+                to_lang: "fr".to_owned(),
+                name: None,
+                native_name: None,
+                words: 10,
+                version: "2026-04-01".to_owned(),
+                released: Some(0),
+            },
+        )
+        .await;
+
+        let error = service
+            .install(
+                &id(SourceId::ReaderDictPaid, "es-fr"),
+                false,
+                &mut |_| {},
+                None,
+            )
+            .await
+            .expect_err("paid install must be refused");
+        assert!(matches!(error, DictionaryError::NotIncluded(_)));
+        let options = service
+            .install_options(&id(SourceId::ReaderDictPaid, "es-fr"))
+            .await
+            .expect("options");
+        assert_eq!(options.len(), 2);
+        assert!(options.iter().all(|option| option.size.is_none()));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
