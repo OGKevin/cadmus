@@ -24,6 +24,7 @@ ignore:
   - "*.json"
   - "**/*.jsonc"
   - "**/*.lock"
+  - "*.lock"
   - "**/*.md"
   - "**/*.mjs"
   - "**/*.nix"
