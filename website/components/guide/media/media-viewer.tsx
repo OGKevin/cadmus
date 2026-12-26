@@ -363,6 +363,7 @@ export function MediaViewer({
     }
     const [a, b] = points;
     const current = viewRef.current;
+    const rect = element.getBoundingClientRect();
     pinchRef.current = {
       dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
       midX: (a.x + b.x) / 2,
@@ -370,8 +371,8 @@ export function MediaViewer({
       scale: current.scale,
       tx: current.tx,
       ty: current.ty,
-      cx: element.clientWidth / 2,
-      cy: element.clientHeight / 2,
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
     };
   }
 
@@ -381,11 +382,7 @@ export function MediaViewer({
     }
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point = {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
+    const point = { x: event.clientX, y: event.clientY };
     pointersRef.current.set(event.pointerId, point);
     if (pointersRef.current.size === 1) {
       dragRef.current = {
@@ -405,11 +402,7 @@ export function MediaViewer({
     if (!pointersRef.current.has(event.pointerId)) {
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point = {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
+    const point = { x: event.clientX, y: event.clientY };
     pointersRef.current.set(event.pointerId, point);
 
     if (pointersRef.current.size >= 2 && pinchRef.current) {
@@ -552,29 +545,8 @@ export function MediaViewer({
                     dangerouslySetInnerHTML={{ __html: dialogSvg }}
                   />
                 ) : null
-              ) : base ? (
-                <img
-                  src={media.src}
-                  alt={media.alt ?? ""}
-                  draggable={false}
-                  onLoad={(event) => {
-                    const image = event.currentTarget;
-                    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-                      setNatural({
-                        src: currentSrc,
-                        width: image.naturalWidth,
-                        height: image.naturalHeight,
-                      });
-                    }
-                  }}
-                  className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none"
-                  style={{
-                    width: base.width * view.scale,
-                    height: base.height * view.scale,
-                    transform: contentTransform,
-                  }}
-                />
               ) : (
+                /* biome-ignore lint/performance/noImgElement: static export has no image optimizer */
                 <img
                   src={media.src}
                   alt={media.alt ?? ""}
@@ -589,7 +561,20 @@ export function MediaViewer({
                       });
                     }
                   }}
-                  className="pointer-events-none absolute left-1/2 top-1/2 max-h-[calc(100%-3rem)] max-w-[calc(100%-3rem)] -translate-x-1/2 -translate-y-1/2 select-none"
+                  className={`pointer-events-none absolute left-1/2 top-1/2 select-none ${
+                    base
+                      ? "max-w-none"
+                      : "max-h-[calc(100%-3rem)] max-w-[calc(100%-3rem)] -translate-x-1/2 -translate-y-1/2"
+                  }`}
+                  style={
+                    base
+                      ? {
+                          width: base.width * view.scale,
+                          height: base.height * view.scale,
+                          transform: contentTransform,
+                        }
+                      : undefined
+                  }
                 />
               )}
             </div>
