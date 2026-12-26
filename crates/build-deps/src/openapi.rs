@@ -97,7 +97,7 @@ pub fn write_openapi(root: &Path, out: &Path, files: &[PathBuf]) -> Result<PathB
         .arg(format!("--connect-openapi_out={}", out.display()))
         .arg("--connect-openapi_opt=format=json")
         .arg(format!("--connect-openapi_opt=path={OPENAPI_FILE}"))
-        .arg("--connect-openapi_opt=features=connectrpc;gnostic")
+        .arg("--connect-openapi_opt=features=connectrpc")
         .arg("--connect-openapi_opt=trim-unused-types")
         .args(files)
         .status()

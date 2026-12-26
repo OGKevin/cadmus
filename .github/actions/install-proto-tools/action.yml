@@ -7,7 +7,7 @@ inputs:
   version:
     description: "protoc-gen-connect-openapi release tag"
     required: false
-    default: "v0.28.0"
+    default: "v0.31.0"
 
 runs:
   using: composite

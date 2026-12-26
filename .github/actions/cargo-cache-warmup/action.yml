@@ -64,7 +64,7 @@ runs:
         mode: save
 
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
       with:
         tool: nextest@${{ inputs.nextest-version }}
 
