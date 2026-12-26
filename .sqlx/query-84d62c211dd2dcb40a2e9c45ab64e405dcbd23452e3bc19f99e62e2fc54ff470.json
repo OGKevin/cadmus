@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT dictionary, status, purchase, needs_restore FROM reader_dict_license_item WHERE origin = ? ORDER BY dictionary",
+  "describe": {
+    "columns": [
+      {
+        "name": "dictionary",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_license_item",
+            "name": "dictionary"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_license_item",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "purchase",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_license_item",
+            "name": "purchase"
+          }
+        }
+      },
+      {
+        "name": "needs_restore",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_license_item",
+            "name": "needs_restore"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "84d62c211dd2dcb40a2e9c45ab64e405dcbd23452e3bc19f99e62e2fc54ff470"
+}

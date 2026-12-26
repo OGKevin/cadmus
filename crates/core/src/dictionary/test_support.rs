@@ -42,12 +42,27 @@ where
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 let mut chunk = [0u8; 4096];
-                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let header_end = loop {
+                    if let Some(position) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        break position + 4;
+                    }
                     let Ok(count) = stream.read(&mut chunk).await else {
                         return;
                     };
                     if count == 0 {
                         return;
+                    }
+                    request.extend_from_slice(&chunk[..count]);
+                };
+                let length = content_length(&request[..header_end]);
+                while request.len() < header_end + length {
+                    let Ok(count) = stream.read(&mut chunk).await else {
+                        break;
+                    };
+                    if count == 0 {
+                        break;
                     }
                     request.extend_from_slice(&chunk[..count]);
                 }
@@ -82,10 +97,20 @@ where
     format!("http://{addr}")
 }
 
+fn content_length(headers: &[u8]) -> usize {
+    String::from_utf8_lossy(headers)
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 /// Runs a loopback server and returns its base URL.
 ///
-/// The handler receives the request method and the raw request headers, so a
-/// test can count GETs or inspect conditional headers.
+/// The handler receives the request method and the raw request, headers and
+/// body, so a test can count GETs or inspect conditional headers.
 pub(crate) async fn spawn_server<F>(handler: F) -> String
 where
     F: Fn(&str, &str) -> Reply + Send + Sync + 'static,

@@ -28,6 +28,8 @@ const MIN_BLOB_LEN: usize = 1 + NONCE_LEN + TAG_LEN;
 pub enum Purpose {
     /// The kept GitHub sign-in.
     GithubToken,
+    /// The reader.dict purchase license token.
+    ReaderDictLicense,
 }
 
 impl Purpose {
@@ -35,6 +37,7 @@ impl Purpose {
     pub const fn label(self) -> &'static str {
         match self {
             Self::GithubToken => "cadmus/github-token/v1",
+            Self::ReaderDictLicense => "cadmus/reader-dict-license/v1",
         }
     }
 }
@@ -246,6 +249,10 @@ mod tests {
     #[test]
     fn purpose_label_is_stable() {
         assert_eq!(Purpose::GithubToken.label(), "cadmus/github-token/v1");
+        assert_eq!(
+            Purpose::ReaderDictLicense.label(),
+            "cadmus/reader-dict-license/v1"
+        );
     }
 
     #[test]

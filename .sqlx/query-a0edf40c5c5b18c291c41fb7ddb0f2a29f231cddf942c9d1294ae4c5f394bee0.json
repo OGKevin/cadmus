@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_license_item (origin, dictionary, status, purchase, needs_restore) VALUES (?, ?, ?, ?, 0) ON CONFLICT(origin, dictionary) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a0edf40c5c5b18c291c41fb7ddb0f2a29f231cddf942c9d1294ae4c5f394bee0"
+}

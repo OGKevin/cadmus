@@ -97,8 +97,25 @@ pub enum ChunkedDownloadError {
     Io(#[from] std::io::Error),
     #[error("Download cancelled")]
     Cancelled,
+    /// The server answered a range request with `200` and the whole file. With
+    /// `If-Range` this means the file changed since the size was read.
+    #[error("HTTP request error: range request expected 206 Partial Content, got 200 OK")]
+    WholeFile,
     #[error("HTTP request error: {0}")]
     Failed(String),
+}
+
+impl ChunkedDownloadError {
+    fn is_client_error(&self) -> bool {
+        let Self::Request(request) = self else {
+            return false;
+        };
+        request.status().is_some_and(|status| {
+            status.is_client_error()
+                && status != reqwest::StatusCode::REQUEST_TIMEOUT
+                && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+        })
+    }
 }
 
 impl From<reqwest_middleware::Error> for ChunkedDownloadError {
@@ -214,12 +231,15 @@ impl Client {
 
     /// Downloads a file to `dest` using HTTP Range requests.
     ///
-    /// The download tries one `bytes=0-(total_size - 1)` range first, then
-    /// adaptive smaller ranges if that fails or stops early. `request_builder`
-    /// is called once per range request to produce a `RequestBuilder`
-    /// for the given URL. The caller is responsible for adding any required
-    /// headers (e.g. `Authorization`). Transient failures on `send()` (headers)
-    /// are retried by the client middleware, which reuses that built request.
+    /// The download tries one `bytes=0-(total_size - 1)` range first. If it
+    /// stops early or fails with a connection error, a server error or a `408`
+    /// or `416`, adaptive smaller ranges fetch the remainder. Any other client
+    /// error status is returned at once without another request.
+    /// `request_builder` is called once per range request to produce a
+    /// `RequestBuilder` for the given URL. The caller is responsible for adding
+    /// any required headers (e.g. `Authorization`). Transient failures on
+    /// `send()` (headers) are retried by the client middleware, which reuses
+    /// that built request.
     ///
     /// # Mid-body failures
     ///
@@ -252,6 +272,8 @@ impl Client {
     /// between chunks, during retry backoff, or before the file is published.
     /// Returns `ChunkedDownloadError::RetryLater` as soon as the server asks for a
     /// longer wait than the client waits by itself, without another request.
+    /// Returns `ChunkedDownloadError::WholeFile` as soon as the server answers a
+    /// range request with `200`; none of that body is written.
     ///
     /// Cancellation uses [`CancelFlag`] so the check can live in request
     /// extensions. A borrowed [`CancelFunc::Check`] cannot; pass a flag (or
@@ -351,6 +373,8 @@ impl Client {
     /// reports cancellation between chunks or during a chunk resume.
     /// Returns `ChunkedDownloadError::RetryLater` as soon as the server asks for a
     /// longer wait than the client waits by itself, without another request.
+    /// Returns `ChunkedDownloadError::WholeFile` as soon as the server answers a
+    /// range request with `200`.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self, request_builder, progress_callback))
@@ -412,12 +436,13 @@ impl Client {
     /// Shared by [`Client::download`] (staging file) and
     /// [`Client::download_to_vec`] (in-memory buffer). The first attempt is a
     /// **single** whole-file range request `bytes=0-(total_size - 1)` that does
-    /// not retry the same range on a mid-body interruption; if it fails or stops
-    /// early, the remainder is fetched with adaptive chunk windows resuming from
-    /// the last byte written. A refusal with a long `Retry-After` is returned
-    /// instead, without another request. Progress is throttled to tenths by
-    /// [`TenthsProgress`] on every body read, including during a whole-file
-    /// request.
+    /// not retry the same range on a mid-body interruption. If it stops early or
+    /// fails with a connection error, a server error or a `408` or `416`, the
+    /// remainder is fetched with adaptive chunk windows resuming from the last
+    /// byte written. Any other client error status, and any refusal with a long
+    /// `Retry-After`, is returned at once without another request. Progress is
+    /// throttled to tenths by [`TenthsProgress`] on every body read, including
+    /// during a whole-file request.
     async fn download_into<W, B, F>(
         &self,
         sink: &mut W,
@@ -485,6 +510,8 @@ impl Client {
                     );
                 }
                 Err(error @ ChunkedDownloadError::RetryLater { .. }) => return Err(error),
+                Err(error @ ChunkedDownloadError::WholeFile) => return Err(error),
+                Err(error) if error.is_client_error() => return Err(error),
                 Err(error) => {
                     tracing::debug!(
                         error = %error,
@@ -684,10 +711,12 @@ impl Client {
                 if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
                     #[cfg(feature = "tracing")]
                     record_span_fields(0, 0, "unexpected_status");
-                    return Err(ChunkedDownloadError::Failed(format!(
-                        "range request expected 206 Partial Content, got {}",
-                        response.status()
-                    )));
+                    return Err(match response.status() {
+                        reqwest::StatusCode::OK => ChunkedDownloadError::WholeFile,
+                        status => ChunkedDownloadError::Failed(format!(
+                            "range request expected 206 Partial Content, got {status}"
+                        )),
+                    });
                 }
 
                 let same_file = check_same_file(response.headers(), *downloaded, etag);
@@ -1854,6 +1883,59 @@ mod tests {
             );
             assert_eq!(requests.load(Ordering::SeqCst), 1, "{status}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn whole_file_client_error_is_not_retried_as_chunks() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::AsyncWriteExt;
+
+        let client = test_client();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_srv = Arc::clone(&requests);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let Some(_request) = read_request_head(&mut stream).await else {
+                    continue;
+                };
+                requests_srv.fetch_add(1, Ordering::SeqCst);
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{port}/artifact.bin");
+        let result = client
+            .download_to_vec(
+                &url,
+                Some(1024),
+                |url| client.get(url),
+                &mut |_, _| {},
+                None,
+            )
+            .await;
+        server.abort();
+        assert!(
+            matches!(
+                &result,
+                Err(ChunkedDownloadError::Request(error))
+                    if error.status() == Some(reqwest::StatusCode::NOT_FOUND)
+            ),
+            "{result:?}"
+        );
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            1,
+            "a client error must not be followed by chunks"
+        );
     }
 
     fn leftover_partials(dir: &Path) -> Vec<String> {

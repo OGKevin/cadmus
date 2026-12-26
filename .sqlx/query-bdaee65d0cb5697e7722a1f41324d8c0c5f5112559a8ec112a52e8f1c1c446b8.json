@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reader_dict_license_item WHERE origin = ? AND needs_restore = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "bdaee65d0cb5697e7722a1f41324d8c0c5f5112559a8ec112a52e8f1c1c446b8"
+}

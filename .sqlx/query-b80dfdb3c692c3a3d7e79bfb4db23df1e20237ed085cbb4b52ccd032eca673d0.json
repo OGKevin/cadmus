@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_license_item (origin, dictionary, status, purchase) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b80dfdb3c692c3a3d7e79bfb4db23df1e20237ed085cbb4b52ccd032eca673d0"
+}

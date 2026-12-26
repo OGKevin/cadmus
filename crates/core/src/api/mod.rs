@@ -11,6 +11,7 @@ mod dictionary_lookup;
 mod dictionary_uploads;
 mod files;
 mod internal_rpc;
+mod reader_dict;
 cfg_select! {
     feature = "bench" => { pub mod logs; }
     _ => { mod logs; }

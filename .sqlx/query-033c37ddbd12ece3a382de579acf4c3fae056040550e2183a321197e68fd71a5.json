@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reader_dict_request WHERE origin = ? AND kind = 'restore'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "033c37ddbd12ece3a382de579acf4c3fae056040550e2183a321197e68fd71a5"
+}

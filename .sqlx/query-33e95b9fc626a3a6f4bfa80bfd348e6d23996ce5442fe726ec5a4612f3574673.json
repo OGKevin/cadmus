@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE reader_dict_license_item SET needs_restore = 1 WHERE origin = ? AND status IN ('active', 'unknown')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "33e95b9fc626a3a6f4bfa80bfd348e6d23996ce5442fe726ec5a4612f3574673"
+}

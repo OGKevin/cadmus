@@ -1,21 +1,27 @@
 //! reader.dict catalogue client.
 //!
 //! The client serves both reader.dict sources: the free monolingual one and
-//! the paid one with Bilingual and Universal dictionaries.
+//! the paid one with Bilingual and Universal dictionaries. Buying, restoring
+//! and checking the license live in [`license`].
+
+pub(crate) mod license;
 
 use std::collections::HashMap;
 use std::io::Read as _;
+use std::time::Duration;
 
 use crate::db::types::UnixTimestamp;
 use cadmus_http::Client;
 use chrono::NaiveDate;
 use flate2::read::GzDecoder;
 use http::StatusCode;
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CatalogueEntry, CheckOutcome, DictionarySource, DownloadSpec, Price, SourceId, SourceInfo,
-    SourceLanguages, read_body_bounded, response_header, valid_source_key,
+    CatalogueEntry, CheckOutcome, DictionarySource, DownloadSpec, InstalledFile, Price, SourceId,
+    SourceInfo, SourceLanguages, UpdateCheck, authenticate, is_web_page, read_body_bounded,
+    response_header, valid_source_key,
 };
 use crate::dictionary::errors::DictionaryError;
 
@@ -26,7 +32,7 @@ pub(super) const MONOLINGUAL: SourceInfo = SourceInfo {
     id: "reader-dict-monolingual",
     name: "reader.dict",
     folder: "reader-dict",
-    website: WEBSITE,
+    page: monolingual_page,
     licence: Some("CC BY-SA 4.0"),
     offers_etymologies: true,
     paid: false,
@@ -38,7 +44,7 @@ pub(super) const PAID: SourceInfo = SourceInfo {
     id: "reader-dict-paid",
     name: "reader.dict",
     folder: "reader-dict-paid",
-    website: WEBSITE,
+    page: paid_page,
     licence: Some("CC BY-SA 4.0"),
     offers_etymologies: true,
     paid: true,
@@ -50,6 +56,9 @@ const MAX_DECODED_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PRICES_BYTES: usize = 1024 * 1024;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const READER_DICT_USER_AGENT: &str = concat!("cadmus/", env!("GIT_VERSION"));
+const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+const MIN_RATE_LIMIT_WAIT: Duration = Duration::from_secs(5);
+const RATE_LIMIT_BUDGET: Duration = Duration::from_secs(60);
 
 /// Top-level reader.dict catalogue: source language → target language → entry.
 pub(crate) type DictionariesResponse = HashMap<String, HashMap<String, DictionaryEntry>>;
@@ -72,6 +81,7 @@ struct PricesResponse {
     prices: HashMap<String, u32>,
 }
 
+/// A monolingual key is a language code, such as `fr`.
 fn monolingual_languages(key: &str) -> Option<SourceLanguages> {
     valid_source_key(key).then(|| SourceLanguages::Pair {
         from: key.to_owned(),
@@ -79,6 +89,8 @@ fn monolingual_languages(key: &str) -> Option<SourceLanguages> {
     })
 }
 
+/// A paid key is `<from>-<to>` with no hyphen in either side; `all-<to>` is a
+/// Universal dictionary. Equal languages belong to the free source.
 fn paid_languages(key: &str) -> Option<SourceLanguages> {
     let (from, to) = key.split_once('-')?;
     if to.contains('-') || from == to || !valid_source_key(from) || !valid_source_key(to) {
@@ -94,11 +106,30 @@ fn paid_languages(key: &str) -> Option<SourceLanguages> {
     }
 }
 
+fn monolingual_page(key: &str) -> Option<String> {
+    monolingual_languages(key).map(dictionary_page)
+}
+
+fn paid_page(key: &str) -> Option<String> {
+    paid_languages(key).map(dictionary_page)
+}
+
+/// The English page of a dictionary, which reader.dict names by its own
+/// language codes and `all` for every language.
+fn dictionary_page(languages: SourceLanguages) -> String {
+    let (from, to) = match languages {
+        SourceLanguages::Pair { from, to } => (from, to),
+        SourceLanguages::Universal { to } => ("all".to_owned(), to),
+    };
+    format!("{WEBSITE}/get/{from}/{to}")
+}
+
 /// HTTP-only reader.dict client. Persistence belongs to the service.
 pub(crate) struct ReaderDict {
     http: Client,
     base_url: String,
     source: SourceId,
+    rate_limit_budget: Duration,
 }
 
 impl std::fmt::Debug for ReaderDict {
@@ -116,6 +147,7 @@ impl ReaderDict {
             http: Client::new(READER_DICT_USER_AGENT, cadmus_http::TrustRoots::Bundled)?,
             base_url: base_url.to_owned(),
             source,
+            rate_limit_budget: RATE_LIMIT_BUDGET,
         })
     }
 
@@ -148,6 +180,16 @@ impl ReaderDict {
             format!("{url}?etymologies=0")
         }
     }
+
+    /// Address of the archive of `key`, for both downloading it and checking
+    /// it for changes.
+    fn file_url(&self, key: &str, etymologies: bool) -> String {
+        match self.source {
+            SourceId::ReaderDictMonolingual if etymologies => self.download_url(key),
+            SourceId::ReaderDictMonolingual => self.download_url_no_etym(key),
+            SourceId::ReaderDictPaid => self.paid_download_url(key, etymologies),
+        }
+    }
 }
 
 impl DictionarySource for ReaderDict {
@@ -157,6 +199,10 @@ impl DictionarySource for ReaderDict {
 
     /// Sends a conditional HEAD first, then downloads the catalogue only when
     /// the server reports a change.
+    ///
+    /// The catalogue is read from `/api/v1/dictionaries`. Each source takes
+    /// its own entries from it, skipping entries whose comma-separated
+    /// `formats` do not contain `dictorg`.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     async fn check(&self, validator: Option<&str>) -> Result<CheckOutcome, DictionaryError> {
         let url = self.metadata_url();
@@ -218,6 +264,7 @@ impl DictionarySource for ReaderDict {
         })
     }
 
+    /// Only the paid source loads prices, from `GET /api/v1/prices`.
     async fn prices(&self) -> Result<Option<HashMap<String, Price>>, DictionaryError> {
         if self.source != SourceId::ReaderDictPaid {
             return Ok(None);
@@ -255,20 +302,134 @@ impl DictionarySource for ReaderDict {
         ))
     }
 
+    /// Unpacked files use the stem `Reader-Dict-<key>`.
     fn download(&self, entry: &CatalogueEntry, etymologies: bool) -> DownloadSpec {
-        let url = match self.source {
-            SourceId::ReaderDictMonolingual => {
-                if etymologies {
-                    self.download_url(&entry.key)
+        DownloadSpec {
+            url: self.file_url(&entry.key, etymologies),
+            file_stem: format!("Reader-Dict-{}", entry.key),
+        }
+    }
+
+    /// Sends one `HEAD` per installed file, to the URL and etymology choice
+    /// used for the download, with the stored validator as `If-Modified-Since`
+    /// when there is one. The free source sends no token; the paid source sends
+    /// the license token.
+    ///
+    /// Requests run one after another because reader.dict allows 30 requests in
+    /// 60 seconds per token, shared by license checks, downloads and update
+    /// checks. After a `429` the same file is asked again after `Retry-After`
+    /// while all waits of one check stay within 60 seconds. A wait is never
+    /// under 5 seconds, so the budget always runs out and the check always
+    /// ends. A longer wait is not taken or shortened: the check stops, keeps
+    /// the finished results and counts the rest as failed. A web page with
+    /// status `200` is a failed check.
+    async fn check_installed(
+        &self,
+        installed: &[InstalledFile],
+        token: Option<&SecretString>,
+    ) -> Vec<(String, Result<UpdateCheck, DictionaryError>)> {
+        let mut results = Vec::with_capacity(installed.len());
+        let mut stopped: Option<String> = None;
+        let mut remaining_budget = self.rate_limit_budget;
+        for file in installed {
+            if let Some(message) = &stopped {
+                results.push((
+                    file.key.clone(),
+                    Err(DictionaryError::Network(message.clone())),
+                ));
+                continue;
+            }
+            let result = loop {
+                match self.check_installed_file(file, token).await {
+                    Ok(check) => break Ok(check),
+                    Err(CheckInstalledError::Failed(error)) => break Err(error),
+                    Err(CheckInstalledError::RateLimited { wait, error }) => {
+                        if !reserve_rate_limit_wait(&mut remaining_budget, wait) {
+                            let message = match &error {
+                                DictionaryError::Network(message) => message.clone(),
+                                other => other.to_string(),
+                            };
+                            stopped = Some(message);
+                            break Err(error);
+                        }
+                        tokio::time::sleep(wait).await;
+                    }
+                }
+            };
+            results.push((file.key.clone(), result));
+        }
+        results
+    }
+}
+
+enum CheckInstalledError {
+    RateLimited {
+        wait: Duration,
+        error: DictionaryError,
+    },
+    Failed(DictionaryError),
+}
+
+/// Reads seconds from `Retry-After`. Without a header or a number it is 60
+/// seconds, and never under 5.
+fn rate_limit_wait(retry_after: Option<&str>) -> Duration {
+    let seconds = retry_after
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_RATE_LIMIT_WAIT.as_secs());
+    Duration::from_secs(seconds).max(MIN_RATE_LIMIT_WAIT)
+}
+
+fn reserve_rate_limit_wait(remaining: &mut Duration, wait: Duration) -> bool {
+    if wait > *remaining {
+        return false;
+    }
+    *remaining -= wait;
+    true
+}
+
+impl ReaderDict {
+    /// `304` means unchanged. `200` with a `Last-Modified` date means changed
+    /// when that date differs from the stored one, earlier or later. `200`
+    /// without the date is logged and counts as `Unknown`, never as an update.
+    async fn check_installed_file(
+        &self,
+        file: &InstalledFile,
+        token: Option<&SecretString>,
+    ) -> Result<UpdateCheck, CheckInstalledError> {
+        let url = self.file_url(&file.key, file.etymologies);
+        let mut request = self.http.head(&url);
+        if let Some(date) = &file.validator {
+            request = request.header("If-Modified-Since", date);
+        }
+        let response = authenticate(request, token).send().await.map_err(|error| {
+            CheckInstalledError::Failed(DictionaryError::Network(error.to_string()))
+        })?;
+        let status = response.status();
+        match status {
+            StatusCode::TOO_MANY_REQUESTS => Err(CheckInstalledError::RateLimited {
+                wait: rate_limit_wait(response_header(&response, "retry-after").as_deref()),
+                error: DictionaryError::Network(format!("HEAD {url} returned {status}")),
+            }),
+            StatusCode::NOT_MODIFIED => Ok(UpdateCheck::Unchanged),
+            StatusCode::OK => {
+                if is_web_page(&response) {
+                    return Err(CheckInstalledError::Failed(DictionaryError::Network(
+                        format!("HEAD {url} answered with a web page"),
+                    )));
+                }
+                let Some(date) = response_header(&response, "last-modified") else {
+                    tracing::debug!(key = %file.key, "update check answer had no Last-Modified");
+                    return Ok(UpdateCheck::Unknown);
+                };
+                if file.validator.as_deref() == Some(date.as_str()) {
+                    Ok(UpdateCheck::Unchanged)
                 } else {
-                    self.download_url_no_etym(&entry.key)
+                    Ok(UpdateCheck::Changed { validator: date })
                 }
             }
-            SourceId::ReaderDictPaid => self.paid_download_url(&entry.key, etymologies),
-        };
-        DownloadSpec {
-            url,
-            file_stem: format!("Reader-Dict-{}", entry.key),
+            status => Err(CheckInstalledError::Failed(DictionaryError::Network(
+                format!("HEAD {url} returned {status}"),
+            ))),
         }
     }
 }
@@ -668,20 +829,266 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_size_reads_content_range() {
-        let base_url = spawn_server(|_, _| Reply {
-            status: "206 Partial Content",
-            headers: vec![("Content-Range".to_owned(), "bytes 0-0/123456".to_owned())],
-            body: vec![0],
+    async fn probe_reads_content_range_date_and_sends_the_token() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let base_url = spawn_server(move |_, request| {
+            recorded.lock().unwrap().push(request.to_owned());
+            Reply {
+                status: "206 Partial Content",
+                headers: vec![
+                    ("Content-Range".to_owned(), "bytes 0-0/123456".to_owned()),
+                    (
+                        "Last-Modified".to_owned(),
+                        "Thu, 01 Oct 2026 00:00:00 GMT".to_owned(),
+                    ),
+                ],
+                body: vec![0],
+            }
         })
         .await;
 
         let source = client(base_url.clone());
-        let size =
-            super::super::probe_size(source.http(), &format!("{base_url}/file/en/archive.zip"))
-                .await
-                .expect("probe");
-        assert_eq!(size, 123456);
+        let token = SecretString::from("rd_secret".to_owned());
+        let probe = super::super::probe(
+            source.http(),
+            &format!("{base_url}/api/v1/license/files/es-fr/dictorg"),
+            Some(&token),
+        )
+        .await
+        .expect("probe");
+        assert_eq!(probe.size, 123456);
+        assert_eq!(
+            probe.last_modified.as_deref(),
+            Some("Thu, 01 Oct 2026 00:00:00 GMT")
+        );
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer rd_secret")
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_reads_the_size_of_a_whole_answer_but_not_of_a_web_page() {
+        for (content_type, size) in [("application/zip", Some(4)), ("text/html", None)] {
+            let base_url = spawn_server(move |_, _| Reply {
+                status: "200 OK",
+                headers: vec![("Content-Type".to_owned(), content_type.to_owned())],
+                body: vec![0; 4],
+            })
+            .await;
+            let source = client(base_url.clone());
+            let probe = super::super::probe(source.http(), &base_url, None).await;
+            assert_eq!(probe.ok().map(|probe| probe.size), size, "{content_type}");
+        }
+    }
+
+    #[tokio::test]
+    async fn update_check_uses_the_installed_choice_and_date() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let base_url = spawn_server(move |_, request| {
+            recorded.lock().unwrap().push(request.to_owned());
+            Reply {
+                status: "304 Not Modified",
+                headers: Vec::new(),
+                body: Vec::new(),
+            }
+        })
+        .await;
+        let source = client_for(SourceId::ReaderDictPaid, base_url.clone());
+        let token = SecretString::from("rd_secret".to_owned());
+        let results = source
+            .check_installed(
+                &[InstalledFile {
+                    key: "es-fr".to_owned(),
+                    etymologies: false,
+                    validator: Some("Thu, 01 Oct 2026 00:00:00 GMT".to_owned()),
+                }],
+                Some(&token),
+            )
+            .await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1.as_ref().unwrap(), &UpdateCheck::Unchanged);
+        let requests = seen.lock().unwrap();
+        let lower = requests[0].to_ascii_lowercase();
+        assert!(lower.starts_with("head /api/v1/license/files/es-fr/dictorg?etymologies=0 "));
+        assert!(lower.contains("if-modified-since: thu, 01 oct 2026 00:00:00 gmt"));
+        assert!(lower.contains("authorization: bearer rd_secret"));
+        assert!(!lower.contains("accept: application/json"));
+    }
+
+    #[test]
+    fn rate_limit_wait_uses_default_and_retry_after() {
+        assert_eq!(rate_limit_wait(Some("30")), Duration::from_secs(30));
+        assert_eq!(rate_limit_wait(None), Duration::from_secs(60));
+        assert_eq!(rate_limit_wait(Some("soon")), Duration::from_secs(60));
+        assert_eq!(rate_limit_wait(Some("600")), Duration::from_secs(600));
+        assert_eq!(rate_limit_wait(Some("0")), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn repeated_minimum_waits_use_up_the_budget() {
+        let mut remaining = RATE_LIMIT_BUDGET;
+        let mut rounds = 0;
+        while reserve_rate_limit_wait(&mut remaining, rate_limit_wait(Some("0"))) {
+            rounds += 1;
+        }
+        assert_eq!(rounds, 12);
+    }
+
+    #[test]
+    fn rate_limit_budget_is_shared_across_waits() {
+        let mut remaining = RATE_LIMIT_BUDGET;
+        assert!(reserve_rate_limit_wait(
+            &mut remaining,
+            Duration::from_secs(40)
+        ));
+        assert_eq!(remaining, Duration::from_secs(20));
+        assert!(!reserve_rate_limit_wait(
+            &mut remaining,
+            Duration::from_secs(40)
+        ));
+        assert_eq!(remaining, Duration::from_secs(20));
+    }
+
+    #[tokio::test]
+    async fn rate_limited_update_check_retries_the_same_file_after_waiting() {
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&requests);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_for_server = Arc::clone(&attempts);
+        let base_url = spawn_server(move |_, request| {
+            recorded.lock().unwrap().push(request.to_owned());
+            if attempts_for_server.fetch_add(1, Ordering::SeqCst) < 3 {
+                return Reply {
+                    status: "429 Too Many Requests",
+                    headers: vec![("Retry-After".to_owned(), "0".to_owned())],
+                    body: Vec::new(),
+                };
+            }
+            Reply {
+                status: "304 Not Modified",
+                headers: Vec::new(),
+                body: Vec::new(),
+            }
+        })
+        .await;
+        let source = client_for(SourceId::ReaderDictPaid, base_url);
+        let token = SecretString::from("rd_secret".to_owned());
+        let results = source
+            .check_installed(
+                &[InstalledFile {
+                    key: "es-fr".to_owned(),
+                    etymologies: false,
+                    validator: Some("Thu, 01 Oct 2026 00:00:00 GMT".to_owned()),
+                }],
+                Some(&token),
+            )
+            .await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1.as_ref().unwrap(), &UpdateCheck::Unchanged);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests.iter().all(|request| request.contains("es-fr")));
+    }
+
+    #[tokio::test]
+    async fn wait_beyond_budget_stops_and_marks_the_rest_failed() {
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&requests);
+        let base_url = spawn_server(move |_, request| {
+            recorded.lock().unwrap().push(request.to_owned());
+            if request.starts_with("HEAD /api/v1/license/files/es-fr/dictorg") {
+                return Reply {
+                    status: "304 Not Modified",
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                };
+            }
+            if request.starts_with("HEAD /api/v1/license/files/de-fr/dictorg") {
+                return Reply {
+                    status: "429 Too Many Requests",
+                    headers: vec![("Retry-After".to_owned(), "600".to_owned())],
+                    body: Vec::new(),
+                };
+            }
+            Reply {
+                status: "304 Not Modified",
+                headers: Vec::new(),
+                body: Vec::new(),
+            }
+        })
+        .await;
+        let source = client_for(SourceId::ReaderDictPaid, base_url);
+        let token = SecretString::from("rd_secret".to_owned());
+        let results = source
+            .check_installed(
+                &[
+                    InstalledFile {
+                        key: "es-fr".to_owned(),
+                        etymologies: true,
+                        validator: Some("Thu, 01 Oct 2026 00:00:00 GMT".to_owned()),
+                    },
+                    InstalledFile {
+                        key: "de-fr".to_owned(),
+                        etymologies: false,
+                        validator: None,
+                    },
+                    InstalledFile {
+                        key: "fr-de".to_owned(),
+                        etymologies: true,
+                        validator: None,
+                    },
+                ],
+                Some(&token),
+            )
+            .await;
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].0, "es-fr");
+        assert_eq!(results[0].1.as_ref().unwrap(), &UpdateCheck::Unchanged);
+        assert!(matches!(&results[1].1, Err(DictionaryError::Network(_))));
+        assert!(matches!(&results[2].1, Err(DictionaryError::Network(_))));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("HEAD /api/v1/license/files/es-fr/dictorg"));
+        assert!(requests[1].starts_with("HEAD /api/v1/license/files/de-fr/dictorg"));
+    }
+
+    #[tokio::test]
+    async fn update_check_treats_an_html_answer_as_an_error() {
+        let base_url = spawn_server(|_, _| Reply {
+            status: "200 OK",
+            headers: vec![
+                (
+                    "Content-Type".to_owned(),
+                    "text/html; charset=UTF-8".to_owned(),
+                ),
+                (
+                    "Last-Modified".to_owned(),
+                    "Thu, 01 Oct 2026 00:00:00 GMT".to_owned(),
+                ),
+            ],
+            body: Vec::new(),
+        })
+        .await;
+        let source = client_for(SourceId::ReaderDictPaid, base_url);
+        let token = SecretString::from("rd_secret".to_owned());
+        let results = source
+            .check_installed(
+                &[InstalledFile {
+                    key: "es-fr".to_owned(),
+                    etymologies: true,
+                    validator: Some("Thu, 01 Oct 2026 00:00:00 GMT".to_owned()),
+                }],
+                Some(&token),
+            )
+            .await;
+        assert_eq!(results.len(), 1);
+        assert!(matches!(&results[0].1, Err(DictionaryError::Network(_))));
     }
 
     /// Checks the real catalogue twice: the second check must not download it.

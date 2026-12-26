@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.source, i.key, i.version, i.etymologies,\n                              c.version AS \"catalogue_version?\",\n                              c.name AS \"name?\", c.native_name AS \"native_name?\",\n                              c.from_lang AS \"from_lang?\", c.to_lang AS \"to_lang?\"\n                       FROM dictionary_installed i\n                       LEFT JOIN dictionary_catalogue c\n                         ON c.source = i.source AND c.key = i.key\n                       WHERE i.source = ?\n                       ORDER BY i.source, i.key",
+  "query": "SELECT i.source, i.key, i.version, i.etymologies,\n                              i.validator AS \"validator?\", i.available_validator AS \"available_validator?\",\n                              c.version AS \"catalogue_version?\",\n                              c.name AS \"name?\", c.native_name AS \"native_name?\",\n                              c.from_lang AS \"from_lang?\", c.to_lang AS \"to_lang?\"\n                       FROM dictionary_installed i\n                       LEFT JOIN dictionary_catalogue c\n                         ON c.source = i.source AND c.key = i.key\n                       ORDER BY i.source, i.key",
   "describe": {
     "columns": [
       {
@@ -48,8 +48,30 @@
         }
       },
       {
-        "name": "catalogue_version?",
+        "name": "validator?",
         "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "validator"
+          }
+        }
+      },
+      {
+        "name": "available_validator?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_installed",
+            "name": "available_validator"
+          }
+        }
+      },
+      {
+        "name": "catalogue_version?",
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +82,7 @@
       },
       {
         "name": "name?",
-        "ordinal": 5,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +93,7 @@
       },
       {
         "name": "native_name?",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "from_lang?",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +115,7 @@
       },
       {
         "name": "to_lang?",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +126,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -115,8 +137,10 @@
       true,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "c36fb449a11bbd6d4c4b0f6f8fb873681d423d3e49d8aa9066db209985162752"
+  "hash": "b4bc2a45c21fdecdeb49bdff406a5fa0be79210be09af4769c1927238f7850ac"
 }

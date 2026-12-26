@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE dictionary_installed SET available_validator = ?\n               WHERE source = ? AND key = ? AND etymologies = ? AND validator IS ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0457b46fb00114190e6aeeb21392926f6aae3ba9b1d83b0e6fa0d1e760af2a66"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reader_dict_license_item WHERE origin = ? AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3c6bc2efb69b7eed64aea3f342e5eb24b2ac28a538095a3af65a4c5537da7b7d"
+}

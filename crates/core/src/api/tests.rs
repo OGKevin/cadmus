@@ -3864,6 +3864,16 @@ fn catalogue_handler(
     }
 }
 
+async fn wait_for_catalogue_gets(gets: &std::sync::atomic::AtomicUsize, at_least: usize) {
+    for _ in 0..2000 {
+        if gets.load(std::sync::atomic::Ordering::SeqCst) >= at_least {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("catalogue was not requested");
+}
+
 struct DictHarness {
     rpc: std::sync::Arc<super::dictionaries::DictionariesRpc>,
     session: Option<super::dictionaries::DictionariesSession>,
@@ -3877,6 +3887,10 @@ struct DictHarness {
 }
 
 async fn dict_harness(reader_url: Option<String>) -> DictHarness {
+    dict_harness_with_license(reader_url, &[]).await
+}
+
+async fn dict_harness_with_license(reader_url: Option<String>, licensed: &[&str]) -> DictHarness {
     crate::crypto::init_crypto_provider();
     let dir = tempfile::TempDir::new().expect("dictionary temp dir");
     let database_dir = tempfile::TempDir::new().expect("database temp dir");
@@ -3891,6 +3905,47 @@ async fn dict_harness(reader_url: Option<String>) -> DictHarness {
         crate::dictionary::DictionaryService::with_base_urls(&database, dir.path(), reader_url)
             .expect("dictionary service")
             .with_buffer_override(crate::memory::BufferPath::InMemory);
+    let service = if licensed.is_empty() {
+        service
+    } else {
+        const LICENSE_ORIGIN: &str = "http://reader-dict-license.test";
+        let encryption = crate::encryption::Encryption::development();
+        let license = crate::dictionary::source::reader_dict::license::ReaderDictLicense::at(
+            &database,
+            &encryption,
+            LICENSE_ORIGIN,
+        )
+        .expect("license");
+        let token = encryption
+            .encrypt(
+                crate::encryption::Purpose::ReaderDictLicense,
+                &secrecy::SecretString::from("rd_test".to_owned()),
+            )
+            .expect("encrypt token");
+        sqlx::query!(
+            "INSERT INTO reader_dict_license (origin, token, rejected) VALUES (?, ?, ?)",
+            LICENSE_ORIGIN,
+            token.as_slice(),
+            0_i64,
+        )
+        .execute(database.pool())
+        .await
+        .expect("license row");
+        for key in licensed {
+            let purchase: Option<&str> = None;
+            sqlx::query!(
+                "INSERT INTO reader_dict_license_item (origin, dictionary, status, purchase) VALUES (?, ?, ?, ?)",
+                LICENSE_ORIGIN,
+                *key,
+                "active",
+                purchase
+            )
+            .execute(database.pool())
+            .await
+            .expect("license item");
+        }
+        service.with_license(license)
+    };
     let (hub, events) = crate::view::hub_channel();
     let (rpc, session) = super::dictionaries::DictionariesRpc::for_test(
         service.clone(),
@@ -4020,7 +4075,7 @@ async fn overview_shows_index_progress_and_a_failing_source() {
         .await
         .expect("seed catalogue");
 
-    let overview = harness.rpc.refresh().await.expect("refresh");
+    let overview = harness.rpc.refresh(false).await.expect("refresh");
     assert_eq!(overview.sources.len(), 2);
     assert!(overview.sources.iter().any(|source| source.source
         == public_proto::DictionarySource::ReaderDictMonolingual
@@ -4036,6 +4091,7 @@ async fn overview_shows_index_progress_and_a_failing_source() {
     assert_eq!(french.from_language, "fr");
     assert_eq!(french.to_language, "fr");
     assert_eq!(french.available_version, "2026-04-01");
+    assert!(french.update_available);
     let progress = french.indexing.as_option().expect("indexing French");
     assert_eq!(progress.indexed, 40);
     assert_eq!(progress.total, 100);
@@ -4046,6 +4102,8 @@ async fn overview_shows_index_progress_and_a_failing_source() {
         .iter()
         .find(|entry| entry.id == it_id)
         .expect("Italian installed");
+    assert_eq!(italian.available_version, "");
+    assert!(!italian.update_available);
     let fresh_progress = italian.indexing.as_option().expect("indexing new Italian");
     assert_eq!(fresh_progress.indexed, 0);
     assert_eq!(fresh_progress.total, 0);
@@ -4085,39 +4143,6 @@ async fn overview_shows_index_progress_and_a_failing_source() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn interrupted_refresh_runs_another_check() {
-    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let url = spawn_dict_server(
-        catalogue_handler(std::sync::Arc::clone(&gets)),
-        Duration::ZERO,
-    )
-    .await;
-    let harness = dict_harness(Some(url)).await;
-
-    let mut first = Box::pin(harness.rpc.refresh());
-    tokio::select! {
-        biased;
-        _ = first.as_mut() => panic!("the first check finished before it was interrupted"),
-        () = std::future::ready(()) => {}
-    }
-    let mut second = Box::pin(harness.rpc.refresh());
-    tokio::select! {
-        biased;
-        _ = second.as_mut() => panic!("the second call did not wait for the first"),
-        () = std::future::ready(()) => {}
-    }
-    drop(first);
-
-    let overview = second.await.expect("second refresh");
-    assert!(!overview.sources.is_empty());
-    assert!(overview.sources.iter().all(|source| !source.failed));
-    assert!(
-        gets.load(std::sync::atomic::Ordering::SeqCst) >= 2,
-        "the second call checks both sources itself"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_available_uses_the_stored_catalogue_without_a_request() {
     let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let for_server = std::sync::Arc::clone(&requests);
@@ -4148,7 +4173,7 @@ async fn list_available_uses_the_stored_catalogue_without_a_request() {
         .iter()
         .find(|entry| entry.id == "reader-dict-monolingual:fr")
         .expect("French offered");
-    assert_eq!(french.website, "https://www.reader-dict.com");
+    assert_eq!(french.website, "https://www.reader-dict.com/get/fr/fr");
     assert_eq!(french.licence, "CC BY-SA 4.0");
     assert!(french.offers_etymologies);
     assert_eq!(french.from_language, "fr");
@@ -4196,6 +4221,10 @@ async fn list_available_shows_paid_kinds_languages_and_prices() {
     );
     assert_eq!(bilingual_entry.from_language, "es");
     assert_eq!(bilingual_entry.to_language, "fr");
+    assert_eq!(
+        bilingual_entry.website,
+        "https://www.reader-dict.com/get/es/fr"
+    );
     assert!(bilingual_entry.price.as_option().is_none());
     let universal_entry = available
         .dictionaries
@@ -4208,6 +4237,10 @@ async fn list_available_shows_paid_kinds_languages_and_prices() {
     );
     assert_eq!(universal_entry.from_language, "");
     assert_eq!(universal_entry.to_language, "fr");
+    assert_eq!(
+        universal_entry.website,
+        "https://www.reader-dict.com/get/all/fr"
+    );
     assert!(universal_entry.price.as_option().is_none());
 
     harness
@@ -4251,6 +4284,212 @@ async fn list_available_shows_paid_kinds_languages_and_prices() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn overview_shows_the_installed_and_the_offered_file_date() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-fr-fr.index", b"index"),
+        ("dictorg-fr-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        move |method, request| {
+            if request.starts_with("GET /api/v1/dictionaries ") {
+                return DictReply::ok(
+                    br#"{"fr":{"fr":{"formats":"dictorg","updated":"2026-04-01","words":10,"name":"French"}}}"#
+                        .to_vec(),
+                );
+            }
+            if request.starts_with("GET /api/v1/prices ") {
+                return DictReply::ok(br#"{"currency":"EUR","prices":{}}"#.to_vec());
+            }
+            if request.to_ascii_lowercase().contains("if-modified-since:") {
+                return DictReply {
+                    status: "200 OK",
+                    headers: vec![(
+                        "Last-Modified".to_owned(),
+                        "Sun, 01 Nov 2026 00:00:00 GMT".to_owned(),
+                    )],
+                    body: Vec::new(),
+                };
+            }
+            let mut reply = ranged_dict_reply(archive.clone(), method, request);
+            reply.headers.push((
+                "Last-Modified".to_owned(),
+                "Thu, 01 Oct 2026 00:00:00 GMT".to_owned(),
+            ));
+            reply
+        },
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[reader_dict_entry("fr", "2026-04-01")])
+        .await
+        .expect("seed catalogue");
+    let id = "reader-dict-monolingual:fr";
+    harness.rpc.install(id, false).await.expect("install");
+    wait_for_dictionaries(&harness, |overview| {
+        install_for(overview, id).is_none() && !overview.installed.is_empty()
+    })
+    .await;
+
+    let installed = harness.rpc.overview().await.expect("overview").installed;
+    assert_eq!(
+        installed[0].file_date.as_option().map(|date| date.seconds),
+        Some(1_790_812_800)
+    );
+    assert!(installed[0].available_file_date.as_option().is_none());
+
+    let installed = harness.rpc.refresh(false).await.expect("refresh").installed;
+    assert!(installed[0].update_available);
+    assert_eq!(
+        installed[0]
+            .available_file_date
+            .as_option()
+            .map(|date| date.seconds),
+        Some(1_793_491_200)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_only_if_due_skips_recently_checked_sources() {
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = spawn_dict_server(
+        catalogue_handler(std::sync::Arc::clone(&gets)),
+        Duration::ZERO,
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+
+    harness.rpc.refresh(false).await.expect("forced refresh");
+    let checked = gets.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(checked, 2);
+
+    harness.rpc.refresh(true).await.expect("due refresh");
+    assert_eq!(gets.load(std::sync::atomic::Ordering::SeqCst), checked);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_refresh_during_a_due_check_runs_a_second_check() {
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = spawn_dict_server(
+        catalogue_handler(std::sync::Arc::clone(&gets)),
+        Duration::from_millis(150),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+
+    let due = tokio::spawn({
+        let rpc = std::sync::Arc::clone(&harness.rpc);
+        async move { rpc.refresh(true).await }
+    });
+    wait_for_catalogue_gets(&gets, 1).await;
+    let forced = tokio::spawn({
+        let rpc = std::sync::Arc::clone(&harness.rpc);
+        async move { rpc.refresh(false).await }
+    });
+    due.await.expect("due task").expect("due refresh");
+    forced.await.expect("forced task").expect("forced refresh");
+    assert_eq!(gets.load(std::sync::atomic::Ordering::SeqCst), 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_forced_refreshes_share_one_check() {
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = spawn_dict_server(
+        catalogue_handler(std::sync::Arc::clone(&gets)),
+        Duration::from_millis(150),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+
+    let first = tokio::spawn({
+        let rpc = std::sync::Arc::clone(&harness.rpc);
+        async move { rpc.refresh(false).await }
+    });
+    wait_for_catalogue_gets(&gets, 1).await;
+    let second = tokio::spawn({
+        let rpc = std::sync::Arc::clone(&harness.rpc);
+        async move { rpc.refresh(false).await }
+    });
+    first.await.expect("first task").expect("first refresh");
+    second.await.expect("second task").expect("second refresh");
+    assert_eq!(gets.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_refresh_runs_another_check() {
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = spawn_dict_server(
+        catalogue_handler(std::sync::Arc::clone(&gets)),
+        Duration::from_millis(300),
+    )
+    .await;
+    let harness = dict_harness(Some(url)).await;
+
+    let mut first = Box::pin(harness.rpc.refresh(false));
+    tokio::select! {
+        biased;
+        _ = first.as_mut() => panic!("the first check finished before it was interrupted"),
+        () = wait_for_catalogue_gets(&gets, 1) => {}
+    }
+    let mut second = Box::pin(harness.rpc.refresh(false));
+    tokio::select! {
+        biased;
+        _ = second.as_mut() => panic!("the second call did not wait for the first"),
+        () = std::future::ready(()) => {}
+    }
+    drop(first);
+
+    let overview = second.await.expect("second refresh");
+    assert!(!overview.sources.is_empty());
+    assert!(overview.sources.iter().all(|source| !source.failed));
+    assert!(
+        gets.load(std::sync::atomic::Ordering::SeqCst) >= 3,
+        "the second call checks both sources itself"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_of_an_included_paid_dictionary_is_queued() {
+    let archive = zip_dict_bytes(&[
+        ("dictorg-es-fr.index", b"index"),
+        ("dictorg-es-fr.dict", b"dict"),
+    ]);
+    let url = spawn_dict_server(
+        {
+            let archive = archive.clone();
+            move |method, request| ranged_dict_reply(archive.clone(), method, request)
+        },
+        Duration::from_millis(200),
+    )
+    .await;
+    let harness = dict_harness_with_license(Some(url), &["es-fr"]).await;
+    harness
+        .service
+        .seed_catalogue_for_test(&[crate::dictionary::CatalogueEntry {
+            source: crate::dictionary::SourceId::ReaderDictPaid,
+            key: "es-fr".to_owned(),
+            from_lang: "es".to_owned(),
+            to_lang: "fr".to_owned(),
+            ..reader_dict_entry("es-fr", "2026-04-01")
+        }])
+        .await
+        .expect("seed catalogue");
+    let overview = harness
+        .rpc
+        .install("reader-dict-paid:es-fr", false)
+        .await
+        .expect("included paid install");
+    assert!(
+        overview
+            .installs
+            .iter()
+            .any(|install| install.id == "reader-dict-paid:es-fr")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn install_of_a_paid_dictionary_is_refused_before_queueing() {
     let harness = dict_harness(None).await;
     harness
@@ -4272,7 +4511,7 @@ async fn install_of_a_paid_dictionary_is_refused_before_queueing() {
     assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
     assert_eq!(
         error.message.as_deref(),
-        Some("dictionary is not purchased")
+        Some("dictionary cannot be installed with this license")
     );
     assert!(
         harness
