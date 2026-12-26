@@ -318,9 +318,9 @@ let
         owner = "sudorandom";
         repo = "protoc-gen-connect-openapi";
         inherit rev;
-        hash = "sha256-luJl5628grBJMM9clWLmpDaV941HI8uOikMr8Wh8gDg=";
+        hash = "sha256-FRqg/izqKZ4NhkdRGyJH8U9mmHCiL1jo/Fud8NeapEM=";
       };
-      vendorHash = "sha256-6XgavJTtabAPm4IgaylzM6YhRLqo8TF6xeadIAhgLTo=";
+      vendorHash = "sha256-cQxgrvzMl6thOII5UQXL8pxfrqaZrvMZi9GByBqgeoU=";
       proxyVendor = true;
       subPackages = [ "." ];
     };
