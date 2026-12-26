@@ -22,8 +22,8 @@ blake3 = "1.8.9"
 buffa = { version = "0.9.2", default-features = false, features = ["std", "json"] }
 buffa-types = { version = "0.9.2", default-features = false, features = ["std", "json"] }
 bytes = "1.12.2"
-bytesize = "2.7.0"
-cc = "1.13.0"
+bytesize = "2.9.0"
+cc = "1.15.0"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
 connectrpc = { version = "0.9.1", default-features = false }
 connectrpc-build = "0.9"
@@ -49,11 +49,11 @@ hyper-util = { version = "0.1.22", features = [
   "tokio",
 ] }
 io_tee = "0.1.1"
-lzma-rust2 = { version = "0.26", default-features = false }
+lzma-rust2 = { version = "0.26.1", default-features = false }
 mdns-sd = "0.22.1"
 memchr = "2.8.4"
 nix = { version = "0.32.0", default-features = false }
-octocrab = { version = "0.55.5", default-features = false, features = [
+octocrab = { version = "0.55.6", default-features = false, features = [
     "jwt-rust-crypto",
 ] }
 oc-rsync-core = { package = "core", git = "https://github.com/oferchen/rsync", tag = "v0.6.4", default-features = false }
@@ -63,11 +63,11 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 reqwest-middleware = { version = "0.5.2", default-features = false }
 reqwest-retry = { version = "0.9.1", default-features = false }
 reqwest-tracing = { version = "0.7.1", default-features = false }
-rars = { version = "0.13.3", default-features = false, features = ["encryption"] }
+rars = { version = "0.13.4", default-features = false, features = ["encryption"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 russh-config = "0.58"
 rust-embed = "8.14.0"
-rustls = { version = "0.23.48", default-features = false, features = [
+rustls = { version = "0.23.49", default-features = false, features = [
   "ring",
   "logging",
   "std",
@@ -76,20 +76,20 @@ rustls = { version = "0.23.48", default-features = false, features = [
 sdl3 = { version = "0.22.0", features = ["use-pkg-config"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-sha2 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = { version = "0.11.3", default-features = false, features = ["alloc", "zeroize"] }
 shlex = "1.3.0"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = "1.54.1"
+tokio = "1.54.2"
 tokio-util = { version = "0.7.20", default-features = false, features = ["compat", "rt"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false }
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
 uuid = { version = "1.29.3", features = ["v7"] }
 webpki-roots = "1.0.12"
-zip = { version = "9.9.0", default-features = false }
+zip = { version = "9.10.0", default-features = false }
 
 [workspace.lints]
 rustdoc.private_intra_doc_links = "allow"
