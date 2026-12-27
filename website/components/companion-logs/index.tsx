@@ -207,7 +207,7 @@ export function CompanionLogs({
 
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-kumo-base">
-      <div className="flex items-center gap-1.5 border-b border-kumo-line px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-3 py-1.5">
         <span className="flex-1">
           {logs ? (
             <Text variant="secondary">
@@ -220,48 +220,50 @@ export function CompanionLogs({
             </Text>
           ) : null}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            setLogs(null);
-            setLoadError(null);
-            setAttempt((value) => value + 1);
-          }}
-        >
-          {t("logsRefresh")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="primary"
-          disabled={listedSelected.length === 0 || busy}
-          onClick={onDownload}
-        >
-          {download.state === "running" ? (
-            <span className="inline-flex items-center gap-2">
-              <Loader size="sm" aria-label={t("logsLoading")} />
-              {t("logsDownloading", {
-                read: formatBytes(download.read),
-                total: formatBytes(download.total),
-              })}
-            </span>
-          ) : (
-            t("logsDownload")
-          )}
-        </Button>
-        {busy ? (
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           <Button
             type="button"
             size="sm"
-            variant="secondary"
-            onClick={cancelDownload}
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setLogs(null);
+              setLoadError(null);
+              setAttempt((value) => value + 1);
+            }}
           >
-            {t("cancel")}
+            {t("logsRefresh")}
           </Button>
-        ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={listedSelected.length === 0 || busy}
+            onClick={onDownload}
+          >
+            {download.state === "running" ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader size="sm" aria-label={t("logsLoading")} />
+                {t("logsDownloading", {
+                  read: formatBytes(download.read),
+                  total: formatBytes(download.total),
+                })}
+              </span>
+            ) : (
+              t("logsDownload")
+            )}
+          </Button>
+          {busy ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={cancelDownload}
+            >
+              {t("cancel")}
+            </Button>
+          ) : null}
+        </div>
       </div>
       {downloadError ? (
         <div className="px-4 py-3">

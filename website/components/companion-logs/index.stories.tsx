@@ -21,7 +21,8 @@ import type {
   LogSummary,
 } from "@/lib/companion";
 import { formatBytes, formatLogDatetime } from "@/lib/companion-logs";
-import { LOG_COLUMNS_KEY } from "@/lib/log-columns-store";
+import { LOG_COLUMNS_KEY, logColumnsStore } from "@/lib/log-columns-store";
+import { NO_FILTER } from "@/lib/log-filter";
 import { settle } from "@/lib/story-test";
 import { CompanionLogs, type CompanionLogsApi } from "./index";
 
@@ -265,10 +266,10 @@ const scanningPage: LogPage = {
   partial: true,
 };
 
-const scanningApi = apiWith({
-  readLogPage: async (_token: string, request: LogReadRequest) =>
-    request.cursor === 200 ? new Promise<LogPage>(() => {}) : scanningPage,
-});
+const scanningRead = fn(async (_token: string, request: LogReadRequest) =>
+  request.cursor === 200 ? new Promise<LogPage>(() => {}) : scanningPage,
+);
+const scanningApi = apiWith({ readLogPage: scanningRead });
 
 const cutPage: LogPage = {
   ...fullPage,
@@ -515,6 +516,12 @@ const withFrame: Decorator<Args> = (Story, context) =>
     </div>
   );
 
+/** The store outlives a story, so clearing `localStorage` is not enough. */
+function forgetColumns() {
+  for (const key of logColumnsStore.current()) logColumnsStore.toggle(key);
+  window.localStorage.removeItem(LOG_COLUMNS_KEY);
+}
+
 const meta: Meta<Args> = {
   title: "Companion/Logs/Page",
   component: CompanionLogs,
@@ -526,9 +533,7 @@ const meta: Meta<Args> = {
       {...props}
     />
   ),
-  beforeEach: () => {
-    window.localStorage.removeItem(LOG_COLUMNS_KEY);
-  },
+  beforeEach: forgetColumns,
   args: { frame: "desktop", token: "123456", api: apiWith({}) },
   argTypes: {
     frame: { control: "inline-radio", options: ["phone", "desktop"] },
@@ -1357,6 +1362,22 @@ export const DownloadProgress: Story = {
   },
 };
 
+/** Cancel stays inside the window while the progress text takes its room. */
+export const PhoneDownload: Story = {
+  args: { ...DownloadProgress.args, ...phone },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Download" }));
+    const cancel = await canvas.findByRole("button", { name: "Cancel" });
+    await canvas.findByRole("button", { name: /Preparing 32 MB of 64 MB/ });
+    const list = canvasElement.querySelector("[aria-busy]");
+    expect(cancel.getBoundingClientRect().right).toBeLessThanOrEqual(
+      (list?.getBoundingClientRect().right ?? 0) - 12,
+    );
+    await userEvent.click(cancel);
+  },
+};
+
 const downloadBusySpy = fn<CompanionLogsApi["downloadLogs"]>(async () => {
   throw Object.assign(new Error("another download is running"), {
     status: 500,
@@ -1656,8 +1677,126 @@ export const StopAndContinue: Story = {
     );
     expect(await canvas.findByRole("button", { name: "Stop" })).toBeVisible();
     expect(canvas.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(scanningRead).toHaveBeenCalledTimes(3);
+    expect(scanningRead.mock.lastCall?.[1]).toMatchObject({
+      fromEnd: false,
+      cursor: 200,
+      direction: "backward",
+    });
     expect(canvas.getByText("Cadmus started with ID test")).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Stop" }));
+  },
+};
+
+/** Answers every read but the second jump to the end, which hangs. */
+const stalledJump = fn(
+  async (_token: string, request: LogReadRequest): Promise<LogPage> => {
+    const jumps = stalledJump.mock.calls.filter(([, read]) => read.fromEnd);
+    return request.fromEnd && jumps.length === 2
+      ? new Promise(() => {})
+      : pagingPage(request);
+  },
+);
+
+/** A jump stopped before its first lines starts over at the end of the log. */
+export const ContinueStoppedJump: Story = {
+  args: { initialLog: pagingLog, api: apiWith({ readLogPage: stalledJump }) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = logScroller(canvasElement);
+    const last = PAGING_SIZE - PAGING_LINE_BYTES;
+    await waitFor(() => expect(lineTop(scroller, last)).not.toBeNull());
+    await scrollerStill(scroller);
+
+    await userEvent.click(canvas.getByRole("button", { name: "End" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Stop" }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Continue" }),
+    );
+    await waitFor(() => expect(stalledJump).toHaveBeenCalledTimes(3));
+    expect(stalledJump.mock.lastCall?.[1]).toMatchObject({
+      fromEnd: true,
+      direction: "backward",
+    });
+    await waitFor(() =>
+      expect(canvas.queryByRole("button", { name: "Stop" })).toBeNull(),
+    );
+    expect(canvas.queryByRole("button", { name: "Continue" })).toBeNull();
+  },
+};
+
+/** A scan stopped before any match still shows the end once it finds some. */
+export const ContinueEmptyScan: Story = {
+  args: {
+    initialLog: pagingLog,
+    api: apiWith({
+      readLogPage: async (_token, request) =>
+        request.fromEnd
+          ? {
+              ...pagingPage(request),
+              lines: [],
+              scannedTo: PAGING_SIZE / 2,
+              partial: true,
+            }
+          : new Promise((resolve) => slowReplies.push(resolve)),
+    }),
+  },
+  beforeEach: () => {
+    slowReplies.length = 0;
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = logScroller(canvasElement);
+    await waitFor(() => expect(slowReplies).toHaveLength(1));
+    await userEvent.click(await canvas.findByRole("button", { name: "Stop" }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Continue" }),
+    );
+    await waitFor(() => expect(slowReplies).toHaveLength(2));
+    slowReplies[1]?.(
+      pagingPage({
+        logId: pagingLog.id,
+        fromEnd: false,
+        cursor: PAGING_SIZE / 2,
+        direction: "backward",
+        limit: 200,
+        filter: NO_FILTER,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        lineTop(scroller, PAGING_SIZE / 2 - PAGING_LINE_BYTES),
+      ).not.toBeNull(),
+    );
+    await scrollerStill(scroller);
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    expect(
+      scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+    ).toBeLessThanOrEqual(1);
+  },
+};
+
+/** A stopped jump no longer pulls the reader to the end of the log. */
+export const ScrollAfterStoppedJump: Story = {
+  args: ContinueStoppedJump.args,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = logScroller(canvasElement);
+    const last = PAGING_SIZE - PAGING_LINE_BYTES;
+    const first = PAGING_SIZE - PAGING_PAGE_SIZE * PAGING_LINE_BYTES;
+    await waitFor(() => expect(lineTop(scroller, last)).not.toBeNull());
+    await scrollerStill(scroller);
+
+    await userEvent.click(canvas.getByRole("button", { name: "End" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Stop" }));
+    scroller.scrollTop = 0;
+    await waitFor(() => expect(lineTop(scroller, first)).not.toBeNull());
+    const before = lineTop(scroller, first) ?? Number.NaN;
+    await waitFor(() => expect(stalledJump).toHaveBeenCalledTimes(3));
+    await scrollerStill(scroller);
+    expect(
+      Math.abs((lineTop(scroller, first) ?? Number.NaN) - before),
+    ).toBeLessThanOrEqual(1);
   },
 };
 
@@ -1762,6 +1901,34 @@ const filtersSpy = fn(async (_token: string, request: LogReadRequest) =>
   filterPage(fullPage, request.filter),
 );
 const filtersApi = apiWith({ readLogPage: filtersSpy });
+
+/** The names on the loaded lines work before a summary, or without one. */
+export const SearchWithoutSummary: Story = {
+  args: {
+    initialLog: currentRun,
+    api: apiWith({ readLogPage: filtersSpy, summarizeLog: summaryErrorSpy }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText("slow import");
+    await submitQuery(canvasElement, "path=/mnt/onboard/Books/X.epub");
+    await waitFor(() =>
+      expect(filtersSpy.mock.lastCall?.[1].filter).toMatchObject({
+        text: "",
+        fields: [
+          { key: "path", match: "is", value: "/mnt/onboard/Books/X.epub" },
+        ],
+      }),
+    );
+    await submitQuery(canvasElement, "target=cadmus_core");
+    await waitFor(() =>
+      expect(filtersSpy.mock.lastCall?.[1].filter).toMatchObject({
+        text: "",
+        targets: ["cadmus_core"],
+      }),
+    );
+  },
+};
 
 export const Filters: Story = {
   args: { initialLog: currentRun, api: filtersApi },

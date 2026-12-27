@@ -30,7 +30,11 @@ import { LOG_HEADER_HEIGHT } from "./log-table";
 import { useFailureMessage } from "./use-failure-message";
 import type { TouchGesture } from "./use-line-selection";
 
+/** A jump starts at an edge of the log; the others go on from the window. */
+type LoadMode = "jump" | "older" | "newer";
+
 export type LoadState = {
+  mode: LoadMode;
   direction: LogDirection;
   scanned: number;
   size: number;
@@ -69,8 +73,11 @@ export function useLogList({
   const [busy, setBusy] = useState<LoadState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<string | null>(null);
-  /** Direction of the load that Stop or an error ended early. */
-  const [interrupted, setInterrupted] = useState<LogDirection | null>(null);
+  /** The load that Stop or an error ended early, as Continue resumes it. */
+  const [interrupted, setInterrupted] = useState<Pick<
+    LoadState,
+    "mode" | "direction"
+  > | null>(null);
   const windowRef = useRef<LogWindow | null>(null);
   const loadGeneration = useRef(0);
   const loadAbort = useRef<AbortController | null>(null);
@@ -225,7 +232,7 @@ export function useLogList({
   }, []);
 
   const runLoad = useCallback(
-    async (mode: "jump" | "older" | "newer", direction: LogDirection) => {
+    async (mode: LoadMode, direction: LogDirection) => {
       if (!token) return;
       abortLoad();
       const generation = loadGeneration.current;
@@ -247,8 +254,12 @@ export function useLogList({
       if (mode === "jump") {
         pendingAnchor.current = null;
         scrollIntent.current = backward ? "end" : "start";
+      } else if (linesRef.current.length > 0) {
+        scrollIntent.current = null;
       }
+      let resumeMode = mode;
       setBusy({
+        mode: resumeMode,
         direction,
         scanned:
           mode === "jump" ? (backward ? log.size : 0) : (startCursor ?? 0),
@@ -283,7 +294,9 @@ export function useLogList({
               ? prependPage(working, entry)
               : appendPage(working, entry)
             : startWindow(entry);
+          resumeMode = backward ? "older" : "newer";
           setBusy({
+            mode: resumeMode,
             direction,
             scanned: page.scannedTo,
             size: page.size,
@@ -301,7 +314,7 @@ export function useLogList({
           return;
         }
         setError(handleFailure(cause));
-        setInterrupted(direction);
+        setInterrupted({ mode: resumeMode, direction });
       } finally {
         if (generation === loadGeneration.current) {
           loadAbort.current = null;
@@ -363,22 +376,14 @@ export function useLogList({
   }, [runLoad, scrollRef, touchGesture]);
 
   function stopLoad() {
+    if (busy && loadAbort.current) setInterrupted(busy);
     abortLoad();
-    if (busy) setInterrupted(busy.direction);
     setBusy(null);
   }
 
   function continueLoad() {
     if (interrupted === null) return;
-    const current = windowRef.current;
-    const older = interrupted === "backward";
-    const cursor = current
-      ? older
-        ? olderCursor(current)
-        : newerCursor(current)
-      : null;
-    const mode = cursor === null ? "jump" : older ? "older" : "newer";
-    void runLoad(mode, interrupted);
+    void runLoad(interrupted.mode, interrupted.direction);
   }
 
   useEffect(() => {

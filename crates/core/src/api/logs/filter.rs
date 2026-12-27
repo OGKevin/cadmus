@@ -109,7 +109,7 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-/// Whether JSON has only one way to write `value`.
+/// Whether `serde_json`, which writes every Run log, writes `value` unescaped.
 fn is_byte_searchable(value: &str) -> bool {
     value
         .bytes()

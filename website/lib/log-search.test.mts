@@ -5,6 +5,7 @@ import type { LogSeverity } from "./companion.ts";
 import { targetTree } from "./companion-logs.ts";
 import {
   MAX_VALUE_SUGGESTIONS,
+  loadedNames,
   matchedField,
   suggest,
   type SearchNames,
@@ -24,6 +25,35 @@ function names(overrides: Partial<SearchNames> = {}): SearchNames {
 function ids(list: Suggestion[]): string[] {
   return list.map((entry) => entry.id);
 }
+
+test("loaded lines alone give levels, targets, fields and values", () => {
+  const texts = [
+    '{"level":"WARN","fields":{"message":"a","path":"/x"},"target":"a::b"}',
+    '{"level":"WARN","fields":{"message":"b","path":"/y"},"target":"a::c"}',
+    "plain text",
+  ];
+  const loaded = loadedNames(
+    texts.map((text, offset) => ({ offset, text, cutFrom: 0 })),
+  );
+  assert.deepEqual(
+    loaded.levels.filter((entry) => entry.lines > 0),
+    [{ level: "warn", lines: 2 }],
+  );
+  assert.deepEqual(loaded.targets, [
+    { value: "a", lines: 2 },
+    { value: "a::b", lines: 1 },
+    { value: "a::c", lines: 1 },
+  ]);
+  assert.deepEqual(loaded.fields, [{ key: "path", lines: 2 }]);
+  assert.deepEqual(suggest("path=/x", loaded)[0]?.action, {
+    kind: "field",
+    filter: { key: "path", match: "is", value: "/x" },
+  });
+});
+
+test("target= is never offered as a Log field", () => {
+  assert.deepEqual(ids(suggest("target=cadmus", loadedNames([]))), ["text"]);
+});
 
 test("empty input lists all completions and no text search", () => {
   const result = suggest(

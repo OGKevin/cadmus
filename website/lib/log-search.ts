@@ -1,5 +1,11 @@
-import type { FieldFilter, LogSeverity } from "./companion";
-import type { TargetNode } from "./companion-logs";
+import type { FieldFilter, LogLine, LogSeverity } from "./companion";
+import {
+  LOG_LEVELS,
+  describeLogLine,
+  fieldValues,
+  targetTree,
+  type TargetNode,
+} from "./companion-logs";
 
 /** Names the search box can complete, from the device's summary and the loaded lines. */
 export type SearchNames = {
@@ -10,6 +16,34 @@ export type SearchNames = {
   /** Values of each Log field on the loaded lines, with their line counts. */
   values: Map<string, Map<string, number>>;
 };
+
+/** The names on the loaded lines alone, for a log without a summary. */
+export function loadedNames(lines: LogLine[]): SearchNames {
+  const levels = new Map<string, number>();
+  const targets = new Map<string, number>();
+  for (const line of lines) {
+    const row = describeLogLine(line.text);
+    if (!row) continue;
+    const level = row.level.toLowerCase();
+    levels.set(level, (levels.get(level) ?? 0) + 1);
+    targets.set(row.target, (targets.get(row.target) ?? 0) + 1);
+  }
+  const values = fieldValues(lines);
+  return {
+    levels: LOG_LEVELS.map((level) => ({
+      level,
+      lines: levels.get(level) ?? 0,
+    })),
+    targets: targetTree(
+      [...targets].map(([target, count]) => ({ target, lines: count })),
+    ),
+    fields: [...values].map(([key, counts]) => ({
+      key,
+      lines: [...counts.values()].reduce((sum, count) => sum + count, 0),
+    })),
+    values,
+  };
+}
 
 export type SearchAction =
   | { kind: "text"; text: string }
@@ -258,6 +292,7 @@ export function suggest(input: string, names: SearchNames): Suggestion[] {
   if (typed !== "") out.push(textSuggestion(typed));
   if (
     key !== "" &&
+    key !== "target" &&
     value !== "" &&
     (names.levels.length > 0 || names.fields.length > 0)
   ) {

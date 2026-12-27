@@ -15,7 +15,7 @@ import {
   toggleLevel,
   type FilterAction,
 } from "@/lib/log-filter";
-import type { SearchNames } from "@/lib/log-search";
+import { loadedNames, type SearchNames } from "@/lib/log-search";
 import type { CompanionLogsApi } from "./api";
 import type { RowActions } from "./field-menu";
 import { FilterChips } from "./filter-chips";
@@ -78,9 +78,7 @@ export function LogViewer({
 
   const names = useMemo<SearchNames>(() => {
     if (isLauncher) return EMPTY_NAMES;
-    if (!summary) {
-      return { ...EMPTY_NAMES, values: fieldValues(lines) };
-    }
+    if (!summary) return loadedNames(lines);
     return {
       levels: summary.levels,
       targets: targetTree(summary.targets),

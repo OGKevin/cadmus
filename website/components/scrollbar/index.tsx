@@ -146,6 +146,7 @@ function attachScrollbar(
 
   const observer = new ResizeObserver(() => measure());
   observer.observe(target);
+  observer.observe(root);
   const observeContent = () => {
     const content = page ? [document.body] : target.children;
     for (const element of content) observer.observe(element);
