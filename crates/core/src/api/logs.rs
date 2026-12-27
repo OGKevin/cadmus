@@ -323,7 +323,9 @@ impl Logs for PublicRpc {
 #[cfg(feature = "bench")]
 pub mod bench {
     use super::{bundle, filter, page, summary};
-    pub use cadmus_api_proto::cadmus::api::public::v1::{LogFilter, LogLevel};
+    pub use cadmus_api_proto::cadmus::api::public::v1::{
+        FieldFilter, FieldMatch, LogFilter, LogLevel,
+    };
     use std::io;
     use std::path::Path;
 

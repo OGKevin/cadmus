@@ -1,27 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { LogFilter, LogPage } from "./companion.ts";
+import type { LogPage } from "./companion.ts";
 import {
   anchorScrollTop,
   appendPage,
   backwardPage,
+  columnChars,
   copyText,
   describeLogLine,
-  estimateLogRowHeight,
-  filterTargetTree,
+  fieldValues,
   forwardPage,
   formatBytes,
+  formatLogDatetime,
+  formatLogTime,
   formatSnapshotTime,
   LOG_PAGE_LIMIT,
+  MAX_COLUMN_CHARS,
   MAX_LOADED_LINES,
   newerCursor,
   offsetRange,
   olderCursor,
   prependPage,
-  sameFilter,
+  shortTarget,
   startWindow,
-  tailOffset,
   targetTree,
   windowLines,
 } from "./companion-logs.ts";
@@ -120,7 +122,6 @@ test("window cursors come from its edge pages", () => {
   const window = appendPage(startWindow(first), last);
   assert.equal(olderCursor(window), 100);
   assert.equal(newerCursor(window), 250);
-  assert.equal(tailOffset(window), 250);
 });
 
 test("prepend keeps at most the loaded line budget", () => {
@@ -311,12 +312,48 @@ test("describe JSON log line with top-level message", () => {
   const row = describeLogLine(JSON.stringify({ message: "hello" }));
   assert.equal(row?.message, "hello");
   assert.equal(row?.level, "");
+  assert.deepEqual(row?.fields, []);
+});
+
+test("describe JSON log line keeps every field's shown value", () => {
+  const row = describeLogLine(
+    '{"timestamp":"2026-01-02T03:04:05Z","level":"INFO","target":"a::b","fields":{"message":"hi","text":"hello","count":3,"ratio":1.0,"big":12345678901234567890,"flag":true,"nested":{"a":1.0},"dotted.key":"v"}}',
+  );
+  assert.ok(row);
+  assert.equal(row.message, "hi");
+  assert.deepEqual(row.fields, [
+    { key: "text", value: "hello" },
+    { key: "count", value: "3" },
+    { key: "ratio", value: "1.0" },
+    { key: "big", value: "12345678901234567890" },
+    { key: "flag", value: "true" },
+    { key: "nested", value: '{"a":1.0}' },
+    { key: "dotted.key", value: "v" },
+  ]);
+  assert.match(row.pretty, /"ratio": 1\.0/);
+  assert.match(row.pretty, /"big": 12345678901234567890/);
+});
+
+test("describe JSON log line without fields has none", () => {
+  const row = describeLogLine(JSON.stringify({ level: "INFO" }));
+  assert.deepEqual(row?.fields, []);
+});
+
+test("describe JSON log line ignores fields that are not an object", () => {
+  assert.deepEqual(describeLogLine('{"fields":"nope"}')?.fields, []);
+  assert.deepEqual(describeLogLine('{"fields":["a"]}')?.fields, []);
 });
 
 test("non-JSON and non-object lines are plain text", () => {
   assert.equal(describeLogLine("INFO plain text"), null);
   assert.equal(describeLogLine("[1,2,3]"), null);
   assert.equal(describeLogLine("42"), null);
+});
+
+test("shortTarget keeps the last two target parts", () => {
+  assert.equal(shortTarget("a::b::c"), "b::c");
+  assert.equal(shortTarget("a::b"), "a::b");
+  assert.equal(shortTarget("a"), "a");
 });
 
 test("formatSnapshotTime pads hours, minutes and seconds", () => {
@@ -327,31 +364,66 @@ test("formatSnapshotTime pads hours, minutes and seconds", () => {
   );
 });
 
+test("formatLogDatetime and formatLogTime show local time", () => {
+  const date = new Date(2026, 10, 25, 4, 5, 9);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
+    date.getSeconds(),
+  )}`;
+  const timestamp = date.toISOString();
+  assert.equal(formatLogTime(timestamp), time);
+  assert.equal(
+    formatLogDatetime(timestamp),
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+      date.getDate(),
+    )} ${time}`,
+  );
+});
+
+test("log time formatters return an invalid timestamp unchanged", () => {
+  assert.equal(formatLogDatetime("not a date"), "not a date");
+  assert.equal(formatLogTime("not a date"), "not a date");
+});
+
+test("fieldValues counts values per field and skips plain text", () => {
+  const lines = [
+    {
+      offset: 0,
+      text: JSON.stringify({ fields: { path: "/a", value: 0 } }),
+      cutFrom: 0,
+    },
+    {
+      offset: 1,
+      text: JSON.stringify({ fields: { path: "/a", value: 1 } }),
+      cutFrom: 0,
+    },
+    {
+      offset: 2,
+      text: JSON.stringify({ fields: { path: "/b" } }),
+      cutFrom: 0,
+    },
+    { offset: 3, text: "plain text", cutFrom: 0 },
+  ];
+  const values = fieldValues(lines);
+  assert.equal(values.get("path")?.get("/a"), 2);
+  assert.equal(values.get("path")?.get("/b"), 1);
+  assert.equal(values.get("value")?.get("0"), 1);
+  assert.equal(values.get("value")?.get("1"), 1);
+  assert.equal(values.has("message"), false);
+});
+
+test("columnChars fits the key and values up to the maximum", () => {
+  assert.equal(MAX_COLUMN_CHARS, 36);
+  assert.equal(columnChars("path", ["/a"]), 7);
+  assert.equal(columnChars("path", ["/very/long/path"]), 17);
+  assert.equal(columnChars("path", ["x".repeat(100)]), MAX_COLUMN_CHARS);
+  assert.equal(columnChars("k".repeat(80), []), MAX_COLUMN_CHARS);
+});
+
 test("formatBytes uses binary units", () => {
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(formatBytes(20 * 1024 * 1024), "20 MB");
-});
-
-test("sameFilter compares levels and targets in any order", () => {
-  const base: LogFilter = {
-    levels: ["warn", "info"],
-    targets: ["a", "b"],
-    text: "",
-  };
-  assert.equal(sameFilter(base, { ...base, levels: [...base.levels] }), true);
-  assert.equal(
-    sameFilter(base, {
-      ...base,
-      levels: [...base.levels].reverse(),
-      targets: [...base.targets].reverse(),
-    }),
-    true,
-  );
-  assert.equal(sameFilter(base, { ...base, levels: ["warn"] }), false);
-  assert.equal(sameFilter(base, { ...base, targets: ["a"] }), false);
-  assert.equal(sameFilter(base, { ...base, targets: ["a", "c"] }), false);
-  assert.equal(sameFilter(base, { ...base, text: "x" }), false);
 });
 
 test("targetTree lists a target above its children in path order", () => {
@@ -437,27 +509,6 @@ test("targetTree counts a target's own lines and its :: sub-targets only", () =>
   assert.equal(byValue.has("a::b::c"), false);
 });
 
-test("filterTargetTree keeps the ancestors of a match", () => {
-  const nodes = targetTree([
-    { target: "cadmus_core::device::rtc", lines: 5 },
-    { target: "cadmus_core::device::wifi", lines: 3 },
-    { target: "cadmus_core::lease", lines: 7 },
-  ]);
-  assert.deepEqual(
-    filterTargetTree(nodes, "WIFI").map((node) => node.value),
-    ["cadmus_core", "cadmus_core::device", "cadmus_core::device::wifi"],
-  );
-  assert.deepEqual(
-    filterTargetTree(nodes, "Lease").map((node) => node.value),
-    ["cadmus_core", "cadmus_core::lease"],
-  );
-  assert.deepEqual(
-    filterTargetTree(nodes, "").map((node) => node.value),
-    nodes.map((node) => node.value),
-  );
-  assert.deepEqual(filterTargetTree(nodes, "zzz"), []);
-});
-
 test("copyText reports failure without a document to select from", async () => {
   assert.equal(await copyText("payload"), false);
 });
@@ -481,21 +532,27 @@ test("offsetRange yields nothing for a line outside the window", () => {
   assert.deepEqual(offsetRange(lines, 77, 40), []);
 });
 
-test("estimateLogRowHeight grows with long text and shrinks with width", () => {
-  const short = { offset: 0, text: "row", cutFrom: 0 };
-  const long = {
-    offset: 0,
-    text: `{"timestamp":"2026-11-27T00:00:00Z","level":"INFO","fields":{"message":"${"x".repeat(300)}"},"target":"cadmus::core"}`,
-    cutFrom: 0,
-  };
-  assert.equal(estimateLogRowHeight(short, 390), 33);
-  assert.ok(estimateLogRowHeight(long, 390) > 49);
-  assert.ok(estimateLogRowHeight(long, 1280) < estimateLogRowHeight(long, 390));
-});
-
 test("anchorScrollTop keeps a row above the viewport above it", () => {
   assert.equal(anchorScrollTop(100, -20), 120);
   assert.equal(anchorScrollTop(100, 0), 100);
   assert.equal(anchorScrollTop(0, -20), 20);
   assert.equal(anchorScrollTop(10, 20), 0);
+});
+
+test("numbers keep their text in browsers without JSON.rawJSON", () => {
+  const json = JSON as unknown as { rawJSON?: unknown };
+  const rawJson = json.rawJSON;
+  json.rawJSON = undefined;
+  try {
+    const row = describeLogLine(
+      '{"level":"INFO","fields":{"message":"\\"ratio\\":9","nested":{"ratio":2},"ratio":1.0,"id":12345678901234567890},"target":"a"}',
+    );
+    assert.deepEqual(row?.fields, [
+      { key: "nested", value: '{"ratio":2}' },
+      { key: "ratio", value: "1.0" },
+      { key: "id", value: "12345678901234567890" },
+    ]);
+  } finally {
+    json.rawJSON = rawJson;
+  }
 });

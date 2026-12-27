@@ -33,11 +33,32 @@ The page lists the logs with the Current run first, then older runs newest
 first, and then the Launcher logs. The run that is going now is marked as the
 Current run. Open a log to read it.
 
-![A log open in the viewer, with level colours and target pills](screenshots/companion-logs-viewer.png)
+![A log open in the viewer, with two filters and two Log fields as columns](screenshots/companion-logs-viewer.png)
 
-Tap **Show entry** under a line to see its full JSON record.
+Tap a line to see its details.
 
-![An expanded log entry showing its JSON fields](screenshots/companion-logs-entry.png)
+![A line with its details open, showing its Log fields](screenshots/companion-logs-entry.png)
+
+### Searching and filtering
+
+Type in the search box and press Enter to find text in the messages and Log
+fields. A Log field is an extra named value on a line, such as the `path` of a
+file.
+
+To filter instead, type a name, `=` and a value. **Tab** completes the name.
+Use `!=` to hide the matching lines.
+
+| Type               | To see                                           |
+| ------------------ | ------------------------------------------------ |
+| `wifi`             | lines with `wifi` in the message or a Log field  |
+| `level=error`      | errors only                                      |
+| `target=cadmus`    | lines from `cadmus` and everything below it      |
+| `target!=xml5ever` | all lines except those from `xml5ever` and below |
+| `value=0`          | lines whose Log field `value` is exactly `0`     |
+| `path=`            | a list of known values to pick from              |
+
+Two values of the same name show lines with either one. Filters on different
+names must all match.
 
 ### How to download logs
 

@@ -146,7 +146,7 @@ export function CompanionPage({
             ota: () => navigate({ view: "ota", sub: null }),
           }}
         />
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-6 py-8">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <CompanionBody
             settings={settings}
             status={shown}
@@ -278,7 +278,7 @@ function CompanionBody({
   } else if (view === "settings") {
     body = <CompanionEditor token={token} onTokenRejected={onTokenRejected} />;
   } else if (view === "logs") {
-    body = (
+    return (
       <CompanionLogs
         token={token}
         openedId={sub}
@@ -307,7 +307,7 @@ function CompanionBody({
     );
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-0.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6.5 py-8.5">
       {body}
     </div>
   );

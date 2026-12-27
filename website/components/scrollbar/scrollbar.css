@@ -1,0 +1,80 @@
+.scrollbar {
+  z-index: 50;
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity 180ms ease;
+  user-select: none;
+}
+
+.scrollbar[data-page="true"] {
+  position: fixed;
+}
+
+.scrollbar[data-page="false"] {
+  position: absolute;
+}
+
+.scrollbar[data-axis="y"] {
+  inset-block: var(--scrollbar-start, 0) 0;
+  inset-inline-end: 0;
+  width: 12px;
+}
+
+.scrollbar[data-axis="x"] {
+  inset-inline: 0;
+  bottom: 0;
+  height: 12px;
+}
+
+.scrollbar[data-visible="true"][data-scrollable="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.scrollbar-thumb {
+  position: absolute;
+  border-radius: 999px;
+  background: var(--text-color-kumo-subtle);
+  opacity: 0.6;
+}
+
+.scrollbar[data-axis="y"] .scrollbar-thumb {
+  inset-inline-end: 2px;
+  top: var(--scrollbar-offset, 0);
+  width: 6px;
+  height: var(--scrollbar-length, 32px);
+}
+
+.scrollbar[data-axis="x"] .scrollbar-thumb {
+  bottom: 2px;
+  left: var(--scrollbar-offset, 0);
+  width: var(--scrollbar-length, 32px);
+  height: 6px;
+}
+
+.scrollbar:hover .scrollbar-thumb {
+  opacity: 0.9;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-scrollbar="custom"] {
+    scrollbar-width: none;
+  }
+
+  [data-scrollbar="custom"]::-webkit-scrollbar,
+  html[data-scrollbar="custom"] body::-webkit-scrollbar {
+    display: none;
+  }
+
+  .scrollbar {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scrollbar {
+    transition: none;
+  }
+}

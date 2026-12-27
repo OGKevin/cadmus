@@ -16,7 +16,7 @@
 //! `CADMUS_BENCH_DIR` at flash.
 
 use cadmus_core::api::logs::bench::{
-    LogFilter, LogLevel, bundle_size, last_page, scan_all, summarize,
+    FieldFilter, FieldMatch, LogFilter, LogLevel, bundle_size, last_page, scan_all, summarize,
 };
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::fs::{self, File};
@@ -172,6 +172,18 @@ fn filter(levels: &[LogLevel], targets: &[&str], text: &str) -> LogFilter {
     }
 }
 
+fn field(key: &str, r#match: FieldMatch, value: &str) -> LogFilter {
+    LogFilter {
+        fields: vec![FieldFilter {
+            key: key.to_owned(),
+            r#match: r#match.into(),
+            value: value.to_owned(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
 fn bench_logs(c: &mut Criterion) {
     let configured = fixture_bytes();
     let mut group = c.benchmark_group("logs");
@@ -197,6 +209,19 @@ fn bench_logs(c: &mut Criterion) {
                 &[LogLevel::LOG_LEVEL_WARN, LogLevel::LOG_LEVEL_ERROR],
                 &["cadmus_core::device"],
                 "wi-fi",
+            ),
+        ),
+        ("field_is", field("count", FieldMatch::FIELD_MATCH_IS, "42")),
+        (
+            "field_present",
+            field("path", FieldMatch::FIELD_MATCH_PRESENT, ""),
+        ),
+        (
+            "field_is_not",
+            field(
+                "log.target",
+                FieldMatch::FIELD_MATCH_IS_NOT,
+                "xml5ever::tokenizer",
             ),
         ),
     ];

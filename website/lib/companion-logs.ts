@@ -1,4 +1,4 @@
-import type { LogFilter, LogLine, LogPage, LogSeverity } from "./companion";
+import type { LogLine, LogPage, LogSeverity } from "./companion";
 
 export const LOG_LEVELS: LogSeverity[] = [
   "trace",
@@ -140,26 +140,8 @@ export function newerCursor(window: LogWindow): number | null {
   return window.pages.at(-1)?.newerCursor ?? null;
 }
 
-export function tailOffset(window: LogWindow): number {
-  return window.pages.at(-1)?.page.end ?? 0;
-}
-
 export function windowLines(window: LogWindow): LogLine[] {
   return window.pages.flatMap((entry) => entry.page.lines);
-}
-
-/**
- * Whether two filters select the same lines, so a draft equal to the applied
- * filter does not reload the window.
- */
-export function sameFilter(a: LogFilter, b: LogFilter): boolean {
-  return (
-    a.text === b.text &&
-    a.levels.length === b.levels.length &&
-    a.levels.every((level) => b.levels.includes(level)) &&
-    a.targets.length === b.targets.length &&
-    a.targets.every((target) => b.targets.includes(target))
-  );
 }
 
 export type TargetCount = { target: string; lines: number };
@@ -217,30 +199,6 @@ function compareTargetPaths(a: string, b: string): number {
   const left = a.replaceAll("::", "\u0000");
   const right = b.replaceAll("::", "\u0000");
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-/**
- * The nodes whose path contains `query`, plus the ancestors that give them
- * context. A blank query keeps the whole tree.
- */
-export function filterTargetTree(
-  nodes: TargetNode[],
-  query: string,
-): TargetNode[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return nodes;
-  const known = new Set(nodes.map((node) => node.value));
-  const keep = new Set<string>();
-  for (const node of nodes) {
-    if (!node.value.toLowerCase().includes(needle)) continue;
-    keep.add(node.value);
-    let parent = node.value;
-    while (parent.includes("::")) {
-      parent = parent.slice(0, parent.lastIndexOf("::"));
-      if (known.has(parent)) keep.add(parent);
-    }
-  }
-  return nodes.filter((node) => keep.has(node.value));
 }
 
 /**
@@ -305,76 +263,140 @@ export function offsetRange(
   return lines.slice(first, last + 1).map((line) => line.offset);
 }
 
+export type LogField = { key: string; value: string };
+
 export type JsonRow = {
   level: string;
   timestamp: string;
   target: string;
   message: string;
+  fields: LogField[];
   pretty: string;
 };
+
+type JsonParseContext = { source?: string };
+
+type JsonWithSource = {
+  parse(
+    text: string,
+    reviver?: (
+      key: string,
+      value: unknown,
+      context?: JsonParseContext,
+    ) => unknown,
+  ): unknown;
+  rawJSON?: (text: string) => unknown;
+};
+
+/**
+ * Parses a log line, keeping each number as its source text so re-serializing
+ * reproduces it as written (`1.0`, long integers).
+ */
+function parseLogJson(line: string): unknown {
+  const json = JSON as unknown as JsonWithSource;
+  const raw = json.rawJSON?.bind(json);
+  if (!raw) return JSON.parse(line);
+  return json.parse(line, (_key, value, context) => {
+    if (typeof value === "number" && context?.source !== undefined) {
+      return raw(context.source);
+    }
+    return value;
+  });
+}
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/**
+ * The text of a number as the line has it. Only browsers without
+ * `JSON.rawJSON` need this: there a parsed `1.0` has already become `1`.
+ */
+function numberText(line: string, key: string, value: number): string {
+  const name = `${JSON.stringify(key)}:`;
+  for (let at = line.indexOf(name); at >= 0; at = line.indexOf(name, at + 1)) {
+    const text = /^-?[\d.eE+-]+/.exec(line.slice(at + name.length))?.[0];
+    if (text !== undefined && Number(text) === value) return text;
+  }
+  return String(value);
+}
+
+function fieldValueOf(line: string, key: string, value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return numberText(line, key, value);
+  return JSON.stringify(value);
+}
+
+/** Whether a parsed value is a JSON object, not an array or a kept number. */
+function isJsonObject(value: unknown): value is object {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
 export function describeLogLine(line: string): JsonRow | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(line);
+    parsed = parseLogJson(line);
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
+  if (!isJsonObject(parsed)) return null;
   const fields =
-    "fields" in parsed &&
-    typeof parsed.fields === "object" &&
-    parsed.fields !== null
-      ? parsed.fields
-      : null;
+    "fields" in parsed && isJsonObject(parsed.fields) ? parsed.fields : null;
   const message =
     (fields && "message" in fields ? textOf(fields.message) : "") ||
     ("message" in parsed ? textOf(parsed.message) : "");
+  const logFields: LogField[] = [];
+  if (fields) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (key !== "message")
+        logFields.push({ key, value: fieldValueOf(line, key, value) });
+    }
+  }
   return {
     level: "level" in parsed ? textOf(parsed.level) : "",
     timestamp: "timestamp" in parsed ? textOf(parsed.timestamp) : "",
     target: "target" in parsed ? textOf(parsed.target) : "",
     message,
+    fields: logFields,
     pretty: JSON.stringify(parsed, null, 2),
   };
 }
 
-/**
- * One collapsed log row's geometry in CSS pixels. The row renders
- * `font-mono text-xs` (12 px, 16 px line height) with `px-2 py-1` padding and
- * a 1 px bottom border; the summary button adds `px-1 py-0.5`. A 12 px
- * monospace glyph is about 7.2 px wide. The target chip is capped at 14 rem,
- * so a long target adds at most a line or two.
- */
-export const LOG_ROW_CHAR_WIDTH = 7.2;
-export const LOG_ROW_LINE_HEIGHT = 16;
-export const LOG_ROW_BASE_HEIGHT = 13;
-export const LOG_ROW_MIN_CONTENT_HEIGHT = 20;
-export const LOG_ROW_HORIZONTAL_PADDING = 24;
+export function shortTarget(target: string): string {
+  return target.split("::").slice(-2).join("::");
+}
 
-/**
- * Estimated height of one collapsed log row at the given viewport width.
- *
- * The row's summary wraps its text at the viewport width, so the estimate
- * counts the line's characters against the characters that fit on one line.
- * The raw JSON text is a little longer than the summary's visible text, which
- * deliberately overestimates a short row by less than a row's height; the
- * virtualizer measures the row when it renders and replaces the estimate.
- */
-export function estimateLogRowHeight(line: LogLine, width: number): number {
-  const available = Math.max(width - LOG_ROW_HORIZONTAL_PADDING, 40);
-  const charsPerLine = Math.max(Math.floor(available / LOG_ROW_CHAR_WIDTH), 1);
-  const lines = Math.max(1, Math.ceil(line.text.length / charsPerLine));
-  return (
-    LOG_ROW_BASE_HEIGHT +
-    Math.max(LOG_ROW_MIN_CONTENT_HEIGHT, lines * LOG_ROW_LINE_HEIGHT)
-  );
+export function fieldValues(
+  lines: LogLine[],
+): Map<string, Map<string, number>> {
+  const values = new Map<string, Map<string, number>>();
+  for (const line of lines) {
+    const row = describeLogLine(line.text);
+    if (!row) continue;
+    for (const field of row.fields) {
+      let counts = values.get(field.key);
+      if (!counts) {
+        counts = new Map();
+        values.set(field.key, counts);
+      }
+      counts.set(field.value, (counts.get(field.value) ?? 0) + 1);
+    }
+  }
+  return values;
+}
+
+export const MAX_COLUMN_CHARS = 36;
+
+export function columnChars(key: string, values: Iterable<string>): number {
+  let width = key.length + 3;
+  for (const value of values) {
+    width = Math.max(width, value.length + 2);
+  }
+  return Math.min(width, MAX_COLUMN_CHARS);
 }
 
 /**
@@ -393,15 +415,35 @@ export function anchorScrollTop(
   return Math.max(anchorStart - viewportOffset, 0);
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function timeOf(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(
+    date.getSeconds(),
+  )}`;
+}
+
 /**
  * Wall-clock time for the Current run snapshot label, always `HH:MM:SS` in the
  * local time zone so the label reads the same on every device.
  */
 export function formatSnapshotTime(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
-    date.getSeconds(),
-  )}`;
+  return timeOf(date);
+}
+
+export function formatLogDatetime(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const year = String(date.getFullYear()).padStart(4, "0");
+  return `${year}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${timeOf(date)}`;
+}
+
+export function formatLogTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return timeOf(date);
 }
 
 export function formatBytes(bytes: number): string {

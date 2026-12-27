@@ -86,6 +86,32 @@ message LogFile {
   string run_id = 8;
 }
 
+// How a FieldFilter treats its Log field.
+enum FieldMatch {
+  // Ignored: the whole FieldFilter has no effect.
+  FIELD_MATCH_UNSPECIFIED = 0;
+  // Keep lines whose Log field has exactly this value.
+  FIELD_MATCH_IS = 1;
+  // Drop lines whose Log field has exactly this value. Lines without the Log
+  // field stay, and so do lines that are not JSON.
+  FIELD_MATCH_IS_NOT = 2;
+  // Keep lines that have the Log field, whatever its value.
+  FIELD_MATCH_PRESENT = 3;
+}
+
+// Condition on one Log field, a direct child of a line's `fields` other than
+// `message`.
+message FieldFilter {
+  // Name of the Log field. A dot is part of the name, not a path. A filter with
+  // an empty key is ignored.
+  string key = 1;
+  FieldMatch match = 2;
+  // Compared whole and case-sensitively: with a string after JSON unescaping,
+  // with any other value as the JSON text in the log, so `0` matches the number
+  // 0. Unused by `FIELD_MATCH_PRESENT`.
+  string value = 3;
+}
+
 // Lines to keep. Every set condition must hold.
 message LogFilter {
   // Keep only these levels. Empty keeps all. Lines that are not JSON have no
@@ -100,6 +126,15 @@ message LogFilter {
   // Case-insensitive text in the message or any field value, or anywhere in a
   // line that is not JSON. Empty keeps all.
   string text = 3;
+  // Conditions on Log fields. `IS` and `PRESENT` conditions on one key keep a
+  // line when any of them holds, and every key must hold. One `IS_NOT` hit
+  // drops the line. Lines that are not JSON are dropped by any `IS` or
+  // `PRESENT` condition.
+  repeated FieldFilter fields = 4;
+  // Drop lines whose Log target is one of these or one of their sub-targets,
+  // also when `targets` selects it. Empty strings are ignored. Lines that are
+  // not JSON stay.
+  repeated string hidden_targets = 5;
 }
 
 // One page request.
@@ -159,6 +194,13 @@ message TargetCount {
   uint64 lines = 2;
 }
 
+// Lines that carry one Log field.
+message FieldCount {
+  // Name of the Log field, as in `FieldFilter.key`.
+  string key = 1;
+  uint64 lines = 2;
+}
+
 // Lines of one level.
 message LevelCount {
   LogLevel level = 1;
@@ -185,6 +227,8 @@ message LogSummary {
   // The scan reached the end of the file. An unterminated last line is not
   // counted, so `scanned` can be below `size`.
   bool done = 8;
+  // Log fields seen so far, most lines first, then by name.
+  repeated FieldCount fields = 9;
 }
 
 // Logs to bundle.

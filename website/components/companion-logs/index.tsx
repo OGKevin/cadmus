@@ -117,6 +117,8 @@ export function CompanionLogs({
     [],
   );
 
+  const listedSelected = logs ? logs.filter((log) => selected.has(log.id)) : [];
+
   function toggle(id: string) {
     setSelected((current) => {
       const next = new Set(current);
@@ -126,8 +128,21 @@ export function CompanionLogs({
     });
   }
 
+  function toggleAll(checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const log of logs ?? []) {
+        if (checked) next.add(log.id);
+        else next.delete(log.id);
+      }
+      return next;
+    });
+  }
+
   async function onDownload() {
-    if (!token || selected.size === 0 || download.state !== "idle") return;
+    if (!token || listedSelected.length === 0 || download.state !== "idle") {
+      return;
+    }
     setDownloadError(null);
     const abort = new AbortController();
     downloadAbort.current = abort;
@@ -137,7 +152,7 @@ export function CompanionLogs({
     try {
       await api.downloadLogs(
         token,
-        [...selected],
+        listedSelected.map((log) => log.id),
         (event) => {
           if (abort.signal.aborted) return;
           if (event.fileName) fileName = event.fileName;
@@ -191,48 +206,72 @@ export function CompanionLogs({
   const busy = download.state === "running";
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col gap-4 p-1">
-      <div className="flex flex-wrap items-center gap-3">
-        <Text>{t("logsSelected", { count: selected.size })}</Text>
-        <Button
-          type="button"
-          variant="primary"
-          disabled={selected.size === 0 || busy}
-          onClick={onDownload}
-        >
-          {download.state === "running" ? (
-            <span className="inline-flex items-center gap-2">
-              <Loader size="sm" aria-label={t("logsLoading")} />
-              {t("logsDownloading", {
-                read: formatBytes(download.read),
-                total: formatBytes(download.total),
-              })}
-            </span>
-          ) : (
-            t("logsDownload")
-          )}
-        </Button>
-        {busy ? (
-          <Button type="button" variant="secondary" onClick={cancelDownload}>
-            {t("cancel")}
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-kumo-base">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-kumo-line px-3 py-1.5">
+        <span className="flex-1">
+          {logs ? (
+            <Text variant="secondary">
+              {listedSelected.length === 0
+                ? t("logsCount", { count: logs.length })
+                : t("logsSelected", {
+                    count: listedSelected.length,
+                    total: logs.length,
+                  })}
+            </Text>
+          ) : null}
+        </span>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setLogs(null);
+              setLoadError(null);
+              setAttempt((value) => value + 1);
+            }}
+          >
+            {t("logsRefresh")}
           </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => {
-            setLogs(null);
-            setLoadError(null);
-            setAttempt((value) => value + 1);
-          }}
-        >
-          {t("logsRefresh")}
-        </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={listedSelected.length === 0 || busy}
+            onClick={onDownload}
+          >
+            {download.state === "running" ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader size="sm" aria-label={t("logsLoading")} />
+                {t("logsDownloading", {
+                  read: formatBytes(download.read),
+                  total: formatBytes(download.total),
+                })}
+              </span>
+            ) : (
+              t("logsDownload")
+            )}
+          </Button>
+          {busy ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={cancelDownload}
+            >
+              {t("cancel")}
+            </Button>
+          ) : null}
+        </div>
       </div>
-      {downloadError ? <Text variant="secondary">{downloadError}</Text> : null}
+      {downloadError ? (
+        <div className="px-4 py-3">
+          <Text variant="secondary">{downloadError}</Text>
+        </div>
+      ) : null}
       {loadError ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 px-4 py-3">
           <Text>{t("logsLoadError")}</Text>
           <Text variant="secondary">{loadError}</Text>
         </div>
@@ -244,7 +283,9 @@ export function CompanionLogs({
         </div>
       ) : null}
       {logs && logs.length === 0 ? (
-        <Empty size="sm" title={t("logsEmpty")} />
+        <div className="p-4">
+          <Empty size="sm" title={t("logsEmpty")} />
+        </div>
       ) : null}
       {logs && logs.length > 0 ? (
         <LogFileList
@@ -252,6 +293,7 @@ export function CompanionLogs({
           logs={logs}
           selected={selected}
           onToggle={toggle}
+          onToggleAll={toggleAll}
           onOpen={(log) => (controlled ? onOpen(log.id) : setOwnId(log.id))}
         />
       ) : null}
