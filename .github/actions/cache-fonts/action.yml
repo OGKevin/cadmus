@@ -48,9 +48,19 @@ runs:
         path: fonts/
         key: fonts-${{ hashFiles('xtask/src/tasks/download_fonts/**') }}-${{ steps.font-submodules.outputs.hash }}
 
+    # The fonts come from large git clones that can stall without failing, and
+    # composite action steps do not support `timeout-minutes`.
     - name: Download bundled fonts
       if: steps.restore.outputs.cache-hit != 'true' && steps.save.outputs.cache-hit != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.gh-token }}
-      run: cadmuscli download-fonts
+      run: |
+        for attempt in 1 2 3; do
+          if timeout --kill-after=30s 15m cadmuscli download-fonts; then
+            exit 0
+          fi
+          echo "::warning::Font download attempt ${attempt} of 3 failed"
+        done
+        echo "::error::Could not download the bundled fonts"
+        exit 1

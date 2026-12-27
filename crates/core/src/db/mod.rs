@@ -511,6 +511,16 @@ fn log_version_gate(gate: version::VersionGateResult) {
     }
 }
 
+/// Returns the maximum number of connections the pool for `path` may open.
+///
+/// Connections to an in-memory database share one cache, where a locked table
+/// fails at once with `SQLITE_LOCKED` and the busy timeout does not apply. A
+/// dropped transaction rolls back in the background, so a second connection can
+/// hit its lock. One connection makes the next query wait for the rollback.
+fn max_connections(path: &Path) -> u32 {
+    if path == Path::new(":memory:") { 1 } else { 5 }
+}
+
 /// Opens a connection pool for the given SQLite database path.
 ///
 /// A 30-second busy timeout keeps concurrent writers from failing with
@@ -528,7 +538,7 @@ async fn open_pool(path: &Path) -> Result<SqlitePool, Error> {
         .log_slow_statements(LevelFilter::Warn, Duration::from_secs(2));
 
     let pool = SqlitePoolOptions::new()
-        .max_connections(5)
+        .max_connections(max_connections(path))
         .connect_with(options)
         .await
         .context("failed to open database pool")?;
