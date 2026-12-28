@@ -63,7 +63,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 reqwest-middleware = { version = "0.5.2", default-features = false }
 reqwest-retry = { version = "0.9.1", default-features = false }
 reqwest-tracing = { version = "0.7.1", default-features = false }
-rars = { version = "0.13.4", default-features = false, features = ["encryption"] }
+rars = { version = "0.13.5", default-features = false, features = ["encryption"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 russh-config = "0.58"
 rust-embed = "8.14.0"
@@ -81,7 +81,7 @@ shlex = "1.3.0"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = "1.54.2"
+tokio = "1.55.0"
 tokio-util = { version = "0.7.20", default-features = false, features = ["compat", "rt"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false }

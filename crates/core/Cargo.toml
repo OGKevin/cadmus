@@ -21,7 +21,7 @@ hkdf = { workspace = true }
 sha2 = { workspace = true }
 downcast-rs = "2.0.2"
 lazy_static = "1.5.1"
-libc = "0.2.191"
+libc = "0.2.192"
 png = "0.18.1"
 rars = { workspace = true }
 regex = "1.13.2"
