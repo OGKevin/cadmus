@@ -154,7 +154,9 @@ mod tests {
 
     fn write_worktree_index(repo: &gix::Repository, tree: gix::ObjectId) {
         let mut index = repo.index_from_tree(&tree).expect("index from tree");
-        index.write(Default::default()).expect("write index");
+        index
+            .write(Default::default(), Default::default())
+            .expect("write index");
     }
 
     fn init_repo(dir: &Path) {
