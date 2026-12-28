@@ -200,7 +200,7 @@ mod tests {
         let tree = editor.write().expect("write tree").detach();
         let mut index = repo.index_from_tree(&tree).expect("index from tree");
         index
-            .write(gix::index::write::Options::default())
+            .write(gix::index::write::Options::default(), Default::default())
             .expect("write index");
         commit(repo, message, tree, parents)
     }
