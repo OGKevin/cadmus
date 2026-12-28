@@ -25,11 +25,11 @@ bytes = "1.12.2"
 bytesize = "2.9.0"
 cc = "1.15.0"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
-connectrpc = { version = "0.9.1", default-features = false }
-connectrpc-build = "0.9"
+connectrpc = { version = "0.10.0", default-features = false }
+connectrpc-build = "0.10.0"
 gethostname = "1.1.0"
 getrandom = "0.4.4"
-gix = { version = "0.90", default-features = false, features = [
+gix = { version = "0.91.0", default-features = false, features = [
   "revision",
   "sha1",
   "status",
@@ -49,8 +49,8 @@ hyper-util = { version = "0.1.22", features = [
   "tokio",
 ] }
 io_tee = "0.1.1"
-lzma-rust2 = { version = "0.26.1", default-features = false }
-mdns-sd = "0.22.1"
+lzma-rust2 = { version = "0.27.0", default-features = false }
+mdns-sd = "0.23.1"
 memchr = "2.8.4"
 nix = { version = "0.32.0", default-features = false }
 octocrab = { version = "0.55.6", default-features = false, features = [
@@ -64,8 +64,8 @@ reqwest-middleware = { version = "0.5.2", default-features = false }
 reqwest-retry = { version = "0.9.1", default-features = false }
 reqwest-tracing = { version = "0.7.1", default-features = false }
 rars = { version = "0.13.5", default-features = false, features = ["encryption"] }
-russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
-russh-config = "0.58"
+russh = { version = "0.66.2", default-features = false, features = ["ring", "rsa"] }
+russh-config = "0.65.3"
 rust-embed = "8.14.0"
 rustls = { version = "0.23.49", default-features = false, features = [
   "ring",
@@ -73,7 +73,7 @@ rustls = { version = "0.23.49", default-features = false, features = [
   "std",
   "tls12",
 ] }
-sdl3 = { version = "0.22.0", features = ["use-pkg-config"] }
+sdl3 = { version = "0.23.0", features = ["use-pkg-config"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = { version = "0.11.3", default-features = false, features = ["alloc", "zeroize"] }
