@@ -299,12 +299,15 @@ async fn failed_resume_closes_the_view() {
 #[cfg(feature = "emulator")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn opening_companion_replaces_a_running_session() {
+    use tokio::io::AsyncReadExt as _;
+
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
     start(&mut harness, "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let old = harness.context.api.local_addr().unwrap();
+    let (mut old_watch, _) = drive_request(&mut harness, open_watch_until(old, "\"status\"")).await;
     crate::poll_parts!(harness, |hub, bus, rq, context, runtime| {
         handle_event(
             &Event::Select(EntryId::OpenCompanion),
@@ -318,7 +321,16 @@ async fn opening_companion_replaces_a_running_session() {
     drive_listener_start(&mut harness).await;
     assert!(harness.context.api.is_on());
     assert!(harness.context.api.local_addr().is_some());
-    assert!(tokio::net::TcpStream::connect(old).await.is_err());
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), old_watch.read_to_end(&mut rest))
+        .await
+        .expect("the old session's watch did not end")
+        .unwrap();
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(
+        rest.contains("\"goodbye\":{\"reason\":\"GOODBYE_REASON_STOPPED\"}"),
+        "{rest}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
