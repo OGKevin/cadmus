@@ -17,6 +17,7 @@ const meta: Meta<typeof CompanionHome> = {
     onSettings: fn(),
     onLogs: fn(),
     onOta: fn(),
+    onDictionaries: fn(),
   },
 };
 
@@ -29,6 +30,7 @@ export const WithStatus: Story = {
     mocked(args.onSettings).mockClear();
     mocked(args.onLogs).mockClear();
     mocked(args.onOta).mockClear();
+    mocked(args.onDictionaries).mockClear();
 
     await expect(canvas.getByText("Device name")).toBeVisible();
     await expect(
@@ -52,6 +54,7 @@ export const WithStatus: Story = {
     const settings = canvas.getByRole("button", { name: "Settings" });
     const logs = canvas.getByRole("button", { name: "Logs" });
     const ota = canvas.getByRole("button", { name: "OTA update" });
+    const dictionaries = canvas.getByRole("button", { name: "Dictionaries" });
 
     await userEvent.click(settings);
     await expect(args.onSettings).toHaveBeenCalledOnce();
@@ -67,12 +70,15 @@ export const WithStatus: Story = {
     await expect(args.onOta).toHaveBeenCalledOnce();
     await expect(args.onSettings).toHaveBeenCalledOnce();
     await expect(args.onLogs).toHaveBeenCalledOnce();
+    await userEvent.click(dictionaries);
+    await expect(args.onDictionaries).toHaveBeenCalledOnce();
 
     settings.focus();
     await userEvent.keyboard("{Enter}");
     await expect(args.onSettings).toHaveBeenCalledTimes(2);
     await expect(args.onLogs).toHaveBeenCalledOnce();
     await expect(args.onOta).toHaveBeenCalledOnce();
+    await expect(args.onDictionaries).toHaveBeenCalledOnce();
     await settle();
   },
 };

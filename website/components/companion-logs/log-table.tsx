@@ -2,7 +2,7 @@
 
 import { Button } from "@cloudflare/kumo/components/button";
 import { Badge } from "@/components/badge";
-import { ScrollArea } from "@/components/scrollbar/scroll-area";
+import { ScrollArea } from "@/components/scroll-area";
 import { cn } from "@cloudflare/kumo";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Table } from "@cloudflare/kumo/components/table";

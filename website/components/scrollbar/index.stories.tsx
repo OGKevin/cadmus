@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useRef, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { Scrollbar } from "./index";
-import { ScrollArea } from "./scroll-area";
+import { ScrollArea } from "@/components/scroll-area";
 
 const HEADER_HEIGHT = 40;
 

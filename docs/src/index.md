@@ -51,7 +51,7 @@ Any 4._X_._Y_ firmware, with _X_ ≥ 6, will do.
 - Continuous fit-to-width zoom mode with line preserving cuts.
 - Rotate the screen (portrait ↔ landscape).
 - Adjust the contrast.
-- Define words using _dictd_ dictionaries.
+- Define words using offline dictionaries installed from Companion.
 - Annotations, highlights and bookmarks.
 - Retrieve articles from online sources through hooks.
 

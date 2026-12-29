@@ -5,6 +5,7 @@ import {
   ArrowSquareOutIcon,
   ArrowsClockwiseIcon,
   BookOpenIcon,
+  BooksIcon,
   BracketsCurlyIcon,
   CaretDownIcon,
   CheckIcon,
@@ -19,6 +20,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import {
   apiHref,
+  companionDictionariesHref,
   companionHref,
   companionLogsHref,
   companionOtaHref,
@@ -34,13 +36,23 @@ import {
 } from "@/lib/device-menu";
 
 export type SiteArea =
-  "home" | "docs" | "api" | "companion" | "settings" | "logs" | "ota";
+  | "home"
+  | "docs"
+  | "api"
+  | "companion"
+  | "settings"
+  | "logs"
+  | "ota"
+  | "dictionaries";
 
 export type AreaSwitcherProps = {
   current: SiteArea;
   /** Opens a Companion page in place instead of following its link. */
   onSelect?: Partial<
-    Record<"companion" | "settings" | "logs" | "ota", () => void>
+    Record<
+      "companion" | "settings" | "logs" | "ota" | "dictionaries",
+      () => void
+    >
   >;
   deviceConnected?: boolean;
   /** Replaces the live device check, for stories and tests. */
@@ -119,6 +131,7 @@ export function AreaSwitcher({
   const api = useTranslations("apiExplorer");
   const companion = useTranslations("companion");
   const ota = useTranslations("companion.ota");
+  const dictionaries = useTranslations("companion.dictionaries");
   const locale = useLocale();
   const [deviceServed, setDeviceServed] = useState(false);
   const localCheckRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -133,6 +146,7 @@ export function AreaSwitcher({
     settings: companion("settings"),
     logs: companion("logs"),
     ota: ota("title"),
+    dictionaries: dictionaries("title"),
   };
   const currentLabel = labels[current];
 
@@ -235,6 +249,13 @@ export function AreaSwitcher({
                     href={companionOtaHref(locale)}
                     active={current === "ota"}
                     onSelect={onSelect?.ota}
+                  />
+                  <MenuEntry
+                    icon={BooksIcon}
+                    label={dictionaries("title")}
+                    href={companionDictionariesHref(locale)}
+                    active={current === "dictionaries"}
+                    onSelect={onSelect?.dictionaries}
                   />
                 </DropdownMenu.Group>
               </>

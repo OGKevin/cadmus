@@ -41,7 +41,7 @@ listed in `navigation.json` is not part of the guide.
 3. Update links to and from the page. Relative links use the source `.md` path.
 4. Add a hand-written redirect to
    [`website/public/_redirects`](https://github.com/ogkevin/cadmus/blob/master/website/public/_redirects)
-   when you move a shipped page.
+   when you move a shipped page. The rule also works on the e-reader.
 5. For a user-facing page, run `cd website && bun run translations:extract`
    to regenerate the POT templates only; it never creates or rewrites PO files.
    Commit the changed `docs/po/templates/**` files; do not commit

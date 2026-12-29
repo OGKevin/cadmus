@@ -12,14 +12,17 @@ export function CompanionHome({
   onSettings,
   onLogs,
   onOta,
+  onDictionaries,
 }: {
   status: CompanionStatus;
   onSettings: () => void;
   onLogs: () => void;
   onOta: () => void;
+  onDictionaries: () => void;
 }) {
   const t = useTranslations("companion");
   const ota = useTranslations("companion.ota");
+  const dictionaries = useTranslations("companion.dictionaries");
   const docs = useTranslations("docs");
   const locale = useLocale();
 
@@ -48,6 +51,9 @@ export function CompanionHome({
         </Button>
         <Button type="button" variant="secondary" onClick={onOta}>
           {ota("title")}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onDictionaries}>
+          {dictionaries("title")}
         </Button>
       </div>
     </div>

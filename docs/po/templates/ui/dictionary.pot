@@ -11,7 +11,7 @@ msgid "Look up word definitions while you read. Dictionaries are stored on your 
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "[!IMPORTANT] Download a dictionary first — see [Dictionaries](settings/dictionaries.md) for how to install one."
+msgid "[!IMPORTANT] Download a dictionary first — see [Dictionaries](../companion/dictionaries.md) for how to install one."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
@@ -119,11 +119,15 @@ msgid "Choosing Which Dictionary to Search"
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "Tap the label in the bottom bar to pick a specific dictionary or **All**."
+msgid "Tap the label in the bottom bar to pick any dictionary, or **All**."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "When you open the dictionary from the reader, Cadmus may already pick a dictionary that matches the book's language."
+msgid "When you open the dictionary from a book with **All** selected, Cadmus searches the dictionaries for the book's language. Dictionaries that do not say which language they are for are always searched."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "To set the languages for a dictionary yourself, tap the bottom label to pick that dictionary, then press and hold the label. Type the language codes separated by commas, like `en, fr`. Clear the field to go back to the automatic language."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
