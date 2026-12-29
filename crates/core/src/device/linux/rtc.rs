@@ -507,35 +507,45 @@ mod tests {
         assert!(flags.contains(FdFlag::FD_CLOEXEC));
     }
 
-    #[tokio::test]
-    async fn dropping_the_constructor_closes_the_duplicated_descriptor() {
-        let temp = NamedTempFile::new().unwrap();
-        let path = temp.path().to_owned();
-        let baseline = descriptors_for(&path);
-        assert!(baseline >= 1, "the temporary file itself is one descriptor");
-        let mut constructor = Box::pin(LinuxRtc::new(path.clone()));
-        std::future::poll_fn(|cx| {
-            let _ = constructor.as_mut().poll(cx);
-            std::task::Poll::Ready(())
-        })
-        .await;
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while descriptors_for(&path) < baseline + 2 {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the constructor's blocking task must open the device and its duplicate");
+    /// Holds back the only blocking thread for the first poll, so the
+    /// constructor cannot take its blocking task's result, then lets that task
+    /// finish without polling the constructor again.
+    #[test]
+    fn dropping_the_constructor_closes_the_duplicated_descriptor() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let temp = NamedTempFile::new().unwrap();
+            let path = temp.path().to_owned();
+            let baseline = descriptors_for(&path);
+            assert!(baseline >= 1, "the temporary file itself is one descriptor");
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            crate::runtime::spawn_blocking(move || held.recv());
+            let mut constructor = Box::pin(LinuxRtc::new(path.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(constructor.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
 
-        drop(constructor);
+            release.send(()).unwrap();
+            crate::runtime::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(
+                descriptors_for(&path),
+                baseline + 2,
+                "the constructor's blocking task must open the device and its duplicate"
+            );
 
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while descriptors_for(&path) > baseline {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("dropping the constructor must close every descriptor for the device");
+            drop(constructor);
+
+            assert_eq!(
+                descriptors_for(&path),
+                baseline,
+                "dropping the constructor must close every descriptor for the device"
+            );
+        });
     }
 
     #[tokio::test]
