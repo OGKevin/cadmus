@@ -1163,10 +1163,24 @@ impl Db {
     /// A full recompute is only needed after bulk changes (i.e. after
     /// `import()`). It also restores uniform gaps whenever they have been
     /// partially exhausted by many consecutive single-book insertions.
+    ///
+    /// A failed recompute is rolled back before this returns. Dropping the
+    /// transaction would only queue the rollback, and a write that followed at
+    /// once, such as ranking the next library, could still find the database
+    /// locked.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub async fn compute_sort_keys(&self, library_id: i64) -> Result<(), Error> {
         let mut tx = self.pool.begin().await?;
-        Self::compute_sort_keys_on(&mut tx, library_id).await?;
+        if let Err(error) = Self::compute_sort_keys_on(&mut tx, library_id).await {
+            if let Err(rollback_error) = tx.rollback().await {
+                tracing::warn!(
+                    library_id,
+                    error = %rollback_error,
+                    "failed to roll back sort ranks"
+                );
+            }
+            return Err(error);
+        }
         tx.commit().await?;
         Ok(())
     }
