@@ -230,6 +230,13 @@
       "description": "Require dependency dashboard approval before opening major update PRs",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "NixOS/nixpkgs pins a release branch via git-refs, which has no releaseTimestamp, so minimumReleaseAge would hold updates back forever; moving to the next release branch (26.11 to 27.05) counts as a major update and would otherwise wait for dependency dashboard approval",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["NixOS/nixpkgs"],
+      "minimumReleaseAge": null,
+      "dependencyDashboardApproval": false
     }
   ],
   "customManagers": [
@@ -485,6 +492,18 @@
       ],
       "datasourceTemplate": "rust-version",
       "depNameTemplate": "rust"
+    },
+    {
+      "description": "NixOS release branch used to install devenv in the devenv-test workflow",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/devenv-test\\.yml$/"],
+      "matchStrings": [
+        "github:NixOS/nixpkgs/(?<currentValue>nixos-\\d{2}\\.\\d{2})#"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "NixOS/nixpkgs",
+      "packageNameTemplate": "https://github.com/NixOS/nixpkgs",
+      "versioningTemplate": "nixpkgs"
     }
   ]
 }
