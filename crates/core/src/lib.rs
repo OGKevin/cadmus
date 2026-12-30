@@ -29,6 +29,7 @@ pub mod encryption;
 pub mod font;
 pub mod framebuffer;
 pub(crate) mod frontlight;
+pub(crate) mod fs;
 pub(crate) mod geolocation;
 pub mod gesture;
 pub mod github;
