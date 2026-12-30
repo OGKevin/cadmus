@@ -31,8 +31,14 @@ function chromiumExecutablePath(): string | undefined {
 
 const executablePath = chromiumExecutablePath();
 
+/**
+ * Vite reuses its dependency cache while the lockfile and config are the same,
+ * so after switching commits it finds newly imported packages only while tests
+ * run and reloads the page mid-test. `force` rescans the stories on every start.
+ */
 export default defineConfig({
   optimizeDeps: {
+    force: true,
     include: [
       "@cloudflare/kumo",
       "@cloudflare/kumo/components/dropdown",
