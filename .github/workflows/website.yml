@@ -214,6 +214,12 @@ jobs:
         env:
           STORYBOOK_VISUAL: "1"
 
+      - name: Test stories in Firefox
+        run: bun run test-storybook:firefox
+        working-directory: website
+        env:
+          HOME: /root
+
       - name: Upload screenshot diffs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -31,6 +31,41 @@ function chromiumExecutablePath(): string | undefined {
 
 const executablePath = chromiumExecutablePath();
 
+/** The story tests in one browser. */
+function storybookProject(
+  name: string,
+  browser: "chromium" | "firefox",
+  launchOptions: { executablePath?: string },
+) {
+  return {
+    extends: true as const,
+    plugins: [storybookTest({ configDir: path.join(dirname, ".storybook") })],
+    test: {
+      name,
+      setupFiles: ["./.storybook/vitest.setup.ts"],
+      browser: {
+        enabled: true,
+        headless: true,
+        provider: playwright({ launchOptions }),
+        instances: [{ browser }],
+        expect: {
+          toMatchScreenshot: {
+            resolveScreenshotPath: ({
+              arg,
+              ext,
+              root,
+            }: {
+              arg: string;
+              ext: string;
+              root: string;
+            }) => path.resolve(root, "__screenshots__", `${arg}${ext}`),
+          },
+        },
+      },
+    },
+  };
+}
+
 /**
  * Vite reuses its dependency cache while the lockfile and config are the same,
  * so after switching commits it finds newly imported packages only while tests
@@ -56,30 +91,12 @@ export default defineConfig({
   },
   test: {
     projects: [
-      {
-        extends: true,
-        plugins: [
-          storybookTest({ configDir: path.join(dirname, ".storybook") }),
-        ],
-        test: {
-          name: "storybook",
-          setupFiles: ["./.storybook/vitest.setup.ts"],
-          browser: {
-            enabled: true,
-            headless: true,
-            provider: playwright({
-              launchOptions: executablePath ? { executablePath } : {},
-            }),
-            instances: [{ browser: "chromium" }],
-            expect: {
-              toMatchScreenshot: {
-                resolveScreenshotPath: ({ arg, ext, root }) =>
-                  path.resolve(root, "__screenshots__", `${arg}${ext}`),
-              },
-            },
-          },
-        },
-      },
+      storybookProject(
+        "storybook",
+        "chromium",
+        executablePath ? { executablePath } : {},
+      ),
+      storybookProject("storybook-firefox", "firefox", {}),
     ],
   },
 });

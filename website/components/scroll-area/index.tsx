@@ -7,15 +7,18 @@ import { Scrollbar } from "@/components/scrollbar";
 const GUTTER = 24;
 
 /**
- * A scrolling region with auto-hiding scrollbars on both axes.
+ * A scrolling region with auto-hiding scrollbars.
  *
  * Props go to the scrolling element except `className`, which styles the outer
  * box. `edge="gutter"` moves the vertical bar 24px outside the region, into
- * the page padding; `inside` keeps it within the region's own box.
+ * the page padding; `inside` keeps it within the region's own box. `bars="x"`
+ * leaves the vertical bar out, for content that is only partly loaded, where
+ * it would show a wrong position.
  */
 export function ScrollArea({
   className,
   contentClassName,
+  bars = "both",
   edge = "inside",
   headerHeight,
   scrollRef,
@@ -26,6 +29,7 @@ export function ScrollArea({
   /** Height of a sticky header the vertical bar should start below. */
   headerHeight?: number;
   contentClassName?: string;
+  bars?: "both" | "x";
   edge?: "inside" | "gutter";
 }) {
   const localRef = useRef<HTMLDivElement>(null);
@@ -43,11 +47,13 @@ export function ScrollArea({
           children
         )}
       </div>
-      <Scrollbar
-        scroller={ref}
-        start={headerHeight}
-        gutter={edge === "gutter" ? GUTTER : 0}
-      />
+      {bars === "both" ? (
+        <Scrollbar
+          scroller={ref}
+          start={headerHeight}
+          gutter={edge === "gutter" ? GUTTER : 0}
+        />
+      ) : null}
       <Scrollbar scroller={ref} axis="x" />
     </div>
   );

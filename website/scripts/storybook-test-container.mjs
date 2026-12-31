@@ -53,7 +53,7 @@ const bunCacheVolume = "cadmus-storybook-bun-cache";
 
 const testCommand = update
   ? "bun run test-storybook -- --update"
-  : "bun run test-storybook";
+  : "bun run test-storybook && STORYBOOK_VISUAL=0 bun run test-storybook:firefox";
 
 /**
  * Mounts the repository root so `prestorybook` sees the repository and the

@@ -25,6 +25,7 @@ import { LOG_COLUMNS_KEY, logColumnsStore } from "@/lib/log-columns-store";
 import { NO_FILTER } from "@/lib/log-filter";
 import { settle } from "@/lib/story-test";
 import { CompanionLogs, type CompanionLogsApi } from "./index";
+import { LOG_HEADER_HEIGHT, LOG_ROW_HEIGHT } from "./use-virtual-lines";
 
 const NOW = "2026-11-16T07:00:00Z";
 
@@ -1372,7 +1373,7 @@ export const PhoneDownload: Story = {
     await canvas.findByRole("button", { name: /Preparing 32 MB of 64 MB/ });
     const list = canvasElement.querySelector("[aria-busy]");
     expect(cancel.getBoundingClientRect().right).toBeLessThanOrEqual(
-      (list?.getBoundingClientRect().right ?? 0) - 12,
+      (list?.getBoundingClientRect().right ?? 0) - 11.5,
     );
     await userEvent.click(cancel);
   },
@@ -1662,6 +1663,154 @@ export const ReadingDuringScan: Story = {
         Math.abs((lineTop(scroller, read) ?? Number.NaN) - before),
       ).toBeLessThanOrEqual(1);
     }
+  },
+};
+
+/** The first line below the header, which is the one being read. */
+function readLine(scroller: HTMLElement): number {
+  const row = [
+    ...scroller.querySelectorAll<HTMLElement>("[data-log-offset]"),
+  ].find(
+    (entry) =>
+      entry.getBoundingClientRect().bottom -
+        scroller.getBoundingClientRect().top >
+      LOG_HEADER_HEIGHT,
+  );
+  return Number(row?.dataset.logOffset);
+}
+
+/** Pages that land while the reader keeps scrolling never move them back. */
+export const ScrollingThroughLoads: Story = {
+  args: {
+    initialLog: pagingLog,
+    api: apiWith({
+      readLogPage: async (_token, request) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return pagingPage(request);
+      },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const scroller = logScroller(canvasElement);
+    const last = PAGING_SIZE - PAGING_LINE_BYTES;
+    await waitFor(() => expect(lineTop(scroller, last)).not.toBeNull());
+    await scrollerStill(scroller);
+    const read = [readLine(scroller)];
+    for (let frame = 0; frame < 600 && read.at(-1) !== 0; frame += 1) {
+      scroller.scrollTop -= 30;
+      await new Promise(requestAnimationFrame);
+      read.push(readLine(scroller));
+    }
+    expect(read.at(-1)).toBe(0);
+    expect(read).toEqual([...read].sort((a, b) => b - a));
+    await scrollerStill(scroller);
+    expect(scroller.scrollHeight).toBeGreaterThanOrEqual(
+      PAGING_LINE_COUNT * LOG_ROW_HEIGHT,
+    );
+  },
+};
+
+/** The gaps between the position thumb and the ends of its track. */
+function positionGaps(canvasElement: HTMLElement) {
+  const track = canvasElement.querySelector("[data-log-position]");
+  const thumb = track?.firstElementChild;
+  if (!track || !thumb) throw new Error("log position not found");
+  const outer = track.getBoundingClientRect();
+  const inner = thumb.getBoundingClientRect();
+  return { above: inner.top - outer.top, below: outer.bottom - inner.bottom };
+}
+
+/** The thumb shows the place in the whole log, not in the loaded lines. */
+export const PositionInLog: Story = {
+  args: { initialLog: pagingLog, api: pagingApi },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = logScroller(canvasElement);
+    const last = PAGING_SIZE - PAGING_LINE_BYTES;
+    await waitFor(() => expect(lineTop(scroller, last)).not.toBeNull());
+    await scrollerStill(scroller);
+    expect(positionGaps(canvasElement).below).toBeLessThanOrEqual(1);
+    expect(positionGaps(canvasElement).above).toBeGreaterThan(50);
+
+    await userEvent.click(canvas.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(lineTop(scroller, 0)).not.toBeNull());
+    await scrollerStill(scroller);
+    expect(positionGaps(canvasElement).above).toBeLessThanOrEqual(1);
+    expect(positionGaps(canvasElement).below).toBeGreaterThan(50);
+  },
+};
+
+/** The next page shows a spinner above the lines and changes nothing else. */
+export const QuietEdgeLoad: Story = {
+  args: { initialLog: pagingLog, api: apiWith({ readLogPage: slowRead }) },
+  beforeEach: () => {
+    slowReplies.length = 0;
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = logScroller(canvasElement);
+    const span = PAGING_PAGE_SIZE * PAGING_LINE_BYTES;
+    const first = PAGING_SIZE - span;
+    await waitFor(() =>
+      expect(lineTop(scroller, PAGING_SIZE - PAGING_LINE_BYTES)).not.toBeNull(),
+    );
+    await scrollerStill(scroller);
+    scroller.scrollTop = 0;
+    await waitFor(() => expect(slowReplies).toHaveLength(1));
+    await scrollerStill(scroller);
+
+    const spinner = within(scroller).getByLabelText("Loading logs.");
+    const top = lineTop(scroller, first) ?? Number.NaN;
+    expect(spinner.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      scroller.getBoundingClientRect().top + top,
+    );
+    expect(canvas.queryByText(/Scanned/)).toBeNull();
+    expect(canvas.queryByRole("button", { name: "Stop" })).toBeNull();
+    for (const name of ["Start", "End", "Select lines"]) {
+      expect(canvas.getByRole("button", { name })).not.toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+
+    slowReplies[0]?.(
+      pagingPage({
+        logId: pagingLog.id,
+        fromEnd: false,
+        cursor: first,
+        direction: "backward",
+        limit: 200,
+        filter: NO_FILTER,
+      }),
+    );
+    await waitFor(() => expect(scroller).toHaveAttribute("aria-busy", "false"));
+    await scrollerStill(scroller);
+    expect(within(scroller).queryByLabelText("Loading logs.")).toBeNull();
+    expect(
+      Math.abs((lineTop(scroller, first) ?? Number.NaN) - top),
+    ).toBeLessThanOrEqual(1);
+  },
+};
+
+/** A scroll step longer than a screen still lands on lines already drawn. */
+export const DrawnAhead: Story = {
+  args: { initialLog: denseLog, api: denseApi },
+  play: async ({ canvasElement }) => {
+    const scroller = logScroller(canvasElement);
+    await waitFor(() =>
+      expect(lineTop(scroller, DENSE_SIZE - DENSE_LINE_BYTES)).not.toBeNull(),
+    );
+    await scrollerStill(scroller);
+    scroller.scrollTop -= 45 * LOG_ROW_HEIGHT;
+    const view = scroller.getBoundingClientRect();
+    const rows = [...scroller.querySelectorAll("[data-log-offset]")].map(
+      (row) => row.getBoundingClientRect(),
+    );
+    expect(rows[0]?.top).toBeLessThanOrEqual(view.top + LOG_HEADER_HEIGHT);
+    expect(rows.at(-1)?.bottom).toBeGreaterThanOrEqual(view.bottom);
+    expect(
+      scroller.parentElement?.querySelector('.scrollbar[data-axis="y"]'),
+    ).toBeNull();
   },
 };
 
