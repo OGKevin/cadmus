@@ -85,6 +85,10 @@ pub enum DictionaryError {
     #[error("damaged download: {0}")]
     Damaged(String),
 
+    /// An intact archive unpacks to more than the filesystem can hold.
+    #[error("dictionary is too large: {size} bytes unpacked, the limit is {limit} bytes")]
+    TooLarge { size: u64, limit: u64 },
+
     /// The filesystem cannot hold the dictionary.
     #[error("not enough space: need {required} bytes, {available} bytes available")]
     InsufficientSpace { required: u64, available: u64 },

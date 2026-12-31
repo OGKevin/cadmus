@@ -26,8 +26,9 @@ fn is_cancelled(cancel: Option<&CancelFlag>) -> bool {
     cancel.is_some_and(CancelFlag::is_cancelled)
 }
 
-/// Largest total unpacked size accepted from one archive.
-const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
+/// Largest total unpacked size accepted from one archive: the largest file that
+/// FAT32 can hold, because dictionaries live on the Kobo's FAT32 partition.
+const MAX_UNPACKED_BYTES: u64 = u32::MAX as u64;
 
 const COPY_CHUNK_SIZE: usize = 64 * 1024;
 
@@ -60,7 +61,7 @@ pub(crate) async fn zip_unpacked_size_file(
 }
 
 fn zip_unpacked_size(cdrs: &[CDR], file_stem: &str) -> Result<u64, DictionaryError> {
-    Ok(zip_targets(cdrs, file_stem)?
+    Ok(zip_targets(cdrs, file_stem, MAX_UNPACKED_BYTES)?
         .iter()
         .fold(0u64, |total, (_, _, size)| total.saturating_add(*size)))
 }
@@ -75,7 +76,7 @@ pub(crate) async fn unpack_zip_bytes(
     let reader = ZipArchiveReader::open(Cursor::new(bytes))
         .await
         .map_err(zip_open_error)?;
-    unpack_zip(reader, dest, file_stem, cancel).await
+    unpack_zip(reader, dest, file_stem, MAX_UNPACKED_BYTES, cancel).await
 }
 
 /// Unpacks a ZIP file into `dest`.
@@ -89,26 +90,24 @@ pub(crate) async fn unpack_zip_file(
     let reader = ZipArchiveReader::open(tokio::io::BufReader::new(file).compat())
         .await
         .map_err(zip_open_error)?;
-    unpack_zip(reader, dest, file_stem, cancel).await
+    unpack_zip(reader, dest, file_stem, MAX_UNPACKED_BYTES, cancel).await
 }
 
 async fn unpack_zip<R>(
     mut reader: ZipArchiveReader<R>,
     dest: &Path,
     file_stem: &str,
+    limit: u64,
     cancel: Option<&CancelFlag>,
 ) -> Result<(), DictionaryError>
 where
     R: AsyncBufRead + AsyncSeek + Unpin,
 {
-    let targets = zip_targets(reader.cdrs(), file_stem)?;
+    let targets = zip_targets(reader.cdrs(), file_stem, limit)?;
     let mut total = 0u64;
     for (index, target_name, declared) in targets {
         if is_cancelled(cancel) {
             return Err(DictionaryError::Cancelled);
-        }
-        if declared > MAX_UNPACKED_BYTES.saturating_sub(total) {
-            return Err(DictionaryError::Damaged("archive is too large".to_owned()));
         }
         let entry = reader.file(index).await.map_err(zip_entry_error)?;
         let mut source = entry.compat();
@@ -132,8 +131,11 @@ where
                     "zip member exceeds its declared size".to_owned(),
                 ));
             }
-            if total.saturating_add(written) > MAX_UNPACKED_BYTES {
-                return Err(DictionaryError::Damaged("archive is too large".to_owned()));
+            if total.saturating_add(written) > limit {
+                return Err(DictionaryError::TooLarge {
+                    size: total.saturating_add(written),
+                    limit,
+                });
             }
             out.write_all(&buffer[..count]).await?;
         }
@@ -147,9 +149,13 @@ where
 /// Keeps only `.index`, `.dict` and `.dict.dz` members and renames them to
 /// `file_stem`. Other members are skipped, and a complete pair is validated
 /// afterwards, so a ZIP may hold only one dictionary pair.
+///
+/// Refuses the archive when the kept members declare more than `limit` bytes
+/// together, so that nothing is written for it.
 fn zip_targets(
     cdrs: &[CDR],
     file_stem: &str,
+    limit: u64,
 ) -> Result<Vec<(usize, String, u64)>, DictionaryError> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
@@ -178,6 +184,12 @@ fn zip_targets(
             .uncompressed_size()
             .map_err(|error| DictionaryError::Damaged(error.to_string()))?;
         targets.push((index, target, size));
+    }
+    let size = targets
+        .iter()
+        .fold(0u64, |total, (_, _, size)| total.saturating_add(*size));
+    if size > limit {
+        return Err(DictionaryError::TooLarge { size, limit });
     }
     Ok(targets)
 }
@@ -293,5 +305,34 @@ mod tests {
             Some("Reader-Dict-fr.dict.dz")
         );
         assert_eq!(target_name_from_base("README", "Reader-Dict-fr"), None);
+    }
+
+    #[tokio::test]
+    async fn archive_declaring_more_than_the_limit_writes_nothing() {
+        let mut bytes = Vec::new();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for name in ["a.index", "a.dict"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("zip entry");
+            std::io::Write::write_all(&mut zip, &[0u8; 6]).expect("zip content");
+        }
+        zip.finish().expect("finish zip");
+        let reader = ZipArchiveReader::open(Cursor::new(bytes))
+            .await
+            .expect("open zip");
+        let dest = tempfile::tempdir().expect("temp dir");
+
+        let error = unpack_zip(reader, dest.path(), "stem", 10, None)
+            .await
+            .expect_err("over the limit");
+
+        assert!(matches!(
+            error,
+            DictionaryError::TooLarge {
+                size: 12,
+                limit: 10
+            }
+        ));
+        assert_eq!(std::fs::read_dir(dest.path()).expect("read dir").count(), 0);
     }
 }

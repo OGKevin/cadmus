@@ -458,6 +458,7 @@ fn archive_refusal(error: DictionaryError) -> UploadRefusal {
         DictionaryError::Damaged(_) => UploadRefusal::Unreadable,
         DictionaryError::Storage(_) => UploadRefusal::Storage,
         DictionaryError::InsufficientSpace { .. } => UploadRefusal::InsufficientSpace,
+        DictionaryError::TooLarge { .. } => UploadRefusal::TooLarge,
         _ => UploadRefusal::Unreadable,
     }
 }
