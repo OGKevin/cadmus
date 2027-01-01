@@ -260,7 +260,8 @@ fn install_failure(error: &DictionaryError) -> ProtoFailure {
         DictionaryError::InsufficientSpace { .. } => ProtoFailure::InsufficientSpace,
         DictionaryError::NotIncluded(_) => ProtoFailure::NotIncluded,
         DictionaryError::LicenseRejected => ProtoFailure::LicenseRejected,
-        DictionaryError::Storage(_)
+        DictionaryError::TooLarge { .. }
+        | DictionaryError::Storage(_)
         | DictionaryError::Cancelled
         | DictionaryError::NotFound(_)
         | DictionaryError::AlreadyRunning(_)
