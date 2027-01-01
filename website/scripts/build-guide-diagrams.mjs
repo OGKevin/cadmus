@@ -107,6 +107,25 @@ function chromeHeadlessExecutable() {
   return undefined;
 }
 
+const chromiumTimeout = /^[ \t]*(?:TimeoutError|ProtocolError):.*timed out/im;
+
+/**
+ * Runs `run`, and runs it once more if Chromium timed out, because Chromium in
+ * CI sometimes starts or answers too slowly. Every other failure, such as a
+ * wrong diagram, is thrown at once.
+ */
+export async function retryOnChromiumTimeout(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (!chromiumTimeout.test(error.stderr ?? "")) {
+      throw error;
+    }
+    console.warn("Chromium timed out while rendering a diagram, retrying once");
+    return await run();
+  }
+}
+
 export async function renderDiagramPng(code, theme = "light") {
   const output = guideDiagramPath(code, theme);
   if (existsSync(output) && statSync(output).size > 0) {
@@ -152,11 +171,13 @@ export async function renderDiagramPng(code, theme = "light") {
       env.PUPPETEER_EXECUTABLE_PATH = executable;
     }
     mkdirSync(dirname(output), { recursive: true });
-    await execFileAsync(mmdc, args, {
-      cwd: repoRoot,
-      env,
-      maxBuffer: 8 * 1024 * 1024,
-    });
+    await retryOnChromiumTimeout(() =>
+      execFileAsync(mmdc, args, {
+        cwd: repoRoot,
+        env,
+        maxBuffer: 8 * 1024 * 1024,
+      }),
+    );
     if (!existsSync(output) || statSync(output).size === 0) {
       throw new Error("mmdc wrote no image");
     }
