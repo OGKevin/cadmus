@@ -18,7 +18,7 @@
 
 .scrollbar[data-axis="y"] {
   inset-block: var(--scrollbar-start, 0) 0;
-  inset-inline-end: 0;
+  inset-inline-end: calc(var(--scrollbar-gutter, 0px) * -1);
   width: 12px;
 }
 

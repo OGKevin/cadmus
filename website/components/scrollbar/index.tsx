@@ -187,11 +187,14 @@ export function Scrollbar({
   scroller,
   axis = "y",
   start = 0,
+  gutter = 0,
 }: {
   scroller?: RefObject<HTMLElement | null>;
   axis?: "x" | "y";
   /** Pixels to leave free at the top, for example for a sticky header. */
   start?: number;
+  /** Pixels the vertical bar sits outside the scroller's right edge. */
+  gutter?: number;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -210,7 +213,12 @@ export function Scrollbar({
       data-axis={axis}
       data-page={scroller === undefined}
       data-visible={visible}
-      style={{ "--scrollbar-start": `${start}px` } as CSSProperties}
+      style={
+        {
+          "--scrollbar-start": `${start}px`,
+          "--scrollbar-gutter": `${gutter}px`,
+        } as CSSProperties
+      }
       aria-hidden="true"
     >
       <div className="scrollbar-thumb" />

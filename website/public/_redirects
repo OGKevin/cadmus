@@ -5,9 +5,12 @@
 /:locale/guide/toc.html /:locale/guide/ 302
 # `:locale` matches any first segment, so the locale-less guide page comes first.
 /guide/companion /en/guide/companion/ 302
-/guide/companion/* /en/guide/companion/ 302
+/guide/companion/* /en/guide/companion/:splat 302
 /:locale/companion /:locale/guide/companion/ 302
 /:locale/companion/* /:locale/guide/companion/ 302
+/:locale/guide/ui/settings/dictionaries /:locale/guide/companion/dictionaries/ 302
+/:locale/guide/ui/settings/dictionaries/ /:locale/guide/companion/dictionaries/ 302
+/:locale/guide/ui/settings/dictionaries.html /:locale/guide/companion/dictionaries/ 302
 /guide/CHANGELOG.html /en/guide/changelog/ 302
 /guide/print.html /en/guide/ 302
 /guide/toc.html /en/guide/ 302

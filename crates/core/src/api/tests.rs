@@ -1827,6 +1827,12 @@ async fn site_files_need_no_token_and_a_valid_bearer_lists_settings() {
     let site = harness.context.device.install_path("website");
     let shared = site.join("_shared/api");
     tokio::fs::create_dir_all(&shared).await.unwrap();
+    tokio::fs::write(
+        site.join("_redirects"),
+        b"/en/api/* /_shared/api/:splat 200\n",
+    )
+    .await
+    .unwrap();
     tokio::fs::write(site.join("hello.txt"), b"guide")
         .await
         .unwrap();
@@ -1899,12 +1905,15 @@ async fn gzipped_site_files_are_sent_encoded_or_inflated_by_accept_encoding() {
 
     let mut harness = DeviceRuntimeHarness::new().await;
     arm_wifi(&mut harness, WifiMode::Auto).await;
-    let shared = harness
-        .context
-        .device
-        .install_path("website")
-        .join("_shared/api");
+    let site = harness.context.device.install_path("website");
+    let shared = site.join("_shared/api");
     tokio::fs::create_dir_all(&shared).await.unwrap();
+    tokio::fs::write(
+        site.join("_redirects"),
+        b"/en/api/* /_shared/api/:splat 200\n",
+    )
+    .await
+    .unwrap();
     let page = "<p>api docs</p>".repeat(100);
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     encoder.write_all(page.as_bytes()).unwrap();

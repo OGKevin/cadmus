@@ -151,7 +151,7 @@ msgid "Adjust the contrast."
 msgstr ""
 
 #: docs/src/index.md
-msgid "Define words using _dictd_ dictionaries."
+msgid "Define words using offline dictionaries installed from Companion."
 msgstr ""
 
 #: docs/src/index.md

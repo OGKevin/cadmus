@@ -17,6 +17,7 @@ mod ota;
 mod private;
 mod public;
 mod public_rpc;
+mod redirects;
 mod serve;
 mod settings;
 mod shared_rpc;

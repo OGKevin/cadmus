@@ -2,6 +2,7 @@
 //! optional bearer auth.
 
 use super::Command;
+use super::redirects::Redirects;
 use super::shared_rpc::SharedRpc;
 use crate::device::inhibitor::{Inhibitor, InhibitorGuard, Kind, SoftSuspendName};
 use crate::view::{Event, Hub};
@@ -481,10 +482,20 @@ pub(super) async fn listen(
         failures: config.auth_failures,
         local_port,
     };
+    let redirects = match &config.site_root {
+        Some(root) => Redirects::load(root).await,
+        None => Redirects::default(),
+    };
+    let site = config.site_root.map(|root| {
+        Arc::new(Site {
+            root,
+            locale: config.locale,
+            redirects,
+        })
+    });
     let app = AppService {
         rpc,
-        root: config.site_root.map(Arc::new),
-        locale: config.locale,
+        site,
         activity: Arc::new(ConnectionActivity::new()),
         peer: None,
     };
@@ -965,6 +976,13 @@ fn bearer_matches(expected: &str, presented: &str) -> bool {
     diff == 0
 }
 
+/// Static site served by a listener, with the rules loaded once at start.
+struct Site {
+    root: PathBuf,
+    locale: Locale,
+    redirects: Redirects,
+}
+
 /// The hyper service for one listener, cloned once per accepted connection by
 /// [`AppService::for_connection`]. Hyper gives each request only its own
 /// headers and body, not the socket it arrived on, so anything known only at
@@ -976,9 +994,7 @@ struct AppService {
     rpc: Auth,
     /// Install-directory site served for non-RPC paths; `None` serves RPCs
     /// only.
-    root: Option<Arc<PathBuf>>,
-    /// Locale chosen when the public listener started.
-    locale: Locale,
+    site: Option<Arc<Site>>,
     /// Idle/silence tracker for this connection, shared with
     /// `serve_connection`'s sweep.
     activity: Arc<ConnectionActivity>,
@@ -997,8 +1013,7 @@ impl AppService {
     fn for_connection(&self, peer: Option<SocketAddr>) -> AppService {
         AppService {
             rpc: self.rpc.clone(),
-            root: self.root.clone(),
-            locale: self.locale,
+            site: self.site.clone(),
             activity: Arc::new(ConnectionActivity::new()),
             peer: peer.map(|addr| addr.ip().to_canonical()),
         }
@@ -1017,18 +1032,10 @@ impl Service<Request<Incoming>> for AppService {
     fn call(&mut self, req: Request<Incoming>) -> Self::Future {
         let in_flight = InFlight::new(Arc::clone(&self.activity));
         let rpc = self.rpc.clone();
-        let root = self.root.clone();
-        let locale = self.locale;
+        let site = self.site.clone();
         let peer = self.peer;
         Box::pin(async move {
-            let response = respond(
-                rpc,
-                root.as_deref().map(PathBuf::as_path),
-                locale,
-                peer,
-                req,
-            )
-            .await?;
+            let response = respond(rpc, site.as_deref(), peer, req).await?;
             let (parts, body) = response.into_parts();
             Ok(Response::from_parts(
                 parts,
@@ -1070,8 +1077,7 @@ impl hyper::service::Service<Request<Incoming>> for ConnectionService {
 )]
 async fn respond(
     mut rpc: Auth,
-    root: Option<&Path>,
-    locale: Locale,
+    site: Option<&Site>,
     peer: Option<IpAddr>,
     req: Request<Incoming>,
 ) -> Result<Response<InnerBody>, Infallible> {
@@ -1086,8 +1092,8 @@ async fn respond(
         let response = Service::call(&mut rpc, req).await?;
         let (parts, body) = response.into_parts();
         Response::from_parts(parts, boxed_body(body))
-    } else if let Some(root) = root {
-        static_file(root, locale, req).await
+    } else if let Some(site) = site {
+        static_file(site, req).await
     } else {
         empty(StatusCode::NOT_FOUND)
     };
@@ -1125,32 +1131,39 @@ fn openapi(method: &http::Method) -> Response<InnerBody> {
 
 /// GET/HEAD a file under the site root. 404 when the path escapes.
 ///
-/// A bare locale path redirects to that locale's companion page. A `<file>.gz`
-/// sibling is sent as stored with `Content-Encoding: gzip` when the client
-/// accepts gzip, and inflated in memory when it does not. Stored files stream
-/// in [`FILE_CHUNK_BYTES`] frames.
+/// A bare locale path redirects to that locale's companion page. A real file
+/// wins over the site's `_redirects` rules; when no file exists the rules are
+/// applied. A `<file>.gz` sibling is sent as stored with
+/// `Content-Encoding: gzip` when the client accepts gzip, and inflated in
+/// memory when it does not. Stored files stream in [`FILE_CHUNK_BYTES`] frames.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-async fn static_file(root: &Path, locale: Locale, req: Request<Incoming>) -> Response<InnerBody> {
+async fn static_file(site: &Site, req: Request<Incoming>) -> Response<InnerBody> {
     let method = req.method().clone();
     if method != http::Method::GET && method != http::Method::HEAD {
         return empty(StatusCode::METHOD_NOT_ALLOWED);
     }
     let head = method == http::Method::HEAD;
-    if let Some(location) = companion_redirect(root, req.uri().path()).await {
-        return Response::builder()
-            .status(StatusCode::FOUND)
-            .header(http::header::LOCATION, location)
-            .body(boxed_body(Full::new(Bytes::new())))
-            .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR));
+    let path = req.uri().path();
+    let query = req.uri().query();
+    if let Some(location) = companion_redirect(&site.root, path).await {
+        return redirect(StatusCode::FOUND, location);
     }
-    if let Some((status, location)) =
-        guide_redirect(root, locale, req.uri().path(), req.uri().query()).await
-    {
+    if let Some((status, location)) = guide_redirect(&site.root, site.locale, path, query).await {
         return redirect(status, location);
     }
-    let Some(file) = resolve(root, req.uri().path(), accepts_gzip(req.headers())).await else {
-        return empty(StatusCode::NOT_FOUND);
-    };
+    let gzip = accepts_gzip(req.headers());
+    if let Some(file) = resolve(&site.root, path, gzip).await {
+        return serve_file(file, head).await;
+    }
+    match apply_rules(site, path, query, gzip).await {
+        Some(RuleOutcome::Redirect(status, location)) => redirect(status, location),
+        Some(RuleOutcome::File(file)) => serve_file(file, head).await,
+        None => empty(StatusCode::NOT_FOUND),
+    }
+}
+
+/// Sends one resolved [`SiteFile`] with its headers and delivery.
+async fn serve_file(file: SiteFile, head: bool) -> Response<InnerBody> {
     let sent = match file.delivery {
         Delivery::Inflate => inflated_body(file.path, head).await,
         Delivery::Stored | Delivery::Gzip => stored_body(&file.path, head).await,
@@ -1171,6 +1184,80 @@ async fn static_file(root: &Path, locale: Locale, req: Request<Incoming>) -> Res
     builder
         .body(body)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+/// Outcome of applying `_redirects` to a path with no real file.
+enum RuleOutcome {
+    /// The client should be sent to this location.
+    Redirect(StatusCode, String),
+    /// A rule rewrote the path internally to a file that exists.
+    File(SiteFile),
+}
+
+/// Longest chain of `_redirects` hops followed before giving up.
+const MAX_REDIRECT_HOPS: usize = 5;
+
+/// Applies the site's `_redirects` rules to a path that resolved to no file.
+///
+/// Files win over redirects because `/en/companion/` is a real page on the
+/// device while the hosted site redirects it to the guide. Each rule target is
+/// resolved before a redirect is returned, and a `200` rule continues
+/// internally, so the client never receives a redirect to a missing page.
+async fn apply_rules(
+    site: &Site,
+    path: &str,
+    query: Option<&str>,
+    gzip: bool,
+) -> Option<RuleOutcome> {
+    safe_segments(path)?;
+    let outcome = if path == "/guide" || path.starts_with("/guide/") {
+        let prefixed = format!("/{}{}", locale_dir(site.locale), path);
+        match follow_rules(site, &prefixed, gzip).await {
+            Some(outcome) => Some(outcome),
+            None => follow_rules(site, path, gzip).await,
+        }
+    } else {
+        follow_rules(site, path, gzip).await
+    };
+    outcome.map(|outcome| match outcome {
+        RuleOutcome::Redirect(status, location) => {
+            RuleOutcome::Redirect(status, with_query(location, query))
+        }
+        RuleOutcome::File(file) => RuleOutcome::File(file),
+    })
+}
+
+/// Follows `_redirects` from `start` until a file exists or the hop limit is
+/// reached.
+async fn follow_rules(site: &Site, start: &str, gzip: bool) -> Option<RuleOutcome> {
+    let mut path = start.to_string();
+    let mut redirect: Option<(StatusCode, String)> = None;
+    for _ in 0..MAX_REDIRECT_HOPS {
+        let (status, location) = site.redirects.find(&path)?;
+        path = location;
+        if status != StatusCode::OK {
+            let status = redirect.as_ref().map_or(status, |(first, _)| *first);
+            redirect = Some((status, path.clone()));
+        }
+        if let Some(file) = resolve(&site.root, &path, gzip).await {
+            return Some(match redirect {
+                Some((status, location)) => RuleOutcome::Redirect(status, location),
+                None => RuleOutcome::File(file),
+            });
+        }
+    }
+    None
+}
+
+/// Appends a non-empty request query unless `location` already has one.
+fn with_query(location: String, query: Option<&str>) -> String {
+    let Some(query) = query.filter(|query| !query.is_empty()) else {
+        return location;
+    };
+    if location.contains('?') {
+        return location;
+    }
+    format!("{location}?{query}")
 }
 
 /// Length and body of a file sent as stored. HEAD gets an empty body.
@@ -1338,10 +1425,8 @@ async fn guide_redirect(
         String::new()
     } else if let Some(prefix) = old_path.strip_suffix("/index.html") {
         format!("{prefix}/")
-    } else if old_path == "index.html" || old_path == "print.html" || old_path == "toc.html" {
+    } else if old_path == "index.html" {
         String::new()
-    } else if old_path == "CHANGELOG.html" {
-        "changelog/".to_string()
     } else if let Some(stem) = old_path.strip_suffix(".html") {
         format!("{stem}/")
     } else if legacy {
@@ -1390,19 +1475,7 @@ fn redirect(status: StatusCode, location: String) -> Response<InnerBody> {
 /// `.gz` only.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 async fn resolve(root: &Path, url_path: &str, gzip: bool) -> Option<SiteFile> {
-    let mut segments = safe_segments(url_path)?;
-    if segments.len() >= 2 && segments[1] == "api" {
-        let local_api = root.join(&segments[0]).join("api");
-        let use_shared = match tokio::fs::symlink_metadata(&local_api).await {
-            Ok(meta) => meta.file_type().is_symlink(),
-            Err(_) => true,
-        };
-        if use_shared {
-            let rest = segments.split_off(2);
-            segments = vec!["_shared".to_string(), "api".to_string()];
-            segments.extend(rest);
-        }
-    }
+    let segments = safe_segments(url_path)?;
     let mut path = root.to_path_buf();
     for segment in &segments {
         path.push(segment);
@@ -1544,8 +1617,8 @@ pub(super) fn content_type(path: &Path) -> &'static str {
 mod tests {
     use super::{
         AppService, Auth, ConnectionActivity, ConnectionService, Delivery, IDLE_CONNECTION_TIMEOUT,
-        Locale, Scope, accept_failure_is_benign, accepts_gzip, bearer_matches, companion_redirect,
-        presented_bearer, resolve, safe_segments, site_locale, static_file,
+        Locale, Redirects, Scope, Site, accept_failure_is_benign, accepts_gzip, bearer_matches,
+        companion_redirect, presented_bearer, resolve, safe_segments, site_locale, static_file,
     };
     use crate::device::inhibitor::Inhibitor;
     use bytes::Bytes;
@@ -1663,14 +1736,14 @@ mod tests {
         std::fs::write(root.path().join("both.css"), b"css").unwrap();
         std::fs::write(root.path().join("both.css.gz"), b"gz").unwrap();
 
-        let gzipped = resolve(root.path(), "/en/api/cadmus_core/", true)
+        let gzipped = resolve(root.path(), "/_shared/api/cadmus_core/", true)
             .await
             .unwrap();
         assert!(matches!(gzipped.delivery, Delivery::Gzip));
         assert_eq!(gzipped.content_type, "text/html; charset=utf-8");
         assert!(gzipped.path.ends_with("cadmus_core/index.html.gz"));
 
-        let inflated = resolve(root.path(), "/en/api/cadmus_core/", false)
+        let inflated = resolve(root.path(), "/_shared/api/cadmus_core/", false)
             .await
             .unwrap();
         assert!(matches!(inflated.delivery, Delivery::Inflate));
@@ -1783,25 +1856,37 @@ mod tests {
         req
     }
 
+    /// Writes a small copy of the built website into `root` for the redirect
+    /// tests: a few pages per language and the real `_redirects` file.
     fn guide_tree(root: &Path) {
         for dir in [
+            "en/companion",
             "en/guide",
             "en/guide/changelog",
+            "en/guide/companion/dictionaries",
             "en/guide/installation",
             "en/guide/installation/ota",
             "en/guide/nested/page",
             "en/guide/page",
             "fr/guide",
             "fr/guide/changelog",
+            "fr/guide/companion/dictionaries",
             "fr/guide/installation/ota",
             "fr/guide/nested/page",
             "it/guide/changelog",
             "it/guide/reader/paged",
         ] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
+            let dir = root.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("index.html"), b"page").unwrap();
         }
+        std::fs::write(root.join("en/companion/index.html"), b"companion").unwrap();
         std::fs::write(root.join("en/guide/installation/ota/index.html"), b"ota").unwrap();
-        std::fs::write(root.join("en/guide/page/index.html"), b"page").unwrap();
+        std::fs::write(
+            root.join("_redirects"),
+            include_str!("../../../../website/public/_redirects"),
+        )
+        .unwrap();
     }
 
     async fn get(
@@ -1810,9 +1895,13 @@ mod tests {
         target: &str,
         accept: &str,
     ) -> Response<super::InnerBody> {
-        static_file(
-            root,
+        let site = Site {
+            root: root.to_path_buf(),
             locale,
+            redirects: Redirects::load(root).await,
+        };
+        static_file(
+            &site,
             incoming_request(&format!(
                 "GET {target} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {accept}\r\n\r\n"
             ))
@@ -1838,9 +1927,6 @@ mod tests {
                 "/en/guide/installation/",
             ),
             ("/en/guide/index.html", "/en/guide/"),
-            ("/en/guide/print.html?from=menu", "/en/guide/?from=menu"),
-            ("/en/guide/toc.html", "/en/guide/"),
-            ("/en/guide/CHANGELOG.html", "/en/guide/changelog/"),
         ] {
             let response = get(root.path(), Locale::LOCALE_EN, target, "identity").await;
             assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY, "{target}");
@@ -1880,17 +1966,136 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guide_redirects_ignore_an_unknown_locale() {
+    async fn redirect_rules_apply_to_the_installed_site() {
         let root = tempfile::tempdir().unwrap();
         guide_tree(root.path());
-        let response = get(
+
+        for (locale, target, expected) in [
+            (
+                Locale::LOCALE_EN,
+                "/en/guide/print.html?from=menu",
+                "/en/guide/?from=menu",
+            ),
+            (Locale::LOCALE_EN, "/en/guide/toc.html", "/en/guide/"),
+            (
+                Locale::LOCALE_EN,
+                "/en/guide/CHANGELOG.html",
+                "/en/guide/changelog/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/en/guide/ui/settings/dictionaries",
+                "/en/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/en/guide/ui/settings/dictionaries/",
+                "/en/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/en/guide/ui/settings/dictionaries.html",
+                "/en/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/fr/guide/ui/settings/dictionaries",
+                "/fr/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/fr/guide/ui/settings/dictionaries/",
+                "/fr/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_EN,
+                "/fr/guide/ui/settings/dictionaries.html",
+                "/fr/guide/companion/dictionaries/",
+            ),
+            (
+                Locale::LOCALE_FR,
+                "/guide/ui/settings/dictionaries/?q=1",
+                "/fr/guide/companion/dictionaries/?q=1",
+            ),
+        ] {
+            let response = get(root.path(), locale, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::FOUND, "{target}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                expected,
+                "{target}"
+            );
+        }
+
+        let companion = get(root.path(), Locale::LOCALE_EN, "/en/companion/", "identity").await;
+        assert_eq!(companion.status(), StatusCode::OK);
+        assert_eq!(
+            companion.into_body().collect().await.unwrap().to_bytes(),
+            Bytes::from_static(b"companion")
+        );
+    }
+
+    #[tokio::test]
+    async fn redirect_rules_serve_shared_api_and_reject_loops_and_unsafe_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let api = root.path().join("_shared/api/cadmus_core");
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::write(api.join("index.html"), b"api").unwrap();
+        let rules = format!(
+            "{}\n/en/api /en/api/cadmus_core/ 302\n/en/api/ /en/api/cadmus_core/ 302\n/en/api/* /_shared/api/:splat 200\n/a /b 302\n/b /a 302\n",
+            include_str!("../../../../website/public/_redirects")
+        );
+        std::fs::write(root.path().join("_redirects"), rules).unwrap();
+
+        let served = get(
             root.path(),
             Locale::LOCALE_EN,
-            "/zz/guide/installation/ota.html",
+            "/en/api/cadmus_core/",
             "identity",
         )
         .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(
+            served.into_body().collect().await.unwrap().to_bytes(),
+            Bytes::from_static(b"api")
+        );
+
+        let bare = get(root.path(), Locale::LOCALE_EN, "/en/api", "identity").await;
+        assert_eq!(bare.status(), StatusCode::FOUND);
+        assert_eq!(
+            bare.headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "/en/api/cadmus_core/"
+        );
+
+        for target in [
+            "/en/api/%2e%2e/%2e%2e/secret",
+            "//evil.example/companion",
+            "/%5cevil.example/companion",
+            "/storybook/",
+            "/a",
+        ] {
+            let response = get(root.path(), Locale::LOCALE_EN, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{target:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn guide_redirects_ignore_an_unknown_locale() {
+        let root = tempfile::tempdir().unwrap();
+        guide_tree(root.path());
+        for target in ["/zz/guide/installation/ota.html", "/zz/guide/print.html"] {
+            let response = get(root.path(), Locale::LOCALE_EN, target, "identity").await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{target:?}");
+        }
     }
 
     #[tokio::test]
@@ -2109,8 +2314,7 @@ mod tests {
                 failures: Arc::new(AtomicU32::new(0)),
                 local_port: None,
             },
-            root: None,
-            locale: Locale::LOCALE_EN,
+            site: None,
             activity: Arc::new(ConnectionActivity::new()),
             peer: None,
         }
@@ -2160,12 +2364,14 @@ mod tests {
             .await
             .unwrap();
         let req = requests.recv().await.unwrap();
-        let response = tokio::time::timeout(
-            Duration::from_secs(5),
-            static_file(root.path(), Locale::LOCALE_EN, req),
-        )
-        .await
-        .expect("static_file must not wait on a FIFO");
+        let site = Site {
+            root: root.path().to_path_buf(),
+            locale: Locale::LOCALE_EN,
+            redirects: Redirects::default(),
+        };
+        let response = tokio::time::timeout(Duration::from_secs(5), static_file(&site, req))
+            .await
+            .expect("static_file must not wait on a FIFO");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         server_task.abort();
     }

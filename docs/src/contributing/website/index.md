@@ -28,7 +28,9 @@ and
 On the hosted site, `/{locale}/companion/` redirects to the guide's Companion
 page at `/{locale}/guide/companion/`. On an e-reader the same path serves
 Companion, and the e-reader also sends `/{locale}/` and `/{locale}/index.html`
-to Companion.
+to Companion. The e-reader applies the same `_redirects` file, but serves a
+page that exists first, and leaves out a redirect whose target it does not
+have.
 
 The Rust API and Storybook are deployed once under `/_shared/` and served at
 `/{locale}/api/*` and `/{locale}/storybook/*` through `200` proxy rules in the

@@ -1,7 +1,7 @@
 "use client";
 
 import { Badge } from "@/components/badge";
-import { ScrollArea } from "@/components/scrollbar/scroll-area";
+import { ScrollArea } from "@/components/scroll-area";
 import type { LogFile } from "@/lib/companion";
 import { formatBytes } from "@/lib/companion-logs";
 import { Button } from "@cloudflare/kumo/components/button";

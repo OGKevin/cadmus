@@ -39,10 +39,6 @@ msgid "**Libraries** — add, edit, or remove your book libraries"
 msgstr ""
 
 #: docs/src/ui/settings/index.md
-msgid "**Dictionaries** — download and manage offline dictionaries"
-msgstr ""
-
-#: docs/src/ui/settings/index.md
 msgid "**Import** — control how new books are picked up automatically"
 msgstr ""
 
