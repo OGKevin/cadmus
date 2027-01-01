@@ -1,8 +1,10 @@
 import type {
   AvailableDictionary,
+  DictionaryKind,
   DictionarySource,
   InstalledDictionary,
 } from "@/lib/companion";
+import { languageNames } from "../i18n/language-names.generated.ts";
 
 /** Sources that offer a catalogue; a Manually added dictionary has none. */
 export const CATALOGUE_SOURCES: readonly DictionarySource[] = [
@@ -38,6 +40,16 @@ export function formatDate(iso: string, locale: string): string {
   }).format(date);
 }
 
+/**
+ * Formats a `YYYY-MM-DD` dictionary version as that calendar day; any other
+ * version is returned unchanged.
+ */
+export function formatDataVersion(version: string, locale: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(version)
+    ? formatDate(version, locale)
+    : version;
+}
+
 /** "5 minutes ago", "3 days ago", or "now" for a freshly checked source. */
 export function formatAge(
   iso: string,
@@ -57,45 +69,114 @@ export function formatAge(
   return relative.format(-Math.round(elapsed / 86_400_000), "day");
 }
 
-/** Language name in the page locale, falling back to the BCP 47 code. */
+type LocaleNames = { lookup: Intl.DisplayNames; names: Map<string, string> };
+
+const namesByLocale = new Map<string, LocaleNames>();
+
+function localeNames(locale: string): LocaleNames {
+  let names = namesByLocale.get(locale);
+  if (!names) {
+    names = {
+      lookup: new Intl.DisplayNames([locale], {
+        type: "language",
+        fallback: "none",
+      }),
+      names: new Map(),
+    };
+    namesByLocale.set(locale, names);
+  }
+  return names;
+}
+
+/**
+ * Language name in the page locale, falling back to the BCP 47 code. Chromium
+ * cannot name rarer languages such as Tibetan, so those come from the names
+ * generated with the site. Names are kept, because creating
+ * `Intl.DisplayNames` is slow and the catalogue asks for thousands of them.
+ */
 export function languageName(code: string, locale: string): string {
   if (!code) return "";
   try {
-    return (
-      new Intl.DisplayNames([locale], { type: "language" }).of(code) || code
-    );
+    const { lookup, names } = localeNames(locale);
+    let name = names.get(code);
+    if (name === undefined) {
+      name = lookup.of(code) ?? languageNames[locale]?.[code] ?? code;
+      names.set(code, name);
+    }
+    return name;
   } catch {
     return code;
   }
 }
 
 /**
- * A dictionary is named by its language in the page locale and, when
+ * A dictionary is named by its language in the page locale and, when known and
  * different, its native name.
  */
 export function languageLabel(code: string, locale: string): string {
   if (!code) return "";
   const translated = languageName(code, locale);
   const native = languageName(code, code);
-  return native && translated.toLowerCase() !== native.toLowerCase()
+  return native !== code && translated.toLowerCase() !== native.toLowerCase()
     ? `${translated} · ${native}`
-    : translated || native || code;
+    : translated;
 }
 
-export function availableName(entry: AvailableDictionary, locale: string) {
-  return languageLabel(entry.fromLanguage, locale) || entry.id;
+export type NamedDictionary = {
+  kind: DictionaryKind;
+  fromLanguage: string;
+  toLanguage: string;
+};
+
+/**
+ * "French · français", "Spanish → French", "Universal → French"; `universal`
+ * is the translated word. Empty when the languages are unknown.
+ */
+export function dictionaryName(
+  dictionary: NamedDictionary,
+  locale: string,
+  universal: string,
+): string {
+  const { kind, fromLanguage, toLanguage } = dictionary;
+  if (kind === "monolingual") {
+    return languageLabel(fromLanguage, locale);
+  }
+  if (kind === "universal") {
+    if (!toLanguage) return "";
+    return `${universal} → ${languageName(toLanguage, locale)}`;
+  }
+  if (kind === "bilingual") {
+    if (!fromLanguage || !toLanguage) return "";
+    return `${languageName(fromLanguage, locale)} → ${languageName(toLanguage, locale)}`;
+  }
+  if (fromLanguage && toLanguage) {
+    return `${languageName(fromLanguage, locale)} → ${languageName(toLanguage, locale)}`;
+  }
+  if (toLanguage) {
+    return `${universal} → ${languageName(toLanguage, locale)}`;
+  }
+  return languageLabel(fromLanguage, locale);
+}
+
+export function availableName(
+  entry: AvailableDictionary,
+  locale: string,
+  universal: string,
+): string {
+  return dictionaryName(entry, locale, universal) || entry.id;
 }
 
 /** A Manually added dictionary keeps the name it has on the e-reader. */
 export function installedName(
   dictionary: InstalledDictionary,
   locale: string,
+  universal: string,
 ): string {
-  const language =
+  const name =
     dictionary.source === "manual"
       ? ""
-      : languageLabel(dictionary.fromLanguage, locale);
-  return language || dictionary.label || dictionary.id;
+      : dictionaryName(dictionary, locale, universal);
+  return name || dictionary.label || dictionary.id;
 }
 
 export function normalizeSearch(value: string): string {
@@ -106,18 +187,26 @@ export function normalizeSearch(value: string): string {
     .trim();
 }
 
-/** Search matches translated and native names, as well as the language code. */
+/**
+ * Search matches translated and native names, the word for Universal, and the
+ * language codes.
+ */
 export function availableSearchText(
   entry: AvailableDictionary,
   locale: string,
+  universal: string,
 ): string {
   const from = entry.fromLanguage;
+  const to = entry.toLanguage;
+  const native = entry.kind === "monolingual" ? languageName(from, from) : "";
   return normalizeSearch(
     [
-      availableName(entry, locale),
-      languageName(from, locale),
-      languageName(from, from),
+      availableName(entry, locale, universal),
+      entry.kind === "universal" ? universal : languageName(from, locale),
+      languageName(to, locale),
+      native,
       from,
+      to,
     ].join(" "),
   );
 }
@@ -126,32 +215,52 @@ export function languageCode(code: string): string {
   return code.trim().toLowerCase().split("-")[0] ?? "";
 }
 
-export function matchesLanguage(
-  entry: Pick<AvailableDictionary, "fromLanguage">,
-  selected: string | null,
-): boolean {
-  if (!selected) return true;
-  return languageCode(entry.fromLanguage) === languageCode(selected);
+function matchesFrom(entry: AvailableDictionary, from: string | null): boolean {
+  if (!from) return true;
+  if (entry.kind === "universal") return true;
+  return languageCode(entry.fromLanguage) === languageCode(from);
 }
 
-/** Unique language codes offered by the catalogue, sorted by displayed name. */
-export function languageOptions(
-  entries: AvailableDictionary[],
-  locale: string,
-): string[] {
-  const byCode = new Map<string, string>();
-  for (const entry of entries) {
-    const code = entry.fromLanguage;
-    if (!code) continue;
-    const key = languageCode(code);
-    if (!byCode.has(key)) byCode.set(key, code);
-  }
-  return [...byCode.values()].sort((left, right) =>
+function matchesTo(entry: AvailableDictionary, to: string | null): boolean {
+  if (!to) return true;
+  return languageCode(entry.toLanguage) === languageCode(to);
+}
+
+function sortByDisplayedName(codes: string[], locale: string): string[] {
+  return codes.sort((left, right) =>
     languageName(left, locale).localeCompare(
       languageName(right, locale),
       locale,
     ),
   );
+}
+
+/** Language codes a dictionary can translate from, excluding Universal. */
+export function fromOptions(
+  entries: AvailableDictionary[],
+  locale: string,
+): string[] {
+  const byCode = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.kind === "universal" || !entry.fromLanguage) continue;
+    const key = languageCode(entry.fromLanguage);
+    if (!byCode.has(key)) byCode.set(key, entry.fromLanguage);
+  }
+  return sortByDisplayedName([...byCode.values()], locale);
+}
+
+/** Definition language codes offered by the catalogue. */
+export function toOptions(
+  entries: AvailableDictionary[],
+  locale: string,
+): string[] {
+  const byCode = new Map<string, string>();
+  for (const entry of entries) {
+    if (!entry.toLanguage) continue;
+    const key = languageCode(entry.toLanguage);
+    if (!byCode.has(key)) byCode.set(key, entry.toLanguage);
+  }
+  return sortByDisplayedName([...byCode.values()], locale);
 }
 
 export function sourceOptions(
@@ -161,35 +270,74 @@ export function sourceOptions(
   return CATALOGUE_SOURCES.filter((source) => present.has(source));
 }
 
+/** A dictionary is paid only when the source sells it. */
+export function isPaid(entry: Pick<AvailableDictionary, "source">): boolean {
+  return entry.source === "readerDictPaid";
+}
+
+/** Formats a time in the 24-hour clock, whatever the locale prefers. */
+export function formatTime(value: string, locale: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    hourCycle: "h23",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function formatPrice(
+  price: { cents: number; currency: string },
+  locale: string,
+): string {
+  const formatter = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: price.currency,
+  });
+  const digits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+  return formatter.format(price.cents / 10 ** digits);
+}
+
 export function sortAvailable(
   entries: AvailableDictionary[],
   locale: string,
+  universal: string,
 ): AvailableDictionary[] {
-  return [...entries].sort((left, right) =>
-    availableName(left, locale).localeCompare(
-      availableName(right, locale),
-      locale,
-    ),
-  );
+  const { compare } = new Intl.Collator(locale);
+  return entries
+    .map((entry) => ({
+      entry,
+      paid: Number(isPaid(entry)),
+      name: availableName(entry, locale, universal),
+    }))
+    .sort(
+      (left, right) => left.paid - right.paid || compare(left.name, right.name),
+    )
+    .map(({ entry }) => entry);
 }
 
 export function filterAvailable(
   entries: AvailableDictionary[],
   options: {
     search: string;
-    language: string | null;
+    from: string | null;
+    to: string | null;
     source: DictionarySource | "all";
   },
   locale: string,
+  universal: string,
 ): AvailableDictionary[] {
   const query = normalizeSearch(options.search);
   return sortAvailable(
     entries.filter(
       (entry) =>
         (options.source === "all" || entry.source === options.source) &&
-        matchesLanguage(entry, options.language) &&
-        (!query || availableSearchText(entry, locale).includes(query)),
+        matchesFrom(entry, options.from) &&
+        matchesTo(entry, options.to) &&
+        (!query ||
+          availableSearchText(entry, locale, universal).includes(query)),
     ),
     locale,
+    universal,
   );
 }

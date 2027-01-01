@@ -243,6 +243,7 @@ export function DictionariesLookup({
 }: DictionariesLookupProps) {
   const t = useTranslations("companion.dictionaries");
   const locale = useLocale();
+  const universal = t("universal");
   const suggestionsId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const cacheRef = useRef(new LookUpCache(MAX_LOOKUP_CACHE));
@@ -783,9 +784,10 @@ export function DictionariesLookup({
             preview.failed,
             dictionaries,
             locale,
+            universal,
           )
         : null,
-    [preview, dictionaries, locale],
+    [preview, dictionaries, locale, universal],
   );
 
   const notices =
@@ -799,7 +801,7 @@ export function DictionariesLookup({
             size="sm"
             title={t("lookup.indexingTitle", {
               names: indexingRows
-                .map((row) => installedName(row.dictionary, locale))
+                .map((row) => installedName(row.dictionary, locale, universal))
                 .join(", "),
             })}
             variant="alert"
@@ -811,7 +813,7 @@ export function DictionariesLookup({
             size="sm"
             title={t("lookup.unreadableTitle", {
               names: failedRows
-                .map((row) => installedName(row.dictionary, locale))
+                .map((row) => installedName(row.dictionary, locale, universal))
                 .join(", "),
             })}
             variant="error"
@@ -827,7 +829,7 @@ export function DictionariesLookup({
             size="sm"
             title={t("lookup.truncatedTitle", {
               names: truncatedRows
-                .map((row) => installedName(row.dictionary, locale))
+                .map((row) => installedName(row.dictionary, locale, universal))
                 .join(", "),
             })}
             variant="alert"
@@ -886,7 +888,7 @@ export function DictionariesLookup({
             detail={`${sourceLabel(dictionary)} · ${statusLabel(status)}`}
             truncated={row?.truncated ?? false}
             key={dictionary.id}
-            name={installedName(dictionary, locale)}
+            name={installedName(dictionary, locale, universal)}
             onClick={() =>
               selectDictionary(
                 selectedDictionaryId === dictionary.id ? "all" : dictionary.id,
@@ -910,14 +912,16 @@ export function DictionariesLookup({
         renderValue={(value) => {
           if (value === "all") return t("lookup.allDictionaries");
           const dictionary = dictionaries.find((item) => item.id === value);
-          return dictionary ? installedName(dictionary, locale) : String(value);
+          return dictionary
+            ? installedName(dictionary, locale, universal)
+            : String(value);
         }}
         value={selectedDictionaryId}
       >
         <Select.Option value="all">{t("lookup.allDictionaries")}</Select.Option>
         {dictionaries.map((dictionary) => (
           <Select.Option key={dictionary.id} value={dictionary.id}>
-            {installedName(dictionary, locale)}
+            {installedName(dictionary, locale, universal)}
           </Select.Option>
         ))}
       </Select>
@@ -954,7 +958,7 @@ export function DictionariesLookup({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-kumo-default">
-          {installedName(row.dictionary, locale)}
+          {installedName(row.dictionary, locale, universal)}
         </h2>
         <Badge variant="outline">{sourceLabel(row.dictionary)}</Badge>
         <span className="text-xs text-kumo-subtle">
@@ -980,7 +984,7 @@ export function DictionariesLookup({
               size={16}
             />
             <span className="min-w-0 text-sm font-medium break-words text-kumo-default">
-              {installedName(row.dictionary, locale)}
+              {installedName(row.dictionary, locale, universal)}
             </span>
           </span>
           <Badge variant="outline">{sourceLabel(row.dictionary)}</Badge>

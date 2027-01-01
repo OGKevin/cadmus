@@ -28,11 +28,12 @@ export function buildPreviewResult(
   failed: boolean,
   dictionaries: InstalledDictionary[],
   locale: string,
+  universal: string,
 ): PreviewResult {
   const names = new Map(
     dictionaries.map((dictionary) => [
       dictionary.id,
-      installedName(dictionary, locale),
+      installedName(dictionary, locale, universal),
     ]),
   );
   const order = new Map(

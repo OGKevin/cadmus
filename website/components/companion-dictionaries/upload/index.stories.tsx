@@ -1,9 +1,8 @@
 import { KumoPortalProvider } from "@cloudflare/kumo";
 import type { Decorator, Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { ComponentProps } from "react";
-import { createPortal } from "react-dom";
 import { expect, fn, screen, spyOn, userEvent, waitFor } from "storybook/test";
 import type {
   SendPartInput,
@@ -12,6 +11,7 @@ import type {
   UploadStart,
 } from "@/lib/companion-dictionary-uploads";
 import { inDialog } from "@/lib/story-test";
+import { StoryControls } from "../story-fixtures";
 import { DictionaryUploadDialog, type CompanionUploadApi } from "./index";
 
 type Frame = "phone" | "desktop";
@@ -236,60 +236,6 @@ function UploadHarness({ frame, initialFiles, ...props }: Args) {
   );
 }
 
-function StoryControls({
-  controls,
-}: {
-  controls: Array<{ label: string; run: () => void }>;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    if (
-      typeof element.showPopover === "function" &&
-      !element.matches(":popover-open")
-    ) {
-      element.showPopover();
-    }
-    const stop = (event: Event) => event.stopPropagation();
-    element.addEventListener("pointerdown", stop);
-    element.addEventListener("mousedown", stop);
-    return () => {
-      element.removeEventListener("pointerdown", stop);
-      element.removeEventListener("mousedown", stop);
-      if (element.matches(":popover-open")) element.hidePopover();
-    };
-  }, []);
-
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      className="inset-auto right-4 bottom-4 m-0 flex max-w-[calc(100vw-2rem)] flex-wrap gap-3 rounded-lg border border-kumo-line bg-kumo-base p-3 text-xs text-kumo-subtle shadow"
-      onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
-      popover="manual"
-      ref={ref}
-    >
-      {controls.map((control) => (
-        <button
-          className="underline"
-          key={control.label}
-          onClick={() => {
-            control.run();
-            document.dispatchEvent(new Event("visibilitychange"));
-          }}
-          type="button"
-        >
-          {control.label}
-        </button>
-      ))}
-    </div>,
-    document.body,
-  );
-}
-
 function withCompletionControl({ ...args }: Args) {
   return (
     <>
@@ -474,7 +420,7 @@ export const Checking: Story = {
   play: async () => {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
-    await dialog.findByText("Checking the files on the e-reader.");
+    await dialog.findByText("Cadmus is checking the files.");
     await expect(
       dialog.queryByRole("button", { name: "Cancel upload" }),
     ).not.toBeInTheDocument();
@@ -500,7 +446,7 @@ export const CheckingCompletes: Story = {
   play: async ({ args }) => {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
-    await dialog.findByText("Checking the files on the e-reader.");
+    await dialog.findByText("Cadmus is checking the files.");
     await userEvent.click(
       screen.getByRole("button", {
         name: "(story) simulate completion",
@@ -523,7 +469,7 @@ export const Done: Story = {
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
     await dialog.findByText("Dictionary added");
     await dialog.findByText(
-      "Spanish is now on the e-reader and marked Added manually.",
+      "Spanish is now in Cadmus and marked Added manually.",
     );
     await expect(args.api.finish).toHaveBeenCalledWith(
       "123456",
@@ -685,7 +631,7 @@ export const RetryAfterLostPartWaitsForCancel: Story = {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
     await dialog.findByText(
-      "Connection lost. Check the e-reader and start the upload again.",
+      "Connection lost. Check that Companion is still on and start the upload again.",
     );
     await waitFor(() => expect(releaseLostCancel).not.toBeNull());
     await expect(args.api.cancel).toHaveBeenCalledWith(
@@ -739,7 +685,7 @@ export const ConnectionLost: Story = {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
     await dialog.findByText(
-      "Connection lost. Check the e-reader and start the upload again.",
+      "Connection lost. Check that Companion is still on and start the upload again.",
     );
     await expect(dialog.getByText("spanish.zip")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Upload" })).toBeEnabled();
@@ -760,11 +706,11 @@ export const ConnectionLostWhileChecking: Story = {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
     await dialog.findByText(
-      "Connection lost while the e-reader was checking the files. The dictionary may have been added: look in the Installed tab before you upload it again.",
+      "Connection lost while Cadmus was checking the files. The dictionary may have been added: look in the Installed tab before you upload it again.",
     );
     await expect(
       dialog.queryByText(
-        "Connection lost. Check the e-reader and start the upload again.",
+        "Connection lost. Check that Companion is still on and start the upload again.",
       ),
     ).not.toBeInTheDocument();
     await expect(args.onUploaded).toHaveBeenCalledOnce();
@@ -806,7 +752,7 @@ export const NoSpace: Story = {
   play: async () => {
     const dialog = await inDialog();
     await userEvent.click(dialog.getByRole("button", { name: "Upload" }));
-    await dialog.findByText("There is not enough space on the e-reader.");
+    await dialog.findByText("There is not enough space for this dictionary.");
     await expect(dialog.getByText("spanish.zip")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Upload" })).toBeEnabled();
   },

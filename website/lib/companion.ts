@@ -2022,7 +2022,8 @@ export type InstallFailure =
   | "damaged"
   | "insufficientSpace"
   | "storage"
-  | "notIncluded";
+  | "notIncluded"
+  | "licenseRejected";
 
 export type IndexProgress = {
   indexed: number;
@@ -2047,6 +2048,12 @@ export type InstalledDictionary = {
   version: string;
   /** Set when the source offers another version. */
   availableVersion: string;
+  /** RFC 3339 date of the installed file; empty when unknown. */
+  fileDate: string;
+  /** RFC 3339 date of the offered file; empty when unknown or no update. */
+  availableFileDate: string;
+  /** Set when the source offers an update, including one with the same version. */
+  updateAvailable: boolean;
   sizeBytes: number;
   etymologies: boolean;
   /** Set until every word is indexed. */
@@ -2131,6 +2138,7 @@ const INSTALL_FAILURES: Record<string, InstallFailure> = {
   INSTALL_FAILURE_INSUFFICIENT_SPACE: "insufficientSpace",
   INSTALL_FAILURE_STORAGE: "storage",
   INSTALL_FAILURE_NOT_INCLUDED: "notIncluded",
+  INSTALL_FAILURE_LICENSE_REJECTED: "licenseRejected",
 };
 
 function dictError(
@@ -2258,6 +2266,9 @@ export function parseInstalledDictionary(value: unknown): InstalledDictionary {
     toLanguage: dictString(record, "toLanguage", path),
     version: dictString(record, "version", path),
     availableVersion: dictString(record, "availableVersion", path),
+    fileDate: dictString(record, "fileDate", path),
+    availableFileDate: dictString(record, "availableFileDate", path),
+    updateAvailable: dictBool(record, "updateAvailable", path),
     sizeBytes: dictUint64(record, "sizeBytes", path),
     etymologies: dictBool(record, "etymologies", path),
     indexing: indexing ? parseIndexProgress(indexing) : null,
@@ -2377,9 +2388,10 @@ export async function listAvailableDictionaries(
 
 export async function refreshDictionaries(
   token: string,
+  onlyIfDue: boolean,
 ): Promise<DictionariesOverview> {
   return parseDictionariesOverview(
-    await postJson(token, dictionariesUrl("Refresh"), {}),
+    await postJson(token, dictionariesUrl("Refresh"), { onlyIfDue }),
   );
 }
 

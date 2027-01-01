@@ -19,7 +19,7 @@ import {
 export type CompanionDictionariesApi = {
   getOverview: (token: string) => Promise<DictionariesOverview>;
   listAvailable: (token: string) => Promise<AvailableDictionary[]>;
-  refresh: (token: string) => Promise<DictionariesOverview>;
+  refresh: (token: string, onlyIfDue: boolean) => Promise<DictionariesOverview>;
   getInstallOptions: (token: string, id: string) => Promise<InstallOption[]>;
   install: (
     token: string,
@@ -45,7 +45,7 @@ export type CompanionDictionariesApi = {
 export const liveDictionariesApi: CompanionDictionariesApi = {
   getOverview: getDictionariesOverview,
   listAvailable: listAvailableDictionaries,
-  refresh: refreshDictionaries,
+  refresh: (token, onlyIfDue) => refreshDictionaries(token, onlyIfDue),
   getInstallOptions,
   install: installDictionary,
   cancel: cancelInstall,

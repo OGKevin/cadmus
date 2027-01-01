@@ -489,12 +489,13 @@
     },
     "dictionaries": {
       "title": "Dictionaries",
-      "subtitle": "Install and manage dictionaries on the e-reader.",
+      "subtitle": "Install and manage dictionaries in Cadmus.",
       "loading": "Loading dictionaries.",
       "loadError": "Could not load dictionaries.",
       "refresh": "Refresh",
       "refreshError": "Could not check the Dictionary sources.",
-      "actionError": "The e-reader could not do that.",
+      "actionError": "Cadmus could not do that.",
+      "purchasesError": "Could not load your purchases.",
       "tryAgain": "Try again",
       "retry": "Retry",
       "dismiss": "Dismiss",
@@ -506,9 +507,12 @@
       "update": "Update",
       "unknown": "Unknown",
       "catalogueUpdated": "Catalogue updated {age}",
+      "checkingForUpdates": "Checking for updates…",
       "withEtymologies": "With etymologies",
       "addedManually": "Added manually",
       "installedTab": "Installed {count}",
+      "purchasedTab": "Purchased {count}",
+      "purchasedTabUnknown": "Purchased",
       "availableTab": "Available {count}",
       "sources": {
         "readerDictMonolingual": "reader.dict monolingual",
@@ -526,10 +530,11 @@
       "failures": {
         "download": "The Dictionary source could not be reached or refused the download.",
         "damaged": "The download is damaged and could not be unpacked.",
-        "insufficientSpace": "There is not enough space on the e-reader.",
-        "storage": "The files could not be written to the e-reader.",
+        "insufficientSpace": "There is not enough space for this dictionary.",
+        "storage": "Cadmus could not write the files.",
         "notIncluded": "This dictionary is not included in your reader.dict license.",
-        "unspecified": "The e-reader could not finish the install."
+        "licenseRejected": "reader.dict no longer recognizes this installation of Cadmus. Restore your purchases to continue.",
+        "unspecified": "Cadmus could not finish the install."
       },
       "progress": {
         "title": "In progress",
@@ -537,7 +542,7 @@
         "bytesOf": "{downloaded} of {total}",
         "downloaded": "{size} downloaded",
         "failed": "Failed",
-        "stopsWithCompanion": "Installs stop when Companion is closed on the e-reader."
+        "stopsWithCompanion": "Installs stop when you close Companion in Cadmus."
       },
       "status": {
         "failedTitle": "{source} could not be checked",
@@ -547,39 +552,82 @@
       "installedTitle": "Installed dictionaries",
       "installedCount": "{count} installed",
       "emptyTitle": "No dictionaries installed",
-      "emptyDescription": "Install a dictionary from the available list to look up words on the e-reader.",
+      "emptyDescription": "Install a dictionary from the available list to look up words in Cadmus.",
       "browseAvailable": "Browse available dictionaries",
       "updateAvailable": "Update available",
       "updateAll": "Update all ({count})",
       "versionTo": "→ {available} available",
-      "sizeOnEReader": "{size} on the e-reader",
+      "improvedFileAvailable": "Improved file available",
+      "improvedFileFrom": "Improved file from {date} available",
+      "installedSize": "{size} installed",
       "sizeUnknown": "Size unknown",
       "indexingProgress": "Indexing {indexed} of {total}",
       "indexingCount": "Indexing {indexed} words",
       "dictionaryColumn": "Dictionary",
       "sourceColumn": "Dictionary source",
-      "versionColumn": "Version",
+      "wiktionaryData": "Wiktionary data",
+      "wiktionaryDataOn": "Wiktionary data: {date}",
       "headwordsColumn": "Headwords",
-      "releasedColumn": "Released",
       "sizeColumn": "Size",
       "actionsColumn": "Actions",
+      "typeColumn": "Type",
+      "priceColumn": "Price",
+      "orderColumn": "Order",
+      "universal": "Universal",
+      "dictionaryKinds": {
+        "monolingual": "Monolingual",
+        "bilingual": "Bilingual",
+        "universal": "Universal",
+        "unspecified": "Unknown"
+      },
       "availableTitle": "Available dictionaries",
       "searchLabel": "Search dictionaries",
       "languageFilter": "Language",
       "allLanguages": "All languages",
+      "fromFilter": "From",
+      "toFilter": "To",
+      "fromAnyLanguage": "From any language",
+      "toAnyLanguage": "To any language",
+      "fromFilterLabel": "From language",
+      "toFilterLabel": "To language",
       "clearLanguageFilter": "Clear language filter",
       "showLanguages": "Show languages",
       "noLanguages": "No languages found",
       "sourceFilter": "Dictionary source",
       "allSources": "All Dictionary sources",
-      "showing": "Showing {shown} of {total} dictionaries",
+      "showing": "Showing {shown} of {total} dictionaries, free first",
       "showMore": "Show {count} more",
       "installedMarker": "Installed",
+      "free": "Free",
+      "purchasedBadge": "Purchased",
+      "waitingForPayment": "Waiting for payment",
+      "showPayment": "Show payment",
+      "buy": "Buy",
+      "priceNotAvailable": "Price not available",
       "headwordsCount": "{count} headwords",
-      "releasedOn": "Released {date}",
       "noMatchesTitle": "No dictionaries match your filters",
       "noMatchesDescription": "Try a different name, language or Dictionary source.",
+      "notLoadedTitle": "The list is not loaded yet",
+      "notLoadedDescription": "Choose Refresh to load the available dictionaries.",
       "clearFilters": "Clear filters",
+      "purchasedTitle": "Purchased from reader.dict",
+      "restorePurchase": "Restore a purchase",
+      "nothingPurchasedTitle": "Nothing purchased yet",
+      "nothingPurchasedDescription": "Bought one before, on the website or on another device? Restore it with the link in your purchase email.",
+      "browsePaid": "Browse paid dictionaries",
+      "purchaseOrder": "order {order}",
+      "refunded": "Refunded",
+      "refundedInstalled": "The installed copy keeps working, but gets no more updates.",
+      "refundedNotInstalled": "You can no longer install this dictionary. To get it back, buy it again.",
+      "statusUnknown": "Unknown status",
+      "statusUnknownDescription": "reader.dict sent a status that this version of Cadmus does not know, so you cannot install this dictionary for now.",
+      "needsRestoring": "Needs restoring",
+      "needsRestoreInstalled": "The installed copy keeps working, but gets no more updates.",
+      "needsRestoreDescription": "Restore it with the link in your purchase email.",
+      "freeNeedsRestoreInstalled": "This dictionary is free. The installed copy keeps getting updates.",
+      "freeNeedsRestoreNotInstalled": "This dictionary is free. You can install it from Available without restoring it.",
+      "restore": "Restore",
+      "remove": "Remove",
       "etymology": {
         "title": "Include etymologies?",
         "description": "{name} offers etymologies. Choose the download size.",
@@ -597,20 +645,20 @@
         "description": "Dictionary details for {name}.",
         "source": "Dictionary source",
         "licence": "Licence",
-        "version": "Version",
+        "fileUpdated": "File updated",
         "headwords": "Headwords",
-        "released": "Released",
-        "sizeOnEReader": "Size on the e-reader",
+        "installedSize": "Installed size",
         "website": "Website",
-        "visitWebsite": "Visit website",
+        "openDictionaryPage": "View at reader.dict",
         "downloadAgainWith": "Download again with etymologies",
         "downloadAgainWithout": "Download again without etymologies"
       },
       "deleteDialog": {
         "title": "Delete {name}?",
-        "description": "Remove {name} from the e-reader? You can install it again from its Dictionary source.",
-        "manualDescription": "Remove {name} from the e-reader? This is a Manually added dictionary.",
-        "manualWarning": "Cadmus cannot download this Manually added dictionary again."
+        "description": "Remove {name} from Cadmus? You can install it again from its Dictionary source.",
+        "manualDescription": "Remove {name} from Cadmus? This is a Manually added dictionary.",
+        "manualWarning": "Cadmus cannot download this Manually added dictionary again.",
+        "unavailableDescription": "reader.dict no longer offers this dictionary to this installation of Cadmus. You cannot install it again unless you restore or buy it."
       },
       "upload": {
         "button": "Add your own dictionary",
@@ -625,8 +673,8 @@
         "uploadAction": "Upload",
         "cancelUpload": "Cancel upload",
         "doneAction": "Done",
-        "connectionLost": "Connection lost. Check the e-reader and start the upload again.",
-        "checkLost": "Connection lost while the e-reader was checking the files. The dictionary may have been added: look in the Installed tab before you upload it again.",
+        "connectionLost": "Connection lost. Check that Companion is still on and start the upload again.",
+        "checkLost": "Connection lost while Cadmus was checking the files. The dictionary may have been added: look in the Installed tab before you upload it again.",
         "uploadBusy": "Another upload is running. Try again when it is finished.",
         "issues": {
           "unsupported": "Unsupported file type: {names}. Choose a .zip file, or a .dict or .dict.dz file with its .index file.",
@@ -640,7 +688,7 @@
         },
         "name": {
           "label": "Name",
-          "description": "Shown in the dictionary list on the e-reader.",
+          "description": "Shown in the dictionary list in Cadmus.",
           "placeholder": "e.g. Spanish",
           "required": "Enter a name for this dictionary."
         },
@@ -655,12 +703,12 @@
           "keepOpen": "Keep this Companion page open until the upload finishes."
         },
         "checking": {
-          "label": "Checking the files on the e-reader.",
+          "label": "Cadmus is checking the files.",
           "hint": "Keep this Companion page open."
         },
         "done": {
           "title": "Dictionary added",
-          "description": "{name} is now on the e-reader and marked Added manually.",
+          "description": "{name} is now in Cadmus and marked Added manually.",
           "indexing": "It is being indexed now. The Installed tab shows its progress."
         },
         "refusals": {
@@ -669,16 +717,16 @@
           "name": "The name is empty, too long or has no letter or digit.",
           "nameTaken": "Another dictionary added by hand has this name. Choose another name.",
           "tooLarge": "The files are too large to add.",
-          "insufficientSpace": "There is not enough space on the e-reader.",
+          "insufficientSpace": "There is not enough space for this dictionary.",
           "unreadable": "The dictionary cannot be read. Check that the files are complete and match.",
-          "storage": "The files could not be written to the e-reader.",
-          "unspecified": "The e-reader could not add the dictionary."
+          "storage": "Cadmus could not write the files.",
+          "unspecified": "Cadmus could not add the dictionary."
         }
       },
       "lookup": {
         "tab": "Look up",
         "emptyTitle": "No dictionaries installed",
-        "emptyDescription": "Install a dictionary on the e-reader to look words up here.",
+        "emptyDescription": "Install a dictionary to look words up here.",
         "browseAvailable": "Browse available dictionaries",
         "searchLabel": "Search dictionaries",
         "searchPlaceholder": "Search a word",
@@ -726,6 +774,126 @@
         "previewError": "Could not look that word up.",
         "lookupErrorTitle": "Could not look that word up.",
         "tryAgain": "Try again"
+      },
+      "purchases": {
+        "loading": "Loading",
+        "starting": "Creating your code…",
+        "codeLabel": "reader.dict code",
+        "kinds": {
+          "monolingual": "Monolingual",
+          "bilingual": "Bilingual",
+          "universal": "Universal",
+          "unknown": "Unknown"
+        },
+        "purchase": {
+          "title": "Buy {name}",
+          "description": "You pay on the reader.dict website. Nothing is charged before that.",
+          "typeLabel": "Type",
+          "priceLabel": "Price",
+          "continue": "Continue to payment",
+          "waitingTitle": "Pay for {name}",
+          "checkCode": "Open the payment page and check that it shows the same code. reader.dict may ask you to name this device.",
+          "openPayment": "Open payment page",
+          "unsafeLink": "The payment page address is not safe, so it cannot be opened.",
+          "waiting": "Waiting for your payment. The code works until {time}. You can close this page: Cadmus keeps checking while Companion is on.",
+          "paidTitle": "{name} is yours",
+          "paidDescription": "Payment received. Install it now, or later from your purchased dictionaries.",
+          "expiredTitle": "This code has expired",
+          "expiredDescription": "{name} was not paid in time, and you were not charged.",
+          "newCode": "Get a new code"
+        },
+        "version": {
+          "legend": "Which version?",
+          "without": "Without etymologies",
+          "withoutDefault": "Default",
+          "withoutSize": "{size} download · default",
+          "with": "With etymologies",
+          "withSize": "{size} download, with the origin of words",
+          "withUnknown": "Larger download, with the origin of words",
+          "later": "Later"
+        },
+        "restore": {
+          "title": "Restore a purchase",
+          "description": "For dictionaries bought on the reader.dict website or on another device.",
+          "step1": "Open the link in your purchase email from reader.dict.",
+          "step2": "Choose “Add to a device”.",
+          "step3": "Type this code. reader.dict may ask you to name this device.",
+          "waiting": "Waiting for you to enter the code. It works until {time}. If this installation of Cadmus already has everything from the order, nothing changes here and you can close this window.",
+          "starting": "Starting the restore…",
+          "foundTitle": "Purchase restored",
+          "foundDescription": "These dictionaries are ready to install:",
+          "installedDescription": "These dictionaries are installed and get updates again:",
+          "showPurchased": "Show purchased",
+          "expiredTitle": "This code has expired",
+          "expiredDescription": "No new dictionaries were added with it.",
+          "rejectedDescription": "Try again to get a code with a new license.",
+          "connectionDescription": "Check that Companion is still on and try again.",
+          "newCode": "Get a new code",
+          "nothingTitle": "Nothing to restore",
+          "nothingDescription": "reader.dict has no other dictionaries for this installation of Cadmus."
+        },
+        "failures": {
+          "noKey": {
+            "title": "Buying is not available",
+            "description": "Cadmus cannot store the license safely, so buying is turned off. Nothing was charged. Restart Cadmus and try again."
+          },
+          "unreachable": {
+            "title": "reader.dict could not be reached",
+            "description": "Nothing was charged. Check that Cadmus is connected to Wi-Fi and try again."
+          },
+          "connection": {
+            "title": "Cadmus could not be reached",
+            "description": "Nothing was charged. Check that Companion is still on and try again."
+          },
+          "service": {
+            "title": "reader.dict could not do this now",
+            "description": "Nothing was charged. Try again later."
+          },
+          "tooMany": {
+            "title": "Wait a moment",
+            "description": "reader.dict received too many requests. Wait a moment and try again."
+          },
+          "rejected": {
+            "title": "reader.dict no longer recognizes this installation of Cadmus",
+            "description": "Restore your earlier purchases first. If you have none, try again to continue with a new license."
+          },
+          "other": {
+            "title": "Cadmus could not do that",
+            "description": "Nothing was charged. Try again."
+          }
+        },
+        "pending": {
+          "title": "In progress",
+          "waiting": "Waiting for your payment · code {code}",
+          "showPayment": "Show payment",
+          "restoreTitle": "Restore a purchase",
+          "restoreCode": "Waiting for you to enter code {code}",
+          "showCode": "Show code"
+        },
+        "removeDialog": {
+          "title": "Remove {name} from the list?",
+          "description": "This only removes the entry in Cadmus. Your purchase at reader.dict and an installed copy stay.",
+          "action": "Remove",
+          "failureTitle": "The entry could not be removed",
+          "failureDescription": "Check that Companion is still on in Cadmus and try again."
+        },
+        "rejectedBanner": {
+          "title": "reader.dict no longer recognizes this installation of Cadmus",
+          "description": "Installed dictionaries keep working. Restore your purchases to get updates again. If you do not know why this happened, or restoring does not work, <support>contact reader.dict support</support> with your order number.",
+          "needsRestore": {
+            "title": "Some purchases still need restoring",
+            "description": "Restore each order with the link in its purchase email. If that does not work, <support>contact reader.dict support</support> with your order number."
+          },
+          "action": "Restore purchases"
+        },
+        "announce": {
+          "purchaseWaiting": "reader.dict code {code}. Waiting for your payment. The code works until {time}.",
+          "purchasePaid": "{name} is yours. Choose a version to install.",
+          "purchaseExpired": "This code has expired. {name} was not paid in time, and you were not charged.",
+          "restoreWaiting": "reader.dict code {code}. Waiting for you to enter the code. It works until {time}.",
+          "restoreFound": "Purchase restored: {names}.",
+          "restoreExpired": "This code has expired. No new dictionaries were added with it."
+        }
       }
     }
   },

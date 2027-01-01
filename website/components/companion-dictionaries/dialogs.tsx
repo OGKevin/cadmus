@@ -18,9 +18,11 @@ import {
   availableName,
   formatBytes,
   formatCount,
+  formatDataVersion,
   formatDate,
   installedName,
 } from "@/lib/companion-dictionaries";
+import { dictionaryPageUrl } from "@/lib/companion-reader-dict";
 import { ScrollArea } from "@/components/scroll-area";
 
 /** Centred on phone and desktop; the Companion page root owns the stacking. */
@@ -164,6 +166,7 @@ export function EtymologyDialog({
 type DetailsBodyProps = {
   installed?: InstalledDictionary;
   entry?: AvailableDictionary;
+  activePurchasedIds: ReadonlySet<string>;
   busy: boolean;
   error: string | null;
   onOpenChange: (open: boolean) => void;
@@ -173,6 +176,7 @@ type DetailsBodyProps = {
 function DetailsBody({
   installed,
   entry,
+  activePurchasedIds,
   busy,
   error,
   onOpenChange,
@@ -183,16 +187,24 @@ function DetailsBody({
   const locale = useLocale();
 
   const name = installed
-    ? installedName(installed, locale)
+    ? installedName(installed, locale, common("universal"))
     : entry
-      ? availableName(entry, locale)
+      ? availableName(entry, locale, common("universal"))
       : "";
   const source = installed?.source ?? entry?.source ?? "unspecified";
   const licence = entry?.licence || "";
+  const paid = source === "readerDictPaid";
   const canDownloadAgain = Boolean(
-    installed && (entry?.offersEtymologies || installed.etymologies),
+    installed &&
+      (entry?.offersEtymologies || installed.etymologies) &&
+      (!paid || activePurchasedIds.has(installed.id)),
   );
-  const version = installed?.version || entry?.version || "";
+  const wiktionaryData = installed
+    ? formatDataVersion(installed.version, locale)
+    : entry
+      ? formatDate(entry.released, locale) ||
+        formatDataVersion(entry.version, locale)
+      : "";
   const size =
     installed && installed.sizeBytes > 0
       ? formatBytes(installed.sizeBytes)
@@ -215,11 +227,12 @@ function DetailsBody({
         <dd className="min-w-0 break-words whitespace-pre-line">
           {licence || common("unknown")}
         </dd>
-        <dt className="text-kumo-subtle">{t("version")}</dt>
+        <dt className="text-kumo-subtle">{common("wiktionaryData")}</dt>
         <dd className="min-w-0 break-words">
-          {version || common("unknown")}
-          {installed?.availableVersion
-            ? ` → ${installed.availableVersion}`
+          {wiktionaryData || common("unknown")}
+          {installed?.availableVersion &&
+          installed.availableVersion !== installed.version
+            ? ` → ${formatDataVersion(installed.availableVersion, locale)}`
             : ""}
         </dd>
         <dt className="text-kumo-subtle">{t("headwords")}</dt>
@@ -230,15 +243,18 @@ function DetailsBody({
         </dd>
         {installed ? (
           <>
-            <dt className="text-kumo-subtle">{t("sizeOnEReader")}</dt>
+            <dt className="text-kumo-subtle">{t("installedSize")}</dt>
             <dd className="min-w-0 break-words">{size}</dd>
           </>
         ) : null}
-        {entry?.released ? (
+        {installed?.fileDate ? (
           <>
-            <dt className="text-kumo-subtle">{t("released")}</dt>
+            <dt className="text-kumo-subtle">{t("fileUpdated")}</dt>
             <dd className="min-w-0 break-words">
-              {formatDate(entry.released, locale)}
+              {formatDate(installed.fileDate, locale)}
+              {installed.availableFileDate
+                ? ` → ${formatDate(installed.availableFileDate, locale)}`
+                : ""}
             </dd>
           </>
         ) : null}
@@ -247,12 +263,12 @@ function DetailsBody({
           {entry?.website ? (
             <Link
               className="inline-flex items-center gap-1"
-              href={entry.website}
+              href={dictionaryPageUrl(entry, locale)}
               rel="noreferrer"
               target="_blank"
               variant="inline"
             >
-              {t("visitWebsite")}
+              {t("openDictionaryPage")}
               <ArrowSquareOutIcon aria-hidden size={14} />
             </Link>
           ) : (
@@ -294,6 +310,7 @@ export function DetailsDialog({
   open,
   installed,
   entry,
+  activePurchasedIds,
   busy,
   error,
   onOpenChange,
@@ -303,6 +320,7 @@ export function DetailsDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <DictionaryDialog>
         <DetailsBody
+          activePurchasedIds={activePurchasedIds}
           busy={busy}
           entry={entry}
           error={error}
@@ -318,6 +336,7 @@ export function DetailsDialog({
 export function DeleteDialog({
   open,
   dictionary,
+  activePurchasedIds,
   busy,
   error,
   onOpenChange,
@@ -325,6 +344,7 @@ export function DeleteDialog({
 }: {
   open: boolean;
   dictionary?: InstalledDictionary;
+  activePurchasedIds: ReadonlySet<string>;
   busy: boolean;
   error: string | null;
   onOpenChange: (open: boolean) => void;
@@ -333,8 +353,14 @@ export function DeleteDialog({
   const t = useTranslations("companion.dictionaries.deleteDialog");
   const common = useTranslations("companion.dictionaries");
   const locale = useLocale();
-  const name = dictionary ? installedName(dictionary, locale) : "";
+  const name = dictionary
+    ? installedName(dictionary, locale, common("universal"))
+    : "";
   const manual = dictionary?.source === "manual";
+  const unavailablePaid = Boolean(
+    dictionary?.source === "readerDictPaid" &&
+      !activePurchasedIds.has(dictionary.id),
+  );
 
   return (
     <Dialog.Root open={open} role="alertdialog" onOpenChange={onOpenChange}>
@@ -345,7 +371,9 @@ export function DeleteDialog({
         <Dialog.Description className="text-sm text-kumo-subtle">
           {manual
             ? t("manualDescription", { name })
-            : t("description", { name })}
+            : unavailablePaid
+              ? t("unavailableDescription")
+              : t("description", { name })}
         </Dialog.Description>
         {manual ? (
           <div className="flex items-start gap-2 rounded-lg bg-kumo-warning-tint p-3 text-sm text-kumo-warning">
