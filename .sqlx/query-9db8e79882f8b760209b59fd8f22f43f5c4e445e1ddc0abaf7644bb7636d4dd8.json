@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_index_meta (fingerprint, total_lines, indexed_lines, completed)\n                   VALUES (?, ?, 0, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9db8e79882f8b760209b59fd8f22f43f5c4e445e1ddc0abaf7644bb7636d4dd8"
+}

@@ -143,7 +143,7 @@ msgid "Dictionaries"
 msgstr ""
 
 #: docs/src/companion.md
-msgid "Open **Dictionaries** in Companion to install, update and delete the dictionaries on your e-reader. See [Dictionaries](companion/dictionaries.md) for how it works."
+msgid "Open **Dictionaries** in Companion to install, update and delete the dictionaries on your e-reader. Use the **Look up** tab there to look words up from the browser. See [Dictionaries](companion/dictionaries.md) for how it works."
 msgstr ""
 
 #: docs/src/companion.md

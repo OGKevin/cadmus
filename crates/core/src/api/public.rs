@@ -97,6 +97,8 @@ pub(super) struct Running {
     pub(super) watches: Arc<Semaphore>,
     /// Owns the Dictionaries install queue for this listener session.
     pub(super) dictionaries_session: super::dictionaries::DictionariesSession,
+    /// Owns the running dictionary upload for this listener session.
+    pub(super) dictionary_uploads_session: super::dictionary_uploads::UploadSession,
 }
 
 impl Running {
@@ -369,16 +371,31 @@ async fn complete_start(
     let dictionaries_dir = context
         .device
         .data_path(crate::context::DICTIONARIES_DIRNAME);
+    let dictionary_lookup =
+        super::dictionary_lookup::DictionaryLookupRpc::new(context.dictionaries.clone());
+    let languages =
+        super::DictionaryLanguages::new(tx.clone(), hub.clone(), std::sync::Arc::clone(&inhibitor));
     let (dictionaries, dictionaries_session) = super::dictionaries::DictionariesRpc::new(
         &context.database,
         context.dictionary_pool(),
-        dictionaries_dir,
+        dictionaries_dir.clone(),
         hub.clone(),
+        Some(languages.clone()),
     )
     .map_err(|error| StartError::Dictionaries(error.to_string()))?;
+    let (dictionary_uploads, dictionary_uploads_session) =
+        super::dictionary_uploads::UploadRpc::new(dictionaries_dir, hub.clone(), Some(languages));
     let (goodbye, goodbye_rx) = watch::channel(None);
     let watches = Arc::new(Semaphore::new(super::status::MAX_WATCHES));
-    let register_rpcs = register(logs, ota, dictionaries, goodbye_rx, Arc::clone(&watches));
+    let register_rpcs = register(
+        logs,
+        ota,
+        dictionaries,
+        dictionary_lookup,
+        dictionary_uploads,
+        goodbye_rx,
+        Arc::clone(&watches),
+    );
     let job = Job::spawn(move |cancel| async move {
         serve::listen(
             cancel,
@@ -409,6 +426,7 @@ async fn complete_start(
         goodbye,
         watches,
         dictionaries_session,
+        dictionary_uploads_session,
     });
     tracing::info!(
         port = local_addr.port(),
@@ -476,6 +494,7 @@ pub(super) async fn stop(session: &mut ApiSession, reason: GoodbyeReason) {
             goodbye,
             watches,
             dictionaries_session,
+            dictionary_uploads_session,
             ..
         } = running;
         goodbye.send_replace(Some(reason));
@@ -487,6 +506,7 @@ pub(super) async fn stop(session: &mut ApiSession, reason: GoodbyeReason) {
         job.cancel();
         let _ = job.join(JOIN_TIMEOUT).await;
         drop(dictionaries_session);
+        dictionary_uploads_session.stop().await;
         drop(mdns);
         drop(lease);
     }
@@ -510,11 +530,14 @@ fn site_root(context: &AppContext) -> std::path::PathBuf {
 
 /// Adds the Companion RPCs to the shared router: Settings and FileOps, which
 /// only the public listener serves, and the Companion-only `Logs`, `Ota`,
-/// `Dictionaries`, and `Status` services.
+/// `Dictionaries`, `DictionaryLookup`, `DictionaryUploads`, and `Status`
+/// services.
 fn register(
     logs: super::logs::LogSources,
     ota: super::ota::OtaRpc,
     dictionaries: super::dictionaries::DictionariesRpc,
+    dictionary_lookup: super::dictionary_lookup::DictionaryLookupRpc,
+    dictionary_uploads: super::dictionary_uploads::UploadRpc,
     goodbye: watch::Receiver<Option<GoodbyeReason>>,
     watches: Arc<Semaphore>,
 ) -> serve::Register {
@@ -526,7 +549,15 @@ fn register(
             goodbye,
             watches,
         });
-        super::public_rpc::register(router, logs, ota, dictionaries, status)
+        super::public_rpc::register(
+            router,
+            logs,
+            ota,
+            dictionaries,
+            dictionary_lookup,
+            dictionary_uploads,
+            status,
+        )
     })
 }
 

@@ -39,7 +39,31 @@ msgid "Choose **Dictionaries** from the Companion page or menu."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "The page has two tabs: **Installed** and **Available**. Each tab shows how many dictionaries it holds."
+msgid "The page has three tabs: **Look up**, **Installed** and **Available**. The **Installed** and **Available** tabs show how many dictionaries they hold."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Look Up Words"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "The **Look up** tab searches the dictionaries installed on your e-reader. Type a word and choose **Look up**, or choose a suggestion as you type. To search only one dictionary, choose it beside the search field."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Results are grouped by dictionary. On a wide screen, the dictionaries are listed beside the results with how many matches each has. On a narrow screen, the results are stacked by dictionary and can be collapsed. When no dictionary has an entry for the word, the tab offers similar spellings if there are any."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Rest the pointer on a word in a definition to preview it, or tap the word on a phone. With a keyboard, tab into the definition, move between words with the arrow keys, and press Enter to open the preview. Press Enter again to open the full entry, and Escape to close the preview. Use the back and forward arrows above the results to move through the words you have opened. A new search starts a new trail."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "While a dictionary is still being indexed, its results may be incomplete and the tab says so."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "![Looking up a word in the Look up tab with a preview open](../screenshots/companion-dictionaries-look-up.png)"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
@@ -159,15 +183,55 @@ msgid "**Details** on a dictionary shows its source, website, version, number of
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Dictionaries You Add Yourself"
+msgid "Adding Your Own Dictionary"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "You can add a dictionary you already have. Copy its `.index` file and its `.dict` or `.dict.dz` file into a folder of their own inside the dictionaries folder on your e-reader, outside the `reader-dict/` folder. The two files must share the same name, such as `my-dictionary.index` and `my-dictionary.dict.dz`."
+msgid "You can add a dictionary you already have from the **Dictionaries** page in Companion."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Restart Cadmus. The dictionary then appears in the **Installed** tab as **Added manually**. Cadmus can delete it, but it cannot update it or download it again."
+msgid "Choose **Add your own dictionary**."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Choose or drop the files. You can add:"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "one `.zip` file holding one dictionary, or"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "one `.dict` or `.dict.dz` file with its `.index` file."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Cadmus suggests a name from the file name. Change it if you like, and choose the language of the words if you know it. With no language, the dictionary is searched for every book."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Choose **Upload**."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "File types are checked without regard to upper or lower case. Only `.zip`, `.dict`, `.dict.dz` and `.index` files are accepted. Other files are named and refused, and a `.dict` or `.dict.dz` file needs its matching `.index` file. You can choose the two files one after the other and remove either before starting."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "![Adding your own dictionary](../screenshots/companion-dictionaries-upload.png)"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "The page shows the progress in bytes and percent. Keep the page open until the upload finishes. Choose **Cancel upload** to stop it; nothing is added. If the files cannot be read or the e-reader does not have enough space, Cadmus says so and adds nothing."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "When the upload finishes, the dictionary appears in the **Installed** tab as **Added manually**, and Cadmus starts indexing it. Cadmus can delete it, but it cannot update it or download it again."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Alternatively, copy the files by USB: put its `.index` file and its `.dict` or `.dict.dz` file into a folder of their own inside the `dictionaries/` folder on your e-reader, outside `reader-dict/`. The two files must have the same name, such as `my-dictionary.index` and `my-dictionary.dict.dz`, then restart Cadmus."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md

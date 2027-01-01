@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO dictionary_index_file (index_path, dict_id, mtime, size) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "9d63cb448b965275b15692ba07f09b4ec55a7ec803912cf1a78c23ea1f56ab6e"
+}

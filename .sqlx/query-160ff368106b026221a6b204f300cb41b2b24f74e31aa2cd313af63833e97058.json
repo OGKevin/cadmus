@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_index_entry (dict_id, word, offset, size, original) VALUES (?, ?, 0, 0, NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "160ff368106b026221a6b204f300cb41b2b24f74e31aa2cd313af63833e97058"
+}

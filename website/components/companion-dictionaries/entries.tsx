@@ -35,7 +35,7 @@ import {
 } from "@/lib/companion-dictionaries";
 
 export type Layout = "table" | "cards";
-export type Tab = "installed" | "available";
+export type Tab = "lookup" | "installed" | "available";
 
 const PAGE_SIZE = 20;
 
@@ -57,6 +57,10 @@ export function DictionariesTabs({
       listClassName="px-1 pt-1"
       onValueChange={(next) => onChange(next as Tab)}
       tabs={[
+        {
+          value: "lookup",
+          label: t("lookup.tab"),
+        },
         {
           value: "installed",
           label: t("installedTab", { count: installedCount }),

@@ -6,8 +6,14 @@
 use levenshtein::levenshtein;
 use sqlx::SqlitePool;
 
-use super::Metadata;
-use super::indexing::{Entry, IndexReader};
+use super::indexing::Entry;
+
+/// One stored word paired with the spelling to show for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Suggestion {
+    pub(crate) word: String,
+    pub(crate) spelling: String,
+}
 
 /// Exclusive upper bound for `word >= prefix` in SQLite `TEXT` order.
 fn prefix_upper_bound(prefix: &str) -> Option<String> {
@@ -36,6 +42,57 @@ impl DbIndexReader {
         Self {
             pool: pool.clone(),
             dict_id,
+        }
+    }
+
+    /// Suggests words in one dictionary that start with `prefix`.
+    ///
+    /// The prefix is compared against the normalised `word` column with a
+    /// half-open range, so `%` and `_` are literal characters. Words are
+    /// returned in index order, closest to the prefix first, and metadata
+    /// headwords that start with `00-database-` or `00database` are skipped.
+    /// The original spelling is returned when stored. A prefix with no upper
+    /// range bound returns no suggestions.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(prefix = %prefix, limit)))]
+    pub(crate) async fn suggest(
+        &self,
+        dict_id: i64,
+        prefix: &str,
+        limit: usize,
+    ) -> Vec<Suggestion> {
+        let Some(upper) = prefix_upper_bound(prefix) else {
+            return Vec::new();
+        };
+        let limit = limit as i64;
+        match sqlx::query!(
+            r#"SELECT word AS "word!: String",
+                      MAX(COALESCE(original, word)) AS "spelling!: String"
+               FROM dictionary_index_entry
+               WHERE dict_id = ? AND word >= ? AND word < ?
+                 AND word NOT LIKE '00-database-%'
+                 AND word NOT LIKE '00database%'
+               GROUP BY word
+               ORDER BY word
+               LIMIT ?"#,
+            dict_id,
+            prefix,
+            upper,
+            limit,
+        )
+        .fetch_all(&self.pool)
+        .await
+        {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|row| Suggestion {
+                    word: row.word,
+                    spelling: row.spelling,
+                })
+                .collect(),
+            Err(error) => {
+                tracing::error!(error = %error, dict_id, "dictionary suggestion query failed");
+                Vec::new()
+            }
         }
     }
 
@@ -274,22 +331,11 @@ impl DbIndexReader {
             }
         }
     }
-}
 
-#[async_trait::async_trait]
-impl IndexReader for DbIndexReader {
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _metadata), fields(headword = %headword, fuzzy)))]
-    async fn load_and_find(
-        &mut self,
-        headword: &str,
-        fuzzy: bool,
-        _metadata: &Metadata,
-    ) -> Vec<Entry> {
-        self.find(headword, fuzzy).await
-    }
-
+    /// Finds the entries for `headword`, or with `fuzzy` those that share its
+    /// first three characters and differ by at most one character.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(headword = %headword, fuzzy)))]
-    async fn find(&self, headword: &str, fuzzy: bool) -> Vec<Entry> {
+    pub async fn find(&self, headword: &str, fuzzy: bool) -> Vec<Entry> {
         if fuzzy {
             self.query_fuzzy(headword).await
         } else {
@@ -310,9 +356,8 @@ mod tests {
 
     async fn insert_meta(pool: &SqlitePool, dict_id: i64, fp: &str) {
         sqlx::query!(
-                "INSERT OR IGNORE INTO dictionary_index_meta (dict_id, fingerprint, dict_path, total_lines, indexed_lines, completed) VALUES (?, ?, ?, 0, 0, 1)",
+                "INSERT OR IGNORE INTO dictionary_index_meta (dict_id, fingerprint, total_lines, indexed_lines, completed) VALUES (?, ?, 0, 0, 1)",
                 dict_id,
-                fp,
                 fp,
             )
             .execute(pool)
@@ -467,21 +512,6 @@ mod tests {
         let reader = DbIndexReader::new(db.pool(), None);
         let results = reader.find("hello", true).await;
         assert_eq!(results.len(), 2);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn test_load_and_find_delegates_to_find() {
-        let db = setup_db().await;
-        insert_entry(db.pool(), DICT_ID_1, "fp1", "hello", 0, 10, None).await;
-
-        let mut reader = DbIndexReader::new(db.pool(), Some(DICT_ID_1));
-        let metadata = Metadata {
-            all_chars: true,
-            case_sensitive: false,
-        };
-        let results = reader.load_and_find("hello", false, &metadata).await;
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].headword, "hello");
     }
 
     #[tokio::test(flavor = "multi_thread")]

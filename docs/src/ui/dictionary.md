@@ -1,7 +1,9 @@
 # Dictionary
 
 Look up word definitions while you read. Dictionaries are stored on your device
-and work without an internet connection once downloaded.
+and work without an internet connection once downloaded. To look words up in a
+browser, use the **Look up** tab on the
+[Dictionaries](../companion/dictionaries.md) page in Companion.
 
 > [!IMPORTANT]
 > Download a dictionary first — see

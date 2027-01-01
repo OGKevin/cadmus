@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines, indexed_lines, completed) VALUES (?, ?, 1, 1, 1) RETURNING dict_id",
+  "query": "INSERT INTO dictionary_index_meta\n                   (fingerprint, total_lines, indexed_lines, completed)\n               VALUES (?, ?, ?, ?)\n               RETURNING dict_id",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,11 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 4
     },
     "nullable": [
       false
     ]
   },
-  "hash": "634f6ad64d8d8a6a812501db030e4fcf0679719e509f903daaba6d85b6c2886c"
+  "hash": "a3ac54d6b9bc190cc1a6831ca016fa8dd2070246a3eab5821e015751f885e2c6"
 }

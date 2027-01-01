@@ -67,6 +67,12 @@ impl XhtmlDocument {
         self.base.pages.clear();
     }
 
+    /// Loads the fonts below `root_dir` instead of the install folder.
+    #[cfg(test)]
+    pub(crate) fn load_fonts_from(&mut self, root_dir: PathBuf) {
+        self.base.engine.load_fonts_from(root_dir);
+    }
+
     /// Overrides the user stylesheet path. Clears the page cache.
     pub fn set_user_stylesheet<P: AsRef<Path>>(&mut self, path: P) {
         self.base.user_stylesheet = path.as_ref().to_path_buf();

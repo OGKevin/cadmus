@@ -10,18 +10,36 @@ pub struct Entry {
     pub original: Option<String>,
 }
 
-/// Database-backed and other dictionary index sources implement this trait.
+/// Decodes a number from a `.index` file, where offsets and sizes are written
+/// in base 64 with the most significant digit first.
 ///
-/// Lookups are async so callers on the runtime never need `block_on` for SQL.
-#[async_trait::async_trait]
-pub trait IndexReader {
-    async fn load_and_find(
-        &mut self,
-        headword: &str,
-        fuzzy: bool,
-        metadata: &Metadata,
-    ) -> Vec<Entry>;
-    async fn find(&self, headword: &str, fuzzy: bool) -> Vec<Entry>;
+/// | Characters | Values |
+/// |------------|--------|
+/// | `A`–`Z`    | 0–25   |
+/// | `a`–`z`    | 26–51  |
+/// | `0`–`9`    | 52–61  |
+/// | `+`        | 62     |
+/// | `/`        | 63     |
+///
+/// Returns `None` if `text` is empty, has another character, or does not fit
+/// in a `u64`.
+pub(crate) fn decode_number(text: &str) -> Option<u64> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut value = 0u64;
+    for byte in text.bytes() {
+        let digit = match byte {
+            b'A'..=b'Z' => u64::from(byte - b'A'),
+            b'a'..=b'z' => u64::from(byte - b'a') + 26,
+            b'0'..=b'9' => u64::from(byte - b'0') + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        value = value.checked_mul(64)?.checked_add(digit)?;
+    }
+    Some(value)
 }
 
 /// Applies case and character normalization to a headword.

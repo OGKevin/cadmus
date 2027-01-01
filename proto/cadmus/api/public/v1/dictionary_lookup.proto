@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+// Looks words up in the dictionaries on the e-reader.
+//
+// Dictionary IDs are the ones of `Dictionaries`. Lookups never use the network
+// and do not change what the e-reader shows.
+service DictionaryLookup {
+  // The entries for a word, per dictionary. A dictionary that cannot be read
+  // is reported and does not fail the call. Fails with `not_found` for an
+  // unknown dictionary and `invalid_argument` for an empty or overlong word.
+  rpc LookUp(LookUpRequest) returns (LookUpResponse);
+  // Up to eight words that start with the given text, for suggestions while
+  // typing. Fails like `LookUp`.
+  rpc Suggest(SuggestRequest) returns (SuggestResponse);
+}
+
+message LookUpRequest {
+  // At most 256 bytes.
+  string word = 1;
+  // Empty for every dictionary.
+  string dictionary = 2;
+}
+
+message LookUpResponse {
+  // Every dictionary that was searched, also those without an entry.
+  repeated DictionaryMatches dictionaries = 1;
+  // Similar spellings that have an entry. Only filled when no dictionary has
+  // one for the word.
+  repeated string similar = 2;
+}
+
+message DictionaryMatches {
+  // ID of the dictionary.
+  string dictionary = 1;
+  repeated DictionaryEntry entries = 2;
+  LookupProblem problem = 3;
+  // Entries were left out because the answer would be too large. Looking the
+  // word up in this dictionary alone can return them.
+  bool truncated = 4;
+}
+
+enum LookupProblem {
+  LOOKUP_PROBLEM_UNSPECIFIED = 0;
+  // Not every word is indexed yet, so entries can be missing.
+  LOOKUP_PROBLEM_INDEXING = 1;
+  // Its files cannot be read.
+  LOOKUP_PROBLEM_UNREADABLE = 2;
+}
+
+message DictionaryEntry {
+  string headword = 1;
+  // As it is in the dictionary file: HTML, or text without markup. Untrusted.
+  string body = 2;
+}
+
+message SuggestRequest {
+  // At most 256 bytes.
+  string prefix = 1;
+  // Empty for every dictionary.
+  string dictionary = 2;
+}
+
+message SuggestResponse {
+  repeated string words = 1;
+}

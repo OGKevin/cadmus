@@ -27,6 +27,64 @@ sequenceDiagram
     Svc-->>Page: phase, downloaded bytes, installed list
 ```
 
+## Uploads
+
+The `cadmus.api.public.v1.DictionaryUploads` service adds a dictionary from
+files in the browser. It is registered on the Companion listener only and needs
+the PIN. The RPCs and messages are defined in
+[`dictionary_uploads.proto`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/public/v1/dictionary_uploads.proto).
+
+```mermaid
+sequenceDiagram
+    participant Page as Companion page
+    participant Svc as DictionaryUploads RPC
+    participant Disk as Staging folder
+    participant MainLoop as Main loop
+    participant Hub as Hub
+    Page->>Svc: Start(name, language, files)
+    Svc->>Disk: create hidden .upload folder
+    Svc-->>Page: upload id, max_part_bytes
+    loop every part
+        Page->>Svc: SendPart(id, file, offset, data)
+        Svc->>Disk: append bytes
+        Svc-->>Page: ok
+    end
+    Page->>Svc: Finish(id)
+    Svc->>Disk: check signatures, parse index, read first and last entry
+    Svc->>Disk: rename validated folder to manual/<slug>/
+    Svc->>MainLoop: store language in settings.dictionary.languages
+    Svc->>Hub: ReindexDictionaries, ReloadDictionaries
+    Svc-->>Page: dictionary id, or refusal
+```
+
+Client file names are never used as paths. Files are staged in a hidden folder
+and publishing is one rename, so a crash never leaves a half dictionary.
+
+## Looking words up
+
+The `cadmus.api.public.v1.DictionaryLookup` service backs the Look up tab in
+Companion. It is registered on the Companion listener only and needs the PIN;
+the loopback listener does not route it (see [API](../api.md)). The RPCs and
+messages are defined in
+[`dictionary_lookup.proto`](https://github.com/OGKevin/cadmus/blob/master/proto/cadmus/api/public/v1/dictionary_lookup.proto).
+
+Only the indexing task searches the `dictionaries/` folder. The e-reader and
+Companion share one set of open dictionaries in a
+<a href="/api/cadmus_core/dictionary/loaded/struct.SharedDictionaries.html">`SharedDictionaries`</a>
+handle and one
+<a href="/api/cadmus_core/dictionary/loaded/struct.LoadedDictionaries.html#method.look_up">`LoadedDictionaries::look_up`</a>.
+Replacing the set is one step, so a running lookup keeps the set it started
+with.
+
+### Rendering rules
+
+Dictionary bodies are untrusted. The Companion page parses a body with
+`DOMParser`, which runs no script and loads nothing, then rebuilds it as React
+elements from a fixed element list without copying attributes. No HTML, event
+handler, remote image or `javascript:` link gets through. The element list and
+special cases are documented on the tree builder in
+`website/components/companion-dictionaries/lookup/tree.ts`.
+
 ## Adding a Dictionary source
 
 Each source is one file in `crates/core/src/dictionary/source/`, holding a

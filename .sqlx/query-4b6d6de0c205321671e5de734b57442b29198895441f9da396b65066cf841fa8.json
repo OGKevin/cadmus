@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT word AS \"word!: String\",\n                      MAX(COALESCE(original, word)) AS \"spelling!: String\"\n               FROM dictionary_index_entry\n               WHERE dict_id = ? AND word >= ? AND word < ?\n                 AND word NOT LIKE '00-database-%'\n                 AND word NOT LIKE '00database%'\n               GROUP BY word\n               ORDER BY word\n               LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "word!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_entry",
+            "name": "word"
+          }
+        }
+      },
+      {
+        "name": "spelling!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "4b6d6de0c205321671e5de734b57442b29198895441f9da396b65066cf841fa8"
+}

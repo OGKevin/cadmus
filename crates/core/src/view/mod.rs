@@ -772,19 +772,17 @@ pub enum Event {
     },
     /// Requests a background dictionary index scan.
     ///
-    /// Emitted when the settings editor closes after dictionaries were installed
-    /// or deleted. The [`TaskManager`](crate::task::TaskManager) intercepts this
+    /// Emitted after a dictionary was installed, uploaded or deleted, and when
+    /// the user asks to reload the dictionaries. The [`TaskManager`](crate::task::TaskManager) intercepts this
     /// event and starts a [`DictionaryIndexTask`](crate::task::dictionary_index::DictionaryIndexTask)
     /// if one is not already running.
     ReindexDictionaries,
-    /// Requests that the app rebuild the in-memory dictionary map.
+    /// Requests that the app load the dictionaries again from the database.
     ///
     /// Emitted by [`DictionaryIndexTask`](crate::task::dictionary_index::DictionaryIndexTask)
-    /// after inserting a new `dictionary_index_meta` row (so the dictionary
-    /// becomes resolvable) and after deleting stale entries (so removed
-    /// dictionaries are no longer visible). The app main loop calls
-    /// [`Context::load_dictionaries`](crate::context::Context::load_dictionaries),
-    /// which reads the word index stored on the context.
+    /// when the files it recorded changed, and when it starts or finishes
+    /// indexing one of them. The app main loop calls
+    /// [`Context::load_dictionaries`](crate::context::Context::load_dictionaries).
     ReloadDictionaries,
 }
 

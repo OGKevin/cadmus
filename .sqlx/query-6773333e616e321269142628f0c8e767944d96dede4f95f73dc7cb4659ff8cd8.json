@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT meta.total_lines, meta.indexed_lines, meta.completed,\n                      file.mtime, file.size\n                   FROM dictionary_index_file AS file\n                   JOIN dictionary_index_meta AS meta ON meta.dict_id = file.dict_id\n                   WHERE file.index_path = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "total_lines",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "total_lines"
+          }
+        }
+      },
+      {
+        "name": "indexed_lines",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "indexed_lines"
+          }
+        }
+      },
+      {
+        "name": "completed",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "completed"
+          }
+        }
+      },
+      {
+        "name": "mtime",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_file",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "6773333e616e321269142628f0c8e767944d96dede4f95f73dc7cb4659ff8cd8"
+}

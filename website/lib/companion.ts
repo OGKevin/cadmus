@@ -900,7 +900,8 @@ async function withPin<T>(
   }
 }
 
-async function postJson(
+/** Calls a unary RPC with the PIN and returns its JSON answer. */
+export async function postJson(
   token: string,
   url: string,
   body: unknown,
@@ -2113,14 +2114,17 @@ function dictError(
   );
 }
 
-function dictRecord(value: unknown, path: string): Record<string, unknown> {
+export function dictRecord(
+  value: unknown,
+  path: string,
+): Record<string, unknown> {
   if (!isRecord(value)) {
     throw new Error(`Companion dictionaries response ${path} is not an object`);
   }
   return value;
 }
 
-function dictString(
+export function dictString(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -2131,7 +2135,7 @@ function dictString(
   return value;
 }
 
-function dictBool(
+export function dictBool(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -2144,7 +2148,7 @@ function dictBool(
   return value;
 }
 
-function dictUint64(
+export function dictUint64(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -2163,7 +2167,7 @@ function dictUint64(
   return parsed;
 }
 
-function dictList<T>(
+export function dictList<T>(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -2175,7 +2179,7 @@ function dictList<T>(
   return value.map((entry: unknown) => item(entry));
 }
 
-function dictMessage(
+export function dictMessage(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -2190,7 +2194,7 @@ function dictMessage(
  * Enums are forward compatible: an unknown value means the page cannot act on
  * it, so it reads as unspecified instead of failing the whole response.
  */
-function dictEnum<T extends string>(
+export function dictEnum<T extends string>(
   record: Record<string, unknown>,
   key: string,
   path: string,

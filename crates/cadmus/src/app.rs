@@ -1222,7 +1222,8 @@ pub async fn run() -> Result<(), Error> {
                 handle_event(view.as_mut(), &evt, &tx, &mut bus, &mut rq, &mut context).await;
             }
             Event::Select(EntryId::ReloadDictionaries) => {
-                context.load_dictionaries().await;
+                tx.send(Event::ReindexDictionaries.into()).ok();
+                tx.send(Event::ReloadDictionaries.into()).ok();
                 handle_event(view.as_mut(), &evt, &tx, &mut bus, &mut rq, &mut context).await;
             }
             Event::ReloadDictionaries => {

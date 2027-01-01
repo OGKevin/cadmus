@@ -2,12 +2,11 @@ mod bottom_bar;
 
 use self::bottom_bar::BottomBar;
 use crate::color::BLACK;
-use crate::context::LoadedDictionary;
 use crate::device::AppContext;
 use crate::device::DeviceCapabilities as _;
 use crate::device::{DeviceIdentity as _, DevicePaths as _};
-use crate::dictionary::DictionaryId;
 use crate::dictionary::language::matches as language_matches;
+use crate::dictionary::{DictionaryId, Limits, LoadedDictionary, LookupEntry, Spelling};
 use crate::document::html::XhtmlDocument;
 use crate::document::{Document, Location};
 use crate::fl;
@@ -29,7 +28,6 @@ use crate::view::{Bus, Event, Hub, RenderData, RenderQueue, View};
 use crate::view::{EntryId, EntryKind, ID_FEEDER, Id, ViewId};
 use crate::view::{SMALL_BAR_HEIGHT, THICKNESS_MEDIUM};
 use std::collections::BTreeMap;
-use tracing::error;
 
 const VIEWER_STYLESHEET: &str = "css/dictionary.css";
 const USER_STYLESHEET: &str = "css/dictionary-user.css";
@@ -54,6 +52,8 @@ pub struct Dictionary {
     rect: Rectangle,
     children: Vec<Box<dyn View>>,
     doc: XhtmlDocument,
+    /// Source of what `doc` shows.
+    content: String,
     location: usize,
     fuzzy: bool,
     query: String,
@@ -84,19 +84,19 @@ fn effective_languages<'a>(
 /// dictionaries can share. Before that shared entry is removed, its languages
 /// are copied to every other dictionary of the same name without its own entry,
 /// so they keep working.
-fn set_languages(context: &mut AppContext, id: &DictionaryId, text: &str) {
+pub(crate) fn set_languages(context: &mut AppContext, id: &DictionaryId, text: &str) {
     let languages = text
         .split(',')
         .map(str::trim)
         .filter(|language| !language.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let loaded = &context.dictionaries;
+    let loaded = context.dictionaries.current();
     let set_by_hand = &mut context.settings.dictionary.languages;
-    if let Some(dictionary) = loaded.get(id)
+    if let Some(dictionary) = loaded.by_id.get(id)
         && let Some(shared) = set_by_hand.remove(&dictionary.name)
     {
-        for (other_id, other) in loaded {
+        for (other_id, other) in &loaded.by_id {
             if other_id != id
                 && other.name == dictionary.name
                 && !set_by_hand.contains_key(&other_id.to_string())
@@ -120,6 +120,8 @@ fn target_label(context: &AppContext, target: Option<&DictionaryId>) -> String {
     match target {
         Some(id) => context
             .dictionaries
+            .current()
+            .by_id
             .get(id)
             .map(|entry| entry.label.clone())
             .unwrap_or_else(|| fl!("dictionary-all").to_string()),
@@ -160,63 +162,48 @@ async fn query_to_content(
     target: Option<&DictionaryId>,
     context: &mut AppContext,
 ) -> String {
-    #[cfg(feature = "tracing")]
-    use tracing::Instrument as _;
+    let loaded = context.dictionaries.current();
+    let set_by_hand = &context.settings.dictionary.languages;
+    let ids: Vec<DictionaryId> = loaded
+        .by_id
+        .iter()
+        .filter(|(id, entry)| match target {
+            Some(target) => target == *id,
+            None => should_search(language, effective_languages(id, entry, set_by_hand)),
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let spelling = if fuzzy {
+        Spelling::Similar
+    } else {
+        Spelling::Exact
+    };
 
     let mut content = String::new();
-
-    for (id, entry) in context.dictionaries.iter_mut() {
-        if let Some(target) = target
-            && target != id
-        {
+    for answer in loaded.look_up(query, &ids, spelling, Limits::NONE).await {
+        if answer.entries.is_empty() {
             continue;
         }
-        if target.is_none()
-            && !should_search(
-                language,
-                effective_languages(id, entry, &context.settings.dictionary.languages),
-            )
-        {
-            continue;
+        if target.is_none() {
+            let label = &loaded.by_id[&answer.dictionary].label;
+            content.push_str(&format!(
+                "<h1 class=\"dictname\">{}</h1>\n",
+                label.replace('<', "&lt;").replace('>', "&gt;")
+            ));
         }
-
-        let label = entry.label.clone();
-
-        #[cfg(feature = "tracing")]
-        let lookup = entry
-            .dictionary
-            .lookup(query, fuzzy)
-            .instrument(tracing::info_span!("dictionary_lookup", label = %label));
-        #[cfg(not(feature = "tracing"))]
-        let lookup = entry.dictionary.lookup(query, fuzzy);
-
-        let results = lookup
-            .await
-            .map_err(|e| error!("Can't search dictionary: {:#}.", e))
-            .ok()
-            .filter(|r| !r.is_empty());
-
-        if let Some(results) = results {
-            if target.is_none() {
+        for LookupEntry { headword, body } in answer.entries {
+            if !body.trim_start().starts_with("<h2") {
                 content.push_str(&format!(
-                    "<h1 class=\"dictname\">{}</h1>\n",
-                    label.replace('<', "&lt;").replace('>', "&gt;")
+                    "<h2 class=\"headword\">{}</h2>\n",
+                    headword.replace('<', "&lt;").replace('>', "&gt;")
                 ));
             }
-            for [head, body] in results {
-                if !body.trim_start().starts_with("<h2") {
-                    content.push_str(&format!(
-                        "<h2 class=\"headword\">{}</h2>\n",
-                        head.replace('<', "&lt;").replace('>', "&gt;")
-                    ));
-                }
-                content.push_str(&format_body(&body));
-            }
+            content.push_str(&format_body(&body));
         }
     }
 
     if content.is_empty() {
-        let message = if context.dictionaries.is_empty() {
+        let message = if loaded.by_id.is_empty() {
             fl!("dictionary-install-hint")
         } else {
             fl!("dictionary-no-definitions")
@@ -294,8 +281,9 @@ impl Dictionary {
         );
         children.push(Box::new(separator) as Box<dyn View>);
 
+        let loaded = context.dictionaries.current();
         let target = preselected_target(
-            context.dictionaries.iter().map(|(id, entry)| {
+            loaded.by_id.iter().map(|(id, entry)| {
                 (
                     id,
                     effective_languages(id, entry, &context.settings.dictionary.languages),
@@ -363,6 +351,7 @@ impl Dictionary {
             rect,
             children,
             doc,
+            content: String::new(),
             location: 0,
             fuzzy: false,
             query: query.to_string(),
@@ -479,8 +468,9 @@ impl Dictionary {
             if let Some(false) = enable {
                 return;
             }
-            let mut choices = context
-                .dictionaries
+            let loaded = context.dictionaries.current();
+            let mut choices = loaded
+                .by_id
                 .iter()
                 .map(|(id, entry)| (id, entry.label.as_str()))
                 .collect::<Vec<_>>();
@@ -596,7 +586,7 @@ impl Dictionary {
                 context,
             );
             if let Some(id) = self.target.as_ref()
-                && let Some(entry) = context.dictionaries.get(id)
+                && let Some(entry) = context.dictionaries.current().by_id.get(id)
             {
                 let langs = effective_languages(id, entry, &context.settings.dictionary.languages);
                 if !langs.is_empty() {
@@ -673,7 +663,14 @@ impl Dictionary {
             context,
         )
         .await;
+        self.show(content, rq, context);
+    }
+
+    /// Shows `content` from its first page.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    fn show(&mut self, content: String, rq: &mut RenderQueue, context: &mut AppContext) {
         self.doc.update(&content);
+        self.content = content;
         if let Some(image) = self.children[4].downcast_mut::<Image>() {
             if let Some((pixmap, loc)) =
                 self.doc
@@ -691,6 +688,26 @@ impl Dictionary {
                     .is_some(),
                 rq,
             );
+        }
+    }
+
+    /// Looks the current word up again. The page changes only when the result
+    /// does, because dictionaries are also reloaded while somebody reads.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    async fn refresh(&mut self, rq: &mut RenderQueue, context: &mut AppContext) {
+        if self.query.is_empty() {
+            return;
+        }
+        let content = query_to_content(
+            &self.query,
+            &self.language,
+            self.fuzzy,
+            self.target.as_ref(),
+            context,
+        )
+        .await;
+        if content != self.content {
+            self.show(content, rq, context);
         }
     }
 
@@ -835,20 +852,19 @@ impl View for Dictionary {
                 true
             }
             Event::ReloadDictionaries => {
-                if self
-                    .target
-                    .as_ref()
-                    .is_some_and(|id| !context.dictionaries.contains_key(id))
-                {
-                    self.target = None;
-                    let name = target_label(context, self.target.as_ref());
-                    if let Some(bottom_bar) = self.child_mut(6).downcast_mut::<BottomBar>() {
-                        bottom_bar.update_name(&name, rq);
-                    }
-                    if !self.query.is_empty() {
-                        self.define(None, rq, context).await;
+                if let Some(id) = &self.target {
+                    let loaded = context.dictionaries.current();
+                    if !loaded.contains(id) {
+                        self.target = None;
+                    } else if !loaded.by_id.contains_key(id) {
+                        return true;
                     }
                 }
+                let name = target_label(context, self.target.as_ref());
+                if let Some(bottom_bar) = self.child_mut(6).downcast_mut::<BottomBar>() {
+                    bottom_bar.update_name(&name, rq);
+                }
+                self.refresh(rq, context).await;
                 true
             }
             Event::EditLanguages => {
@@ -859,7 +875,7 @@ impl View for Dictionary {
             }
             Event::Submit(ViewId::EditLanguagesInput, ref text) => {
                 if let Some(id) = self.target.clone()
-                    && context.dictionaries.contains_key(&id)
+                    && context.dictionaries.current().by_id.contains_key(&id)
                 {
                     set_languages(context, &id, text);
                     if !self.query.is_empty() {
@@ -1171,13 +1187,12 @@ mod tests {
         let (mut context, _dir, _english, german) = loaded_context().await;
         set_languages(&mut context, &german, "fr");
 
-        let entry = context.dictionaries.get_mut(&german).expect("German");
+        let mut entry = context.dictionaries.current().by_id[&german].clone();
         entry.name = "Test Dict ver. 2".to_owned();
         entry.label = "Test Dict ver. 2".to_owned();
 
-        let entry = &context.dictionaries[&german];
         assert_eq!(
-            effective_languages(&german, entry, &context.settings.dictionary.languages),
+            effective_languages(&german, &entry, &context.settings.dictionary.languages),
             ["fr"]
         );
     }
@@ -1185,24 +1200,29 @@ mod tests {
     #[tokio::test]
     async fn languages_saved_by_name_are_kept_by_other_dictionaries_with_the_same_name() {
         let (mut context, _dir, english, german) = loaded_context().await;
-        let name = context.dictionaries[&english].name.clone();
-        assert_eq!(context.dictionaries[&german].name, name);
+        let name = context.dictionaries.current().by_id[&english].name.clone();
+        assert_eq!(context.dictionaries.current().by_id[&german].name, name);
         context.settings.dictionary.languages = overrides(&[(&name, &["fr"])]);
-        let entry = &context.dictionaries[&german];
+        let loaded = context.dictionaries.current();
         assert_eq!(
-            effective_languages(&german, entry, &context.settings.dictionary.languages),
+            effective_languages(
+                &german,
+                &loaded.by_id[&german],
+                &context.settings.dictionary.languages
+            ),
             ["fr"]
         );
 
         set_languages(&mut context, &german, "it");
 
+        let loaded = context.dictionaries.current();
         let set_by_hand = &context.settings.dictionary.languages;
         assert_eq!(
-            effective_languages(&english, &context.dictionaries[&english], set_by_hand),
+            effective_languages(&english, &loaded.by_id[&english], set_by_hand),
             ["fr"]
         );
         assert_eq!(
-            effective_languages(&german, &context.dictionaries[&german], set_by_hand),
+            effective_languages(&german, &loaded.by_id[&german], set_by_hand),
             ["it"]
         );
         assert_eq!(
@@ -1217,18 +1237,19 @@ mod tests {
     #[tokio::test]
     async fn clearing_languages_saved_by_name_keeps_the_other_dictionary_languages() {
         let (mut context, _dir, english, german) = loaded_context().await;
-        let name = context.dictionaries[&english].name.clone();
+        let name = context.dictionaries.current().by_id[&english].name.clone();
         context.settings.dictionary.languages = overrides(&[(&name, &["fr"])]);
 
         set_languages(&mut context, &german, "");
 
+        let loaded = context.dictionaries.current();
         let set_by_hand = &context.settings.dictionary.languages;
         assert_eq!(
-            effective_languages(&english, &context.dictionaries[&english], set_by_hand),
+            effective_languages(&english, &loaded.by_id[&english], set_by_hand),
             ["fr"]
         );
         assert_eq!(
-            effective_languages(&german, &context.dictionaries[&german], set_by_hand),
+            effective_languages(&german, &loaded.by_id[&german], set_by_hand),
             ["deu"]
         );
         assert_eq!(
@@ -1268,6 +1289,118 @@ mod tests {
         assert_eq!(view.target, None);
     }
 
+    #[tokio::test]
+    async fn reload_keeps_a_selected_dictionary_waiting_for_indexing() {
+        let (mut context, dir, english, _german) = loaded_context().await;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus = Bus::new();
+        let mut rq = RenderQueue::new();
+        let mut view = view_showing("foo", &hub, &mut bus, &mut rq, &mut context).await;
+        assert_eq!(view.target, Some(english.clone()));
+        let old_text = view.content.clone();
+        assert!(old_text.contains("ENGLISH!!!"), "{old_text}");
+
+        let index = dir.path().join("dictionaries/reader-dict/eng/eng.index");
+        let mut bytes = tokio::fs::read(&index).await.expect("read index");
+        bytes.push(0);
+        tokio::fs::write(&index, bytes).await.expect("change index");
+        load_dictionaries_at(&mut context, dir.path().join("dictionaries")).await;
+        assert!(context.dictionaries.current().contains(&english));
+        assert!(!context.dictionaries.current().by_id.contains_key(&english));
+
+        let mut rq = RenderQueue::new();
+        view.handle_event(
+            &Event::ReloadDictionaries,
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+        assert_eq!(view.target, Some(english));
+        assert_eq!(view.content, old_text);
+        assert!(rq.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reload_refreshes_the_definition_of_an_updated_dictionary() {
+        let (mut context, dir, english, _german) = loaded_context().await;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus = Bus::new();
+        let mut rq = RenderQueue::new();
+        let mut view = view_showing("foo", &hub, &mut bus, &mut rq, &mut context).await;
+        assert_eq!(view.target, Some(english));
+        assert!(view.content.contains("ENGLISH!!!"), "{}", view.content);
+
+        let content = dir.path().join("dictionaries/reader-dict/eng/eng.dict");
+        let mut bytes = tokio::fs::read(&content).await.expect("read dict");
+        bytes[432..442].copy_from_slice(b"UPDATED!!!");
+        tokio::fs::write(&content, bytes)
+            .await
+            .expect("change dict");
+        load_dictionaries_at(&mut context, dir.path().join("dictionaries")).await;
+
+        view.handle_event(
+            &Event::ReloadDictionaries,
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+        assert!(view.content.contains("UPDATED!!!"), "{}", view.content);
+        assert!(!view.content.contains("ENGLISH!!!"), "{}", view.content);
+    }
+
+    #[tokio::test]
+    async fn reload_with_unchanged_dictionaries_keeps_the_page_and_render_queue() {
+        let (mut context, _dir, english, _german) = loaded_context().await;
+        let (hub, _rx) = crate::view::hub_channel();
+        let mut bus = Bus::new();
+        let mut rq = RenderQueue::new();
+        let mut view = view_showing("foo", &hub, &mut bus, &mut rq, &mut context).await;
+        assert_eq!(view.target, Some(english));
+        view.location = 7;
+        let mut rq = RenderQueue::new();
+        view.handle_event(
+            &Event::ReloadDictionaries,
+            &hub,
+            &mut bus,
+            &mut rq,
+            &mut context,
+        )
+        .await;
+        assert_eq!(view.location, 7);
+        assert!(rq.is_empty());
+    }
+
+    /// Opens the lookup screen for a book in English and shows `word`.
+    async fn view_showing(
+        word: &str,
+        hub: &crate::view::Hub,
+        bus: &mut Bus,
+        rq: &mut RenderQueue,
+        context: &mut AppContext,
+    ) -> Dictionary {
+        let mut view = Dictionary::new(
+            crate::geom::Rectangle::from(context.display.dims),
+            word,
+            "en-GB",
+            hub,
+            rq,
+            context,
+        )
+        .await;
+        view.doc.load_fonts_from(
+            std::env::var("TEST_ROOT_DIR")
+                .expect("TEST_ROOT_DIR must be set for dictionary view tests")
+                .into(),
+        );
+        view.handle_event(&Event::Define(word.to_owned()), hub, bus, rq, context)
+            .await;
+        view
+    }
+
     async fn loaded_context() -> (AppContext, tempfile::TempDir, DictionaryId, DictionaryId) {
         let mut context = create_test_context().await;
         let dir = tempfile::tempdir().expect("temp dir");
@@ -1305,8 +1438,8 @@ mod tests {
     #[tokio::test]
     async fn all_search_includes_both_dictionary_labels() {
         let (mut context, _dir, english, german) = loaded_context().await;
-        let english_label = context.dictionaries[&english].label.clone();
-        let german_label = context.dictionaries[&german].label.clone();
+        let english_label = context.dictionaries.current().by_id[&english].label.clone();
+        let german_label = context.dictionaries.current().by_id[&german].label.clone();
         assert_ne!(english_label, german_label);
         let content = query_to_content("foo", "", false, None, &mut context).await;
         assert!(

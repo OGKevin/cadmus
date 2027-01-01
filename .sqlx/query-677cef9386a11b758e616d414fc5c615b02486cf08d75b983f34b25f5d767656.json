@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_index_file (index_path, dict_id, mtime, size)\n                   VALUES (?, NULL, ?, ?)\n                   ON CONFLICT(index_path) DO UPDATE\n                   SET dict_id = NULL, mtime = excluded.mtime, size = excluded.size",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "677cef9386a11b758e616d414fc5c615b02486cf08d75b983f34b25f5d767656"
+}

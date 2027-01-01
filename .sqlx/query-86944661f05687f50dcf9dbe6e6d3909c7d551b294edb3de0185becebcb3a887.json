@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT dict_id AS \"dict_id!: i64\" FROM dictionary_index_meta LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "dict_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "dict_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "86944661f05687f50dcf9dbe6e6d3909c7d551b294edb3de0185becebcb3a887"
+}

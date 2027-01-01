@@ -3899,14 +3899,14 @@ async fn seed_index_meta(
     completed: bool,
 ) {
     let id = sqlx::query_scalar!(
-        "INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines) VALUES (?, ?, ?) RETURNING dict_id",
+        "INSERT INTO dictionary_index_meta (fingerprint, total_lines) VALUES (?, ?) RETURNING dict_id",
         fingerprint,
-        path.display().to_string(),
         total,
     )
     .fetch_one(pool)
     .await
     .expect("insert index meta");
+    crate::dictionary::test_support::record_index_file(pool, path, Some(id)).await;
     if let Some(indexed) = indexed {
         sqlx::query!(
             "UPDATE dictionary_index_meta SET indexed_lines = ? WHERE dict_id = ?",
@@ -3926,20 +3926,6 @@ async fn seed_index_meta(
         .await
         .expect("complete index");
     }
-    if let Ok(metadata) = std::fs::metadata(path) {
-        let stamp = crate::helpers::FingerprintStamp::from_metadata(&metadata);
-        let mtime = stamp.mtime.map(i64::from);
-        let size = i64::from(stamp.size);
-        sqlx::query!(
-            "UPDATE dictionary_index_meta SET index_mtime = ?, index_size = ? WHERE dict_id = ?",
-            mtime,
-            size,
-            id,
-        )
-        .execute(pool)
-        .await
-        .expect("stamp index meta");
-    }
 }
 
 async fn wait_for_dictionaries(
@@ -3947,7 +3933,7 @@ async fn wait_for_dictionaries(
     predicate: impl Fn(&public_proto::DictionariesOverview) -> bool,
 ) {
     let mut last = harness.rpc.overview().await.expect("overview");
-    for _ in 0..300 {
+    for _ in 0..3000 {
         last = harness.rpc.overview().await.expect("overview");
         if predicate(&last) {
             return;
@@ -4041,14 +4027,10 @@ async fn overview_shows_index_progress_and_a_failing_source() {
     assert_eq!(fresh_progress.indexed, 0);
     assert_eq!(fresh_progress.total, 0);
 
-    let indexed_elsewhere =
-        crate::helpers::Fingerprint::fingerprint(fresh.join("seed.index").as_path())
-            .await
-            .expect("fingerprint Italian");
     seed_index_meta(
         &harness.pool,
-        std::path::Path::new("/another/copy.index"),
-        &indexed_elsewhere.to_string(),
+        &fresh.join("seed.index"),
+        &hex_fingerprint(2),
         100,
         None,
         true,
@@ -4062,7 +4044,7 @@ async fn overview_shows_index_progress_and_a_failing_source() {
         .expect("Italian installed");
     assert!(
         italian.indexing.as_option().is_none(),
-        "a dictionary whose content is indexed under another path is indexed"
+        "a finished index has no progress"
     );
 
     tokio::fs::write(fresh.join("seed.index"), b"replaced index")

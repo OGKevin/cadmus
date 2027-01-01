@@ -9,18 +9,11 @@ use thiserror::Error;
 /// `string::FromUtf8Error`.
 #[derive(Debug)]
 pub enum DictError {
-    /// Invalid character, e.g. within the index file; the error contains the erroneous character,
-    /// and optionally line and position.
-    InvalidCharacter(char, Option<usize>, Option<usize>),
-    /// Occurs whenever a line in an index file misses a column.
-    MissingColumnInIndex(usize),
     /// Invalid file format, contains an explanation an optional path to the
     /// file with the invalid file format.
     InvalidFileFormat(String, Option<String>),
     /// This reports a malicious / malformed index file, which requests a buffer which is too large.
     MemoryError,
-    /// This reports words which are not present in the dictionary.
-    WordNotFound(String),
     /// A wrapped io::Error.
     IoError(::std::io::Error),
     /// A wrapped Utf8Error.
@@ -41,23 +34,6 @@ impl ::std::fmt::Display for DictError {
                 err
             ),
             DictError::MemoryError => write!(f, "not enough memory available"),
-            DictError::WordNotFound(ref word) => write!(f, "Word not found: {}", word),
-            DictError::InvalidCharacter(ref ch, ref line, ref pos) => {
-                let mut ret = write!(f, "Invalid character {}", ch);
-                if let Some(ln) = *line {
-                    ret = write!(f, " on line {}", ln);
-                }
-                if let Some(pos) = *pos {
-                    ret = write!(f, " at position {}", pos);
-                }
-                ret
-            }
-            DictError::MissingColumnInIndex(ref lnum) => write!(
-                f,
-                "line {}: not \
-                    enough <tab>-separated columns found, expected at least 3",
-                lnum
-            ),
             DictError::InvalidFileFormat(ref explanation, ref path) => write!(
                 f,
                 "{}{}",
@@ -161,6 +137,22 @@ impl From<cadmus_http::ChunkedDownloadError> for DictionaryError {
 impl From<std::io::Error> for DictionaryError {
     fn from(error: std::io::Error) -> Self {
         Self::Storage(error.to_string())
+    }
+}
+
+impl From<crate::fs::FreeSpaceError> for DictionaryError {
+    fn from(error: crate::fs::FreeSpaceError) -> Self {
+        match error {
+            crate::fs::FreeSpaceError::Insufficient {
+                required,
+                available,
+                ..
+            } => Self::InsufficientSpace {
+                required,
+                available,
+            },
+            crate::fs::FreeSpaceError::Io(error) => error.into(),
+        }
     }
 }
 

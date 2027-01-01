@@ -11,6 +11,8 @@ mod dictreader;
 mod errors;
 mod id;
 pub(crate) mod language;
+mod loaded;
+mod lookup;
 mod migrations;
 
 pub use db::DictionaryDb;
@@ -27,218 +29,278 @@ mod registry;
 mod service;
 mod source;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
+pub(crate) mod upload;
 
 pub(crate) use errors::DictionaryError;
 pub(crate) use id::{DictionaryId, dictionary_id_from_relative_path};
+pub(crate) use loaded::{
+    LoadedDictionaries, LoadedDictionary, SharedDictionaries, load_dictionaries,
+};
+#[cfg(test)]
+pub(crate) use lookup::MAX_SUGGESTIONS;
+pub(crate) use lookup::{DictionaryAnswer, Limits, LookupProblem, MAX_WORD_BYTES, Spelling};
 pub(crate) use service::{DictionaryService, InstallProgress, reconcile_installed_dictionaries};
 pub(crate) use source::{CatalogueEntry, SourceId};
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::PathBuf;
 
-use self::dictreader::DictReader;
-use self::indexing::IndexReader;
-pub(crate) use self::indexing::{Entry, apply_transform, normalize};
-use crate::db::types::{FileSize, UnixTimestamp};
-use crate::helpers::{FingerprintStamp, Fp};
+use self::db_index::{DbIndexReader, Suggestion};
+use self::dictreader::{DictReader, load_dict};
+pub(crate) use self::indexing::{Entry, apply_transform, decode_number, normalize};
 use sqlx::SqlitePool;
+use tokio::sync::Mutex as AsyncMutex;
 
-/// A dictionary wrapper.
+/// One dictionary: its words in the database and its content file.
 ///
-/// A dictionary is made up of a `*.dict` or `*.dict.dz` file with the actual content and a
-/// `*.index` file with a list of all headwords and with positions in the dict file + length
-/// information. It provides a convenience function to look up headwords directly, without caring
-/// about the details of the index and the underlying dict format.
-pub struct Dictionary {
-    content: Box<dyn DictReader>,
-    index: Box<dyn IndexReader>,
-    metadata: Metadata,
+/// Private to this module: [`loaded::LoadedDictionaries::look_up`] is the way to look a
+/// word up. Files are read on the blocking pool.
+pub(crate) struct Dictionary {
+    index: DbIndexReader,
+    state: IndexState,
+    content_path: PathBuf,
+    metadata: AsyncMutex<Option<Metadata>>,
+    content: AsyncMutex<Option<Box<dyn DictReader>>>,
 }
 
 /// The special metadata entries that we care about.
 ///
 /// These entries should appear close to the beginning of the index file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Metadata {
     pub all_chars: bool,
     pub case_sensitive: bool,
 }
 
+/// One entry of a dictionary, with its body unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LookupEntry {
+    pub(crate) headword: String,
+    pub(crate) body: String,
+}
+
+/// Why the content file of a dictionary could not be read.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReadError {
+    #[error(transparent)]
+    Dictionary(#[from] errors::DictError),
+    #[error("dictionary read task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
+}
+
 impl Dictionary {
-    /// Look up a word in a dictionary.
-    ///
-    /// Words are looked up in the index and then retrieved from the dict file. If no word was
-    /// found, the returned vector is empty. Errors result from the parsing of the underlying files.
-    ///
-    /// Normalization (lowercasing, char filtering) is applied at index time, so the query word
-    /// must be normalized the same way before calling this method.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(word = %word, fuzzy)))]
-    pub async fn lookup(
-        &mut self,
-        word: &str,
-        fuzzy: bool,
-    ) -> Result<Vec<[String; 2]>, errors::DictError> {
-        let query = apply_transform(
-            word,
-            !self.metadata.all_chars,
-            !self.metadata.case_sensitive,
-        );
-        let entries = self
-            .index
-            .load_and_find(&query, fuzzy, &self.metadata)
-            .await;
-        let mut results = Vec::new();
-        for entry in entries.into_iter() {
-            results.push([
-                entry.original.unwrap_or(entry.headword),
-                self.content.fetch_definition(entry.offset, entry.size)?,
-            ]);
+    /// Creates a dictionary without opening its content file.
+    fn new(pool: &SqlitePool, state: IndexState, content_path: PathBuf) -> Self {
+        Self {
+            index: DbIndexReader::new(pool, Some(state.dict_id)),
+            state,
+            content_path,
+            metadata: AsyncMutex::new(None),
+            content: AsyncMutex::new(None),
         }
-        Ok(results)
     }
 
-    /// Retreive metadata from the dictionaries.
-    ///
-    /// The metadata headwords start with `00-database-` or `00database`.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(name = %name)))]
-    pub async fn metadata(&mut self, name: &str) -> Result<String, errors::DictError> {
-        let mut query = format!("00-database-{}", name);
-        if !self.metadata.all_chars {
-            query = query.replace(|c: char| !c.is_alphanumeric(), "");
-        }
-        let entries = self.index.find(&query, false).await;
-        let entry = entries
-            .first()
-            .ok_or_else(|| errors::DictError::WordNotFound(name.into()))?;
-        self.content
-            .fetch_definition(entry.offset, entry.size)
-            .map(|def| {
-                let start = def
-                    .find('\n')
-                    .filter(|pos| *pos < def.len() - 1)
-                    .unwrap_or(0);
-                def[start..].trim().to_string()
-            })
+    /// Whether all words were in the database when this dictionary was created.
+    fn is_indexed(&self) -> bool {
+        self.state.completed
     }
 
-    /// Get the short name.
-    ///
-    /// This returns the short name of a dictionary. This corresponds to the
-    /// value passed to the `-s` option of `dictfmt`.
+    /// Finds the entries for `word` as typed or, without any, in lower case.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(word = %word)))]
+    async fn find(&self, word: &str) -> Vec<Entry> {
+        let metadata = self.metadata().await;
+        let typed = transform(word, metadata);
+        let entries = self.find_words(&typed, false).await;
+        if !entries.is_empty() {
+            return entries;
+        }
+        let lower = transform(&word.to_lowercase(), metadata);
+        if lower == typed {
+            return Vec::new();
+        }
+        self.find_words(&lower, false).await
+    }
+
+    /// Finds the entries spelled like `word`, as typed and in lower case.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(word = %word)))]
+    async fn find_similar(&self, word: &str) -> Vec<Entry> {
+        let metadata = self.metadata().await;
+        let typed = transform(word, metadata);
+        let mut entries = self.find_words(&typed, true).await;
+        let lower = transform(&word.to_lowercase(), metadata);
+        if lower != typed {
+            let seen: HashSet<(String, u64)> = entries
+                .iter()
+                .map(|entry| (entry.headword.clone(), entry.offset))
+                .collect();
+            entries.extend(
+                self.find_words(&lower, true)
+                    .await
+                    .into_iter()
+                    .filter(|entry| !seen.contains(&(entry.headword.clone(), entry.offset))),
+            );
+        }
+        entries
+    }
+
+    /// Returns up to `limit` words that start with `prefix`.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(prefix = %prefix, limit)))]
+    async fn suggest(&self, prefix: &str, limit: usize) -> Vec<Suggestion> {
+        let query = transform(prefix, self.metadata().await);
+        if query.is_empty() {
+            return Vec::new();
+        }
+        self.index.suggest(self.state.dict_id, &query, limit).await
+    }
+
+    /// Reads the bodies of `entries`, up to the first that would bring the
+    /// headwords and bodies over `max_bytes`.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(count = entries.len())))]
+    async fn read(
+        &self,
+        entries: Vec<Entry>,
+        max_bytes: usize,
+    ) -> Result<Vec<LookupEntry>, ReadError> {
+        if entries.is_empty() || max_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        self.with_content(move |reader| read_entries(reader, entries, max_bytes))
+            .await
+    }
+
+    /// Returns the name given with the `-s` option of `dictfmt`, if there is a
+    /// readable one.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
-    pub async fn short_name(&mut self) -> Result<String, errors::DictError> {
-        self.metadata("short").await
+    async fn short_name(&self) -> Option<String> {
+        let word = if self.metadata().await.all_chars {
+            "00-database-short"
+        } else {
+            "00databaseshort"
+        };
+        let entry = self.index.find(word, false).await.into_iter().next()?;
+        let text = self
+            .with_content(move |reader| reader.fetch_definition(entry.offset, entry.size))
+            .await
+            .ok()?;
+        let start = text
+            .find('\n')
+            .filter(|position| *position < text.len() - 1)
+            .unwrap_or(0);
+        Some(text[start..].trim().to_owned())
     }
-}
 
-/// Maps on-disk `.index` paths to the fingerprint and file stamp recorded by
-/// the indexer.
-///
-/// Used by [`crate::context::Context::load_dictionaries`] to skip re-hashing an
-/// index file whose size and mtime are unchanged since it was indexed.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip(pool)))]
-pub(crate) async fn index_meta_by_path(
-    pool: &SqlitePool,
-) -> HashMap<String, (Fp, FingerprintStamp)> {
-    let rows = match sqlx::query!(
-        r#"SELECT dict_path, fingerprint AS "fingerprint: Fp", index_mtime, index_size
-           FROM dictionary_index_meta"#,
-    )
-    .fetch_all(pool)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(error = %error, "failed to load dictionary_index_meta for reload");
-            return HashMap::new();
-        }
-    };
-    rows.into_iter()
-        .map(|row| {
-            let stamp = FingerprintStamp {
-                mtime: row.index_mtime.map(UnixTimestamp::from),
-                size: FileSize::from(row.index_size.unwrap_or_default()),
-            };
-            (row.dict_path, (row.fingerprint, stamp))
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = %self.content_path.display())))]
+    async fn open(&self) -> Result<(), ReadError> {
+        self.with_content(|_| Ok(())).await
+    }
+
+    /// Runs `read` with the content file on the blocking pool. The file is
+    /// opened on first use and stays open.
+    async fn with_content<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&mut dyn DictReader) -> Result<T, errors::DictError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        let mut content = self.content.lock().await;
+        let opened = content.take();
+        let path = self.content_path.clone();
+        let span = tracing::Span::current();
+        let (reader, result) = crate::runtime::spawn_blocking(move || {
+            span.in_scope(|| {
+                let mut reader = match opened {
+                    Some(reader) => reader,
+                    None => load_dict(&path)?,
+                };
+                let result = read(reader.as_mut());
+                Ok::<_, errors::DictError>((reader, result))
+            })
         })
-        .collect()
-}
-
-/// Resolves the `dict_id` for a given fingerprint from the database.
-///
-/// Returns `None` if the fingerprint is not found in `dictionary_index_meta`.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip(pool), fields(fingerprint = %fingerprint)))]
-pub async fn resolve_dict_id(pool: &SqlitePool, fingerprint: &Fp) -> Option<i64> {
-    let fp_str = fingerprint.to_string();
-
-    sqlx::query_scalar!(
-        "SELECT dict_id FROM dictionary_index_meta WHERE fingerprint = ?",
-        fp_str
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-}
-
-/// Load dictionary using a database-backed index reader.
-///
-/// The content file is read from disk; index lookups are served from the
-/// database. Returns an error if the dictionary has not yet been registered
-/// in `dictionary_index_meta` — this happens when the indexing task has not
-/// run yet for this file. The caller should skip the dictionary in that case
-/// and retry after indexing completes.
-#[cfg_attr(feature = "tracing", tracing::instrument(skip(pool), fields(fingerprint = %fingerprint)))]
-pub async fn load_dictionary_from_db<P: AsRef<Path> + std::fmt::Debug>(
-    content_path: P,
-    pool: &SqlitePool,
-    fingerprint: Fp,
-) -> Result<Dictionary, errors::DictError> {
-    let dict_id = match resolve_dict_id(pool, &fingerprint).await {
-        Some(id) => id,
-        None => {
-            tracing::warn!(fingerprint = %fingerprint, "dictionary not yet indexed, skipping");
-            return Err(errors::DictError::InvalidFileFormat(
-                "dictionary not yet indexed".into(),
-                None,
-            ));
-        }
-    };
-    let content = dictreader::load_dict(content_path)?;
-    let index = Box::new(db_index::DbIndexReader::new(pool, Some(dict_id)));
-    Ok(load_dictionary(content, index).await)
-}
-
-/// Load dictionary from given `DictReader` and `Index`.
-///
-/// A dictionary is made of an index and a dictionary (data). Both are required for look up. This
-/// function allows abstraction from the underlying source by only requiring a
-/// `DictReader` and an [`IndexReader`].
-#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
-pub async fn load_dictionary(
-    content: Box<dyn DictReader>,
-    index: Box<dyn IndexReader>,
-) -> Dictionary {
-    let all_chars = !index.find("00-database-allchars", false).await.is_empty();
-    let word = if all_chars {
-        "00-database-case-sensitive"
-    } else {
-        "00databasecasesensitive"
-    };
-    let case_sensitive = !index.find(word, false).await.is_empty();
-    Dictionary {
-        content,
-        index,
-        metadata: Metadata {
-            all_chars,
-            case_sensitive,
-        },
+        .await??;
+        *content = Some(reader);
+        Ok(result?)
     }
+
+    /// Reads how words were changed before they were stored. The answer is
+    /// kept only once all words are stored, because the entries that declare
+    /// it can still be missing before that.
+    async fn metadata(&self) -> Metadata {
+        if !self.state.completed {
+            return self.detect_metadata().await;
+        }
+        let mut known = self.metadata.lock().await;
+        if let Some(metadata) = *known {
+            return metadata;
+        }
+        let metadata = self.detect_metadata().await;
+        *known = Some(metadata);
+        metadata
+    }
+
+    async fn detect_metadata(&self) -> Metadata {
+        let all_chars = !self
+            .index
+            .find("00-database-allchars", false)
+            .await
+            .is_empty();
+        let case_word = if all_chars {
+            "00-database-case-sensitive"
+        } else {
+            "00databasecasesensitive"
+        };
+        Metadata {
+            all_chars,
+            case_sensitive: !self.index.find(case_word, false).await.is_empty(),
+        }
+    }
+
+    /// Queries the index without returning entries that describe the
+    /// dictionary itself.
+    async fn find_words(&self, query: &str, fuzzy: bool) -> Vec<Entry> {
+        let mut entries = self.index.find(query, fuzzy).await;
+        entries.retain(|entry| {
+            !entry.headword.starts_with("00-database-") && !entry.headword.starts_with("00database")
+        });
+        entries
+    }
+}
+
+fn transform(word: &str, metadata: Metadata) -> String {
+    apply_transform(word, !metadata.all_chars, !metadata.case_sensitive)
+}
+
+fn read_entries(
+    reader: &mut dyn DictReader,
+    entries: Vec<Entry>,
+    max_bytes: usize,
+) -> Result<Vec<LookupEntry>, errors::DictError> {
+    let mut read = Vec::new();
+    let mut left = max_bytes;
+    for entry in entries {
+        let headword = entry.original.unwrap_or(entry.headword);
+        let Some(left_for_body) = left.checked_sub(headword.len()) else {
+            break;
+        };
+        let body = reader.fetch_definition(entry.offset, entry.size)?;
+        let Some(left_after) = left_for_body.checked_sub(body.len()) else {
+            break;
+        };
+        left = left_after;
+        read.push(LookupEntry { headword, body });
+    }
+    Ok(read)
+}
+
+/// How far the words of one dictionary are in the database.
+#[derive(Debug, Clone, Copy)]
+struct IndexState {
+    dict_id: i64,
+    completed: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     // Resolved from CARGO_MANIFEST_DIR, not a bare relative path: the USB-share
     // tests call `set_current_dir("/tmp")`, which is process-global, so a
@@ -272,20 +334,14 @@ mod tests {
         entries: &[TestEntry],
         case_sensitive: bool,
         all_chars: bool,
-    ) -> Result<Dictionary, errors::DictError> {
+    ) -> Dictionary {
         let db = DictionaryDb::open(":memory:")
             .await
             .expect("in-memory dictionary database");
 
-        let fp = Fp::from_u64(1);
-        let fp_str = fp.to_string();
-
         sqlx::query!(
-                r#"INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines, indexed_lines, completed)
-                   VALUES (?, ?, ?, 0, 0)"#,
-                fp_str,
-                content_path,
-                0_i64,
+                r#"INSERT INTO dictionary_index_meta (fingerprint, total_lines, indexed_lines, completed)
+                   VALUES ('test', 0, 0, 0)"#,
             )
             .execute(db.pool())
             .await
@@ -314,20 +370,23 @@ mod tests {
                 .expect("insert entry");
         }
 
-        load_dictionary_from_db(content_path, db.pool(), fp).await
+        let state = IndexState {
+            dict_id: 1,
+            completed: false,
+        };
+        let dictionary = Dictionary::new(db.pool(), state, content_path.into());
+        dictionary.open().await.expect("open content");
+        dictionary
     }
 
-    async fn assert_dict_word_exists(
-        mut dict: Dictionary,
-        headword: &str,
-        definition: &str,
-    ) -> Dictionary {
-        let r = dict.lookup(headword, false).await;
-        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
-        assert_eq!(search.len(), 1);
-        assert!(search[0][1].contains(definition));
+    async fn read_all(dict: &Dictionary, entries: Vec<Entry>) -> Vec<LookupEntry> {
+        dict.read(entries, usize::MAX).await.expect("read entries")
+    }
 
-        dict
+    async fn assert_dict_word_exists(dict: &Dictionary, headword: &str, definition: &str) {
+        let search = read_all(dict, dict.find(headword).await).await;
+        assert_eq!(search.len(), 1, "{headword}");
+        assert!(search[0].body.contains(definition));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -339,13 +398,13 @@ mod tests {
             true,
         )
         .await;
-        let dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        let metadata = r.metadata().await;
         assert!(
-            dict.metadata.all_chars,
+            metadata.all_chars,
             "the test data declares 00-database-allchars"
         );
         assert!(
-            !dict.metadata.case_sensitive,
+            !metadata.case_sensitive,
             "case-insensitive test data has no 00-database-case-sensitive entry"
         );
     }
@@ -359,11 +418,11 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        let dict = r;
 
-        dict = assert_dict_word_exists(dict, "bar", "test for case-sensitivity").await;
-        dict = assert_dict_word_exists(dict, "Bar", "test for case-sensitivity").await;
-        assert_dict_word_exists(dict, "straße", "test for non-latin case-sensitivity").await;
+        assert_dict_word_exists(&dict, "bar", "test for case-sensitivity").await;
+        assert_dict_word_exists(&dict, "Bar", "test for case-sensitivity").await;
+        assert_dict_word_exists(&dict, "straße", "test for non-latin case-sensitivity").await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -375,13 +434,12 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        let dict = r;
 
-        let r = dict.lookup("ba", true).await;
-        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
+        let search = read_all(&dict, dict.find_similar("ba").await).await;
         assert_eq!(search.len(), 1);
-        assert_eq!(search[0][0], "bar");
-        assert!(search[0][1].contains("test for case-sensitivity"));
+        assert_eq!(search[0].headword, "bar");
+        assert!(search[0].body.contains("test for case-sensitivity"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -393,28 +451,20 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        let dict = r;
 
-        dict = assert_dict_word_exists(dict, "Bar", "test for case-sensitivity").await;
-        dict = assert_dict_word_exists(dict, "straße", "test for non-latin case-sensitivity").await;
+        assert_dict_word_exists(&dict, "Bar", "test for case-sensitivity").await;
+        assert_dict_word_exists(&dict, "straße", "test for non-latin case-sensitivity").await;
 
-        let bare_bar = dict
-            .lookup("bar", false)
-            .await
-            .unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
         assert!(
-            bare_bar.is_empty(),
+            dict.find("bar").await.is_empty(),
             "a case-sensitive dictionary must not match \"bar\" against \"Bar\""
         );
-
-        let ascii_strasse = dict
-            .lookup("strasse", false)
-            .await
-            .unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
         assert!(
-            ascii_strasse.is_empty(),
+            dict.find("strasse").await.is_empty(),
             "a case-sensitive dictionary must not fold \"ß\" to \"ss\""
         );
+        assert_dict_word_exists(&dict, "FOO", "").await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -426,12 +476,11 @@ mod tests {
             true,
         )
         .await;
-        let mut dict = r.unwrap_or_else(|e| panic!("dictionary should load from the index: {e:?}"));
+        let dict = r;
 
-        let r = dict.lookup("Ba", true).await;
-        let search = r.unwrap_or_else(|e| panic!("lookup failed: {e:?}"));
+        let search = read_all(&dict, dict.find_similar("Ba").await).await;
         assert_eq!(search.len(), 1);
-        assert_eq!(search[0][0], "Bar");
-        assert!(search[0][1].contains("test for case-sensitivity"));
+        assert_eq!(search[0].headword, "Bar");
+        assert!(search[0].body.contains("test for case-sensitivity"));
     }
 }

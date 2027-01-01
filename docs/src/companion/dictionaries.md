@@ -18,8 +18,31 @@ phone or computer.
 3. Enter the PIN shown on your e-reader.
 4. Choose **Dictionaries** from the Companion page or menu.
 
-The page has two tabs: **Installed** and **Available**. Each tab shows how many
-dictionaries it holds.
+The page has three tabs: **Look up**, **Installed** and **Available**. The
+**Installed** and **Available** tabs show how many dictionaries they hold.
+
+### Look Up Words
+
+The **Look up** tab searches the dictionaries installed on your e-reader. Type a
+word and choose **Look up**, or choose a suggestion as you type. To search only
+one dictionary, choose it beside the search field.
+
+Results are grouped by dictionary. On a wide screen, the dictionaries are listed
+beside the results with how many matches each has. On a narrow screen, the
+results are stacked by dictionary and can be collapsed. When no dictionary has
+an entry for the word, the tab offers similar spellings if there are any.
+
+Rest the pointer on a word in a definition to preview it, or tap the word on a
+phone. With a keyboard, tab into the definition, move between words with the
+arrow keys, and press Enter to open the preview. Press Enter again to open the
+full entry, and Escape to close the preview. Use the back and forward arrows
+above the results to move through the words you have opened. A new search starts
+a new trail.
+
+While a dictionary is still being indexed, its results may be incomplete and the
+tab says so.
+
+![Looking up a word in the Look up tab with a preview open](../screenshots/companion-dictionaries-look-up.png)
 
 ### Installed
 
@@ -113,16 +136,40 @@ at <https://www.reader-dict.com>.
 **Details** on a dictionary shows its source, website, version, number of words
 and licence.
 
-## Dictionaries You Add Yourself
+## Adding Your Own Dictionary
 
-You can add a dictionary you already have. Copy its `.index` file and its
-`.dict` or `.dict.dz` file into a folder of their own inside the dictionaries
-folder on your e-reader, outside the `reader-dict/` folder. The two files must
-share the same name, such as `my-dictionary.index` and
-`my-dictionary.dict.dz`.
+You can add a dictionary you already have from the **Dictionaries** page in
+Companion.
 
-Restart Cadmus. The dictionary then appears in the **Installed** tab as **Added
-manually**. Cadmus can delete it, but it cannot update it or download it again.
+1. Choose **Add your own dictionary**.
+2. Choose or drop the files. You can add:
+   - one `.zip` file holding one dictionary, or
+   - one `.dict` or `.dict.dz` file with its `.index` file.
+3. Cadmus suggests a name from the file name. Change it if you like, and choose
+   the language of the words if you know it. With no language, the dictionary
+   is searched for every book.
+4. Choose **Upload**.
+
+File types are checked without regard to upper or lower case. Only `.zip`,
+`.dict`, `.dict.dz` and `.index` files are accepted. Other files are named and
+refused, and a `.dict` or `.dict.dz` file needs its matching `.index` file. You
+can choose the two files one after the other and remove either before starting.
+
+![Adding your own dictionary](../screenshots/companion-dictionaries-upload.png)
+
+The page shows the progress in bytes and percent. Keep the page open until the
+upload finishes. Choose **Cancel upload** to stop it; nothing is added. If the
+files cannot be read or the e-reader does not have enough space, Cadmus says so
+and adds nothing.
+
+When the upload finishes, the dictionary appears in the **Installed** tab as
+**Added manually**, and Cadmus starts indexing it. Cadmus can delete it, but it
+cannot update it or download it again.
+
+Alternatively, copy the files by USB: put its `.index` file and its `.dict` or
+`.dict.dz` file into a folder of their own inside the `dictionaries/` folder on
+your e-reader, outside `reader-dict/`. The two files must have the same name,
+such as `my-dictionary.index` and `my-dictionary.dict.dz`, then restart Cadmus.
 
 ## How Indexing Works
 

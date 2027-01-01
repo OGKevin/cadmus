@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+// Adds a dictionary from files in the browser.
+//
+// Accepted are one `.zip`, or one `.dict` or `.dict.dz` with its `.index`.
+// Everything else is refused. Browsers cannot stream a request over plain HTTP,
+// so a file arrives as a sequence of parts.
+//
+// One upload runs at a time. It is discarded when it is cancelled, when no part
+// arrives for 60 seconds, and when Companion stops.
+service DictionaryUploads {
+  // Checks the name, the files and the free space before any data is sent.
+  // Fails with `failed_precondition` while another upload runs.
+  rpc Start(StartUploadRequest) returns (StartUploadResponse);
+  // Appends to a file. Fails with `not_found` for an unknown upload and
+  // `invalid_argument` when `offset` is not the end of what arrived so far or
+  // the data exceeds the announced size.
+  rpc SendPart(SendPartRequest) returns (SendPartResponse);
+  // Checks the files and adds the dictionary, which is then listed as added by
+  // hand and gets indexed. The upload is over, also when it is refused.
+  rpc Finish(FinishUploadRequest) returns (FinishUploadResponse);
+  // Discards the upload. Does nothing when there is none.
+  rpc Cancel(CancelUploadRequest) returns (CancelUploadResponse);
+}
+
+message StartUploadRequest {
+  // Name of the dictionary, at most 100 characters.
+  string name = 1;
+  // BCP 47 language of the headwords. Empty when unknown: the dictionary is
+  // then searched for every book.
+  string language = 2;
+  repeated UploadFile files = 3;
+}
+
+message UploadFile {
+  // Only its extension is used.
+  string name = 1;
+  uint64 size_bytes = 2;
+}
+
+message StartUploadResponse {
+  // Set when the upload is refused. `upload` is empty then.
+  UploadRefusal refusal = 1;
+  string upload = 2;
+  // Largest `data` accepted by `SendPart`.
+  uint32 max_part_bytes = 3;
+}
+
+enum UploadRefusal {
+  UPLOAD_REFUSAL_UNSPECIFIED = 0;
+  // A file has another type than the accepted ones, by name or by content.
+  UPLOAD_REFUSAL_FILE_TYPE = 1;
+  // Not one `.zip`, and not one dictionary file with its index.
+  UPLOAD_REFUSAL_FILE_SET = 2;
+  // The name is empty, too long or has no letter or digit.
+  UPLOAD_REFUSAL_NAME = 3;
+  // Another dictionary added by hand has this name.
+  UPLOAD_REFUSAL_NAME_TAKEN = 4;
+  UPLOAD_REFUSAL_TOO_LARGE = 5;
+  UPLOAD_REFUSAL_INSUFFICIENT_SPACE = 6;
+  // The files do not hold exactly one readable dictionary.
+  UPLOAD_REFUSAL_UNREADABLE = 7;
+  // The files could not be written.
+  UPLOAD_REFUSAL_STORAGE = 8;
+}
+
+message SendPartRequest {
+  string upload = 1;
+  // Position in `StartUploadRequest.files`.
+  uint32 file = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+}
+
+// Empty.
+message SendPartResponse {}
+
+message FinishUploadRequest {
+  string upload = 1;
+}
+
+message FinishUploadResponse {
+  // Set when the dictionary is refused. `dictionary` is empty then.
+  UploadRefusal refusal = 1;
+  // ID of the new dictionary, as in `Dictionaries`.
+  string dictionary = 2;
+}
+
+message CancelUploadRequest {
+  string upload = 1;
+}
+
+// Empty.
+message CancelUploadResponse {}

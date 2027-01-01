@@ -37,9 +37,12 @@ pub static GZ_FHCRC: u8 = 0b0000_0010;
 /// of headwords and provides easy methods to search for a word given a certain
 /// offset and length. Users of a type which implements this trait don't need to care about compression
 /// of the dictionary.
-pub trait DictReader {
+pub trait DictReader: Send {
     /// Fetch the definition from the dictionary at offset and length.
     fn fetch_definition(&mut self, start_offset: u64, length: u64) -> Result<String, DictError>;
+
+    /// Size of the uncompressed dictionary in bytes.
+    fn content_length(&self) -> u64;
 }
 
 /// Raw Dict reader.
@@ -62,7 +65,7 @@ impl<B: Read + Seek> DictReaderRaw<B> {
     }
 }
 
-impl<B: Read + Seek> DictReader for DictReaderRaw<B> {
+impl<B: Read + Seek + Send> DictReader for DictReaderRaw<B> {
     /// Fetch definition from dictionary.
     #[cfg_attr(
         feature = "tracing",
@@ -73,7 +76,7 @@ impl<B: Read + Seek> DictReader for DictReaderRaw<B> {
             return Err(DictError::MemoryError);
         }
 
-        if (start_offset + length) > self.total_length {
+        if start_offset.saturating_add(length) > self.total_length {
             return Err(DictError::IoError(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "a \
@@ -92,6 +95,10 @@ impl<B: Read + Seek> DictReader for DictReaderRaw<B> {
             )));
         }
         Ok(String::from_utf8(read_data)?)
+    }
+
+    fn content_length(&self) -> u64 {
+        self.total_length
     }
 }
 
@@ -139,6 +146,46 @@ pub struct DictReaderDz<B: Read + Seek> {
 struct Chunk {
     offset: usize,
     length: usize,
+    uchunk_length: usize,
+}
+
+/// Longest file name or comment accepted in the header of a `.dz` file.
+const MAX_TEXT_FIELD: u64 = 64 * 1024;
+
+/// Skips the zero-terminated file name or comment in the header of a `.dz`
+/// file.
+fn skip_text_field<B: BufRead>(reader: &mut B) -> Result<(), DictError> {
+    let mut field = Vec::new();
+    reader.take(MAX_TEXT_FIELD).read_until(b'\0', &mut field)?;
+    if field.last() != Some(&b'\0') {
+        return Err(DictError::InvalidFileFormat(
+            "text field in the gzip header has no end".into(),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// Reads the size of the uncompressed dictionary: the last four bytes of a
+/// `.dz` file.
+///
+/// They follow the chunks, an empty final block and a checksum. The size is
+/// refused when the chunks, which hold at most `capacity` bytes and end at
+/// `end_of_chunks`, cannot contain it.
+fn uncompressed_length<B: Read + Seek>(
+    reader: &mut B,
+    end_of_chunks: u64,
+    capacity: u64,
+) -> Result<u64, DictError> {
+    let position = reader.seek(SeekFrom::End(-4))?;
+    let length = u64::from(reader.read_u32::<LittleEndian>()?);
+    if position < end_of_chunks || length > capacity {
+        return Err(DictError::InvalidFileFormat(
+            "dictzip chunks do not match the length of the file".into(),
+            None,
+        ));
+    }
+    Ok(length)
 }
 
 impl<B: Read + Seek> DictReaderDz<B> {
@@ -173,7 +220,7 @@ impl<B: Read + Seek> DictReaderDz<B> {
         let mut fextra = vec![0u8; xlen as usize];
         buffered_dzdict.read_exact(&mut fextra)?;
 
-        if fextra[0..2] != [b'R', b'A'] {
+        if fextra.len() < 10 || fextra[0..2] != *b"RA" {
             return Err(DictError::InvalidFileFormat(
                 "No dictzip info found in FEXTRA \
                     header (behind XLEN, in SI1SI2 fields)"
@@ -183,13 +230,12 @@ impl<B: Read + Seek> DictReaderDz<B> {
         }
 
         let length_subfield = LittleEndian::read_u16(&fextra[2..4]);
-        assert_eq!(
-            length_subfield,
-            xlen - 4,
-            "the length of the subfield \
-                   should be the same as the fextra field, ignoring the \
-                   additional length information and the file format identification"
-        );
+        if length_subfield != xlen - 4 {
+            return Err(DictError::InvalidFileFormat(
+                "dictzip subfield does not fill the FEXTRA header".into(),
+                None,
+            ));
+        }
         let subf_version = LittleEndian::read_u16(&fextra[4..6]);
         if subf_version != 1 {
             return Err(DictError::InvalidFileFormat(
@@ -205,7 +251,7 @@ impl<B: Read + Seek> DictReaderDz<B> {
         let uchunk_length = LittleEndian::read_u16(&fextra[6..8]);
         // Number of chunks in the file.
         let chunk_count = LittleEndian::read_u16(&fextra[8..10]);
-        if chunk_count == 0 {
+        if chunk_count == 0 || uchunk_length == 0 {
             return Err(DictError::InvalidFileFormat(
                 "No compressed chunks in \
                     file or broken header information"
@@ -231,16 +277,12 @@ impl<B: Read + Seek> DictReaderDz<B> {
             ));
         }
 
-        // If file name bit set, seek beyond the 0-terminated file name, we don't care.
         if (flags & GZ_FNAME) != 0 {
-            let mut tmp = Vec::new();
-            buffered_dzdict.read_until(b'\0', &mut tmp)?;
+            skip_text_field(&mut buffered_dzdict)?;
         }
 
-        // Seek past comment, if any.
         if (flags & GZ_COMMENT) != 0 {
-            let mut tmp = Vec::new();
-            buffered_dzdict.read_until(b'\0', &mut tmp)?;
+            skip_text_field(&mut buffered_dzdict)?;
         }
 
         // Skip CRC stuff, 2 bytes.
@@ -263,26 +305,24 @@ impl<B: Read + Seek> DictReaderDz<B> {
             chunk_offsets.push(end_compressed_data);
             end_compressed_data += compressed_len;
         }
-        assert_eq!(
-            chunk_offsets.len() as u16,
-            chunk_count,
-            "The read number of compressed chunks in \
-                the .dz file must be equivalent to the number of chunks actually found in the file.\n"
-        );
 
-        // Read uncompressed file length.
-        buffered_dzdict.seek(SeekFrom::Start(end_compressed_data as u64))?;
-        let uncompressed = buffered_dzdict.read_i32::<LittleEndian>()?;
+        let ufile_length = uncompressed_length(
+            &mut buffered_dzdict,
+            end_compressed_data as u64,
+            u64::from(chunk_count) * u64::from(uchunk_length),
+        )?;
 
         Ok(DictReaderDz {
             dzdict: buffered_dzdict.into_inner(),
             chunk_offsets,
             end_compressed_data,
             uchunk_length: uchunk_length as usize,
-            ufile_length: uncompressed as u64,
+            ufile_length,
         })
     }
 
+    /// The compressed chunks that hold `length` bytes from `start_offset`.
+    /// `length` must not be zero.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self), fields(start_offset, length))
@@ -290,15 +330,18 @@ impl<B: Read + Seek> DictReaderDz<B> {
     fn get_chunks_for(&self, start_offset: u64, length: u64) -> Vec<Chunk> {
         let mut chunks = Vec::new();
         let start_chunk = start_offset as usize / self.uchunk_length;
-        let end_chunk = (start_offset + length) as usize / self.uchunk_length;
+        let end_chunk = (start_offset + length - 1) as usize / self.uchunk_length;
         for id in start_chunk..=end_chunk {
             let chunk_length = match self.chunk_offsets.get(id + 1) {
                 Some(next) => next - self.chunk_offsets[id],
                 None => self.end_compressed_data - self.chunk_offsets[id],
             };
+            let start = (id as u64).saturating_mul(self.uchunk_length as u64);
+            let remaining = self.ufile_length.saturating_sub(start);
             chunks.push(Chunk {
                 offset: self.chunk_offsets[id],
                 length: chunk_length,
+                uchunk_length: (self.uchunk_length as u64).min(remaining) as usize,
             });
         }
 
@@ -307,19 +350,25 @@ impl<B: Read + Seek> DictReaderDz<B> {
 
     // Inflate a dictdz chunk.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(data_len = data.len())))]
-    fn inflate(&self, data: Vec<u8>) -> Result<Vec<u8>, DictError> {
+    fn inflate(&self, data: Vec<u8>, uchunk_length: usize) -> Result<Vec<u8>, DictError> {
         let mut decoder = flate2::Decompress::new(false);
-        let mut decoded = vec![0u8; self.uchunk_length];
+        let mut decoded = vec![0u8; uchunk_length];
         decoder.decompress(
             data.as_slice(),
             decoded.as_mut_slice(),
             flate2::FlushDecompress::None,
         )?;
+        if decoder.total_out() != uchunk_length as u64 {
+            return Err(DictError::InvalidFileFormat(
+                "dictzip chunk has an unexpected length".into(),
+                None,
+            ));
+        }
         Ok(decoded)
     }
 }
 
-impl<B: Read + Seek> DictReader for DictReaderDz<B> {
+impl<B: Read + Seek + Send> DictReader for DictReaderDz<B> {
     // Fetch definition from the dictionary.
     #[cfg_attr(
         feature = "tracing",
@@ -329,48 +378,123 @@ impl<B: Read + Seek> DictReader for DictReaderDz<B> {
         if length > MAX_BYTES_FOR_BUFFER {
             return Err(DictError::MemoryError);
         }
-        if (start_offset + length) > self.ufile_length {
+        if start_offset.saturating_add(length) > self.ufile_length {
             return Err(DictError::IoError(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "a \
                       seek beyond the end of uncompressed data was requested",
             )));
         }
+        if length == 0 {
+            return Ok(String::new());
+        }
+        let cut_front = start_offset as usize % self.uchunk_length;
         let mut data = Vec::new();
         for chunk in self.get_chunks_for(start_offset, length) {
-            let pos = self.dzdict.seek(SeekFrom::Start(chunk.offset as u64))?;
-            if pos != (chunk.offset as u64) {
-                return Err(DictError::IoError(io::Error::new(
-                    io::ErrorKind::Other,
-                    format!(
-                        "attempted to seek to {} but new position is {}",
-                        chunk.offset, pos
-                    ),
-                )));
-            }
-            let mut definition = vec![0u8; chunk.length];
-            self.dzdict.read_exact(&mut definition)?;
-            data.push(self.inflate(definition)?);
+            self.dzdict.seek(SeekFrom::Start(chunk.offset as u64))?;
+            let mut compressed = vec![0u8; chunk.length];
+            self.dzdict.read_exact(&mut compressed)?;
+            data.extend_from_slice(&self.inflate(compressed, chunk.uchunk_length)?);
         }
-
-        // Cut definition, convert to string.
-        let cut_front = start_offset as usize % self.uchunk_length;
-        // Join the chunks to one vector, only keeping the content of the definition.
-        let data = match data.len() {
-            0 => panic!(),
-            1 => data[0][cut_front..cut_front + length as usize].to_vec(),
-            n => {
-                let mut tmp = data[0][cut_front..].to_vec();
-                // First vec has been inserted into tmp, therefore skip first and last chunk, too.
-                for text in data.iter().skip(1).take(n - 2) {
-                    tmp.extend_from_slice(text);
-                }
-                // Add last chunk to tmp, omitting stuff after word definition end.
-                let remaining_bytes = (length as usize + cut_front) % self.uchunk_length;
-                tmp.extend_from_slice(&data[n - 1][..remaining_bytes]);
-                tmp
-            }
-        };
+        data.truncate(cut_front + length as usize);
+        data.drain(..cut_front);
         Ok(String::from_utf8(data)?)
+    }
+
+    fn content_length(&self) -> u64 {
+        self.ufile_length
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dictionary::test_support::dictzip;
+    use std::io::Cursor;
+
+    const CONTENT: &[u8] = b"first entry, second entry, last one!";
+
+    fn open(file: Vec<u8>) -> Result<DictReaderDz<Cursor<Vec<u8>>>, DictError> {
+        DictReaderDz::new(Cursor::new(file))
+    }
+
+    #[test]
+    fn reads_the_size_and_entries_of_a_compressed_dictionary() {
+        for chunk_length in [5, 12, 18, 36, 4096] {
+            let mut reader = open(dictzip(CONTENT, chunk_length)).expect("open");
+            assert_eq!(reader.content_length(), CONTENT.len() as u64);
+            for (start, end) in [(0, 11), (13, 25), (27, 36), (0, 36), (36, 36)] {
+                let text = reader
+                    .fetch_definition(start as u64, (end - start) as u64)
+                    .expect("entry");
+                assert_eq!(text.as_bytes(), &CONTENT[start..end], "{chunk_length}");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_entries_outside_the_dictionary() {
+        let mut reader = open(dictzip(CONTENT, 12)).expect("open");
+        assert!(reader.fetch_definition(30, 7).is_err());
+        assert!(reader.fetch_definition(u64::MAX, 2).is_err());
+        assert!(reader.fetch_definition(0, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn damaged_files_are_errors() {
+        let good = dictzip(CONTENT, 12);
+        for length in 0..good.len() {
+            let _ =
+                open(good[..length].to_vec()).and_then(|mut reader| reader.fetch_definition(0, 11));
+        }
+        for position in 0..good.len() {
+            for value in [0, 1, 0x7f, 0xff] {
+                let mut damaged = good.clone();
+                damaged[position] = value;
+                if let Ok(mut reader) = open(damaged) {
+                    for (start, length) in [(0, 11), (0, 36), (24, 12)] {
+                        let _ = reader.fetch_definition(start, length);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_a_size_the_chunks_cannot_hold() {
+        let mut file = dictzip(CONTENT, 12);
+        let end = file.len();
+        file[end - 4..].copy_from_slice(&37u32.to_le_bytes());
+        assert!(open(file).is_err());
+    }
+
+    #[test]
+    fn reads_a_short_last_chunk_and_across_a_chunk_boundary() {
+        let mut reader = open(dictzip(CONTENT, 10)).expect("open");
+        for (start, end) in [(8, 18), (24, 36), (30, 36), (28, 33)] {
+            let text = reader
+                .fetch_definition(start as u64, (end - start) as u64)
+                .expect("entry");
+            assert_eq!(text.as_bytes(), &CONTENT[start..end]);
+        }
+    }
+
+    #[test]
+    fn refuses_a_chunk_with_no_compressed_bytes() {
+        let mut file = dictzip(CONTENT, 12);
+        let last_chunk_length = 22 + 2 * 2;
+        file[last_chunk_length..last_chunk_length + 2].copy_from_slice(&0u16.to_le_bytes());
+        let mut reader = open(file).expect("open");
+        assert!(reader.fetch_definition(24, 12).is_err());
+    }
+
+    #[test]
+    fn refuses_a_text_field_without_end() {
+        let mut file = dictzip(CONTENT, 12);
+        file[3] = GZ_FEXTRA | GZ_COMMENT;
+        let header = 12 + usize::from(u16::from_le_bytes([file[10], file[11]]));
+        file.truncate(header);
+        file.extend(std::iter::repeat_n(b'x', 200_000));
+        assert!(open(file).is_err());
     }
 }

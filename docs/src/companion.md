@@ -71,8 +71,8 @@ only with people you trust.
 ## Dictionaries
 
 Open **Dictionaries** in Companion to install, update and delete the
-dictionaries on your e-reader. See [Dictionaries](companion/dictionaries.md) for how it
-works.
+dictionaries on your e-reader. Use the **Look up** tab there to look words up
+from the browser. See [Dictionaries](companion/dictionaries.md) for how it works.
 
 ## OTA update
 

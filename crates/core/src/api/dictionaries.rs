@@ -7,11 +7,13 @@
 //! [`DictionariesSession`].
 
 use crate::db::Database;
+use crate::db::types::{FileSize, UnixTimestamp};
 use crate::dictionary::{
     CatalogueEntry, DictionaryError, DictionaryId, DictionaryService, InstallProgress, SourceId,
     language,
 };
-use crate::helpers::{Fingerprint as _, FingerprintStamp, Fp};
+use crate::helpers::FingerprintStamp;
+
 use crate::runtime::Job;
 use crate::view::{Event, Hub};
 use buffa_types::google::protobuf::Timestamp;
@@ -25,7 +27,6 @@ use cadmus_api_proto::cadmus::api::public::v1::{
 use cadmus_http::CancelFlag;
 use connectrpc::{ConnectError, Encodable, RequestContext, ServiceRequest, ServiceResult};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -355,6 +356,7 @@ pub(super) struct DictionariesRpc {
     hub: Hub,
     queue: Weak<Queue>,
     refresh: Arc<RefreshCoordinator>,
+    languages: Option<super::DictionaryLanguages>,
 }
 
 impl DictionariesRpc {
@@ -363,9 +365,16 @@ impl DictionariesRpc {
         dictionary_pool: SqlitePool,
         dict_dir: PathBuf,
         hub: Hub,
+        languages: Option<super::DictionaryLanguages>,
     ) -> Result<(Self, DictionariesSession), DictionaryError> {
         let service = DictionaryService::new(database, &dict_dir)?;
-        Ok(Self::from_service(service, dictionary_pool, dict_dir, hub))
+        Ok(Self::from_service(
+            service,
+            dictionary_pool,
+            dict_dir,
+            hub,
+            languages,
+        ))
     }
 
     fn from_service(
@@ -373,6 +382,7 @@ impl DictionariesRpc {
         dictionary_pool: SqlitePool,
         dict_dir: PathBuf,
         hub: Hub,
+        languages: Option<super::DictionaryLanguages>,
     ) -> (Self, DictionariesSession) {
         let queue = Arc::new(Queue::new());
         let worker = Self::spawn_worker(service.clone(), hub.clone(), Arc::clone(&queue));
@@ -388,6 +398,7 @@ impl DictionariesRpc {
                     flight: None,
                 }),
             }),
+            languages,
         };
         (
             rpc,
@@ -446,7 +457,10 @@ impl DictionariesRpc {
                         notify_dictionaries(&hub);
                     }
                     Err(DictionaryError::Cancelled) => queue.remove(seq),
-                    Err(error) => queue.fail(seq, install_failure(&error)),
+                    Err(error) => {
+                        tracing::warn!(dictionary = %id, error = %error, "dictionary install failed");
+                        queue.fail(seq, install_failure(&error));
+                    }
                 }
             }
         })
@@ -459,7 +473,7 @@ impl DictionariesRpc {
         dict_dir: PathBuf,
         hub: Hub,
     ) -> (Self, DictionariesSession) {
-        Self::from_service(service, dictionary_pool, dict_dir, hub)
+        Self::from_service(service, dictionary_pool, dict_dir, hub, None)
     }
 
     fn installed_dir(&self, id: &DictionaryId) -> PathBuf {
@@ -499,42 +513,21 @@ impl DictionariesRpc {
 
     /// Progress of the word index, or `None` when every word is indexed and
     /// the recorded row still describes the index file on disk.
-    ///
-    /// The index is stored once per content, with the path that was indexed
-    /// last. A dictionary with the same content as another one is therefore
-    /// looked up by its fingerprint.
     async fn index_progress(
         &self,
         id: &DictionaryId,
         dir: &Path,
-        by_path: &HashMap<String, (Fp, FingerprintStamp)>,
     ) -> Result<Option<IndexProgress>, ConnectError> {
         let Some(index_path) = self.index_path(id, dir).await else {
             return Ok(Some(IndexProgress::default()));
         };
-        let stamp = tokio::fs::metadata(&index_path)
-            .await
-            .ok()
-            .map(|metadata| FingerprintStamp::from_metadata(&metadata));
-        let fingerprint = match by_path.get(&index_path.display().to_string()) {
-            Some((fingerprint, stored))
-                if stamp.is_some_and(|current| current.is_unchanged_from(stored)) =>
-            {
-                *fingerprint
-            }
-            _ => match index_path.fingerprint().await {
-                Ok(fingerprint) => fingerprint,
-                Err(error) => {
-                    tracing::warn!(path = %index_path.display(), error = %error, "failed to fingerprint dictionary index");
-                    return Ok(Some(IndexProgress::default()));
-                }
-            },
-        };
         let row = sqlx::query!(
-            r#"SELECT dict_id, total_lines, indexed_lines, completed
-                   FROM dictionary_index_meta
-                   WHERE fingerprint = ?"#,
-            fingerprint.to_string(),
+            r#"SELECT meta.total_lines, meta.indexed_lines, meta.completed,
+                      file.mtime, file.size
+                   FROM dictionary_index_file AS file
+                   JOIN dictionary_index_meta AS meta ON meta.dict_id = file.dict_id
+                   WHERE file.index_path = ?"#,
+            index_path.display().to_string(),
         )
         .fetch_optional(&self.dictionary_pool)
         .await
@@ -543,7 +536,21 @@ impl DictionariesRpc {
             ConnectError::internal("dictionary index read failed")
         })?;
         Ok(match row {
-            Some(row) if row.completed != 0 => None,
+            Some(row) if row.completed != 0 => {
+                let recorded = FingerprintStamp {
+                    mtime: row.mtime.map(UnixTimestamp::from),
+                    size: FileSize::from(row.size.unwrap_or_default()),
+                };
+                match tokio::fs::metadata(&index_path).await {
+                    Ok(metadata)
+                        if FingerprintStamp::from_metadata(&metadata)
+                            .is_unchanged_from(&recorded) =>
+                    {
+                        None
+                    }
+                    _ => Some(IndexProgress::default()),
+                }
+            }
             Some(row) => Some(IndexProgress {
                 indexed: row.indexed_lines as u64,
                 total: row.total_lines as u64,
@@ -566,7 +573,6 @@ impl DictionariesRpc {
             .unwrap_or_default();
         let installed = self.service.list_installed().await.map_err(service_error)?;
         let states = self.service.source_states().await.map_err(service_error)?;
-        let by_path = crate::dictionary::index_meta_by_path(&self.dictionary_pool).await;
         let mut installed_proto = Vec::with_capacity(installed.len());
         for entry in installed {
             let dir = self.installed_dir(&entry.id);
@@ -578,7 +584,14 @@ impl DictionariesRpc {
                     entry.native_name.as_deref(),
                     &entry.key,
                 ),
-                None => manual_label(&entry.id),
+                None => match &entry.id {
+                    DictionaryId::Manual { path } => crate::dictionary::upload::read_manual_label(
+                        &self.dict_dir.join(format!("{path}.index")),
+                    )
+                    .await
+                    .unwrap_or_else(|| manual_label(&entry.id)),
+                    DictionaryId::Source { .. } => manual_label(&entry.id),
+                },
             };
             installed_proto.push(
                 cadmus_api_proto::cadmus::api::public::v1::InstalledDictionary {
@@ -595,7 +608,7 @@ impl DictionariesRpc {
                         .unwrap_or_default(),
                     size_bytes: entry.size_on_disk,
                     etymologies: entry.etymologies,
-                    indexing: self.index_progress(&entry.id, &dir, &by_path).await?.into(),
+                    indexing: self.index_progress(&entry.id, &dir).await?.into(),
                     ..Default::default()
                 },
             );
@@ -724,7 +737,8 @@ impl DictionariesRpc {
         self.overview().await
     }
 
-    /// Deletes an installed or manually added dictionary.
+    /// Deletes an installed or manually added dictionary. Deleting a Manually
+    /// added dictionary also removes its stored language entry.
     ///
     /// A delete that has begun finishes even when the request is dropped.
     pub(super) async fn delete(&self, id: &str) -> Result<DictionariesOverview, ConnectError> {
@@ -739,9 +753,16 @@ impl DictionariesRpc {
             ));
         }
         let service = self.service.clone();
+        let languages = self.languages.clone();
         let hub = self.hub.clone();
         let task = crate::runtime::spawn(async move {
             service.delete(&id).await.map_err(service_error)?;
+            if matches!(id, DictionaryId::Manual { .. })
+                && let Some(languages) = &languages
+                && let Err(error) = languages.set(id.to_string(), None).await
+            {
+                tracing::warn!(error = %error, "failed to remove dictionary languages");
+            }
             notify_dictionaries(&hub);
             Ok::<(), ConnectError>(())
         });

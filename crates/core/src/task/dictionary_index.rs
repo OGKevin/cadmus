@@ -1,7 +1,7 @@
 //! Background task that reads `.index` files from disk and inserts their
 //! entries into SQLite for fast lookups.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -12,7 +12,7 @@ use walkdir::WalkDir;
 
 use crate::context::DICTIONARIES_DIRNAME;
 use crate::device::inhibitor::{Inhibitor, Kind, SoftSuspendName};
-use crate::dictionary::{Entry, Metadata, normalize};
+use crate::dictionary::{Entry, Metadata, decode_number, normalize};
 use crate::fl;
 use crate::helpers::{Fingerprint, FingerprintStamp, Fp, IsHidden};
 use crate::task::{BackgroundTask, TaskId};
@@ -51,40 +51,6 @@ struct IndexEntry {
     offset: i64,
     size: i64,
     original: Option<String>,
-}
-
-/// Decodes a base64-like encoded number from the StarDict/dictd `.index` format.
-///
-/// `.index` files encode byte offsets and sizes as base-64 positional numbers
-/// rather than plain integers. Each character encodes 6 bits:
-///
-/// | Characters | Values |
-/// |------------|--------|
-/// | `A`–`Z`    | 0–25   |
-/// | `a`–`z`    | 26–51  |
-/// | `0`–`9`    | 52–61  |
-/// | `+`        | 62     |
-/// | `/`        | 63     |
-///
-/// The decoded `u64` is a byte position (offset) or length (size) that the
-/// dictionary reader uses to `seek()` directly to the right location in the
-/// dictionary data file.
-///
-/// Returns `None` if any character falls outside the encoding alphabet.
-fn decode_number(word: &str) -> Option<u64> {
-    let mut index = 0u64;
-    for (i, ch) in word.chars().rev().enumerate() {
-        let base: u64 = match ch {
-            'A'..='Z' => (ch as u64) - 65,
-            'a'..='z' => (ch as u64) - 71,
-            '0'..='9' => (ch as u64) + 4,
-            '+' => 62,
-            '/' => 63,
-            _ => return None,
-        };
-        index += base * 64u64.pow(i as u32);
-    }
-    Some(index)
 }
 
 /// Indexes `.index` dictionary files into SQLite for fast word lookups.
@@ -153,17 +119,16 @@ impl DictionaryIndexTask {
     }
 
     /// Queries or initialises the metadata row for `fp_str`, returning
-    /// `(dict_id, skip_lines, total_lines)`.
+    /// `(dict_id, skip_lines, total_lines, completed)`.
     ///
-    /// Returns `None` when the file is already fully indexed or a DB error
-    /// occurs, signalling that `index_file` should skip this file.
+    /// Returns `None` when the file or the database cannot be read, signalling
+    /// that `index_file` should skip this file.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(path = %path_str, fingerprint = %fp_str)))]
     async fn resolve_index_state(
         &self,
         index_path: &std::path::Path,
         path_str: &str,
         fp_str: &str,
-        stamp: Option<FingerprintStamp>,
     ) -> Option<(i64, u64, u64, bool)> {
         let pool = self.pool.clone();
 
@@ -185,18 +150,11 @@ impl DictionaryIndexTask {
         };
 
         if let Some(row) = meta {
-            if row.completed != 0 {
-                self.refresh_completed_index(row.dict_id, path_str, stamp)
-                    .await;
-                tracing::debug!(path = %path_str, fingerprint = %fp_str, "dictionary already indexed, skipping");
-                return None;
-            }
-
             return Some((
                 row.dict_id,
                 row.indexed_lines as u64,
                 row.total_lines as u64,
-                false,
+                row.completed != 0,
             ));
         }
 
@@ -223,13 +181,10 @@ impl DictionaryIndexTask {
         };
 
         let result = sqlx::query!(
-            r#"INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines, indexed_lines, completed, index_mtime, index_size)
-                   VALUES (?, ?, ?, 0, 0, ?, ?)"#,
+            r#"INSERT INTO dictionary_index_meta (fingerprint, total_lines, indexed_lines, completed)
+                   VALUES (?, ?, 0, 0)"#,
             fp_str,
-            path_str,
             total,
-            stamp.and_then(|s| s.mtime).map(i64::from),
-            stamp.map(|s| i64::from(s.size)),
         )
         .execute(&pool)
         .await;
@@ -247,36 +202,89 @@ impl DictionaryIndexTask {
         .await
         .ok()?;
 
-        Some((dict_id, 0u64, total as u64, true))
+        Some((dict_id, 0u64, total as u64, false))
     }
 
-    /// Refreshes the path and stamp recorded for an already-completed row.
+    /// Records which `.index` files are on disk, so that loading dictionaries
+    /// does not have to search the folder. Returns whether anything changed.
     ///
-    /// A dictionary moved or touched without a content change keeps its
-    /// fingerprint, so this is what stops the path-keyed reload lookup from
-    /// missing it and hashing again on every reload.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(path = %path_str, dict_id)))]
-    async fn refresh_completed_index(
+    /// A new or changed file is recorded without an index until
+    /// [`Self::link_file`] connects it to one.
+    ///
+    /// The transaction takes the write lock at the start. SQLite does not wait
+    /// for the lock when a transaction that has already read wants to write.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(count = files.len())))]
+    async fn record_files(
         &self,
-        dict_id: i64,
-        path_str: &str,
-        stamp: Option<FingerprintStamp>,
-    ) {
-        let pool = self.pool.clone();
-        let result = sqlx::query!(
-            r#"UPDATE dictionary_index_meta
-               SET dict_path = ?, index_mtime = ?, index_size = ?
-               WHERE dict_id = ?"#,
-            path_str,
-            stamp.and_then(|s| s.mtime).map(i64::from),
-            stamp.map(|s| i64::from(s.size)),
-            dict_id,
-        )
-        .execute(&pool)
-        .await;
+        files: &[(std::path::PathBuf, Option<FingerprintStamp>)],
+    ) -> Result<bool, sqlx::Error> {
+        let mut on_disk: HashMap<String, (Option<i64>, Option<i64>)> = files
+            .iter()
+            .map(|(path, stamp)| {
+                let mtime = stamp.and_then(|stamp| stamp.mtime).map(i64::from);
+                let size = stamp.map(|stamp| i64::from(stamp.size));
+                (path.display().to_string(), (mtime, size))
+            })
+            .collect();
+        let mut changed = false;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let recorded = sqlx::query!("SELECT index_path, mtime, size FROM dictionary_index_file")
+            .fetch_all(&mut *tx)
+            .await?;
+        for row in recorded {
+            match on_disk.get(&row.index_path) {
+                Some(stamp) if *stamp == (row.mtime, row.size) => {
+                    on_disk.remove(&row.index_path);
+                }
+                Some(_) => {}
+                None => {
+                    sqlx::query!(
+                        "DELETE FROM dictionary_index_file WHERE index_path = ?",
+                        row.index_path,
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                    changed = true;
+                }
+            }
+        }
+        for (path, (mtime, size)) in on_disk {
+            sqlx::query!(
+                r#"INSERT INTO dictionary_index_file (index_path, dict_id, mtime, size)
+                   VALUES (?, NULL, ?, ?)
+                   ON CONFLICT(index_path) DO UPDATE
+                   SET dict_id = NULL, mtime = excluded.mtime, size = excluded.size"#,
+                path,
+                mtime,
+                size,
+            )
+            .execute(&mut *tx)
+            .await?;
+            changed = true;
+        }
+        tx.commit().await?;
+        Ok(changed)
+    }
 
-        if let Err(e) = result {
-            tracing::warn!(path = %path_str, error = %e, "failed to refresh dictionary index stamp");
+    /// Connects a recorded file to the index of its content. Returns whether
+    /// it was not connected to it before.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(path = %path_str, dict_id)))]
+    async fn link_file(&self, path_str: &str, dict_id: i64) -> bool {
+        let result = sqlx::query!(
+            r#"UPDATE dictionary_index_file
+               SET dict_id = ?1
+               WHERE index_path = ?2 AND dict_id IS NOT ?1"#,
+            dict_id,
+            path_str,
+        )
+        .execute(&self.pool)
+        .await;
+        match result {
+            Ok(done) => done.rows_affected() > 0,
+            Err(error) => {
+                tracing::error!(path = %path_str, error = %error, "failed to link dictionary file to its index");
+                false
+            }
         }
     }
 
@@ -452,15 +460,14 @@ impl DictionaryIndexTask {
         Some(current_line)
     }
 
+    /// Indexes one `.index` file whose fingerprint the caller already computed.
+    /// Pinned progress is closed on normal exit, cooperative cancel, and task
+    /// abort via [`PinnedProgress`].
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, fields(path = %index_path.display())))]
-    /// Indexes one `.index` file whose fingerprint and stamp the caller already
-    /// computed. Pinned progress is closed on normal exit, cooperative cancel,
-    /// and task abort via [`PinnedProgress`].
     async fn index_file(
         &self,
         index_path: &std::path::Path,
         fp: Fp,
-        stamp: Option<FingerprintStamp>,
         hub: &crate::view::Hub,
         shutdown: &CancellationToken,
     ) {
@@ -473,18 +480,19 @@ impl DictionaryIndexTask {
 
         let fp_str = fp.to_string();
 
-        let (dict_id, skip_lines, total_lines, is_new) = match self
-            .resolve_index_state(index_path, &path_str, &fp_str, stamp)
+        let Some((dict_id, skip_lines, total_lines, completed)) = self
+            .resolve_index_state(index_path, &path_str, &fp_str)
             .await
-        {
-            Some(state) => state,
-            None => {
-                return;
-            }
+        else {
+            return;
         };
 
-        if is_new {
+        if self.link_file(&path_str, dict_id).await {
             hub.send((Event::ReloadDictionaries).into()).ok();
+        }
+        if completed {
+            tracing::debug!(path = %path_str, fingerprint = %fp_str, "dictionary already indexed, skipping");
+            return;
         }
 
         let (case_sensitive, all_chars) = Self::detect_metadata(&path_str).await;
@@ -664,7 +672,10 @@ async fn purge_stale_dictionary_indexes(
         .execute(pool)
         .await?;
 
-        let total_deleted = delete_entries_for_dict(pool, dict_id, shutdown).await?;
+        let (total_deleted, finished) = delete_entries_for_dict(pool, dict_id, shutdown).await?;
+        if !finished {
+            break;
+        }
 
         tracing::info!(fingerprint = %fp, total_deleted, "deleted stale dictionary index entries");
 
@@ -706,7 +717,7 @@ where
 /// Each batch issues a single `DELETE … LIMIT` statement, keeping write locks
 /// short while avoiding per-row overhead.
 ///
-/// Returns the total number of rows deleted, or an error if any batch fails.
+/// Returns the number of rows deleted and whether no rows are left.
 ///
 /// Checks cancellation between batches. A batch that has already been deleted
 /// stays deleted, and the function returns that count so a later run can
@@ -719,7 +730,7 @@ async fn delete_entries_for_dict(
     pool: &sqlx::SqlitePool,
     dict_id: i64,
     shutdown: &CancellationToken,
-) -> Result<u64, anyhow::Error> {
+) -> Result<(u64, bool), anyhow::Error> {
     let batch_size = BATCH_SIZE as i64;
     let mut total_deleted: u64 = 0;
 
@@ -741,11 +752,11 @@ async fn delete_entries_for_dict(
 
         if shutdown.is_cancelled() {
             tracing::info!(total_deleted, "entry deletion interrupted by shutdown");
-            return Ok(total_deleted);
+            return Ok((total_deleted, false));
         }
     }
 
-    Ok(total_deleted)
+    Ok((total_deleted, true))
 }
 
 #[async_trait::async_trait]
@@ -827,6 +838,16 @@ impl BackgroundTask for DictionaryIndexTask {
             }
         };
 
+        match self.record_files(&index_files).await {
+            Ok(true) => {
+                hub.send((Event::ReloadDictionaries).into()).ok();
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(error = %error, "failed to record dictionary files");
+            }
+        }
+
         if index_files.is_empty() {
             if shutdown.is_cancelled() {
                 return;
@@ -837,7 +858,7 @@ impl BackgroundTask for DictionaryIndexTask {
 
         let mut on_disk_fingerprints: Vec<String> = Vec::new();
 
-        for (index_file, stamp) in index_files {
+        for (index_file, _) in index_files {
             if shutdown.is_cancelled() {
                 return;
             }
@@ -855,7 +876,7 @@ impl BackgroundTask for DictionaryIndexTask {
             };
             on_disk_fingerprints.push(fp.to_string());
 
-            self.index_file(&index_file, fp, stamp, hub, shutdown).await;
+            self.index_file(&index_file, fp, hub, shutdown).await;
         }
 
         if shutdown.is_cancelled() {
@@ -912,8 +933,7 @@ mod tests {
 
     async fn insert_meta(pool: &sqlx::SqlitePool, fingerprint: &str) -> i64 {
         sqlx::query_scalar!(
-            "INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines) VALUES (?, ?, ?) RETURNING dict_id",
-            fingerprint,
+            "INSERT INTO dictionary_index_meta (fingerprint, total_lines) VALUES (?, ?) RETURNING dict_id",
             fingerprint,
             0_i64,
         )
@@ -1152,7 +1172,7 @@ mod tests {
             .await
             .expect("delete should succeed");
 
-        assert_eq!(deleted, 5);
+        assert_eq!(deleted, (5, true));
         assert_eq!(count_entries(pool, dict_id).await, 0);
     }
 
@@ -1172,7 +1192,7 @@ mod tests {
             .await
             .expect("delete should succeed");
 
-        assert_eq!(deleted, BATCH_SIZE as u64);
+        assert_eq!(deleted, (BATCH_SIZE as u64, false));
         assert_eq!(count_entries(pool, dict_id).await, 1);
     }
 
@@ -1193,7 +1213,7 @@ mod tests {
             .await
             .expect("delete should succeed");
 
-        assert_eq!(deleted, 1);
+        assert_eq!(deleted, (1, true));
         assert_eq!(count_entries(pool, dict_a).await, 0);
         assert_eq!(count_entries(pool, dict_b).await, 2);
     }
@@ -1260,11 +1280,10 @@ mod tests {
 
         let fp = index_path.fingerprint().await.expect("fingerprint");
         let fingerprint = fp.to_string();
-        let stamp = index_path.stamp().ok();
 
         let index_path_for_task = index_path.clone();
         let handle = tokio::spawn(async move {
-            task.index_file(&index_path_for_task, fp, stamp, &hub, &shutdown_for_task)
+            task.index_file(&index_path_for_task, fp, &hub, &shutdown_for_task)
                 .await;
         });
 
@@ -1310,46 +1329,92 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn completed_row_refreshes_its_path_and_stamp() {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recording_files_waits_for_another_writer() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let index_path = dir.path().join("moved.index");
-        tokio::fs::write(&index_path, b"word\tA\tA\n")
+        let db = DictionaryDb::open(dir.path().join(DictionaryDb::FILENAME))
             .await
-            .expect("write index");
-
-        let db = setup_db().await;
-        let dict_id = sqlx::query_scalar!(
-            "INSERT INTO dictionary_index_meta (fingerprint, dict_path, total_lines, indexed_lines, completed) VALUES (?, ?, 1, 1, 1) RETURNING dict_id",
-            "fp-completed",
-            "/stale/path.index",
-        )
-        .fetch_one(db.pool())
-        .await
-        .expect("insert completed meta");
-
-        let stamp = index_path.stamp().expect("stamp");
-        let path_str = index_path.display().to_string();
+            .expect("dictionary database");
         let task = DictionaryIndexTask::new(
             db.pool().clone(),
             dir.path().to_path_buf(),
             Inhibitor::noop(),
         );
+        let writer = db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .expect("hold the write lock");
 
-        let resolved = task
-            .resolve_index_state(&index_path, &path_str, "fp-completed", Some(stamp))
+        let recording = tokio::spawn(async move {
+            task.record_files(&[(std::path::PathBuf::from("/one.index"), None)])
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        writer.rollback().await.expect("release the write lock");
+
+        let changed = recording.await.expect("recording task");
+        assert!(changed.expect("recording waits for the lock"));
+    }
+
+    /// Runs the whole task, then loads the dictionaries it recorded.
+    async fn index_and_load(data_dir: &std::path::Path, pool: &sqlx::SqlitePool) -> Vec<String> {
+        let (hub, _rx) = crate::view::hub_channel();
+        DictionaryIndexTask::new(pool.clone(), data_dir.to_path_buf(), Inhibitor::noop())
+            .run(&hub, &CancellationToken::new())
             .await;
-        assert!(resolved.is_none(), "a completed row must still be skipped");
+        let root = data_dir.join(DICTIONARIES_DIRNAME);
+        let loaded = crate::dictionary::load_dictionaries(&root, pool).await;
+        loaded.by_id.keys().map(ToString::to_string).collect()
+    }
 
-        let row = sqlx::query!(
-            "SELECT dict_path, index_mtime, index_size FROM dictionary_index_meta WHERE dict_id = ?",
-            dict_id,
+    fn write_dictionary(root: &std::path::Path, name: &str, word: &str) {
+        std::fs::create_dir_all(root).expect("dictionaries dir");
+        std::fs::write(
+            root.join(format!("{name}.index")),
+            format!("{word}\tA\tE\n"),
         )
-        .fetch_one(db.pool())
-        .await
-        .expect("read meta");
-        assert_eq!(row.dict_path, path_str);
-        assert_eq!(row.index_mtime, stamp.mtime.map(i64::from));
-        assert_eq!(row.index_size, Some(i64::from(stamp.size)));
+        .expect("write index");
+        std::fs::write(root.join(format!("{name}.dict")), "body").expect("write content");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recorded_files_follow_the_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(DICTIONARIES_DIRNAME);
+        write_dictionary(&root, "one", "word");
+        write_dictionary(&root, "same", "word");
+        write_dictionary(&root, "other", "other");
+        let db = setup_db().await;
+
+        assert_eq!(
+            index_and_load(dir.path(), db.pool()).await,
+            ["manual:one", "manual:other", "manual:same"],
+            "files with the same index are separate dictionaries"
+        );
+
+        std::fs::remove_file(root.join("one.index")).expect("remove index");
+        std::fs::rename(root.join("other.index"), root.join("moved.index")).expect("move index");
+        std::fs::rename(root.join("other.dict"), root.join("moved.dict")).expect("move content");
+        assert_eq!(
+            index_and_load(dir.path(), db.pool()).await,
+            ["manual:moved", "manual:same"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changed_file_waits_until_it_is_indexed_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(DICTIONARIES_DIRNAME);
+        write_dictionary(&root, "one", "word");
+        let db = setup_db().await;
+        assert_eq!(index_and_load(dir.path(), db.pool()).await, ["manual:one"]);
+
+        write_dictionary(&root, "one", "changed");
+        let loaded = crate::dictionary::load_dictionaries(&root, db.pool()).await;
+        assert!(loaded.by_id.is_empty(), "stored positions no longer fit");
+        assert_eq!(loaded.ids().len(), 1, "it is reported as waiting");
+
+        assert_eq!(index_and_load(dir.path(), db.pool()).await, ["manual:one"]);
     }
 }

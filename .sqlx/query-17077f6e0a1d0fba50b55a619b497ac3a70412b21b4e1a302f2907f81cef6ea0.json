@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_index_meta (fingerprint, total_lines) VALUES (?, ?) RETURNING dict_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "dict_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_index_meta",
+            "name": "dict_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "17077f6e0a1d0fba50b55a619b497ac3a70412b21b4e1a302f2907f81cef6ea0"
+}
