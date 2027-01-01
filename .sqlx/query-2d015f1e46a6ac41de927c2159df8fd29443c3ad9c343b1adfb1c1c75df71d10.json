@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT validator, checked_at AS \"checked_at: UnixTimestamp\"\n               FROM dictionary_source WHERE source = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "validator",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dictionary_source",
+            "name": "validator"
+          }
+        }
+      },
+      {
+        "name": "checked_at: UnixTimestamp",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dictionary_source",
+            "name": "checked_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "2d015f1e46a6ac41de927c2159df8fd29443c3ad9c343b1adfb1c1c75df71d10"
+}

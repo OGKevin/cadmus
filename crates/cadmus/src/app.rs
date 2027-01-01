@@ -1227,6 +1227,7 @@ pub async fn run() -> Result<(), Error> {
             }
             Event::ReloadDictionaries => {
                 context.load_dictionaries().await;
+                handle_event(view.as_mut(), &evt, &tx, &mut bus, &mut rq, &mut context).await;
             }
             Event::OtaHandOff(target) => {
                 if let Some(index) = locate_by_id(view.as_ref(), ViewId::Companion) {

@@ -22,8 +22,9 @@ workflow, setting category, install path, CLI/dev command, subsystem):
   `docs/src/navigation.json`. Crowdin gets the English Markdown on the next
   push to `main` or `master`; see [`docs/REVIEW.md`](docs/REVIEW.md).
 - **Contributor/dev** — add or extend page(s) under `docs/src/contributing/**`
-  (and `navigation.json`); follow tone in [`docs/AGENTS.md`](docs/AGENTS.md).
-  No translation-file update is needed.
+  (and `navigation.json`) for what the code cannot show, such as setup,
+  workflows and design reasons. Explanations of code go in rustdoc instead; see
+  [`docs/AGENTS.md`](docs/AGENTS.md). No translation-file update is needed.
 - Prefer extending an existing page when the change is a small addition to an
   existing topic. Add a new page when it is a distinct workflow users or
   contributors must discover.

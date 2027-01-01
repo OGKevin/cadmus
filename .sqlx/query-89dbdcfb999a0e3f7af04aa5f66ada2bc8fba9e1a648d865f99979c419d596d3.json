@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_catalogue\n                       (source, key, from_lang, to_lang, name, native_name, words,\n                        version, released)\n                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "89dbdcfb999a0e3f7af04aa5f66ada2bc8fba9e1a648d865f99979c419d596d3"
+}

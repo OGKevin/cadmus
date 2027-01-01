@@ -19,8 +19,8 @@ Cadmus opens two SQLite files beside each other:
   file and its `-wal`/`-shm` companions are deleted and opened again so the
   index task can rebuild it.
 
-Installed-dictionary rows stay in the library database. The word index lives
-in `crates/core/dictionary/migrations/`.
+Installed-dictionary rows stay in `cadmus.sqlite`. The word index lives in
+`crates/core/dictionary/migrations/`.
 
 ## The `.sqlx` directory
 
@@ -168,6 +168,6 @@ The primary database types live in the `cadmus_core::db` module:
 - <a href="/api/cadmus_core/macro.migration.html">`cadmus_core::migration!`</a> —
   macro for declaring one-time runtime migrations
 
-See [Library Database](library-database.md) for how the library subsystem uses
-the database, and [Runtime Migrations](runtime-migrations.md) for how to write
+See [Database](database.md) for how the app and the library subsystem use the
+database, and [Runtime Migrations](runtime-migrations.md) for how to write
 one-time data migrations.

@@ -24,7 +24,7 @@ impl Statistics {
 
     /// Records a reading event, logging failures instead of propagating them.
     ///
-    /// This records discrete events (BookOpened, BookClosed, PageTurn) to the library database.
+    /// This records discrete events (BookOpened, BookClosed, PageTurn) to the database.
     pub(crate) async fn record_event(&self, fp: Fp, event_type: ReadingEventType) {
         if let Err(e) = self.db.record_event(fp, event_type).await {
             tracing::error!(

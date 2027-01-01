@@ -452,7 +452,7 @@ pub(super) async fn update(
     bus: &mut Bus,
     context: &mut AppContext,
 ) -> Result<(), ConnectError> {
-    let kinds = rows::kinds(context).await;
+    let kinds = rows::kinds(context);
     let install = context.device.install_dir();
     let patch = plan_update(&request, &kinds, &context.settings, &install)?;
     apply(patch, &kinds, &install, hub, bus, context).await
@@ -494,7 +494,7 @@ pub(super) async fn set_intermission_image(
     bus: &mut Bus,
     context: &mut AppContext,
 ) -> Result<(), ConnectError> {
-    let kinds = rows::kinds(context).await;
+    let kinds = rows::kinds(context);
     let install = context.device.install_dir();
     let patch = plan_intermission(request, &kinds, &context.settings, &install).await?;
     apply(patch, &kinds, &install, hub, bus, context).await

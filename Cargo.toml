@@ -49,6 +49,7 @@ hyper-util = { version = "0.1.22", features = [
   "tokio",
 ] }
 io_tee = "0.1.1"
+isolang = { version = "2.4.0", default-features = false }
 lzma-rust2 = { version = "0.27.0", default-features = false }
 mdns-sd = "0.23.1"
 memchr = "2.8.4"

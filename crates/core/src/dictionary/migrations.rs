@@ -1,7 +1,7 @@
 //! One-time data migrations for the dictionary index tables.
 
 crate::migration!(
-    /// No-op. The id stays so a library database that already recorded success
+    /// No-op. The id stays so a database that already recorded success
     /// does not run this migration again.
     ///
     /// The word index now lives in `dictionary.sqlite` and is rebuilt from the

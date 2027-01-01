@@ -3,10 +3,13 @@
 
 Cadmus serves two cleartext [Connect](https://connectrpc.com/) listeners.
 
-| Listener           | Bind                            | Starts          | Serves                                                         |
-| ------------------ | ------------------------------- | --------------- | -------------------------------------------------------------- |
-| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       | Status (incl. Watch), Settings, FileOps, Logs, Ota, site files |
-| Private (loopback) | `127.0.0.1:8474`                | Process startup | `cadmus.api.internal.v1`                                       |
+| Listener           | Bind                            | Starts          |
+| ------------------ | ------------------------------- | --------------- |
+| Public (Companion) | `[::]:80`, emulator `0.0.0.0:0` | Companion       |
+| Private (loopback) | `127.0.0.1:8474`                | Process startup |
+
+See the [proto folder](https://github.com/OGKevin/cadmus/tree/master/proto) for
+the services they serve.
 
 Status, Settings and FileOps are Companion-only until an on-device caller needs them;
 the loopback listener has no PIN, and answers only requests whose `Host` is its
@@ -39,10 +42,16 @@ Good to know:
   allows one, so autosleep and Auto Suspend wait until it stops. A low or
   unreadable battery starts Companion without the lease, so Auto Suspend may
   fire while it runs.
-- The Logs contract is described in [Companion logs](companion/logs.md), and
-  the Ota contract in [Companion OTA](companion/ota.md).
 - Set `RUST_LOG=cadmus_core::api::serve=trace` to log every RPC with its
   listener, method, status, and duration.
+
+## Service contracts
+
+| Service      | Page                                                |
+| ------------ | --------------------------------------------------- |
+| Logs         | [Companion logs](companion/logs.md)                 |
+| Ota          | [Companion OTA](companion/ota.md)                   |
+| Dictionaries | [Companion dictionaries](companion/dictionaries.md) |
 
 ## Exploring the API
 

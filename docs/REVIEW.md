@@ -33,6 +33,8 @@ translations.
       `website/messages/en.json`.
 - [ ] Contributor pages stay under `docs/src/contributing/**` and are not sent
       for translation.
+- [ ] Contributor pages do not explain code or copy lists from it; see
+      [`docs/AGENTS.md`](AGENTS.md).
 - [ ] English edits update `docs/po/templates/**` with
       `bun run translations:extract` and commit the changed templates.
 - [ ] New user-facing pages without POs render English until Crowdin adds

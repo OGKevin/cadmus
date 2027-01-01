@@ -240,8 +240,7 @@ impl SettingsEditor {
             rect.max.y
         ];
 
-        let category_editor =
-            CategoryEditor::new(content_rect, Category::General, rq, context).await;
+        let category_editor = CategoryEditor::new(content_rect, Category::General, rq, context);
 
         let editor_index = children.len();
         children.push(Box::new(category_editor));
@@ -253,7 +252,7 @@ impl SettingsEditor {
                 continue;
             }
 
-            let editor = CategoryEditor::new(content_rect, category, rq, context).await;
+            let editor = CategoryEditor::new(content_rect, category, rq, context);
             editors.insert(category, Box::new(editor));
         }
 
@@ -413,10 +412,8 @@ impl View for SettingsEditor {
 
                 let incoming = match self.editors.remove(category) {
                     Some(editor) => editor,
-                    None => {
-                        Box::new(CategoryEditor::new(content_rect, *category, rq, context).await)
-                            as Box<dyn View>
-                    }
+                    None => Box::new(CategoryEditor::new(content_rect, *category, rq, context))
+                        as Box<dyn View>,
                 };
 
                 self.children.insert(self.editor_index, incoming);
@@ -435,7 +432,7 @@ impl View for SettingsEditor {
                     .get_mut(&Category::Libraries)
                     .and_then(|editor| editor.downcast_mut::<CategoryEditor>())
                 {
-                    editor.libraries_changed(rq, context).await;
+                    editor.libraries_changed(rq, context);
                 }
                 true
             }

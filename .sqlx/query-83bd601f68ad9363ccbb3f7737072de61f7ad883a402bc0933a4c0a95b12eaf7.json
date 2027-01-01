@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dictionary_installed\n                   (source, key, version, etymologies, installed_at)\n               VALUES (?, ?, ?, ?, ?)\n               ON CONFLICT(source, key) DO UPDATE SET\n                   version = excluded.version,\n                   etymologies = excluded.etymologies,\n                   installed_at = excluded.installed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "83bd601f68ad9363ccbb3f7737072de61f7ad883a402bc0933a4c0a95b12eaf7"
+}

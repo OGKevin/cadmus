@@ -190,7 +190,7 @@ impl Database {
         self.file.pool()
     }
 
-    /// Path of this library database, so a caller can place a sibling file beside it.
+    /// Path of this database file, so a caller can place a sibling file beside it.
     #[cfg_attr(
         feature = "tracing",
         tracing::instrument(skip(self), level = tracing::Level::TRACE)
@@ -444,7 +444,7 @@ impl Database {
         if freelist_count.saturating_mul(2) > page_count
             && let Err(error) = sqlx::query("VACUUM").execute(self.file.pool()).await
         {
-            tracing::warn!(error = %error, "failed to vacuum library database");
+            tracing::warn!(error = %error, "failed to vacuum database");
         }
 
         Ok(())

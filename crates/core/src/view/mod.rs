@@ -66,6 +66,7 @@ use crate::color::Color;
 use crate::device::AppContext;
 use crate::device::DeviceHardware as _;
 use crate::device::ExitStatus;
+use crate::dictionary::DictionaryId;
 use crate::document::file_extension::FileExtension;
 use crate::document::{Location, TextLocation};
 use crate::framebuffer::Framebuffer as _;
@@ -737,15 +738,6 @@ pub enum Event {
         outcome: StableReleaseCheckOutcome,
         tag: String,
     },
-    /// Result of a background dictionary install spawned by `CategoryEditor`.
-    ///
-    /// Sent from the download thread when the install completes (success or
-    /// failure). `CategoryEditor` handles this by rebuilding the rows list so
-    /// the newly-installed dictionary appears immediately.
-    DictionaryInstallComplete {
-        lang: String,
-        result: Result<(), String>,
-    },
     /// Requests a background import for the given library index (or the current library if `None`).
     ///
     /// When `force` is `true`, every file is re-fingerprinted regardless of its stored
@@ -887,7 +879,6 @@ pub enum ViewId {
     AboutDialog,
     Companion,
     ShareDialog,
-    DictionaryDownloadConfirm,
     ForceImportConfirm,
     MarginCropper,
     TopBottomBars,
@@ -1022,7 +1013,7 @@ pub enum EntryId {
     SetContrastExponent(i32),
     SetContrastGray(i32),
     SetRotation(RotationMode),
-    SetSearchTarget(Option<String>),
+    SetSearchTarget(Option<DictionaryId>),
     SetInputText(ViewId, String),
     SetKeyboardLayout(String),
     SetLocale(Option<LanguageIdentifier>),
@@ -1070,9 +1061,6 @@ pub enum EntryId {
     Undo,
     Redo,
     ReloadDictionaries,
-    RequestDictionaryDownload(String),
-    DownloadDictionary(String),
-    DeleteDictionary(String),
     RequestForceImport,
     New,
     Refresh,

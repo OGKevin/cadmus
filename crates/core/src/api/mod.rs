@@ -6,6 +6,7 @@
 //! [`AppContext`]. They queue a command and wake the main loop, which replies
 //! on a oneshot.
 
+mod dictionaries;
 mod files;
 mod internal_rpc;
 cfg_select! {

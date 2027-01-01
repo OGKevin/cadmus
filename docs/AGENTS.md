@@ -40,6 +40,22 @@ The site renders these blockquotes as callouts.
 
 Audience: developers and contributors. Technical terminology is appropriate.
 
+### What belongs in contributor docs
+
+Write down what the code cannot show: how to set things up, workflows, how
+parts work together, and why a design was chosen.
+
+- **Do not explain code.** What a type, function or module does, how long it
+  lives and what must stay true belongs in rustdoc, next to the code. Link to it
+  (see [API doc links](#api-doc-links)).
+- **Do not copy lists from the source**, such as RPCs, messages, services,
+  tables or fields. Link to the source, or embed it with `{{#include}}` inside
+  `<details>`.
+- Before adding a paragraph, ask whether a code change could make it wrong
+  without anyone noticing. If so, it belongs in the code.
+
+### Translations
+
 Contributor pages are not translated. `docs/src/contributing/**` and
 `docs/src/investigations/**` have no templates or PO files. User-facing pages
 are extracted into per-page POT templates under `docs/po/templates/**` and
@@ -106,4 +122,4 @@ Examples in contributor docs:
 
 - `docs/src/contributing/runtime-migrations.md`
 - `docs/src/contributing/sqlite-sqlx.md`
-- `docs/src/contributing/library-database.md`
+- `docs/src/contributing/database.md`

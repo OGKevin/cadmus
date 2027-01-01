@@ -1,5 +1,4 @@
 use super::kinds::SettingKind;
-use super::kinds::dictionary::DictionaryInfo;
 use super::kinds::general::{
     AutoFrontlight, AutoFrontlightBrightness, AutoFrontlightManualCoordinates, AutoShare, AutoTime,
     ButtonScheme, DbBackupRetentionSetting, KeyboardLayout, Locale, NtpServer, SettingsRetention,
@@ -22,9 +21,7 @@ use super::kinds::reader::{
 use super::kinds::telemetry::{EnableThirdPartyLog, LogLevel, LoggingEnabled};
 use crate::device::AppContext;
 use crate::device::soft_suspend::SoftSuspendBackend as _;
-use crate::dictionary::{DictionaryEntry, MonolingualDictionaryService, dictionary_label};
 use crate::fl;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Categories of settings available in the settings editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,8 +40,6 @@ pub enum Category {
     Import,
     /// Telemetry and logging settings
     Telemetry,
-    /// Monolingual dictionary download and management
-    Dictionaries,
 }
 
 impl Category {
@@ -58,7 +53,6 @@ impl Category {
             Category::Intermissions => fl!("settings-category-intermissions"),
             Category::Import => fl!("settings-category-import"),
             Category::Telemetry => fl!("settings-category-telemetry"),
-            Category::Dictionaries => fl!("settings-category-dictionaries"),
         }
     }
 
@@ -66,16 +60,8 @@ impl Category {
     ///
     /// Each element is a heap-allocated [`SettingKind`] that fully describes
     /// the label, current value, widget type, and tap event for one row.
-    ///
-    /// `dict_service` is used only by the [`Category::Dictionaries`] variant.
-    /// All other categories ignore it. Passing `None` for a `Dictionaries`
-    /// category produces an empty list and logs a warning.
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(context, dict_service)))]
-    pub async fn settings(
-        &self,
-        context: &AppContext,
-        dict_service: Option<&MonolingualDictionaryService>,
-    ) -> Vec<Box<dyn SettingKind>> {
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(context)))]
+    pub fn settings(&self, context: &AppContext) -> Vec<Box<dyn SettingKind>> {
         match self {
             Category::General => vec![
                 Box::new(Locale),
@@ -162,67 +148,6 @@ impl Category {
                 }
                 rows
             }
-            Category::Dictionaries => {
-                let Some(service) = dict_service else {
-                    tracing::warn!(
-                        "No MonolingualDictionaryService provided for Dictionaries category"
-                    );
-                    return Vec::new();
-                };
-
-                let available: BTreeMap<String, DictionaryEntry> = if context.online {
-                    match (service.get_available_dictionaries()).await {
-                        Ok(dicts) => dicts.into_iter().collect(),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "Failed to load available dictionaries");
-                            BTreeMap::new()
-                        }
-                    }
-                } else {
-                    match (service.get_cached_available_dictionaries()).await {
-                        Ok(dicts) => dicts.into_iter().collect(),
-                        Err(e) => {
-                            tracing::warn!(
-                                error = %e,
-                                "Failed to load cached available dictionaries"
-                            );
-                            BTreeMap::new()
-                        }
-                    }
-                };
-
-                let installed: BTreeSet<String> = match (service.get_installed_dictionaries()).await
-                {
-                    Ok(dicts) => dicts.into_iter().collect(),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "Failed to load installed dictionaries");
-                        BTreeSet::new()
-                    }
-                };
-
-                let mut all_langs: Vec<&str> = available
-                    .keys()
-                    .map(String::as_str)
-                    .chain(installed.iter().map(String::as_str))
-                    .collect();
-                all_langs.sort();
-                all_langs.dedup();
-
-                let mut rows = Vec::with_capacity(all_langs.len());
-                for lang in all_langs {
-                    let is_installed = installed.contains(lang);
-                    let update_available = is_installed && service.is_update_available(lang).await;
-                    let is_installing = service.is_installing(lang);
-                    rows.push(Box::new(DictionaryInfo {
-                        label: dictionary_label(lang, available.get(lang)),
-                        lang: lang.to_owned(),
-                        is_installed,
-                        update_available,
-                        is_installing,
-                    }) as Box<dyn SettingKind>);
-                }
-                rows
-            }
         }
     }
 
@@ -232,7 +157,6 @@ impl Category {
             Category::General,
             Category::Power,
             Category::Reader,
-            Category::Dictionaries,
             Category::Libraries,
             Category::Intermissions,
             Category::Import,
@@ -256,8 +180,7 @@ mod tests {
     async fn power_omits_soft_suspend_settings_when_unsupported() {
         let context = create_test_context().await;
         let identities: Vec<_> = Category::Power
-            .settings(&context, None)
-            .await
+            .settings(&context)
             .iter()
             .map(|setting| setting.identity())
             .collect();
@@ -278,8 +201,7 @@ mod tests {
         let mut context = create_test_context().await;
         let _linux = crate::context::test_helpers::install_linux_soft_suspend(&mut context).await;
         let identities: Vec<_> = Category::Power
-            .settings(&context, None)
-            .await
+            .settings(&context)
             .iter()
             .map(|setting| setting.identity())
             .collect();
@@ -301,8 +223,7 @@ mod tests {
     async fn reader_includes_font_family() {
         let context = create_test_context().await;
         let identities: Vec<_> = Category::Reader
-            .settings(&context, None)
-            .await
+            .settings(&context)
             .iter()
             .map(|setting| setting.identity())
             .collect();
