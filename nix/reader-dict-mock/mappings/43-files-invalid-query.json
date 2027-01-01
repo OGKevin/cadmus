@@ -1,0 +1,15 @@
+{
+  "name": "files-invalid-query",
+  "priority": 15,
+  "request": {
+    "method": "ANY",
+    "urlPattern": "/api/v1/license/files/[^/]+/[^/]+\\?(?!etymologies=0$).*"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_request\",\"message\":\"The query is not valid.\"}"
+  }
+}

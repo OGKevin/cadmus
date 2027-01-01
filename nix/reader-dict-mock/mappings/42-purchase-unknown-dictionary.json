@@ -1,0 +1,40 @@
+{
+  "name": "purchase-unknown-dictionary",
+  "priority": 17,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases",
+    "bodyPatterns": [
+      {
+        "matchesJsonSchema": {
+          "type": "object",
+          "properties": {
+            "app": {
+              "const": "cadmus"
+            },
+            "dictionary": {
+              "anyOf": [
+                {
+                  "const": "en-zz"
+                },
+                {
+                  "not": {
+                    "pattern": "^[A-Za-z]{2,8}-[A-Za-z]{2,8}$"
+                  }
+                }
+              ]
+            }
+          },
+          "required": ["app", "dictionary"]
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"unknown_dictionary\",\"message\":\"This dictionary does not exist.\"}"
+  }
+}

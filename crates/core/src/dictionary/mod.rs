@@ -41,7 +41,7 @@ pub(crate) use loaded::{
 pub(crate) use lookup::MAX_SUGGESTIONS;
 pub(crate) use lookup::{DictionaryAnswer, Limits, LookupProblem, MAX_WORD_BYTES, Spelling};
 pub(crate) use service::{DictionaryService, InstallProgress, reconcile_installed_dictionaries};
-pub(crate) use source::{CatalogueEntry, SourceId};
+pub(crate) use source::{CatalogueEntry, DictionaryKind, Price, SourceId, SourceLanguages};
 
 use std::collections::HashSet;
 use std::path::PathBuf;

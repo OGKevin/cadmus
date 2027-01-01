@@ -26,7 +26,8 @@ service Dictionaries {
   rpc GetInstallOptions(GetInstallOptionsRequest) returns (InstallOptions);
   // Queues an install, an update or a repeated download. Does nothing when the
   // dictionary is already queued or running. Fails with `not_found` for an
-  // unknown `id`.
+  // unknown `id`, and with `failed_precondition` when the dictionary is paid
+  // and its license does not include it.
   rpc Install(InstallDictionaryRequest) returns (DictionariesOverview);
   // Cancels a queued or running install, or dismisses a failed one. Does
   // nothing when there is none, or when the new files are being put in place.
@@ -69,6 +70,28 @@ enum DictionarySource {
   DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL = 1;
   // Copied to the e-reader by hand: no source, no updates.
   DICTIONARY_SOURCE_MANUAL = 2;
+  // Bilingual and Universal dictionaries bought from reader.dict.
+  DICTIONARY_SOURCE_READER_DICT_PAID = 3;
+}
+
+// What a dictionary of a source translates between.
+enum DictionaryKind {
+  // Unknown, or a Manually added dictionary.
+  DICTIONARY_KIND_UNSPECIFIED = 0;
+  // Words in one language, definitions in one language.
+  DICTIONARY_KIND_MONOLINGUAL = 1;
+  // Words in one language, definitions in another.
+  DICTIONARY_KIND_BILINGUAL = 2;
+  // Words of every language, definitions in one language.
+  DICTIONARY_KIND_UNIVERSAL = 3;
+}
+
+// An amount in the smallest unit of its currency.
+message Price {
+  // Amount in the smallest unit of `currency`: 499 is 4.99 EUR.
+  uint32 cents = 1;
+  // ISO 4217 currency code.
+  string currency = 2;
 }
 
 message DictionariesOverview {
@@ -84,7 +107,8 @@ message InstalledDictionary {
   // Name of a Manually added dictionary. For others, a name to show when the
   // languages are unknown.
   string label = 3;
-  // BCP 47 language of the headwords. Empty when unknown.
+  // BCP 47 language of the headwords. Empty when unknown, or for a Universal
+  // dictionary.
   string from_language = 4;
   // BCP 47 language of the definitions. Equal to `from_language` for a
   // monolingual dictionary. Empty when unknown.
@@ -99,6 +123,8 @@ message InstalledDictionary {
   bool etymologies = 9;
   // Set until every word is indexed.
   IndexProgress indexing = 10;
+  // Unspecified for a Manually added dictionary.
+  DictionaryKind kind = 11;
 }
 
 message IndexProgress {
@@ -136,6 +162,8 @@ enum InstallFailure {
   INSTALL_FAILURE_INSUFFICIENT_SPACE = 3;
   // The files could not be written.
   INSTALL_FAILURE_STORAGE = 4;
+  // The license does not include this dictionary.
+  INSTALL_FAILURE_NOT_INCLUDED = 5;
 }
 
 message SourceStatus {
@@ -153,7 +181,8 @@ message AvailableDictionaries {
 message AvailableDictionary {
   string id = 1;
   DictionarySource source = 2;
-  // BCP 47 language of the headwords.
+  // BCP 47 language of the headwords. Empty when unknown, or for a Universal
+  // dictionary.
   string from_language = 3;
   // BCP 47 language of the definitions.
   string to_language = 4;
@@ -166,6 +195,10 @@ message AvailableDictionary {
   string website = 9;
   // Licence name published by the source. Empty when unknown.
   string licence = 10;
+  // Unspecified when unknown.
+  DictionaryKind kind = 11;
+  // Unset when free or unknown.
+  Price price = 12;
 }
 
 message InstallOptions {

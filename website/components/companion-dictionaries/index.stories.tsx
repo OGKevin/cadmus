@@ -49,6 +49,7 @@ function readerEntry(
     offersEtymologies: true,
     website: READER_SITE,
     licence: LICENCE,
+    kind: "monolingual",
     ...overrides,
   };
 }
@@ -163,6 +164,7 @@ const frenchInstalled: InstalledDictionary = {
   sizeBytes: mb(31.6),
   etymologies: false,
   indexing: null,
+  kind: "monolingual",
 };
 
 const germanInstalled: InstalledDictionary = {
@@ -176,6 +178,7 @@ const germanInstalled: InstalledDictionary = {
   sizeBytes: mb(3.8),
   etymologies: true,
   indexing: null,
+  kind: "monolingual",
 };
 
 const italianInstalled: InstalledDictionary = {
@@ -189,6 +192,7 @@ const italianInstalled: InstalledDictionary = {
   sizeBytes: mb(28.4),
   etymologies: true,
   indexing: null,
+  kind: "monolingual",
 };
 
 const manualInstalled: InstalledDictionary = {
@@ -202,6 +206,7 @@ const manualInstalled: InstalledDictionary = {
   sizeBytes: mb(18.7),
   etymologies: false,
   indexing: null,
+  kind: "unspecified",
 };
 
 const healthySources = [
@@ -360,6 +365,7 @@ const lookupEnglishInstalled: InstalledDictionary = {
   sizeBytes: mb(91.4),
   etymologies: false,
   indexing: null,
+  kind: "monolingual",
 };
 
 const lookupManualInstalled: InstalledDictionary = {
@@ -373,6 +379,7 @@ const lookupManualInstalled: InstalledDictionary = {
   sizeBytes: mb(2.1),
   etymologies: false,
   indexing: null,
+  kind: "unspecified",
 };
 
 const lookupInstalled: InstalledDictionary[] = [
@@ -421,6 +428,7 @@ const realSwedishInstalled: InstalledDictionary = {
   sizeBytes: mb(72.4),
   etymologies: false,
   indexing: null,
+  kind: "monolingual",
 };
 
 const realEsperantoInstalled: InstalledDictionary = {
@@ -434,6 +442,7 @@ const realEsperantoInstalled: InstalledDictionary = {
   sizeBytes: mb(41.2),
   etymologies: false,
   indexing: null,
+  kind: "monolingual",
 };
 
 const realEntryBodies: Record<

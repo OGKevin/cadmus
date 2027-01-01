@@ -1,0 +1,23 @@
+{
+  "name": "device-reject",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/reject"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "rejected"
+  },
+  "serveEventListeners": [
+    {
+      "name": "deleteState",
+      "parameters": {
+        "context": "{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}"
+      }
+    }
+  ]
+}

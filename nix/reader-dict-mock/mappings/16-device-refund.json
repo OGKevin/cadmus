@@ -1,0 +1,35 @@
+{
+  "name": "device-refund",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/refund"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "refunded"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='purchase'}}",
+        "state": {
+          "status": "revoked"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary'}}",
+        "state": {
+          "status": "revoked"
+        }
+      }
+    }
+  ]
+}

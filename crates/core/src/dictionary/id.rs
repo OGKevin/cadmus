@@ -10,6 +10,10 @@
 //! │   │   └── Reader-Dict-fr.dict.dz
 //! │   ├── .fr.partial/             new version while it is unpacked
 //! │   └── .fr.replaced/            old version until the new one is recorded
+//! ├── reader-dict-paid/            folder of a source (`SourceInfo::folder`)
+//! │   └── es-fr/                   reader-dict-paid:es-fr
+//! │       ├── Reader-Dict-es-fr.index
+//! │       └── Reader-Dict-es-fr.dict.dz
 //! ├── manual/                      folder for uploads
 //! │   └── my-dutch-words/          manual:manual/my-dutch-words/my-dutch-words
 //! │       ├── my-dutch-words.index

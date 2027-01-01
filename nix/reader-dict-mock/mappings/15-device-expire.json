@@ -1,0 +1,26 @@
+{
+  "name": "device-expire",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/expire"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "expired"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{request.pathSegments.[1]}}",
+        "state": {
+          "expired": "1"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "files-forbidden",
+  "priority": 30,
+  "request": {
+    "method": "ANY",
+    "urlPattern": "/api/v1/license/files/[^/]+/dictorg(\\?etymologies=0)?",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+      }
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"not_included\",\"message\":\"This dictionary is not included in your license.\"}"
+  }
+}

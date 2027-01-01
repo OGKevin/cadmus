@@ -1,0 +1,31 @@
+{
+  "name": "purchase-conflict",
+  "priority": 20,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "td/{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}/{{jsonPath request.body '$.dictionary'}}",
+        "property": {
+          "status": {
+            "equalTo": "active"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"already_active\",\"message\":\"This dictionary is already active.\"}"
+  }
+}

@@ -2,9 +2,10 @@
 
 use anyhow::Error;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 use super::errors::DictionaryError;
-use super::source::{CatalogueEntry, SourceId};
+use super::source::{CatalogueEntry, Price, SourceId};
 use crate::db::Database;
 use crate::db::types::UnixTimestamp;
 
@@ -19,6 +20,14 @@ pub(crate) struct Db {
 pub(crate) struct SourceRow {
     pub(crate) validator: Option<String>,
     pub(crate) checked_at: UnixTimestamp,
+}
+
+/// One persisted price row.
+#[derive(Debug, Clone)]
+pub(crate) struct PriceRow {
+    pub(crate) kind: String,
+    pub(crate) cents: i64,
+    pub(crate) currency: String,
 }
 
 /// One installed dictionary row, joined with its known catalogue entry.
@@ -294,6 +303,45 @@ impl Db {
         let mut rows = self.list_installed(Some(source)).await?;
         let index = rows.iter().position(|row| row.key == key);
         Ok(index.map(|index| rows.remove(index)))
+    }
+
+    /// Replaces the stored prices in one transaction.
+    pub(crate) async fn replace_prices(
+        &self,
+        prices: &HashMap<String, Price>,
+    ) -> Result<(), Error> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query!("DELETE FROM reader_dict_price")
+            .execute(&mut *transaction)
+            .await?;
+        for (kind, price) in prices {
+            let cents = i64::from(price.cents);
+            sqlx::query!(
+                "INSERT INTO reader_dict_price (type, cents, currency) VALUES (?, ?, ?)",
+                kind.as_str(),
+                cents,
+                price.currency.as_str(),
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Lists every stored price row.
+    pub(crate) async fn list_prices(&self) -> Result<Vec<PriceRow>, Error> {
+        let rows = sqlx::query!(r#"SELECT type AS kind, cents, currency FROM reader_dict_price"#)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| PriceRow {
+                kind: row.kind,
+                cents: row.cents,
+                currency: row.currency,
+            })
+            .collect())
     }
 
     /// Keys recorded as installed for one source, in stable order.

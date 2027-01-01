@@ -1,0 +1,15 @@
+{
+  "name": "files-fallback-unauthorized",
+  "priority": 900,
+  "request": {
+    "method": "ANY",
+    "urlPathPattern": "/api/v1/license/files/[^/]+/dictorg"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_token\",\"message\":\"The token is missing or invalid.\"}"
+  }
+}

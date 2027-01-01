@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reader_dict_price",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "275d2a26891ace31f7c6363a253f3df43bc9a54740eff7e7afc935bde7eb465c"
+}

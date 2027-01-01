@@ -1,0 +1,10 @@
+{
+  "name": "catalogue-proxy",
+  "request": {
+    "method": "ANY",
+    "urlPath": "/api/v1/dictionaries"
+  },
+  "response": {
+    "proxyBaseUrl": "https://www.reader-dict.com"
+  }
+}

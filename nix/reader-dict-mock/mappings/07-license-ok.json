@@ -1,0 +1,26 @@
+{
+  "name": "license-ok",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/license",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "bodyFileName": "license.json.hbs"
+  }
+}

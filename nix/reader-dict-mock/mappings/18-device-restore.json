@@ -1,0 +1,59 @@
+{
+  "name": "device-restore",
+  "priority": 100,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/restore/[^/]+"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"purchase\":\"{{randomValue length=20 type='ALPHANUMERIC'}}\"}"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}",
+        "list": {
+          "addLast": {
+            "dictionary": "{{request.pathSegments.[3]}}",
+            "purchase": "{{jsonPath response.body '$.purchase'}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{jsonPath response.body '$.purchase'}}",
+        "state": {
+          "status": "active",
+          "dictionary": "{{request.pathSegments.[3]}}",
+          "token": "{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}/{{request.pathSegments.[3]}}",
+        "state": {
+          "status": "active"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{request.pathSegments.[1]}}",
+        "state": {
+          "purchase": "{{jsonPath response.body '$.purchase'}}",
+          "dictionary": "{{request.pathSegments.[3]}}"
+        }
+      }
+    }
+  ]
+}

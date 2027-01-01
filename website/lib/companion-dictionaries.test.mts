@@ -49,6 +49,7 @@ function entry(
     offersEtymologies: true,
     website: "https://www.reader-dict.com/",
     licence: "CC BY-SA 4.0",
+    kind: "monolingual",
     ...overrides,
   };
 }
@@ -82,6 +83,7 @@ test("parseInstalledDictionary reads every field and tolerates unknown enums", (
     sizeBytes: "88234567",
     etymologies: true,
     indexing: { indexed: "100", total: "100" },
+    kind: "DICTIONARY_KIND_MONOLINGUAL",
   });
   assert.deepEqual(parsed, {
     id: "reader-fr",
@@ -94,6 +96,7 @@ test("parseInstalledDictionary reads every field and tolerates unknown enums", (
     sizeBytes: 88_234_567,
     etymologies: true,
     indexing: { indexed: 100, total: 100 },
+    kind: "monolingual",
   });
 
   const bare = parseInstalledDictionary({});
@@ -108,6 +111,7 @@ test("parseInstalledDictionary reads every field and tolerates unknown enums", (
     sizeBytes: 0,
     etymologies: false,
     indexing: null,
+    kind: "unspecified",
   });
   assert.equal(
     parseInstalledDictionary({ source: "DICTIONARY_SOURCE_NEW" }).source,
@@ -116,6 +120,10 @@ test("parseInstalledDictionary reads every field and tolerates unknown enums", (
   assert.equal(
     parseInstalledDictionary({ source: "DICTIONARY_SOURCE_MANUAL" }).source,
     "manual",
+  );
+  assert.equal(
+    parseInstalledDictionary({ kind: "DICTIONARY_KIND_NEW" }).kind,
+    "unspecified",
   );
   assert.throws(
     () => parseInstalledDictionary({ label: 7 }),
@@ -198,6 +206,10 @@ test("parseSourceStatus reads timestamps and unknown sources", () => {
     parseSourceStatus({ source: "DICTIONARY_SOURCE_FUTURE" }).source,
     "unspecified",
   );
+  assert.equal(
+    parseSourceStatus({ source: "DICTIONARY_SOURCE_READER_DICT_PAID" }).source,
+    "readerDictPaid",
+  );
   assert.throws(() => parseSourceStatus({ checked: 12 }), /expected a string/);
 });
 
@@ -260,6 +272,7 @@ test("parseAvailableDictionary and parseAvailableDictionaries read full entries"
         offersEtymologies: false,
         website: "https://www.reader-dict.com/",
         licence: "CC BY-SA 4.0",
+        kind: "DICTIONARY_KIND_MONOLINGUAL",
       },
     ],
   });
@@ -274,6 +287,7 @@ test("parseAvailableDictionary and parseAvailableDictionaries read full entries"
     offersEtymologies: false,
     website: "https://www.reader-dict.com/",
     licence: "CC BY-SA 4.0",
+    kind: "monolingual",
   });
   assert.deepEqual(parseAvailableDictionary({}), {
     id: "",
@@ -286,12 +300,87 @@ test("parseAvailableDictionary and parseAvailableDictionaries read full entries"
     offersEtymologies: false,
     website: "",
     licence: "",
+    kind: "unspecified",
   });
   assert.deepEqual(parseAvailableDictionaries({}), { dictionaries: [] });
   assert.equal(
     parseAvailableDictionary({ source: "DICTIONARY_SOURCE_OTHER" }).source,
     "unspecified",
   );
+  assert.equal(
+    parseAvailableDictionary({ kind: "DICTIONARY_KIND_OTHER" }).kind,
+    "unspecified",
+  );
+
+  const paid = parseAvailableDictionaries({
+    dictionaries: [
+      {
+        id: "reader-dict-paid:es-fr",
+        source: "DICTIONARY_SOURCE_READER_DICT_PAID",
+        fromLanguage: "es",
+        toLanguage: "fr",
+        kind: "DICTIONARY_KIND_BILINGUAL",
+        price: { cents: 499, currency: "EUR" },
+      },
+      {
+        id: "reader-dict-paid:all-fr",
+        source: "DICTIONARY_SOURCE_READER_DICT_PAID",
+        fromLanguage: "",
+        toLanguage: "fr",
+        kind: "DICTIONARY_KIND_UNIVERSAL",
+      },
+      {
+        id: "reader-dict-paid:unknown",
+        source: "DICTIONARY_SOURCE_READER_DICT_PAID",
+        fromLanguage: "de",
+        toLanguage: "fr",
+        kind: "DICTIONARY_KIND_UNKNOWN",
+      },
+      {
+        id: "reader-fr",
+        source: "DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL",
+        fromLanguage: "fr",
+        toLanguage: "fr",
+        kind: "DICTIONARY_KIND_MONOLINGUAL",
+      },
+    ],
+  }).dictionaries;
+  assert.deepEqual(paid[0], {
+    ...entry({
+      id: "reader-dict-paid:es-fr",
+      source: "readerDictPaid",
+      fromLanguage: "es",
+      toLanguage: "fr",
+      kind: "bilingual",
+      price: { cents: 499, currency: "EUR" },
+    }),
+    headwords: 0,
+    version: "",
+    released: "",
+    offersEtymologies: false,
+    website: "",
+    licence: "",
+  });
+  assert.deepEqual(paid[1], {
+    ...entry({
+      id: "reader-dict-paid:all-fr",
+      source: "readerDictPaid",
+      fromLanguage: "",
+      toLanguage: "fr",
+      kind: "universal",
+    }),
+    headwords: 0,
+    version: "",
+    released: "",
+    offersEtymologies: false,
+    website: "",
+    licence: "",
+  });
+  assert.equal(paid[1]?.price, undefined);
+  assert.equal(paid[2]?.kind, "unspecified");
+  assert.equal(paid[2]?.price, undefined);
+  assert.equal(paid[3]?.source, "readerDictMonolingual");
+  assert.equal(paid[3]?.price, undefined);
   assert.throws(
     () => parseAvailableDictionary({ headwords: -5 }),
     /expected an unsigned integer/,
@@ -407,6 +496,7 @@ test("dictionary calls use the Companion procedures and their request bodies", a
           offersEtymologies: false,
           website: "",
           licence: "",
+          kind: "unspecified",
         },
       ]);
       assert.deepEqual(await getInstallOptions("123456", "reader-fr"), []);
@@ -458,6 +548,7 @@ test("language names use the page locale and the native name", () => {
     sizeBytes: 0,
     etymologies: false,
     indexing: null,
+    kind: "monolingual",
   };
   assert.equal(installedName(installed, "en"), "German · Deutsch");
   assert.equal(

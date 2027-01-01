@@ -2011,15 +2011,29 @@ export async function installOta(
 }
 
 export type DictionarySource =
-  "unspecified" | "readerDictMonolingual" | "manual";
+  "unspecified" | "readerDictMonolingual" | "manual" | "readerDictPaid";
+export type DictionaryKind =
+  "unspecified" | "monolingual" | "bilingual" | "universal";
 export type InstallPhase =
   "unspecified" | "queued" | "downloading" | "unpacking" | "failed";
 export type InstallFailure =
-  "unspecified" | "download" | "damaged" | "insufficientSpace" | "storage";
+  | "unspecified"
+  | "download"
+  | "damaged"
+  | "insufficientSpace"
+  | "storage"
+  | "notIncluded";
 
 export type IndexProgress = {
   indexed: number;
   total: number;
+};
+
+export type Price = {
+  /** Amount in the smallest unit of its currency. */
+  cents: number;
+  /** ISO 4217 currency code. */
+  currency: string;
 };
 
 export type InstalledDictionary = {
@@ -2027,6 +2041,7 @@ export type InstalledDictionary = {
   source: DictionarySource;
   /** Name on the e-reader's lookup screen; empty when unknown. */
   label: string;
+  /** Empty when unknown, or for a Universal dictionary. */
   fromLanguage: string;
   toLanguage: string;
   version: string;
@@ -2036,6 +2051,8 @@ export type InstalledDictionary = {
   etymologies: boolean;
   /** Set until every word is indexed. */
   indexing: IndexProgress | null;
+  /** Unspecified for a Manually added dictionary. */
+  kind: DictionaryKind;
 };
 
 export type DictionaryInstall = {
@@ -2066,6 +2083,7 @@ export type DictionariesOverview = {
 export type AvailableDictionary = {
   id: string;
   source: DictionarySource;
+  /** Empty when unknown, or for a Universal dictionary. */
   fromLanguage: string;
   toLanguage: string;
   headwords: number;
@@ -2076,6 +2094,10 @@ export type AvailableDictionary = {
   website: string;
   /** Licence name published with the dictionary. */
   licence: string;
+  /** Unspecified when unknown. */
+  kind: DictionaryKind;
+  /** Unset when free or unknown. */
+  price?: Price;
 };
 
 export type InstallOption = {
@@ -2087,6 +2109,13 @@ export type InstallOption = {
 const DICTIONARY_SOURCES: Record<string, DictionarySource> = {
   DICTIONARY_SOURCE_READER_DICT_MONOLINGUAL: "readerDictMonolingual",
   DICTIONARY_SOURCE_MANUAL: "manual",
+  DICTIONARY_SOURCE_READER_DICT_PAID: "readerDictPaid",
+};
+
+const DICTIONARY_KINDS: Record<string, DictionaryKind> = {
+  DICTIONARY_KIND_MONOLINGUAL: "monolingual",
+  DICTIONARY_KIND_BILINGUAL: "bilingual",
+  DICTIONARY_KIND_UNIVERSAL: "universal",
 };
 
 const INSTALL_PHASES: Record<string, InstallPhase> = {
@@ -2101,6 +2130,7 @@ const INSTALL_FAILURES: Record<string, InstallFailure> = {
   INSTALL_FAILURE_DAMAGED: "damaged",
   INSTALL_FAILURE_INSUFFICIENT_SPACE: "insufficientSpace",
   INSTALL_FAILURE_STORAGE: "storage",
+  INSTALL_FAILURE_NOT_INCLUDED: "notIncluded",
 };
 
 function dictError(
@@ -2231,6 +2261,7 @@ export function parseInstalledDictionary(value: unknown): InstalledDictionary {
     sizeBytes: dictUint64(record, "sizeBytes", path),
     etymologies: dictBool(record, "etymologies", path),
     indexing: indexing ? parseIndexProgress(indexing) : null,
+    kind: dictEnum(record, "kind", path, DICTIONARY_KINDS),
   };
 }
 
@@ -2272,6 +2303,7 @@ export function parseDictionariesOverview(
 export function parseAvailableDictionary(value: unknown): AvailableDictionary {
   const record = dictRecord(value, "available dictionary");
   const path = "available dictionary";
+  const price = dictMessage(record, "price", path);
   return {
     id: dictString(record, "id", path),
     source: dictEnum(record, "source", path, DICTIONARY_SOURCES),
@@ -2283,6 +2315,15 @@ export function parseAvailableDictionary(value: unknown): AvailableDictionary {
     offersEtymologies: dictBool(record, "offersEtymologies", path),
     website: dictString(record, "website", path),
     licence: dictString(record, "licence", path),
+    kind: dictEnum(record, "kind", path, DICTIONARY_KINDS),
+    ...(price
+      ? {
+          price: {
+            cents: dictUint64(price, "cents", "price"),
+            currency: dictString(price, "currency", "price"),
+          },
+        }
+      : {}),
   };
 }
 

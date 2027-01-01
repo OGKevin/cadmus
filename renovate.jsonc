@@ -468,6 +468,17 @@
       "versioningTemplate": "git"
     },
     {
+      "description": "WireMock state extension jar used by devenv reader-dict-mock",
+      "customType": "regex",
+      "managerFilePatterns": ["/^devenv\\.nix$/"],
+      "matchStrings": [
+        "wiremockStateExtensionVersion = \"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "maven",
+      "depNameTemplate": "org.wiremock.extensions:wiremock-state-extension-standalone",
+      "versioningTemplate": "semver"
+    },
+    {
       "customType": "regex",
       "managerFilePatterns": ["/^devenv\\.nix$/"],
       "matchStrings": ["rustVersion = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],

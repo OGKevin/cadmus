@@ -1,0 +1,67 @@
+{
+  "name": "device-expire-pending",
+  "priority": 25,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/expire",
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "p/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='purchase' default=''}}",
+        "property": {
+          "status": {
+            "equalTo": "pending"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "expired"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='purchase'}}",
+        "state": {
+          "status": "expired"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='dictionary'}}",
+        "state": {
+          "status": "expired"
+        }
+      }
+    },
+    {
+      "name": "deleteState",
+      "parameters": {
+        "context": "{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token'}}",
+        "list": {
+          "deleteWhere": {
+            "property": "purchase",
+            "value": "{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='purchase'}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{request.pathSegments.[1]}}",
+        "state": {
+          "expired": "1"
+        }
+      }
+    }
+  ]
+}

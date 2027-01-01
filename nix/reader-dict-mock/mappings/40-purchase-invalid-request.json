@@ -1,0 +1,83 @@
+{
+  "name": "purchase-invalid-request",
+  "priority": 16,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases",
+    "bodyPatterns": [
+      {
+        "matchesJsonSchema": {
+          "type": "object",
+          "properties": {
+            "app": {
+              "const": "cadmus"
+            }
+          },
+          "required": ["app"],
+          "not": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "const": "cadmus"
+              },
+              "dictionary": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "format": {
+                "type": "string"
+              },
+              "device": {
+                "type": "string"
+              },
+              "locale": {
+                "type": "string"
+              }
+            },
+            "patternProperties": {
+              "^.*$": {
+                "maxLength": 64
+              }
+            },
+            "required": ["app", "dictionary", "type"],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "dictionary": {
+                      "pattern": "^all-"
+                    }
+                  },
+                  "required": ["dictionary"]
+                },
+                "then": {
+                  "properties": {
+                    "type": {
+                      "const": "universal"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "type": {
+                      "const": "single"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_request\",\"message\":\"The request is not valid.\"}"
+  }
+}

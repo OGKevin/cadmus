@@ -373,16 +373,18 @@ The documentation site tools are supervised processes too and report readiness.
 (`devenv.nix` sets `restart.on = "never"`). After a failed build or a Wrangler
 crash, start it again with the command from the table:
 
-| Process        | Base port | Start it with                                    |
-| -------------- | --------- | ------------------------------------------------ |
-| `website`      | 3001      | `devenv up website` / `cadmus-docs-serve`        |
-| `storybook`    | 6006      | `devenv up storybook` / `cadmus-storybook`       |
-| `docs-preview` | 8787      | `devenv up docs-preview` / `cadmus-docs-preview` |
+| Process            | Base port | Start it with                                    |
+| ------------------ | --------- | ------------------------------------------------ |
+| `website`          | 3001      | `devenv up website` / `cadmus-docs-serve`        |
+| `storybook`        | 6006      | `devenv up storybook` / `cadmus-storybook`       |
+| `docs-preview`     | 8787      | `devenv up docs-preview` / `cadmus-docs-preview` |
+| `reader-dict-mock` | 8089      | `devenv up reader-dict-mock`                     |
 
 `devenv up` (no argument) starts `website` and `storybook` alongside the
 observability stack. `docs-preview` starts only by name, because it first
 builds the full site with `cadmuscli docs`. It then serves `website/out/` with
-Wrangler, as Cloudflare does.
+Wrangler, as Cloudflare does. `reader-dict-mock` also starts only by name: it
+is the on-demand mock for the reader.dict purchase API.
 
 `devenv up <name>` starts just that process and follows its output; add `-d`
 to run detached.
@@ -390,6 +392,60 @@ to run detached.
 The website listens on port 3001 because Grafana keeps port 3000.
 
 For more details on telemetry, see [Telemetry](telemetry/index.md).
+
+## reader.dict mock
+
+The reader.dict mock is a local WireMock server that imitates the reader.dict
+purchase API.
+
+Start it by name:
+
+```bash
+devenv up reader-dict-mock
+```
+
+`$READER_DICT_MOCK_URL` holds its address. Run the emulator against it:
+
+```bash
+CADMUS_READER_DICT_URL=$READER_DICT_MOCK_URL cadmuscli run-emulator
+```
+
+The mock listens on every network interface, so a Kobo can reach it. Set
+`CADMUS_READER_DICT_URL` to the workstation's network address, not
+`127.0.0.1`, while you compile the test build: the build keeps the address.
+Only emulator and test builds read this variable.
+
+Open `/device/<code>` to pay for a dictionary, or use the links directly:
+
+| Link                                  | Effect                                        |
+| ------------------------------------- | --------------------------------------------- |
+| `/device/<code>`                      | Page with the actions below                   |
+| `/device/<code>/pay`                  | Pays the purchase                             |
+| `/device/<code>/expire`               | Lets the code expire; a paid dictionary stays |
+| `/device/<code>/refund`               | Refunds the purchase, or the last restore     |
+| `/device/<code>/reject`               | Rejects the license that belongs to the code  |
+| `/device/<code>/restore/<dictionary>` | Adds a dictionary, as after a restore         |
+| `/dev/improve/<dictionary>`           | Changes the paid file, so an update shows up  |
+
+What differs from the real site:
+
+- The catalogue and the free files come from the real site, so the mock needs
+  internet access.
+- Every paid dictionary serves the same tiny test file.
+- Limits are not enforced: the mock never answers `429`.
+- Codes expire only through `/device/<code>/expire`; they do not expire on
+  their own.
+- Purchases are kept in memory. Restarting the mock forgets them, and Cadmus
+  then reports that its license was rejected.
+- The WireMock state extension can answer 500 when one request changes the
+  purchases of a license while another reads them. Automated tests therefore do
+  not use the mock: the Rust tests start their own small local servers, and the
+  Storybook stories use a fake API.
+
+The stubs in `nix/reader-dict-mock/mappings/` follow the
+[reader.dict developer page](https://www.reader-dict.com/developers). Nothing
+checks them against the real API, so update them when that page changes, and
+restart the mock after a change.
 
 ## Troubleshooting
 
@@ -426,8 +482,8 @@ tail -f "$DEVENV_STATE/logs/<name>.stdout.log"
 ```
 
 `cadmus-process-status` reports every process phase and probes each health
-endpoint, naming the process and log file on failure. `docs-preview` counts
-towards the result only after it has been started.
+endpoint, naming the process and log file on failure. `docs-preview` and
+`reader-dict-mock` count towards the result only after they have been started.
 
 Loki's `/ready` returns 503 for the first ~15 seconds after an idle period
 ("Ingester not ready"); its probe allows six failures at a five-second period

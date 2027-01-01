@@ -1,0 +1,40 @@
+{
+  "name": "restore-existing-token",
+  "priority": 110,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/restores",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{{#assign 'cde'}}{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}-{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}{{/assign}}{\"code\":\"{{cde}}\"}"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{jsonPath response.body '$.code'}}",
+        "state": {
+          "token": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}",
+          "purchase": "",
+          "dictionary": "",
+          "restore": "1"
+        }
+      }
+    }
+  ]
+}

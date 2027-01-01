@@ -11,7 +11,10 @@ use sqlx::SqlitePool;
 use tokio::sync::watch;
 
 use super::lookup::LookupProblem;
-use super::{Dictionary, DictionaryId, IndexState, dictionary_id_from_relative_path};
+use super::{
+    Dictionary, DictionaryId, IndexState, SourceId, SourceLanguages,
+    dictionary_id_from_relative_path,
+};
 use crate::db::types::{FileSize, UnixTimestamp};
 use crate::helpers::FingerprintStamp;
 
@@ -167,12 +170,7 @@ async fn describe(id: &DictionaryId, index: &Path, dictionary: Dictionary) -> Lo
             .unwrap_or_default(),
     };
     let (label, languages) = match id {
-        DictionaryId::Source { source, key } => (
-            name.clone(),
-            (source.info().languages)(key)
-                .map(|(from, _)| vec![from])
-                .unwrap_or_default(),
-        ),
+        DictionaryId::Source { source, key } => (name.clone(), source_languages(*source, key)),
         DictionaryId::Manual { .. } => (
             super::upload::read_manual_label(index)
                 .await
@@ -185,6 +183,13 @@ async fn describe(id: &DictionaryId, index: &Path, dictionary: Dictionary) -> Lo
         name,
         label,
         languages,
+    }
+}
+
+fn source_languages(source: SourceId, key: &str) -> Vec<String> {
+    match (source.info().languages)(key) {
+        Some(SourceLanguages::Pair { from, .. }) => vec![from],
+        Some(SourceLanguages::Universal { .. }) | None => Vec::new(),
     }
 }
 

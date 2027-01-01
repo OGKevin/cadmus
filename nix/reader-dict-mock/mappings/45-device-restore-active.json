@@ -1,0 +1,26 @@
+{
+  "name": "device-restore-active",
+  "priority": 25,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/device/[^/]+/restore/[^/]+",
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasContext": "td/{{state context=(stringFormat 'code/%s' request.pathSegments.[1]) property='token' default=''}}/{{request.pathSegments.[3]}}",
+        "property": {
+          "status": {
+            "equalTo": "active"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"purchase\":\"{{randomValue length=20 type='ALPHANUMERIC'}}\"}"
+  }
+}

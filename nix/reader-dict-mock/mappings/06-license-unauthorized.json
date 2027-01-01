@@ -1,0 +1,26 @@
+{
+  "name": "license-unauthorized",
+  "priority": 10,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/license",
+    "headers": {
+      "Authorization": {
+        "matches": "^Bearer .+$"
+      }
+    },
+    "customMatcher": {
+      "name": "state-matcher",
+      "parameters": {
+        "hasNotContext": "{{#if request.headers.Authorization}}{{regexExtract request.headers.Authorization '^Bearer[ ]+(.+)$' 'auth' default=''}}{{/if}}{{auth.[0]}}"
+      }
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"invalid_token\",\"message\":\"The token is missing or invalid.\"}"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "name": "purchase-new-token",
+  "priority": 100,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/purchases",
+    "headers": {
+      "Authorization": {
+        "absent": true
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{{#assign 'tok'}}rd_{{randomValue length=24 type='ALPHANUMERIC'}}{{/assign}}{{#assign 'pur'}}{{randomValue length=20 type='ALPHANUMERIC'}}{{/assign}}{{#assign 'cde'}}{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}-{{randomValue length=4 type='ALPHANUMERIC' uppercase=true}}{{/assign}}{\"purchase\":\"{{pur}}\",\"token\":\"{{tok}}\",\"code\":\"{{cde}}\",\"url\":\"{{request.baseUrl}}/device/{{cde}}?lang=auto\"}"
+  },
+  "serveEventListeners": [
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "{{jsonPath response.body '$.token'}}",
+        "state": {
+          "valid": "1"
+        },
+        "list": {
+          "addLast": {
+            "dictionary": "{{jsonPath request.body '$.dictionary'}}",
+            "purchase": "{{jsonPath response.body '$.purchase'}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "p/{{jsonPath response.body '$.purchase'}}",
+        "state": {
+          "status": "pending",
+          "dictionary": "{{jsonPath request.body '$.dictionary'}}",
+          "token": "{{jsonPath response.body '$.token'}}"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "code/{{jsonPath response.body '$.code'}}",
+        "state": {
+          "purchase": "{{jsonPath response.body '$.purchase'}}",
+          "token": "{{jsonPath response.body '$.token'}}",
+          "dictionary": "{{jsonPath request.body '$.dictionary'}}"
+        }
+      }
+    },
+    {
+      "name": "recordState",
+      "parameters": {
+        "context": "td/{{jsonPath response.body '$.token'}}/{{jsonPath request.body '$.dictionary'}}",
+        "state": {
+          "status": "pending"
+        }
+      }
+    }
+  ]
+}

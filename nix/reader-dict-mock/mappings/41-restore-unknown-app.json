@@ -1,0 +1,30 @@
+{
+  "name": "restore-unknown-app",
+  "priority": 15,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/license/restores",
+    "bodyPatterns": [
+      {
+        "matchesJsonSchema": {
+          "not": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "const": "cadmus"
+              }
+            },
+            "required": ["app"]
+          }
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\":\"unknown_app\",\"message\":\"The app is missing or not registered.\"}"
+  }
+}
