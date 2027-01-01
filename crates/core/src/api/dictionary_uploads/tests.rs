@@ -1261,6 +1261,11 @@ async fn language_is_stored_for_spanish_books_and_removed_on_delete() {
     assert!(crate::dictionary::language::matches("es", stored));
     assert!(!crate::dictionary::language::matches("en", stored));
 
+    let license = crate::dictionary::source::reader_dict::license::ReaderDictLicense::new(
+        &harness.context.database,
+        &harness.context.encryption,
+    )
+    .expect("license");
     let (dictionaries_rpc, _dictionaries_session) =
         super::super::dictionaries::DictionariesRpc::new(
             &harness.context.database,
@@ -1268,6 +1273,7 @@ async fn language_is_stored_for_spanish_books_and_removed_on_delete() {
             dict_dir.clone(),
             harness.hub_tx.clone(),
             Some(languages),
+            license,
         )
         .expect("dictionaries rpc");
     let overview = dictionaries_rpc.overview().await.expect("overview");

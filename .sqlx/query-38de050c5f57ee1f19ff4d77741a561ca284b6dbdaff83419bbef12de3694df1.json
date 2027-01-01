@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rejected FROM reader_dict_license WHERE origin = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "rejected",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_license",
+            "name": "rejected"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "38de050c5f57ee1f19ff4d77741a561ca284b6dbdaff83419bbef12de3694df1"
+}

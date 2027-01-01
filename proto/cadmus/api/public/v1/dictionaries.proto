@@ -18,8 +18,8 @@ service Dictionaries {
   // Every dictionary the sources offered when they were last checked. Never
   // uses the network.
   rpc ListAvailable(ListAvailableRequest) returns (AvailableDictionaries);
-  // Checks every source for changes and downloads only what changed. A source
-  // that fails is reported in the overview and does not fail the call.
+  // Checks sources for changes and downloads only what changed. A source that
+  // fails is reported in the overview and does not fail the call.
   rpc Refresh(RefreshRequest) returns (DictionariesOverview);
   // The ways an offered dictionary can be installed.
   // Fails with `not_found` for an unknown `id`.
@@ -43,8 +43,11 @@ message GetDictionariesOverviewRequest {}
 // Empty.
 message ListAvailableRequest {}
 
-// Empty.
-message RefreshRequest {}
+message RefreshRequest {
+  // Checks only sources whose last complete check is at least 24 hours old,
+  // failed, or never happened.
+  bool only_if_due = 1;
+}
 
 message GetInstallOptionsRequest {
   string id = 1;
@@ -113,9 +116,10 @@ message InstalledDictionary {
   // BCP 47 language of the definitions. Equal to `from_language` for a
   // monolingual dictionary. Empty when unknown.
   string to_language = 5;
-  // Empty when unknown.
+  // Date of the Wiktionary data. Empty when unknown.
   string version = 6;
-  // Set when the source offers another version than the installed one.
+  // Set to the offered date of the Wiktionary data when an update is
+  // available. Empty otherwise.
   string available_version = 7;
   // Size of its files on the e-reader.
   uint64 size_bytes = 8;
@@ -125,6 +129,14 @@ message InstalledDictionary {
   IndexProgress indexing = 10;
   // Unspecified for a Manually added dictionary.
   DictionaryKind kind = 11;
+  // Set when the source offers an updated file, also when its version equals
+  // the installed one.
+  bool update_available = 12;
+  // Date of the installed file as the source reported it. Unset when unknown.
+  google.protobuf.Timestamp file_date = 13;
+  // Date of the offered file. Set only when `update_available` is true and the
+  // date is known.
+  google.protobuf.Timestamp available_file_date = 14;
 }
 
 message IndexProgress {
@@ -164,6 +176,8 @@ enum InstallFailure {
   INSTALL_FAILURE_STORAGE = 4;
   // The license does not include this dictionary.
   INSTALL_FAILURE_NOT_INCLUDED = 5;
+  // The license was rejected while downloading.
+  INSTALL_FAILURE_LICENSE_REJECTED = 6;
 }
 
 message SourceStatus {
@@ -187,11 +201,13 @@ message AvailableDictionary {
   // BCP 47 language of the definitions.
   string to_language = 4;
   uint64 headwords = 5;
+  // Date of the Wiktionary data. Empty when unknown.
   string version = 6;
+  // Date of the Wiktionary data. Unset when unknown.
   google.protobuf.Timestamp released = 7;
   // Installing asks whether to include etymologies.
   bool offers_etymologies = 8;
-  // Web page of the source.
+  // Web page of this dictionary at its source, in English.
   string website = 9;
   // Licence name published by the source. Empty when unknown.
   string licence = 10;

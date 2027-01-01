@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE reader_dict_license SET rejected = 1 WHERE origin = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4116c0573da348a59a64c4d65e609b753194d51b5cf1860aa3215b92378f810e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_license (origin, token, rejected) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "54cb69a92c8c01d0b60eced2032bb136b0b2c0c33c955a8e27e07338c2334641"
+}

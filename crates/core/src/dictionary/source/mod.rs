@@ -5,10 +5,13 @@
 //! and what to download ([`DictionarySource`]). Installing, unpacking and
 //! bookkeeping are shared and live in [`super::service`].
 
-mod reader_dict;
+pub(crate) mod reader_dict;
 
 use super::errors::DictionaryError;
 use cadmus_http::Client;
+use http::StatusCode;
+use reqwest_middleware::RequestBuilder;
+use secrecy::{ExposeSecret, SecretString};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -102,16 +105,24 @@ fn choose_reader_dict_address(runtime: Option<&str>, build: Option<&str>) -> Str
         .to_owned()
 }
 
+/// Address of the reader.dict server.
+///
+/// Release builds use the public site. Emulator and test builds take
+/// `CADMUS_READER_DICT_URL` at run time, then the value saved at build time,
+/// and fall back to the public site. Both reader.dict sources use the result.
 #[cfg(any(feature = "emulator", feature = "test"))]
-fn reader_dict_address() -> String {
+pub(crate) fn reader_dict_address() -> String {
     choose_reader_dict_address(
         std::env::var("CADMUS_READER_DICT_URL").ok().as_deref(),
         option_env!("CADMUS_READER_DICT_URL"),
     )
 }
 
+/// Address of the reader.dict server.
+///
+/// Release builds use only the public site. Both reader.dict sources use it.
 #[cfg(not(any(feature = "emulator", feature = "test")))]
-fn reader_dict_address() -> String {
+pub(crate) fn reader_dict_address() -> String {
     READER_DICT_ADDRESS.to_owned()
 }
 
@@ -148,7 +159,8 @@ pub struct SourceInfo {
     pub name: &'static str,
     /// Subdirectory of `dictionaries/` that holds this source's dictionaries.
     pub folder: &'static str,
-    pub website: &'static str,
+    /// The web page of the dictionary a key names, when the key is valid.
+    pub page: fn(&str) -> Option<String>,
     /// Licence of every dictionary, when the source has a single one.
     pub licence: Option<&'static str>,
     /// Whether dictionaries can be downloaded with etymologies.
@@ -157,6 +169,28 @@ pub struct SourceInfo {
     pub paid: bool,
     /// Derives the word and definition languages from a dictionary's key.
     pub languages: fn(&str) -> Option<SourceLanguages>,
+}
+
+/// An installed dictionary whose file a source can check for changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstalledFile {
+    pub(crate) key: String,
+    pub(crate) etymologies: bool,
+    /// The value the server reported for this file when it was downloaded.
+    /// A source uses it to recognise the same version of the file.
+    pub(crate) validator: Option<String>,
+}
+
+/// What a source learned about one installed dictionary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpdateCheck {
+    /// The installed file is current.
+    Unchanged,
+    /// The server reports a different file; `validator` is the value it
+    /// reports for that file now.
+    Changed { validator: String },
+    /// The server could not say whether the file changed.
+    Unknown,
 }
 
 /// What a source must implement.
@@ -178,6 +212,19 @@ pub(crate) trait DictionarySource: fmt::Debug + Send + Sync {
 
     /// Describes the archive of `entry` with the given etymology choice.
     fn download(&self, entry: &CatalogueEntry, etymologies: bool) -> DownloadSpec;
+
+    /// Checks each installed file for a changed copy, one result per file, in
+    /// the order of `installed`.
+    ///
+    /// A source defines its own update rule here. `installed` holds each
+    /// dictionary's key, etymology choice and stored `validator`, and `token`
+    /// is the license token when the source is paid. A failed file does not
+    /// discard the results of the other files.
+    fn check_installed(
+        &self,
+        installed: &[InstalledFile],
+        token: Option<&SecretString>,
+    ) -> impl Future<Output = Vec<(String, Result<UpdateCheck, DictionaryError>)>> + Send;
 }
 
 /// An opened source, picked by its [`SourceId`].
@@ -213,6 +260,17 @@ impl DictionarySource for Source {
         match self {
             Self::ReaderDictMonolingual(source) => source.download(entry, etymologies),
             Self::ReaderDictPaid(source) => source.download(entry, etymologies),
+        }
+    }
+
+    async fn check_installed(
+        &self,
+        installed: &[InstalledFile],
+        token: Option<&SecretString>,
+    ) -> Vec<(String, Result<UpdateCheck, DictionaryError>)> {
+        match self {
+            Self::ReaderDictMonolingual(source) => source.check_installed(installed, token).await,
+            Self::ReaderDictPaid(source) => source.check_installed(installed, token).await,
         }
     }
 }
@@ -296,21 +354,86 @@ fn response_header(response: &reqwest::Response, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Asks the server for the size of the file at `url` without downloading it.
-pub(crate) async fn probe_size(http: &Client, url: &str) -> Result<u64, DictionaryError> {
-    let response = http
-        .head(url)
-        .header("Range", "bytes=0-0")
+/// The size and date a server reports for a file without sending its body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Probe {
+    pub(crate) size: u64,
+    pub(crate) last_modified: Option<String>,
+}
+
+/// Why a probe did not return the file's size.
+#[derive(Debug)]
+pub(crate) enum ProbeError {
+    /// The server refused the request with `401` or `403`.
+    Denied(StatusCode),
+    /// Any other failure.
+    Network(DictionaryError),
+}
+
+/// Adds the license token to a request. A request for JSON also needs
+/// `Accept: application/json`, or reader.dict answers `406`; a file does not.
+pub(crate) fn authenticate(
+    builder: RequestBuilder,
+    token: Option<&SecretString>,
+) -> RequestBuilder {
+    match token {
+        Some(token) => builder.bearer_auth(token.expose_secret()),
+        None => builder,
+    }
+}
+
+/// Asks the server for the size and date of the file at `url` without
+/// downloading it, sending `token` as a bearer token when present.
+pub(crate) async fn probe(
+    http: &Client,
+    url: &str,
+    token: Option<&SecretString>,
+) -> Result<Probe, ProbeError> {
+    let request = http.head(url).header("Range", "bytes=0-0");
+    let response = authenticate(request, token)
         .send()
         .await
-        .map_err(|error| DictionaryError::Network(error.to_string()))?
-        .error_for_status()
-        .map_err(|error| DictionaryError::Network(error.to_string()))?;
-    response_header(&response, "content-range")
-        .and_then(|value| value.rsplit('/').next().and_then(|size| size.parse().ok()))
+        .map_err(|error| ProbeError::Network(DictionaryError::Network(error.to_string())))?;
+    match response.status() {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(ProbeError::Denied(response.status()));
+        }
+        status if status.is_success() => {}
+        status => {
+            return Err(ProbeError::Network(DictionaryError::Network(format!(
+                "HEAD {url} returned {status}"
+            ))));
+        }
+    }
+    let content_range = response_header(&response, "content-range")
+        .and_then(|value| value.rsplit('/').next().and_then(|size| size.parse().ok()));
+    let size = content_range
+        .or_else(|| whole_size(&response))
         .ok_or_else(|| {
-            DictionaryError::Network(format!("{url} did not report a Content-Range size"))
-        })
+            ProbeError::Network(DictionaryError::Network(format!(
+                "{url} did not report its size"
+            )))
+        })?;
+    Ok(Probe {
+        size,
+        last_modified: response_header(&response, "last-modified"),
+    })
+}
+
+/// Whether the response is a web page rather than a file. A web page with
+/// status `200` comes from reader.dict's bot protection or a Wi-Fi login.
+pub(crate) fn is_web_page(response: &reqwest::Response) -> bool {
+    response_header(response, "content-type")
+        .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/html"))
+}
+
+/// The `Content-Length` of a whole file. A web page with status `200` comes
+/// from reader.dict's bot protection or a Wi-Fi login, not from the file.
+fn whole_size(response: &reqwest::Response) -> Option<u64> {
+    if is_web_page(response) || response.status() != StatusCode::OK {
+        return None;
+    }
+    response_header(response, "content-length")?.parse().ok()
 }
 
 #[cfg(test)]

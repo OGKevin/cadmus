@@ -259,6 +259,7 @@ impl From<ChunkedDownloadError> for OtaError {
             ChunkedDownloadError::RetryLater { error, .. } => api_error(error),
             ChunkedDownloadError::Request(r) => OtaError::Request(r),
             ChunkedDownloadError::Failed(message) => OtaError::Api(message),
+            error @ ChunkedDownloadError::WholeFile => OtaError::Api(error.to_string()),
             ChunkedDownloadError::Io(e) => OtaError::Io(e),
         }
     }

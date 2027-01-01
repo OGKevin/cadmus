@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_license (origin, token, rejected) VALUES (?, ?, 0) ON CONFLICT(origin) DO UPDATE SET token = excluded.token, rejected = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "591787e0cb070359f472c96e0f3e737279cfc1cb661c69966b5585c18795ba84"
+}

@@ -106,6 +106,10 @@ pub enum DictionaryError {
     #[error("dictionary is not included: {0}")]
     NotIncluded(String),
 
+    /// The reader.dict license was rejected or cannot be read.
+    #[error("reader.dict license rejected")]
+    LicenseRejected,
+
     /// Another install for the same dictionary is still running.
     #[error("already running: {0}")]
     AlreadyRunning(String),

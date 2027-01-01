@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reader_dict_request WHERE origin = ? AND kind = 'purchase' AND dictionary = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1e2ea580755c150fd3ae9a8d09997048bcb7ff7cc3d53a5d2f33ba37d0a8b2a4"
+}

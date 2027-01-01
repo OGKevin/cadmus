@@ -84,6 +84,15 @@ const procedures = new Map([
     ]),
   ],
   [
+    "/cadmus.api.public.v1.ReaderDict/",
+    new Map([
+      ["GetPurchases", UNARY_TYPE],
+      ["StartPurchase", UNARY_TYPE],
+      ["StartRestore", UNARY_TYPE],
+      ["RemovePurchase", UNARY_TYPE],
+    ]),
+  ],
+  [
     "/cadmus.api.public.v1.DictionaryLookup/",
     new Map([
       ["LookUp", UNARY_TYPE],

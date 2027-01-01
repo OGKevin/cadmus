@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_request (origin, kind, dictionary, code, url, deadline) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(origin, kind, dictionary) DO UPDATE SET code = excluded.code, url = excluded.url, deadline = excluded.deadline",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "ae31843d74b00448680e69bb3d4419ca6209286cb5c17965130dae2faeca0c60"
+}

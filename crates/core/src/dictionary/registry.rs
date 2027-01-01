@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 
 use super::errors::DictionaryError;
-use super::source::{CatalogueEntry, Price, SourceId};
+use super::source::{CatalogueEntry, InstalledFile, Price, SourceId};
 use crate::db::Database;
 use crate::db::types::UnixTimestamp;
 
@@ -37,6 +37,10 @@ pub(crate) struct InstalledRow {
     pub(crate) key: String,
     pub(crate) version: String,
     pub(crate) etymologies: bool,
+    /// Validator of the downloaded file.
+    pub(crate) validator: Option<String>,
+    /// Validator of a changed file offered by the last check.
+    pub(crate) available_validator: Option<String>,
     pub(crate) catalogue_version: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) native_name: Option<String>,
@@ -215,22 +219,50 @@ impl Db {
         key: &str,
         version: &str,
         etymologies: bool,
+        validator: Option<&str>,
         installed_at: UnixTimestamp,
     ) -> Result<(), Error> {
         let etymologies = i64::from(etymologies);
         sqlx::query!(
             r#"INSERT INTO dictionary_installed
-                   (source, key, version, etymologies, installed_at)
-               VALUES (?, ?, ?, ?, ?)
+                   (source, key, version, etymologies, validator, available_validator, installed_at)
+               VALUES (?, ?, ?, ?, ?, NULL, ?)
                ON CONFLICT(source, key) DO UPDATE SET
                    version = excluded.version,
                    etymologies = excluded.etymologies,
+                   validator = excluded.validator,
+                   available_validator = NULL,
                    installed_at = excluded.installed_at"#,
             source.as_str(),
             key,
             version,
             etymologies,
+            validator,
             installed_at,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Sets or clears the validator of an update the source offered for one
+    /// installation. It changes nothing when the dictionary was replaced since
+    /// the check.
+    pub(crate) async fn set_available_validator(
+        &self,
+        source: SourceId,
+        checked: &InstalledFile,
+        validator: Option<&str>,
+    ) -> Result<(), Error> {
+        let etymologies = i64::from(checked.etymologies);
+        sqlx::query!(
+            r#"UPDATE dictionary_installed SET available_validator = ?
+               WHERE source = ? AND key = ? AND etymologies = ? AND validator IS ?"#,
+            validator,
+            source.as_str(),
+            checked.key,
+            etymologies,
+            checked.validator.as_deref(),
         )
         .execute(&self.pool)
         .await?;
@@ -259,6 +291,7 @@ impl Db {
                 sqlx::query_as!(
                     InstalledRecord,
                     r#"SELECT i.source, i.key, i.version, i.etymologies,
+                              i.validator AS "validator?", i.available_validator AS "available_validator?",
                               c.version AS "catalogue_version?",
                               c.name AS "name?", c.native_name AS "native_name?",
                               c.from_lang AS "from_lang?", c.to_lang AS "to_lang?"
@@ -276,6 +309,7 @@ impl Db {
                 sqlx::query_as!(
                     InstalledRecord,
                     r#"SELECT i.source, i.key, i.version, i.etymologies,
+                              i.validator AS "validator?", i.available_validator AS "available_validator?",
                               c.version AS "catalogue_version?",
                               c.name AS "name?", c.native_name AS "native_name?",
                               c.from_lang AS "from_lang?", c.to_lang AS "to_lang?"
@@ -400,6 +434,8 @@ struct InstalledRecord {
     key: String,
     version: String,
     etymologies: i64,
+    validator: Option<String>,
+    available_validator: Option<String>,
     catalogue_version: Option<String>,
     name: Option<String>,
     native_name: Option<String>,
@@ -421,6 +457,8 @@ impl InstalledRecord {
             key: self.key,
             version: self.version,
             etymologies: self.etymologies != 0,
+            validator: self.validator,
+            available_validator: self.available_validator,
             catalogue_version: self.catalogue_version,
             name: self.name,
             native_name: self.native_name,
@@ -520,6 +558,7 @@ mod tests {
             "fr",
             "2026-01-01",
             true,
+            None,
             now,
         )
         .await
@@ -533,6 +572,109 @@ mod tests {
         assert!(installed.etymologies);
         assert_eq!(installed.version, "2026-01-01");
         assert_eq!(installed.catalogue_version.as_deref(), Some("2026-04-01"));
+    }
+
+    #[tokio::test]
+    async fn available_validator_is_dropped_after_reinstall_with_other_etymologies() {
+        let (_database, db) = test_db().await;
+        let now = UnixTimestamp::from(1_700_000_000);
+        db.record_install(
+            SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-01-01",
+            false,
+            Some("A"),
+            now,
+        )
+        .await
+        .expect("install");
+        db.record_install(
+            SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-01-01",
+            true,
+            Some("B"),
+            now,
+        )
+        .await
+        .expect("reinstall");
+        let checked = InstalledFile {
+            key: "fr".to_owned(),
+            etymologies: false,
+            validator: Some("A".to_owned()),
+        };
+        db.set_available_validator(SourceId::ReaderDictMonolingual, &checked, Some("C"))
+            .await
+            .expect("set available validator");
+        let installed = db.list_installed(None).await.expect("list");
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].available_validator, None);
+    }
+
+    #[tokio::test]
+    async fn available_validator_is_dropped_after_update() {
+        let (_database, db) = test_db().await;
+        let now = UnixTimestamp::from(1_700_000_000);
+        db.record_install(
+            SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-01-01",
+            false,
+            Some("A"),
+            now,
+        )
+        .await
+        .expect("install");
+        db.record_install(
+            SourceId::ReaderDictMonolingual,
+            "fr",
+            "2026-02-01",
+            false,
+            Some("B"),
+            now,
+        )
+        .await
+        .expect("update");
+        let checked = InstalledFile {
+            key: "fr".to_owned(),
+            etymologies: false,
+            validator: Some("A".to_owned()),
+        };
+        db.set_available_validator(SourceId::ReaderDictMonolingual, &checked, Some("C"))
+            .await
+            .expect("set available validator");
+        let installed = db.list_installed(None).await.expect("list");
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].available_validator, None);
+    }
+
+    #[tokio::test]
+    async fn available_validator_is_stored_for_the_unchanged_installation() {
+        for validator in [Some("A"), None] {
+            let (_database, db) = test_db().await;
+            let now = UnixTimestamp::from(1_700_000_000);
+            db.record_install(
+                SourceId::ReaderDictMonolingual,
+                "fr",
+                "2026-01-01",
+                false,
+                validator,
+                now,
+            )
+            .await
+            .expect("install");
+            let checked = InstalledFile {
+                key: "fr".to_owned(),
+                etymologies: false,
+                validator: validator.map(str::to_owned),
+            };
+            db.set_available_validator(SourceId::ReaderDictMonolingual, &checked, Some("C"))
+                .await
+                .expect("set available validator");
+            let installed = db.list_installed(None).await.expect("list");
+            assert_eq!(installed.len(), 1);
+            assert_eq!(installed[0].available_validator.as_deref(), Some("C"));
+        }
     }
 
     #[tokio::test]

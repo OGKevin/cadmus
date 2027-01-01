@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT kind, dictionary, code, url, deadline AS \"deadline: UnixTimestamp\"\n               FROM reader_dict_request WHERE origin = ? ORDER BY kind, dictionary",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_request",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "dictionary",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_request",
+            "name": "dictionary"
+          }
+        }
+      },
+      {
+        "name": "code",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_request",
+            "name": "code"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_request",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "deadline: UnixTimestamp",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reader_dict_request",
+            "name": "deadline"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "7b9cae74d793eeac2ae245c5b6b9c55fa594a170e42eddb9db42f34fc4595c2f"
+}

@@ -1,0 +1,106 @@
+syntax = "proto3";
+
+package cadmus.api.public.v1;
+
+import "google/protobuf/timestamp.proto";
+import "cadmus/api/public/v1/dictionaries.proto";
+
+// What only reader.dict offers: buying its paid dictionaries and restoring
+// earlier Purchases.
+service ReaderDict {
+  // The reader.dict license, pending Purchases and a pending Restore. Never
+  // uses the network.
+  rpc GetPurchases(GetReaderDictPurchasesRequest) returns (ReaderDictPurchases);
+  // Creates a Purchase for a paid dictionary and returns the same message.
+  // Fails with `invalid_argument` for a dictionary that is not sold,
+  // `not_found` for an unknown one, `failed_precondition` when the license
+  // cannot be stored safely, `internal` when reader.dict was reached but
+  // answered with an error or a web page, `unavailable` when reader.dict
+  // cannot be reached, `resource_exhausted` when reader.dict asks to wait, and
+  // `permission_denied` when reader.dict rejected the license.
+  rpc StartPurchase(StartReaderDictPurchaseRequest) returns (ReaderDictPurchases);
+  // Creates a Restore and returns the same message. A new Restore replaces a
+  // pending one. Fails like `StartPurchase`, except for the dictionary errors.
+  rpc StartRestore(StartReaderDictRestoreRequest) returns (ReaderDictPurchases);
+  // Removes a dictionary that needs restoring from the list and returns the
+  // same message. Installed files stay. Never uses the network. Fails with
+  // `not_found` when no dictionary with that ID needs restoring.
+  rpc RemovePurchase(RemoveReaderDictPurchaseRequest) returns (ReaderDictPurchases);
+}
+
+// Empty.
+message GetReaderDictPurchasesRequest {}
+
+message StartReaderDictPurchaseRequest {
+  // ID of a paid dictionary, as in `Dictionaries`.
+  string id = 1;
+  // Language of the page, optional. Sent to reader.dict only when it is a
+  // valid locale.
+  string locale = 2;
+}
+
+// Empty.
+message StartReaderDictRestoreRequest {}
+
+message RemoveReaderDictPurchaseRequest {
+  // ID of a dictionary, as in `ReaderDictPurchases`.
+  string id = 1;
+}
+
+message ReaderDictPurchases {
+  // Active, revoked, and dictionaries with an unknown status, plus those that
+  // need restoring. A pending Purchase is reported in `pending`.
+  repeated ReaderDictPurchasedDictionary dictionaries = 1;
+  repeated ReaderDictPendingPurchase pending = 2;
+  // Unset when no Restore is pending.
+  ReaderDictPendingRestore restore = 3;
+  // reader.dict rejected the saved license token.
+  bool license_rejected = 4;
+}
+
+enum ReaderDictPurchaseStatus {
+  // Unknown status: the dictionary is not available for now.
+  READER_DICT_PURCHASE_STATUS_UNSPECIFIED = 0;
+  READER_DICT_PURCHASE_STATUS_ACTIVE = 1;
+  READER_DICT_PURCHASE_STATUS_REVOKED = 2;
+  // reader.dict refused the saved license token. The dictionary can be restored
+  // or removed.
+  READER_DICT_PURCHASE_STATUS_NEEDS_RESTORE = 3;
+}
+
+message ReaderDictPurchasedDictionary {
+  // ID of the dictionary, as in `Dictionaries`.
+  string id = 1;
+  ReaderDictPurchaseStatus status = 2;
+  // Order number of the Purchase.
+  string order = 3;
+  // BCP 47 language of the headwords. Empty for a Universal dictionary.
+  string from_language = 4;
+  // BCP 47 language of the definitions.
+  string to_language = 5;
+  DictionaryKind kind = 6;
+}
+
+message ReaderDictPendingPurchase {
+  // ID of the dictionary, as in `Dictionaries`.
+  string id = 1;
+  // reader.dict code to show and compare on the reader.dict website.
+  string code = 2;
+  // Payment page on reader.dict. Empty when unknown.
+  string url = 3;
+  // When the code stops working. reader.dict does not send it, so Cadmus sets
+  // it to one hour after it asked for the code.
+  google.protobuf.Timestamp expires = 4;
+  // BCP 47 language of the headwords. Empty for a Universal dictionary.
+  string from_language = 5;
+  // BCP 47 language of the definitions.
+  string to_language = 6;
+  DictionaryKind kind = 7;
+}
+
+message ReaderDictPendingRestore {
+  // reader.dict code to type on the reader.dict website.
+  string code = 1;
+  // When the code stops working, as in `ReaderDictPendingPurchase`.
+  google.protobuf.Timestamp expires = 2;
+}

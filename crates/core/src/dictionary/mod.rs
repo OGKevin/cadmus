@@ -27,7 +27,7 @@ cfg_select! {
 }
 mod registry;
 mod service;
-mod source;
+pub(crate) mod source;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod upload;
@@ -55,7 +55,7 @@ use tokio::sync::Mutex as AsyncMutex;
 /// One dictionary: its words in the database and its content file.
 ///
 /// Private to this module: [`loaded::LoadedDictionaries::look_up`] is the way to look a
-/// word up. Files are read on the blocking pool.
+/// word up. Files are read on the blocking pool, behind a lock per dictionary.
 pub(crate) struct Dictionary {
     index: DbIndexReader,
     state: IndexState,
@@ -144,7 +144,9 @@ impl Dictionary {
         entries
     }
 
-    /// Returns up to `limit` words that start with `prefix`.
+    /// Returns up to `limit` distinct normalized words that start with
+    /// `prefix`, after applying the same character and case transform as
+    /// lookups.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(prefix = %prefix, limit)))]
     async fn suggest(&self, prefix: &str, limit: usize) -> Vec<Suggestion> {
         let query = transform(prefix, self.metadata().await);
@@ -254,7 +256,8 @@ impl Dictionary {
     }
 
     /// Queries the index without returning entries that describe the
-    /// dictionary itself.
+    /// dictionary itself. Headwords that start with `00-database-` or
+    /// `00database` are left out of lookups and similar spellings.
     async fn find_words(&self, query: &str, fuzzy: bool) -> Vec<Entry> {
         let mut entries = self.index.find(query, fuzzy).await;
         entries.retain(|entry| {

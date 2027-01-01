@@ -1,17 +1,20 @@
 //! Companion-only handler: the `cadmus.api.public.v1` services.
 //!
 //! [`PublicRpc`] owns the Logs state; its service logic and the log internals
-//! live in [`super::logs`]. The Ota handlers live in [`super::ota`], and the
-//! Dictionaries handlers in [`super::dictionaries`].
+//! live in [`super::logs`]. The Ota handlers live in [`super::ota`], the
+//! Dictionaries handlers in [`super::dictionaries`], and the reader.dict
+//! purchase and restore handlers in [`super::reader_dict`].
 
 use super::dictionaries::DictionariesRpc;
 use super::dictionary_lookup::DictionaryLookupRpc;
 use super::dictionary_uploads::UploadRpc;
 use super::logs::{LogSources, SummaryCache};
 use super::ota::OtaRpc;
+use super::reader_dict::ReaderDictRpc;
 use super::status::CompanionStatus;
 use cadmus_api_proto::cadmus::api::public::v1::{
-    DictionariesExt, DictionaryLookupExt, DictionaryUploadsExt, LogsExt, OtaExt, StatusExt,
+    DictionariesExt, DictionaryLookupExt, DictionaryUploadsExt, LogsExt, OtaExt, ReaderDictExt,
+    StatusExt,
 };
 use connectrpc::Router;
 use std::sync::Arc;
@@ -37,27 +40,30 @@ pub(super) struct PublicRpc {
     pub(super) jobs: Arc<Semaphore>,
 }
 
+/// The Companion-only services that are built before the listener starts.
+pub(super) struct Services {
+    pub(super) logs: LogSources,
+    pub(super) ota: OtaRpc,
+    pub(super) dictionaries: DictionariesRpc,
+    pub(super) dictionary_lookup: DictionaryLookupRpc,
+    pub(super) dictionary_uploads: UploadRpc,
+    pub(super) reader_dict: ReaderDictRpc,
+}
+
 /// Add the Companion-only services to `router`.
-pub(super) fn register(
-    router: Router,
-    sources: LogSources,
-    ota: OtaRpc,
-    dictionaries: DictionariesRpc,
-    dictionary_lookup: DictionaryLookupRpc,
-    dictionary_uploads: UploadRpc,
-    status: Arc<CompanionStatus>,
-) -> Router {
+pub(super) fn register(router: Router, services: Services, status: Arc<CompanionStatus>) -> Router {
     let logs = Arc::new(PublicRpc {
-        sources: Arc::new(sources),
+        sources: Arc::new(services.logs),
         cache: Arc::new(SummaryCache::default()),
         page_reads: Arc::new(Semaphore::new(MAX_PAGE_READS)),
         summaries: Arc::new(Semaphore::new(MAX_SUMMARIES)),
         jobs: Arc::new(Semaphore::new(1)),
     });
     let router = LogsExt::register(logs, router);
-    let router = OtaExt::register(Arc::new(ota), router);
-    let router = DictionariesExt::register(Arc::new(dictionaries), router);
-    let router = DictionaryLookupExt::register(Arc::new(dictionary_lookup), router);
-    let router = DictionaryUploadsExt::register(Arc::new(dictionary_uploads), router);
+    let router = OtaExt::register(Arc::new(services.ota), router);
+    let router = DictionariesExt::register(Arc::new(services.dictionaries), router);
+    let router = DictionaryLookupExt::register(Arc::new(services.dictionary_lookup), router);
+    let router = DictionaryUploadsExt::register(Arc::new(services.dictionary_uploads), router);
+    let router = ReaderDictExt::register(Arc::new(services.reader_dict), router);
     StatusExt::register(status, router)
 }

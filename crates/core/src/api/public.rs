@@ -5,6 +5,7 @@ use crate::device::DevicePaths;
 use crate::device::inhibitor::{InhibitorGuard, Kind};
 use crate::device::wifi::{WifiLease, WifiSession, WifiSessionError};
 use crate::device::{AppContext, EventOutcome};
+use crate::dictionary::source::reader_dict::license::ReaderDictLicense;
 use crate::fl;
 use crate::runtime::Job;
 use crate::settings::WifiMode;
@@ -99,6 +100,8 @@ pub(super) struct Running {
     pub(super) dictionaries_session: super::dictionaries::DictionariesSession,
     /// Owns the running dictionary upload for this listener session.
     pub(super) dictionary_uploads_session: super::dictionary_uploads::UploadSession,
+    /// Owns the reader.dict license check for this listener session.
+    pub(super) reader_dict_session: super::reader_dict::PurchasesSession,
 }
 
 impl Running {
@@ -375,24 +378,32 @@ async fn complete_start(
         super::dictionary_lookup::DictionaryLookupRpc::new(context.dictionaries.clone());
     let languages =
         super::DictionaryLanguages::new(tx.clone(), hub.clone(), std::sync::Arc::clone(&inhibitor));
+    let reader_dict_license = ReaderDictLicense::new(&context.database, &context.encryption)
+        .map_err(|error| StartError::Dictionaries(error.to_string()))?;
     let (dictionaries, dictionaries_session) = super::dictionaries::DictionariesRpc::new(
         &context.database,
         context.dictionary_pool(),
         dictionaries_dir.clone(),
         hub.clone(),
         Some(languages.clone()),
+        reader_dict_license.clone(),
     )
     .map_err(|error| StartError::Dictionaries(error.to_string()))?;
+    let (reader_dict, reader_dict_session) =
+        super::reader_dict::ReaderDictRpc::new(reader_dict_license);
     let (dictionary_uploads, dictionary_uploads_session) =
         super::dictionary_uploads::UploadRpc::new(dictionaries_dir, hub.clone(), Some(languages));
     let (goodbye, goodbye_rx) = watch::channel(None);
     let watches = Arc::new(Semaphore::new(super::status::MAX_WATCHES));
     let register_rpcs = register(
-        logs,
-        ota,
-        dictionaries,
-        dictionary_lookup,
-        dictionary_uploads,
+        super::public_rpc::Services {
+            logs,
+            ota,
+            dictionaries,
+            dictionary_lookup,
+            dictionary_uploads,
+            reader_dict,
+        },
         goodbye_rx,
         Arc::clone(&watches),
     );
@@ -427,6 +438,7 @@ async fn complete_start(
         watches,
         dictionaries_session,
         dictionary_uploads_session,
+        reader_dict_session,
     });
     tracing::info!(
         port = local_addr.port(),
@@ -495,6 +507,7 @@ pub(super) async fn stop(session: &mut ApiSession, reason: GoodbyeReason) {
             watches,
             dictionaries_session,
             dictionary_uploads_session,
+            reader_dict_session,
             ..
         } = running;
         goodbye.send_replace(Some(reason));
@@ -507,6 +520,7 @@ pub(super) async fn stop(session: &mut ApiSession, reason: GoodbyeReason) {
         let _ = job.join(JOIN_TIMEOUT).await;
         drop(dictionaries_session);
         dictionary_uploads_session.stop().await;
+        drop(reader_dict_session);
         drop(mdns);
         drop(lease);
     }
@@ -530,14 +544,10 @@ fn site_root(context: &AppContext) -> std::path::PathBuf {
 
 /// Adds the Companion RPCs to the shared router: Settings and FileOps, which
 /// only the public listener serves, and the Companion-only `Logs`, `Ota`,
-/// `Dictionaries`, `DictionaryLookup`, `DictionaryUploads`, and `Status`
-/// services.
+/// `Dictionaries`, `DictionaryLookup`, `DictionaryUploads`,
+/// `ReaderDict`, and `Status` services.
 fn register(
-    logs: super::logs::LogSources,
-    ota: super::ota::OtaRpc,
-    dictionaries: super::dictionaries::DictionariesRpc,
-    dictionary_lookup: super::dictionary_lookup::DictionaryLookupRpc,
-    dictionary_uploads: super::dictionary_uploads::UploadRpc,
+    services: super::public_rpc::Services,
     goodbye: watch::Receiver<Option<GoodbyeReason>>,
     watches: Arc<Semaphore>,
 ) -> serve::Register {
@@ -549,15 +559,7 @@ fn register(
             goodbye,
             watches,
         });
-        super::public_rpc::register(
-            router,
-            logs,
-            ota,
-            dictionaries,
-            dictionary_lookup,
-            dictionary_uploads,
-            status,
-        )
+        super::public_rpc::register(router, services, status)
     })
 }
 

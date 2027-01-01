@@ -8,6 +8,7 @@
 
 use crate::db::Database;
 use crate::db::types::{FileSize, UnixTimestamp};
+use crate::dictionary::source::reader_dict::license::ReaderDictLicense;
 use crate::dictionary::{
     CatalogueEntry, DictionaryError, DictionaryId, DictionaryKind, DictionaryService,
     InstallProgress, Price, SourceId, language,
@@ -258,6 +259,7 @@ fn install_failure(error: &DictionaryError) -> ProtoFailure {
         DictionaryError::Damaged(_) => ProtoFailure::Damaged,
         DictionaryError::InsufficientSpace { .. } => ProtoFailure::InsufficientSpace,
         DictionaryError::NotIncluded(_) => ProtoFailure::NotIncluded,
+        DictionaryError::LicenseRejected => ProtoFailure::LicenseRejected,
         DictionaryError::Storage(_)
         | DictionaryError::Cancelled
         | DictionaryError::NotFound(_)
@@ -274,7 +276,10 @@ fn service_error(error: DictionaryError) -> ConnectError {
             ConnectError::failed_precondition("dictionary is being installed or deleted")
         }
         DictionaryError::NotIncluded(_) => {
-            ConnectError::failed_precondition("dictionary is not purchased")
+            ConnectError::failed_precondition("dictionary cannot be installed with this license")
+        }
+        DictionaryError::LicenseRejected => {
+            ConnectError::permission_denied("reader.dict rejected the license")
         }
         other => {
             tracing::warn!(error = %other, "dictionary service call failed");
@@ -290,7 +295,7 @@ fn notify_dictionaries(hub: &Hub) {
 
 struct RefreshState {
     generation: u64,
-    flight: Option<(u64, watch::Receiver<bool>)>,
+    flight: Option<(u64, bool, watch::Receiver<bool>)>,
 }
 
 struct RefreshCoordinator {
@@ -351,9 +356,10 @@ impl Drop for DictionariesSession {
 
 /// Companion-only Dictionaries handler. Request clones share this through
 /// [`DictionariesExt::register`](cadmus_api_proto::cadmus::api::public::v1::DictionariesExt::register),
-/// but only [`DictionariesSession`] owns the install queue. When dictionary
-/// files change, handlers notify the hub with [`Event::ReindexDictionaries`]
-/// and [`Event::ReloadDictionaries`].
+/// but only [`DictionariesSession`] owns the install queue. It shares the
+/// listener's `ReaderDictLicense` with `ReaderDictRpc`. When dictionary files
+/// change, handlers notify the hub with [`Event::ReindexDictionaries`] and
+/// [`Event::ReloadDictionaries`].
 pub(super) struct DictionariesRpc {
     service: DictionaryService,
     dictionary_pool: SqlitePool,
@@ -371,8 +377,9 @@ impl DictionariesRpc {
         dict_dir: PathBuf,
         hub: Hub,
         languages: Option<super::DictionaryLanguages>,
+        license: ReaderDictLicense,
     ) -> Result<(Self, DictionariesSession), DictionaryError> {
-        let service = DictionaryService::new(database, &dict_dir)?;
+        let service = DictionaryService::new(database, &dict_dir)?.with_license(license);
         Ok(Self::from_service(
             service,
             dictionary_pool,
@@ -612,15 +619,22 @@ impl DictionariesRpc {
                     from_language: from,
                     to_language: to,
                     version: version_text(&entry.version),
-                    available_version: entry
-                        .update_version
-                        .as_deref()
-                        .map(version_text)
-                        .unwrap_or_default(),
+                    available_version: if entry.update_available {
+                        entry
+                            .update_version
+                            .as_deref()
+                            .map(version_text)
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
                     size_bytes: entry.size_on_disk,
                     etymologies: entry.etymologies,
                     indexing: self.index_progress(&entry.id, &dir).await?.into(),
                     kind: proto_kind(kind).into(),
+                    update_available: entry.update_available,
+                    file_date: entry.file_date.and_then(timestamp).into(),
+                    available_file_date: entry.available_file_date.and_then(timestamp).into(),
                     ..Default::default()
                 },
             );
@@ -669,47 +683,65 @@ impl DictionariesRpc {
         })
     }
 
-    /// Checks all sources once.
+    /// Checks the sources and returns the new overview.
     ///
-    /// Calls that overlap share the check in flight. A waiting call whose check
-    /// is interrupted runs or joins another check, because Refresh must always
-    /// check.
-    pub(super) async fn refresh(&self) -> Result<DictionariesOverview, ConnectError> {
+    /// The Dictionaries page sets `only_if_due` when the page opens and leaves
+    /// it unset for **Refresh**.
+    ///
+    /// Calls that overlap share the check in flight. The exception is a call for
+    /// every source while a check of only the due sources runs: it waits for
+    /// that one and then runs its own. A waiting call whose check is interrupted
+    /// runs or joins another check, because Refresh must always check.
+    pub(super) async fn refresh(
+        &self,
+        only_if_due: bool,
+    ) -> Result<DictionariesOverview, ConnectError> {
         loop {
-            let (wait, guard) = {
+            enum Action {
+                Wait(watch::Receiver<bool>),
+                WaitThenRetry(watch::Receiver<bool>),
+                Run(RefreshGuard),
+            }
+            let action = {
                 let mut state = self
                     .refresh
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some((_, receiver)) = state.flight.as_ref() {
-                    (Some(receiver.clone()), None)
+                if let Some((_, flight_only_if_due, receiver)) = state.flight.as_ref() {
+                    let receiver = receiver.clone();
+                    if only_if_due || !*flight_only_if_due {
+                        Action::Wait(receiver)
+                    } else {
+                        Action::WaitThenRetry(receiver)
+                    }
                 } else {
                     let generation = state.generation;
                     state.generation = generation.wrapping_add(1);
                     let (tx, receiver) = watch::channel(false);
-                    state.flight = Some((generation, receiver.clone()));
-                    (
-                        None,
-                        Some(RefreshGuard {
-                            coordinator: Arc::clone(&self.refresh),
-                            generation,
-                            tx,
-                        }),
-                    )
+                    state.flight = Some((generation, only_if_due, receiver));
+                    Action::Run(RefreshGuard {
+                        coordinator: Arc::clone(&self.refresh),
+                        generation,
+                        tx,
+                    })
                 }
             };
-            if let Some(mut receiver) = wait {
-                if receiver.wait_for(|done| *done).await.is_ok() {
+            match action {
+                Action::Wait(mut receiver) => {
+                    if receiver.wait_for(|done| *done).await.is_ok() {
+                        return self.overview().await;
+                    }
+                }
+                Action::WaitThenRetry(mut receiver) => {
+                    let _ = receiver.wait_for(|done| *done).await;
+                }
+                Action::Run(guard) => {
+                    let _ = self.service.refresh_sources(only_if_due).await;
+                    guard.finish();
                     return self.overview().await;
                 }
-                continue;
             }
-            let _ = self.service.refresh_sources().await;
-            if let Some(guard) = guard {
-                guard.finish();
-            }
-            return self.overview().await;
         }
     }
 
@@ -751,10 +783,13 @@ impl DictionariesRpc {
         {
             return Err(ConnectError::not_found("dictionary not found"));
         }
-        if source.info().paid {
-            return Err(ConnectError::failed_precondition(
-                "dictionary is not purchased",
-            ));
+        if !self
+            .service
+            .can_install(*source, key)
+            .await
+            .map_err(service_error)?
+        {
+            return Err(service_error(DictionaryError::NotIncluded(key.clone())));
         }
         let etymologies = etymologies && source.info().offers_etymologies;
         let Some(queue) = self.queue.upgrade() else {
@@ -890,6 +925,7 @@ fn available_proto(entry: CatalogueEntry, price: Option<Price>) -> AvailableDict
     };
     let to = language_text(Some(&entry.to_lang));
     AvailableDictionary {
+        website: (source.page)(&entry.key).unwrap_or_default(),
         id: DictionaryId::Source {
             source: entry.source,
             key: entry.key,
@@ -902,7 +938,6 @@ fn available_proto(entry: CatalogueEntry, price: Option<Price>) -> AvailableDict
         version: version_text(&entry.version),
         released: entry.released.and_then(timestamp).into(),
         offers_etymologies: source.offers_etymologies,
-        website: source.website.to_owned(),
         licence: source.licence.unwrap_or_default().to_owned(),
         kind: proto_kind(kind).into(),
         price: price.map(proto_price).into(),
@@ -949,21 +984,19 @@ impl Dictionaries for DictionariesRpc {
         }
     }
 
-    #[cfg_attr(
-        not(feature = "tracing"),
-        expect(
-            clippy::manual_async_fn,
-            reason = "an async fn cannot satisfy the generated trait's capture set"
-        )
-    )]
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     fn refresh<'a>(
         &'a self,
         _ctx: RequestContext,
-        _request: ServiceRequest<'_, RefreshRequest>,
+        request: ServiceRequest<'_, RefreshRequest>,
     ) -> impl Future<Output = ServiceResult<impl Encodable<DictionariesOverview> + Send + use<'a>>> + Send
     {
-        async move { self.refresh().await.and_then(connectrpc::Response::ok) }
+        let only_if_due = request.only_if_due;
+        async move {
+            self.refresh(only_if_due)
+                .await
+                .and_then(connectrpc::Response::ok)
+        }
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]

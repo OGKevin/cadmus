@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reader_dict_license_item (origin, dictionary, status, purchase, needs_restore) VALUES (?, ?, ?, ?, 0) ON CONFLICT(origin, dictionary) DO UPDATE SET status = excluded.status, purchase = excluded.purchase, needs_restore = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ef378ed28599a21ef984cb958e7f2966dc598588ae4047e53bf2e18589006a21"
+}
