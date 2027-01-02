@@ -1,25 +1,32 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: cadmus\n"
 "Report-Msgid-Bugs-To: \n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: \n"
+"Language-Team: French\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Translate Toolkit 3.21.4\n"
-"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Crowdin-Project: cadmus\n"
+"X-Crowdin-Project-ID: 906735\n"
+"X-Crowdin-Language: fr\n"
+"X-Crowdin-File: /docs/po/templates/ui/dictionary.pot\n"
+"X-Crowdin-File-ID: 117\n"
+"Language: fr_FR\n"
+"PO-Revision-Date: 2027-01-01 14:49\n"
 
 #: docs/src/ui/dictionary.md
 msgid "Dictionary"
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "Look up word definitions while you read. Dictionaries are stored on your device and work without an internet connection once downloaded."
+msgid "Look up word definitions while you read. Dictionaries are stored on your device and work without an internet connection once downloaded. To look words up in a browser, use the **Look up** tab on the [Dictionaries](../companion/dictionaries.md) page in Companion."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "[!IMPORTANT] Download a dictionary first — see [Dictionaries](settings/dictionaries.md) for how to install one."
+msgid "[!IMPORTANT] Download a dictionary first — see [Dictionaries](../companion/dictionaries.md) for how to install one."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
@@ -127,11 +134,15 @@ msgid "Choosing Which Dictionary to Search"
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "Tap the label in the bottom bar to pick a specific dictionary or **All**."
+msgid "Tap the label in the bottom bar to pick any dictionary, or **All**."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
-msgid "When you open the dictionary from the reader, Cadmus may already pick a dictionary that matches the book's language."
+msgid "When you open the dictionary from a book with **All** selected, Cadmus searches the dictionaries for the book's language. Dictionaries that do not say which language they are for are always searched."
+msgstr ""
+
+#: docs/src/ui/dictionary.md
+msgid "To set the languages for a dictionary yourself, tap the bottom label to pick that dictionary, then press and hold the label. Type the language codes separated by commas, like `en, fr`. Clear the field to go back to the automatic language."
 msgstr ""
 
 #: docs/src/ui/dictionary.md
@@ -153,3 +164,4 @@ msgstr ""
 #: docs/src/ui/dictionary.md
 msgid "Cadmus will also match words that differ by one letter."
 msgstr ""
+
