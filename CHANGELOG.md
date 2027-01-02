@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.14.0](https://github.com/OGKevin/cadmus/compare/v0.13.0...v0.14.0) (2027-01-02)
+
+### ⚠ BREAKING CHANGES
+
+- **dictionary:** manage dictionaries through the Companion API ([#1343](https://github.com/OGKevin/cadmus/issues/1343))
+- contributors need Bun instead of npm; run bun install in the root and in website/.
+- **docs:** `cadmuscli docs --mdbook-only` is now `--epub-only`, and `cadmus-translate` and `cadmus-docs-mdbook` are gone.
+
+### Features
+
+- **companion:** make the Logs page more compact ([#1349](https://github.com/OGKevin/cadmus/issues/1349)) ([f327d37](https://github.com/OGKevin/cadmus/commit/f327d37e18485fa9a5bfa3f91831f8b8da37cb30))
+- **dictionary:** buy, restore and update paid dictionaries ([#1366](https://github.com/OGKevin/cadmus/issues/1366)) ([a75c1b0](https://github.com/OGKevin/cadmus/commit/a75c1b041c0f1dbbbeb1a78b610481c98da7841f))
+- **dictionary:** list paid reader.dict dictionaries ([#1365](https://github.com/OGKevin/cadmus/issues/1365)) ([3194aa0](https://github.com/OGKevin/cadmus/commit/3194aa0a482e2fc7fa7fdbbb9d09f940538d0d8a))
+- **dictionary:** look words up and add dictionaries in Companion ([#1364](https://github.com/OGKevin/cadmus/issues/1364)) ([0f80499](https://github.com/OGKevin/cadmus/commit/0f80499b40892729a0bcf43db4d1125416bf8f93))
+- **dictionary:** manage dictionaries through the Companion API ([#1343](https://github.com/OGKevin/cadmus/issues/1343)) ([cd76abe](https://github.com/OGKevin/cadmus/commit/cd76abe86802288cd4407b68d5bb278d9de1bb55))
+- **docs:** replace mdBook with a Fumadocs site ([#1332](https://github.com/OGKevin/cadmus/issues/1332)) ([7c652ba](https://github.com/OGKevin/cadmus/commit/7c652bab8a8a4ff335cb3d08e510c7d83c6885ee))
+- **i18n:** make library and page labels translatable ([#1339](https://github.com/OGKevin/cadmus/issues/1339)) ([28735a6](https://github.com/OGKevin/cadmus/commit/28735a68e1d2b099838632dbbd3d88e323092039))
+- **website:** add device demo and one shared top bar ([#1340](https://github.com/OGKevin/cadmus/issues/1340)) ([bbe924a](https://github.com/OGKevin/cadmus/commit/bbe924af37e94e6d6f004f9862b34062392902d4))
+- **website:** add the Dictionaries page to Companion ([#1363](https://github.com/OGKevin/cadmus/issues/1363)) ([3d9ff05](https://github.com/OGKevin/cadmus/commit/3d9ff05469f012a6a89ad5d7a2b6ae6096ffb6cd))
+- **website:** buy and restore dictionaries in Companion ([#1367](https://github.com/OGKevin/cadmus/issues/1367)) ([34f24a9](https://github.com/OGKevin/cadmus/commit/34f24a98f1bb254cbd0e7e270971335eebdaf2ed))
+
+### Bug Fixes
+
+- **core:** sort series volumes numerically ([#1326](https://github.com/OGKevin/cadmus/issues/1326)) ([9949e7e](https://github.com/OGKevin/cadmus/commit/9949e7e7e92e7b6bfefd9a71300217a752c4d3af))
+- **dictionary:** install archives over 512 MiB ([#1376](https://github.com/OGKevin/cadmus/issues/1376)) ([0069360](https://github.com/OGKevin/cadmus/commit/00693607375e8f88c6e235e05e22ecf4e786d00c))
+- **html:** place lines with several images correctly ([#1333](https://github.com/OGKevin/cadmus/issues/1333)) ([e6fc020](https://github.com/OGKevin/cadmus/commit/e6fc020d8d200b556680344f2ed962b0c4d0c436))
+- **http:** return a response that asks for a long wait ([#1361](https://github.com/OGKevin/cadmus/issues/1361)) ([1a3a239](https://github.com/OGKevin/cadmus/commit/1a3a23947aafb6d1594701d56fbe0b627a362f5d))
+- **http:** stop a cancelled download at once ([#1362](https://github.com/OGKevin/cadmus/issues/1362)) ([2e871a4](https://github.com/OGKevin/cadmus/commit/2e871a4551a51dc884aa7db7cb4ac39b1388b9c7))
+- **kobo:** keep MTK devices awake on external power ([#1330](https://github.com/OGKevin/cadmus/issues/1330)) ([3742d04](https://github.com/OGKevin/cadmus/commit/3742d042f97fc134335891d2f2634f230dad0eb5))
+- **library:** roll back a failed re-rank at once ([#1370](https://github.com/OGKevin/cadmus/issues/1370)) ([494a979](https://github.com/OGKevin/cadmus/commit/494a97911d2293cbcf4f12e7c3cc362bfed638ab))
+- **website:** keep the Logs page still while pages load ([#1378](https://github.com/OGKevin/cadmus/issues/1378)) ([b71806a](https://github.com/OGKevin/cadmus/commit/b71806a297a8e63dfcaef2b737626270114dca8a))
+- **website:** retry a guide diagram when Chromium times out ([#1375](https://github.com/OGKevin/cadmus/issues/1375)) ([6277bf8](https://github.com/OGKevin/cadmus/commit/6277bf84056bef73152e0018c051f74593d2e4ff))
+
+### Build System
+
+- move JS tooling to Bun, Biome and oxlint ([#1337](https://github.com/OGKevin/cadmus/issues/1337)) ([70a5e9d](https://github.com/OGKevin/cadmus/commit/70a5e9d14db3cd41effc6234991c193d645829fe))
+
 ## [0.13.0](https://github.com/OGKevin/cadmus/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 ### ⚠ BREAKING CHANGES

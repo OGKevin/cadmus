@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cadmus-core",
  "tikv-jemallocator",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus-api-proto"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "buffa",
  "buffa-types",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus-fs"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "tempfile",
  "tokio",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus-http"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "cadmus-macros"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "fetcher"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cadmus-core",
  "reqwest",
@@ -3792,7 +3792,7 @@ dependencies = [
 
 [[package]]
 name = "importer"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cadmus-core",
  "getopts",
@@ -8550,7 +8550,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "build-deps",
