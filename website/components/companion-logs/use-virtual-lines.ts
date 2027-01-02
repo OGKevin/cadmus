@@ -85,14 +85,32 @@ export function useVirtualLines({
   });
 
   /**
+   * Scrolls until the reading line is `into` pixels below the start of a row,
+   * or at the end of the row where it is now shorter than that.
+   */
+  const scrollIntoRow = useCallback(
+    (index: number, into: number) => {
+      virtualizer.getTotalSize();
+      const row = virtualizer.measurementsCache[index];
+      if (!row) return;
+      virtualizer.scrollToOffset(
+        row.start - LOG_HEADER_HEIGHT + Math.min(into, row.size),
+      );
+    },
+    [virtualizer],
+  );
+
+  /**
    * Measures every row again after a change of width, wrapping or columns, and
-   * keeps the first visible line, or either end of the list, on screen.
+   * keeps the place in the first visible line, or either end of the list, on
+   * screen.
    */
   const remeasure = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const top = scroller.scrollTop;
     const first = virtualizer.getVirtualItemForOffset(top + LOG_HEADER_HEIGHT);
+    const into = first ? top + LOG_HEADER_HEIGHT - first.start : 0;
     const atEnd = virtualizer.isAtEnd(1);
     virtualizer.measure();
     for (const node of scroller.querySelectorAll("[data-log-offset]")) {
@@ -100,8 +118,8 @@ export function useVirtualLines({
     }
     if (!first || top === 0) return;
     if (atEnd) virtualizer.scrollToEnd();
-    else virtualizer.scrollToIndex(first.index, { align: "start" });
-  }, [virtualizer, scrollRef]);
+    else scrollIntoRow(first.index, into);
+  }, [virtualizer, scrollRef, scrollIntoRow]);
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -117,6 +135,49 @@ export function useVirtualLines({
     observer.observe(element);
     return () => observer.disconnect();
   }, [remeasure, scrollRef]);
+
+  /** The older edge row and the ends of the lines, as last drawn. */
+  const drawn = useRef<{
+    hasOlder: boolean;
+    count: number;
+    first?: number;
+    last?: number;
+  } | null>(null);
+
+  /**
+   * Keeps the line being read in place when the edge row above the lines comes
+   * or goes and the lines stay the same. The virtualizer anchors the list when
+   * the count or an end of the lines changes, not when its margin does.
+   *
+   * Starts from the position the virtualizer knows, because the browser may
+   * already have clamped `scrollTop` to a list that got shorter.
+   */
+  const keepPlaceAtEdge = useCallback(() => {
+    const previous = drawn.current;
+    const next = {
+      hasOlder,
+      count: lines.length,
+      first: lines[0]?.offset,
+      last: lines.at(-1)?.offset,
+    };
+    drawn.current = next;
+    const offset = virtualizer.scrollOffset;
+    if (
+      !previous ||
+      offset === null ||
+      jumpTarget.current !== null ||
+      previous.hasOlder === next.hasOlder ||
+      previous.count !== next.count ||
+      previous.first !== next.first ||
+      previous.last !== next.last
+    ) {
+      return;
+    }
+    const shift = next.hasOlder ? LOG_EDGE_HEIGHT : -LOG_EDGE_HEIGHT;
+    virtualizer.scrollToOffset(Math.max(0, offset + shift));
+  }, [lines, hasOlder, virtualizer, jumpTarget]);
+
+  useLayoutEffect(keepPlaceAtEdge, [keepPlaceAtEdge]);
 
   /**
    * Runs after the virtualizer has moved the list for the new lines. That move

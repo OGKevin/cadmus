@@ -108,6 +108,7 @@ export function useLogList({
   const logWindow = loaded?.filter === filter ? loaded.window : null;
   const [busy, setBusy] = useState<LoadState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** When the end of the log was last read. */
   const [snapshot, setSnapshot] = useState<string | null>(null);
   /** The load that Stop or an error ended early, as Continue resumes it. */
   const [interrupted, setInterrupted] = useState<Pick<
@@ -209,6 +210,9 @@ export function useLogList({
           if (abort.signal.aborted || generation !== loadGeneration.current) {
             return;
           }
+          if (fromEnd || !backward) {
+            setSnapshot(formatSnapshotTime(new Date()));
+          }
           fromEnd = false;
           sparse.current = page.partial;
           const entry = backward ? backwardPage(page) : forwardPage(page);
@@ -233,7 +237,6 @@ export function useLogList({
           if (done) break;
           cursor = next;
         }
-        if (mode !== "older") setSnapshot(formatSnapshotTime(new Date()));
       } catch (cause) {
         if (abort.signal.aborted || generation !== loadGeneration.current) {
           return;
