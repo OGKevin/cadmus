@@ -18,6 +18,7 @@ type TreeLike = {
   value?: string;
   url?: string;
   title?: string | null;
+  alt?: string | null;
   tagName?: string;
   properties?: Record<string, unknown>;
   data?: Record<string, unknown>;
@@ -128,7 +129,7 @@ function parseHtmlTag(value: string, start: number): ParsedHtmlTag | null {
         index += unquoted[0].length;
       }
     }
-    if (attrName === "href" || attrName === "align") {
+    if (attrName === "href" || attrName === "align" || attrName === "class") {
       attrs[attrName] = attrValue;
     }
   }
@@ -162,11 +163,11 @@ function isAllowedOpening(value: string): AllowedOpening | null {
     return null;
   }
   if (parsed.tag === "div") {
-    if (
-      trimmed === "" &&
+    const screenshots = parsed.attrs.class === "screenshots";
+    const centered =
       typeof parsed.attrs.align === "string" &&
-      parsed.attrs.align.trim().toLowerCase() === "center"
-    ) {
+      parsed.attrs.align.trim().toLowerCase() === "center";
+    if (trimmed === "" && (screenshots || centered)) {
       return { tag: "div", attrs: parsed.attrs, remainder };
     }
     return null;
@@ -192,6 +193,32 @@ function makeElement(
     data: { hName: tagName, hProperties: properties },
     children,
   };
+}
+
+/**
+ * Turns the images of a `<div class="screenshots">` block into an ordered list
+ * of captioned steps. The alt text is the caption.
+ */
+function screenshotSteps(nodes: TreeLike[]): TreeLike {
+  const images = nodes
+    .flatMap((node) => node.children ?? [])
+    .filter((node) => node.type === "image");
+  return makeElement(
+    "ol",
+    images.map((image) =>
+      makeElement(
+        "li",
+        [
+          image,
+          makeElement("span", [{ type: "text", value: image.alt ?? "" }], {
+            ariaHidden: "true",
+          }),
+        ],
+        {},
+      ),
+    ),
+    { className: ["doc-screenshots"] },
+  );
 }
 
 function parseInlineMarkdown(
@@ -305,6 +332,10 @@ function processHtmlNodes(
               parseDetailsRemainder(opening.remainder, parseBlocks) ??
               parseBlocks(opening.remainder);
             output.push(makeElement("details", [...leading, ...inner], {}));
+            index = closeIndex + 1;
+            continue;
+          } else if (opening.attrs.class === "screenshots") {
+            output.push(screenshotSteps(inner));
             index = closeIndex + 1;
             continue;
           } else {

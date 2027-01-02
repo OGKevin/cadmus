@@ -40,8 +40,34 @@ notification-timezone-detection-failed = Timezone detection failed
 soft-suspend-mode-failed = The Soft suspend mode could not be changed.
 
 # Common
+back = Back
 cancel = Cancel
 delete = Delete
+refresh = Refresh
+retry = Retry
+
+# Paged container
+paged-next = Next
+paged-position = { $page } / { $pages }
+paged-previous = Previous
+
+# Time since
+time-since-days =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
+time-since-hours =
+    { $count ->
+        [one] { $count } hour ago
+       *[other] { $count } hours ago
+    }
+time-since-minutes =
+    { $count ->
+        [one] { $count } minute ago
+       *[other] { $count } minutes ago
+    }
+time-since-now = just now
 
 # Dictionary
 
@@ -95,9 +121,22 @@ ota-already-latest = You already have the latest version
 ota-auth-error = GitHub authorization failed
 ota-auth-timed-out = GitHub authorization timed out. Please try again.
 ota-battery-too-low = Battery too low to start OTA update
+ota-build-building = Building, step { $done } of { $total }
+ota-build-checking = Checking
+ota-build-expired = Build expired
+ota-build-failed = Build failed
+ota-build-none = No Build
+ota-build-ready = Ready
+ota-build-unavailable = Status not available
+ota-build-waiting = Waiting to build
 ota-cannot-compare-versions = Cannot compare versions
 ota-check-updates-failed = Failed to check for updates
 ota-client-build-failed = Failed to create client
+ota-confirm-author = By { $author }.
+ota-confirm-build = Commit { $commit }, built { $age }.
+ota-confirm-build-undated = Commit { $commit }.
+ota-confirm-fork = This Build comes from an outside contributor. Install it only if you trust the author.
+ota-confirm-install = Install
 ota-decompressing = Decompressing update… { $percent }%
 ota-deployment-failed = Deployment failed
 ota-download-cancel = {cancel}
@@ -108,8 +147,16 @@ ota-downloading-pr = Downloading PR #{ $pr_number } build… { $percent }%
 ota-downloading-stable-release = Downloading stable release… { $percent }%
 ota-insufficient-space = Not enough free space on { $path }: need { $required } MB, have { $available } MB. Delete files and try again.
 ota-installing-and-rebooting = Installing and rebooting…
-ota-invalid-pr-number = Invalid PR number
-ota-pr-input-title = Download Build from PR
+ota-pull-request-byline = { $author }, { $age }
+ota-pull-request-draft = Draft
+ota-pull-request-fork = Fork
+ota-pull-request-title = #{ $number } { $title }
+ota-pull-requests-empty = There are no open Pull requests.
+ota-pull-requests-failed = Could not load the Pull requests
+ota-pull-requests-loading = Loading Pull requests
+ota-pull-requests-rejected = GitHub refused the request ({ $code }). Try again later.
+ota-pull-requests-title = Pull requests
+ota-pull-requests-unreachable = GitHub did not answer. Check the Wi-Fi connection and try again.
 ota-version-comparison-error = Version comparison failed
 ota-version-newer = Your version is newer than the latest release
 

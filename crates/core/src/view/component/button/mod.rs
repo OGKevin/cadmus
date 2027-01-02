@@ -2,8 +2,9 @@
 //!
 //! A tap emits [`Tapped`]. While a finger is down on the button it is drawn
 //! inverted, and it keeps the pointer until that finger lifts, so a release
-//! outside the box still ends the press and another finger does not. The button
-//! is interactive, so all its repaints use `UpdateMode::FastMono`.
+//! outside the box still ends the press and another finger does not. The press
+//! uses `UpdateMode::FastMono` and the release `UpdateMode::Gui`, which also
+//! restores the grey levels. No cleanup flash follows.
 //!
 //! The content is a child component, centred in the button by the button's own
 //! style. The button draws only its background and border, inside its rectangle.
@@ -35,7 +36,6 @@ pub enum Content {
 pub struct Tapped;
 
 #[derive(crate::view::component::Component)]
-#[component(interactive)]
 pub struct Button {
     #[rect]
     rect: LaidOut,
@@ -136,7 +136,7 @@ impl Component for Button {
                 FingerStatus::Up if self.finger == Some(*id) => {
                     self.finger = None;
                     self.sync_colors();
-                    ctx.request_paint(UpdateMode::FastMono);
+                    ctx.request_paint(UpdateMode::Gui);
                     true
                 }
                 _ => false,
@@ -269,7 +269,7 @@ mod tests {
         let mut button = placed_button();
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut button, &finger(FingerStatus::Down, 10, 10), &mut ctx).await);
-        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
+        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, true)]);
         assert!(button.captures_pointer());
 
         let mut ctx = Ctx::with_pass(Pass {
@@ -277,7 +277,7 @@ mod tests {
             ..Pass::default()
         });
         assert!(dispatch(&mut button, &finger(FingerStatus::Up, 500, 500), &mut ctx).await);
-        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
+        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::Gui, true)]);
         assert!(!button.captures_pointer());
     }
 
@@ -309,18 +309,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn interactive_button_queues_fast_non_waiting_paints() {
+    async fn press_and_release_each_repaint_once_without_a_cleanup_flash() {
         let mut button = placed_button();
         let mut ctx = Ctx::new();
         assert!(dispatch(&mut button, &finger(FingerStatus::Down, 10, 10), &mut ctx).await);
-        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
+        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, true)]);
+        assert!(ctx.pass.flashes.is_empty());
 
         let mut ctx = Ctx::with_pass(Pass {
             captured: true,
             ..Pass::default()
         });
         assert!(dispatch(&mut button, &finger(FingerStatus::Up, 10, 10), &mut ctx).await);
-        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::FastMono, false)]);
+        assert_eq!(ctx.pass.paints, vec![paint(UpdateMode::Gui, true)]);
+        assert!(ctx.pass.flashes.is_empty());
     }
 
     #[tokio::test]

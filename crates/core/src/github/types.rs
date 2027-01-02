@@ -90,7 +90,7 @@ impl From<reqwest_middleware::Error> for VerifyScopesError {
 
 // ── GitHub REST API response types ───────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PullRequest {
     pub number: u32,
     pub title: String,
@@ -110,30 +110,31 @@ pub(crate) struct PullRequest {
     pub merged_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PrUser {
     pub login: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PrHead {
     pub sha: String,
     #[serde(default)]
     pub repo: Option<PrRepo>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PrBase {
     #[serde(default)]
     pub repo: Option<PrRepo>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PrRepo {
     pub full_name: String,
 }
 
 /// One page of open Pull requests, plus whether GitHub has another page.
+#[derive(Clone)]
 pub(crate) struct PullRequestPage {
     pub pull_requests: Vec<PullRequest>,
     pub has_more: bool,
@@ -176,11 +177,7 @@ pub(crate) struct WorkflowRunsResponse {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct WorkflowRun {
-    pub name: String,
     pub id: u64,
-    pub status: String,
-    #[serde(default)]
-    pub conclusion: Option<String>,
     #[serde(default)]
     pub head_sha: Option<String>,
 }
@@ -313,8 +310,6 @@ pub(crate) struct AccessTokenResponse {
 /// Progress states during an OTA download operation.
 #[derive(Debug, Clone)]
 pub enum OtaProgress {
-    /// Verifying the pull request exists and fetching its metadata.
-    CheckingPr,
     /// Searching for the latest successful build on the default branch.
     FindingLatestBuild,
     /// Searching for the associated GitHub Actions workflow run.

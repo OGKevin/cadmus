@@ -130,8 +130,23 @@ so on a translated page every fence comes from the English source unchanged.
 
 ### Other Markdown
 
-The loader supports `<details>` with `<summary>`, `<div align="center">`, and
-HTML anchors to `/api/...` pages. Other raw HTML is shown as text.
+The loader supports `<details>` with `<summary>`, `<div align="center">`,
+`<div class="screenshots">`, and HTML anchors to `/api/...` pages. Other raw
+HTML is shown as text.
+
+Wrap the screenshots of one workflow in a screenshots block. They show side by
+side as numbered steps, in the order written, with the alt text as the caption.
+A click opens a screenshot full screen. Keep the blank lines around each image:
+
+```markdown
+<div class="screenshots">
+
+![Pick a Pull request](./screenshots/list.png)
+
+![Confirm the Build](./screenshots/confirm.png)
+
+</div>
+```
 
 ## Preview locally
 

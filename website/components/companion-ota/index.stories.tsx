@@ -812,7 +812,7 @@ export const ConfirmForkPullRequest: Story = {
     );
     await expect(
       dialog.getByText(
-        "This Build comes from @reader-nl's fork. It runs code that is not part of Cadmus yet. Install it only if you trust the author.",
+        "This Build comes from an outside contributor. Install it only if you trust the author.",
       ),
     ).toBeVisible();
     await expect(dialog.getByText("Fork")).toBeVisible();
@@ -999,7 +999,7 @@ export const ConfirmForkFromCards: Story = {
     );
     await expect(
       dialog.getByText(
-        "This Build comes from @reader-nl's fork. It runs code that is not part of Cadmus yet. Install it only if you trust the author.",
+        "This Build comes from an outside contributor. Install it only if you trust the author.",
       ),
     ).toBeVisible();
     await expect(

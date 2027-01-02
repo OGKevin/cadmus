@@ -2,7 +2,8 @@
 //!
 //! The buttons step the slider's value by one. The buttons report `Tapped` and
 //! the slider reports `Changed`; the handlers keep those inside the component
-//! and only report `Changed` to the owner.
+//! and only report `Changed` to the owner. A step repaints the slider alone, so
+//! the cleanup flash of the slider does not cover the buttons.
 
 use taffy::{Dimension, Size, Style};
 
@@ -18,7 +19,7 @@ use crate::view::component::{Ctx, LaidOut};
 const BUTTON_WIDTH: f32 = 40.0;
 
 #[derive(crate::view::component::Component)]
-#[component(interactive, output = Changed)]
+#[component(output = Changed)]
 pub struct SliderWithButtons {
     #[rect]
     rect: LaidOut,
@@ -76,7 +77,7 @@ impl SliderWithButtons {
     fn step(&mut self, amount: f32, ctx: &mut Ctx<Changed>) {
         self.slider.set_value(self.slider.value() + amount);
         ctx.mark_child_contents_dirty(&self.slider);
-        ctx.request_paint(UpdateMode::FastMono);
+        ctx.request_child_paint(&self.slider, UpdateMode::FastMono);
         ctx.emit(Changed {
             value: self.slider.value(),
             status: FingerStatus::Up,
@@ -268,26 +269,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stepping_queues_a_non_waiting_repaint_of_the_component() {
+    async fn stepping_repaints_and_flashes_only_the_slider() {
         let mut context = create_test_context().await;
         let mut swb = laid_out(50.0, &mut context);
-        let rect = *swb.rect();
+        let slider = *swb.slider.rect();
         let minus = center(swb.decrement.rect());
 
         let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &tap(minus), &mut ctx).await;
 
-        assert!(ctx.pass.paints.contains(&Paint {
-            rect,
-            mode: UpdateMode::FastMono,
-            wait: false,
-        }));
+        assert_eq!(
+            ctx.pass.paints,
+            vec![Paint {
+                rect: slider,
+                mode: UpdateMode::FastMono,
+                wait: false,
+            }]
+        );
+        assert_eq!(ctx.pass.flashes, vec![slider]);
         assert!(!ctx.pass.layout_dirty);
         assert_eq!(ctx.pass.dirty_contents, vec![Owner::of(&swb.slider).key]);
     }
 
     #[tokio::test]
-    async fn button_presses_queue_non_waiting_paints() {
+    async fn button_presses_schedule_no_flash() {
         let mut context = create_test_context().await;
         let mut swb = laid_out(50.0, &mut context);
         let minus_rect = *swb.decrement.rect();
@@ -300,17 +305,21 @@ mod tests {
             vec![Paint {
                 rect: minus_rect,
                 mode: UpdateMode::FastMono,
-                wait: false,
+                wait: true,
             }]
         );
+        assert!(ctx.pass.flashes.is_empty());
 
         let mut ctx = Ctx::<Changed>::new();
         dispatch(&mut swb, &finger(FingerStatus::Up, minus), &mut ctx).await;
-        assert!(ctx.pass.paints.iter().all(|paint| !paint.wait));
-        assert!(ctx.pass.paints.contains(&Paint {
-            rect: minus_rect,
-            mode: UpdateMode::FastMono,
-            wait: false,
-        }));
+        assert_eq!(
+            ctx.pass.paints,
+            vec![Paint {
+                rect: minus_rect,
+                mode: UpdateMode::Gui,
+                wait: true,
+            }]
+        );
+        assert!(ctx.pass.flashes.is_empty());
     }
 }

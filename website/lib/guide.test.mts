@@ -172,6 +172,36 @@ test("raw HTML is kept and API anchors gain the locale prefix", (t) => {
   );
 });
 
+test("a screenshots block becomes captioned steps in order", (t) => {
+  const { data } = fixture(t);
+  const html = renderHtml(
+    '<div class="screenshots">\n\n![Pick one](./a.png)\n\n![Confirm it](./b.png)\n\n</div>\n',
+    "index.md",
+    data.getLinkOptions("en", "index.md"),
+  );
+
+  assert.match(html, /<ol class="doc-screenshots">/);
+  assert.match(
+    html,
+    /<li><img[^>]*a\.png[^>]*><span aria-hidden="true">Pick one<\/span><\/li>\s*<li><img[^>]*b\.png[^>]*><span aria-hidden="true">Confirm it<\/span><\/li>/,
+  );
+});
+
+test("a centered block wraps its content in a centered div", (t) => {
+  const { data } = fixture(t);
+  const html = renderHtml(
+    '<div align="center">\n\nCentered words\n\n</div>\n',
+    "index.md",
+    data.getLinkOptions("en", "index.md"),
+  );
+
+  assert.match(
+    html,
+    /<div align="center" style="text-align: center">\s*<p>Centered words<\/p>\s*<\/div>/,
+  );
+  assert.doesNotMatch(html, /(&#x3C;|&lt;)\/?div/);
+});
+
 test("generated translation loads the page and keeps its navigation label", (t) => {
   const { root, data } = fixture(t);
   const content = "# Titre français\n\nCorps traduit.\n";

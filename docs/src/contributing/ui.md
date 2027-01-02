@@ -61,7 +61,10 @@ view owning the adapter handles the outputs itself, or a mapper turns them into 
 Paint order is field declaration order and input is offered in reverse; `layout()` only places the
 children and does not change either order. A component marked `#[component(interactive)]` repaints
 without waiting. After 400 ms without input, the adapter flashes the touched regions twice, which
-clears the ghosting.
+clears the ghosting. Use it only for a component that follows the finger, such as `Slider`. A
+`Button` is not interactive: it repaints once when pressed and once when released, with no flash
+afterwards. An owner that changes one child repaints only that child with
+`ctx.request_child_paint(&self.child, mode)`.
 
 `LegacyAdapter` is the bridge. It is a legacy view that owns the root component and its layout, and
 it turns legacy calls into component calls. Its `dispatch` returns whether the event was handled and
@@ -162,8 +165,7 @@ components.
 - <a href="/api/cadmus_core/view/component/trait.Component.html">`Component`</a>: outputs, events,
   refresh and the laid-out hook.
 - <a href="/api/cadmus_core/view/component/index.html">`view::component`</a>: who writes a rectangle,
-  and the stock components such as `Frame`, `Button`, `Slider` and `Paged`, and the `Stack`
-  layout builder.
+  and the stock components.
 - <a href="/api/cadmus_core/view/component/struct.LegacyAdapter.html">`LegacyAdapter`</a>: the bridge
   and its flash sequence.
 - [Event System](event-system.md): the app-wide events.

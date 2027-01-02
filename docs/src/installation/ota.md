@@ -29,12 +29,17 @@ with a URL and a short code:
 2. Enter the code shown on your device
 3. Sign in to GitHub and approve the request
 
-Cadmus detects the approval automatically and starts the download. The token is
-saved to disk so you won't need to sign in again.
+Cadmus detects the approval automatically: the Main branch Build starts
+downloading, and PR Build opens the list of Pull requests. The token is saved to
+disk so you won't need to sign in again.
 
-|                                         |                                        |
-| --------------------------------------- | -------------------------------------- |
-| ![ota-pick](./screenshots/ota-pick.png) | ![auth](./screenshots/device-auth.png) |
+<div class="screenshots">
+
+![Choose where the update comes from](./screenshots/ota-pick.png)
+
+![Enter this code on GitHub to sign in](./screenshots/device-auth.png)
+
+</div>
 
 ## How to update
 
@@ -74,14 +79,27 @@ user-added files will be preserved.
 
 ## Testing a pull request
 
-Select **PR Build** to try out a specific change before it's released. Enter the
-PR number when prompted. If you haven't authenticated before, Cadmus will guide
-you through the GitHub sign-in process. See [Authentication](#authentication)
-for details.
+Select **PR Build** to try out a specific change before it's released. The
+device opens a list of all open Pull requests, most recently updated first, each
+with its Build status. If you haven't authenticated before, Cadmus will guide
+you through the GitHub sign-in process first and open the list after you approve
+it. See [Authentication](#authentication) for details.
 
-> [!TIP]
-> Find the PR number in the GitHub URL. For example, in
-> `github.com/OGKevin/cadmus/pull/42` the PR number is **42**.
+<div class="screenshots">
+
+![Tap a Pull request with a ready Build](./screenshots/ota-pull-requests.png)
+
+![Check the details, then tap Install](./screenshots/ota-pull-request-confirm.png)
+
+</div>
+
+Rows whose Build is not ready are greyed out and do nothing when tapped. Tap a
+row with a ready Build to open a confirmation box, then tap **Install**. A Pull
+request from an outside contributor shows a warning in the box.
+
+While a Build is running, its status updates by itself. The list doesn't check
+the other rows on its own, so tap **Refresh** to load new Pull requests and to
+check again on a Build that was **Waiting to build**.
 
 ## Normal vs test builds
 

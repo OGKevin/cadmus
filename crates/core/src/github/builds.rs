@@ -84,6 +84,17 @@ pub(crate) enum NoBuildReason {
     Waiting,
 }
 
+impl BuildStatus {
+    /// Whether no further progress is expected from this Build status.
+    pub(crate) fn is_final(&self) -> bool {
+        match self {
+            Self::Ready { .. } | Self::Failed { .. } => true,
+            Self::None(reason) => !matches!(reason, NoBuildReason::Waiting),
+            Self::Building { .. } => false,
+        }
+    }
+}
+
 /// The Kobo job name this build of Cadmus looks for.
 pub(crate) fn kobo_job_name() -> &'static str {
     cfg_select! {
@@ -457,6 +468,35 @@ mod tests {
             _ => { KOBO_JOB }
         };
         assert_eq!(kobo_job_name(), expected);
+    }
+
+    #[test]
+    fn only_finished_statuses_are_final() {
+        let cases = [
+            (
+                BuildStatus::Ready {
+                    run_id: 1,
+                    finished: None,
+                },
+                true,
+            ),
+            (BuildStatus::Failed { finished: None }, true),
+            (BuildStatus::None(NoBuildReason::Skipped), true),
+            (BuildStatus::None(NoBuildReason::Expired), true),
+            (BuildStatus::None(NoBuildReason::Waiting), false),
+            (
+                BuildStatus::Building {
+                    run_id: 1,
+                    steps_done: 0,
+                    steps_total: 1,
+                    started: None,
+                },
+                false,
+            ),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(status.is_final(), expected, "{status:?}");
+        }
     }
 
     #[tokio::test]

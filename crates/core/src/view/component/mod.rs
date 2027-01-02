@@ -63,6 +63,7 @@ use crate::view::Event;
 pub use cadmus_macros::Component;
 
 mod button;
+mod dots;
 mod frame;
 mod icon;
 mod label;
@@ -71,11 +72,15 @@ mod legacy_adapter;
 mod node;
 mod paged;
 mod preset;
+mod progress_bar;
 mod slider;
 mod stack;
+mod tag;
+mod text;
 mod title_bar;
 
 pub use button::{Button, Content, Tapped};
+pub use dots::Dots;
 pub use frame::Frame;
 pub use icon::Icon;
 pub use label::Label;
@@ -84,8 +89,11 @@ pub use legacy_adapter::LegacyAdapter;
 pub use node::{Node, hidden, node, spacer};
 pub use paged::{Paged, PagedOutput};
 pub use preset::{PresetsList, PresetsOutput};
+pub use progress_bar::ProgressBar;
 pub use slider::{Changed, Slider, SliderWithButtons};
 pub use stack::Stack;
+pub use tag::Tag;
+pub use text::Text;
 pub use title_bar::{Closed, TitleBar};
 
 /// The identity of one component in a layout: its type and its address.
@@ -384,6 +392,24 @@ impl<O> Ctx<O> {
                 });
             }
         }
+    }
+
+    /// Requests a repaint of `child` alone, as if the child had asked for it: over
+    /// the child's rectangle and with the child's own [`Refresh`]. An owner that
+    /// changes one child uses it to leave the others untouched. Outside a
+    /// dispatch the request is dropped, like [`Ctx::request_paint`].
+    pub fn request_child_paint<C: Children + 'static>(&mut self, child: &C, mode: UpdateMode) {
+        if self.owner.is_none() {
+            return;
+        }
+        let owner = self.owner.replace(Owner::of(child));
+        let interactive = std::mem::replace(
+            &mut self.interactive,
+            refresh_of(child) == Refresh::Interactive,
+        );
+        self.request_paint(mode);
+        self.owner = owner;
+        self.interactive = interactive;
     }
 
     /// Marks the children of the component whose handler is running as stale. After

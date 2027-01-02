@@ -59,7 +59,7 @@ msgid "Updating an existing test build"
 msgstr ""
 
 #: docs/src/installation/test-builds.md
-msgid "Use the OTA feature to download updates from a PR number directly on your device. This lets you test changes without connecting to a computer."
+msgid "Use the OTA feature to download updates directly on your device: pick one from the [list of open Pull requests](./ota.md#testing-a-pull-request). This lets you test changes without connecting to a computer."
 msgstr ""
 
 #: docs/src/installation/test-builds.md

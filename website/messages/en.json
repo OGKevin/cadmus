@@ -470,7 +470,7 @@
       "signInRejected": "GitHub sign-in is needed again. Sign in to load the Main branch and pull requests.",
       "confirmTitle": "Install {target}?",
       "confirmTitlePr": "PR #{number}",
-      "forkWarning": "This Build comes from @{author}'s fork. It runs code that is not part of Cadmus yet. Install it only if you trust the author.",
+      "forkWarning": "This Build comes from an outside contributor. Install it only if you trust the author.",
       "handOffNote": "Companion stops and the device takes over: it downloads the Build, installs it and reboots. Follow the progress and cancel on the device. Needs at least 20% battery.",
       "close": "Close",
       "installAndHandOff": "Install and hand off",
