@@ -1,161 +1,228 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: cadmus\n"
 "Report-Msgid-Bugs-To: \n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: \n"
+"Language-Team: Italian\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Generator: Translate Toolkit 3.21.4\n"
-"Language: it\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Crowdin-Project: cadmus\n"
+"X-Crowdin-Project-ID: 906735\n"
+"X-Crowdin-Language: it\n"
+"X-Crowdin-File: /docs/po/templates/companion/dictionaries.pot\n"
+"X-Crowdin-File-ID: 135\n"
+"Language: it_IT\n"
+"PO-Revision-Date: 2027-01-01 14:49\n"
 
 #: docs/src/companion/dictionaries.md
 msgid "Dictionaries"
 msgstr "Dizionari"
 
 #: docs/src/companion/dictionaries.md
-msgid "Cadmus supports offline word definitions. Dictionaries are stored on your device and work without an internet connection once downloaded."
+msgid "Install, buy, update and delete dictionaries on the **Dictionaries** page in [Companion](../companion.md). To look words up while reading, see [Dictionary](../ui/dictionary.md)."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Once a dictionary is installed, see [Dictionary](../dictionary.md) for how to look up words while reading."
+msgid "Look Up Words"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Cadmus integrates with [reader-dict](https://github.com/reader-dict/monolingual), an open-source project that provides high-quality monolingual dictionaries (where you look up a word and get a definition in the same language) for many languages."
+msgid "The **Look up** tab searches the dictionaries installed on your device. Rest the pointer on a word in a definition to preview it, or tap the word on a phone. With a keyboard, tab into the definition, move between words with the arrow keys, and press Enter to open the preview. Press Enter again to open the full entry, and Escape to close the preview."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "![dictionaries settings screenshot](../screenshots/settings-editor-dictionaries.png)"
+msgid "![Looking up a word in the Look up tab with a preview open](../screenshots/companion-dictionaries-look-up.png)"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Opening the Dictionaries Tab"
+msgid "Where Dictionaries Come From"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Go to **Main Menu → Settings → Dictionaries**."
+msgid "Cadmus offers dictionaries from [reader.dict](https://www.reader-dict.com) in two sources:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "You will see a list of available dictionaries. Each row shows the dictionary name and its current status."
+msgid "**reader.dict monolingual**: Monolingual dictionaries. They are free."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "The name is shown in your interface language, followed by the language's own name — for example `French | français`. If Cadmus has no translation for the language yet, only the native name appears, and a dictionary whose name is not known at all falls back to its language code (`en`, `fr`, …)."
+msgid "**reader.dict paid**: Bilingual and Universal dictionaries. They are bought once from reader.dict, and updates are included."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Statuses"
+msgid "There are three types of dictionary:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Status"
+msgid "**Monolingual**: explains words in their own language, such as Spanish in Spanish."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "What it means"
+msgid "**Bilingual**: translates words from one language to another, such as Spanish to French."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Download"
+msgid "**Universal**: translates words from every language into one language, such as every language to French."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Not yet on your device — tap to download"
+msgid "The data of free and paid dictionaries is under [CC BY-SA 4.0](https://www.reader-dict.com/legal-mentions#licensing)."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Downloading"
+msgid "Buying a Dictionary"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "A download is in progress"
+msgid "Paid dictionaries are bought on the reader.dict website. Check that the code on the payment page matches the code shown in Companion."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Installed"
+msgid "![The payment window with the reader.dict code](../screenshots/companion-dictionaries-buy.png)"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Ready to use"
+msgid "The Email from reader.dict"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Update Available"
+msgid "After a purchase, reader.dict emails the buyer a permanent link. Keep that email. The link opens the purchase on the reader.dict website, where you can:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "A newer version is available"
+msgid "download the dictionary,"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Downloading a Dictionary"
+msgid "choose **Add to a device** to restore the purchase on another device,"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "[!IMPORTANT] Your device must be connected to Wi-Fi before you can download a dictionary."
+msgid "see, rename or remove the devices that have access."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Open **Main Menu → Settings → Dictionaries**."
+msgid "For a refund or a question about an order, contact [reader.dict support](https://www.reader-dict.com/support/index.php). Include the order number shown in the **Purchased** tab:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Find the language you want."
+msgid "![The Purchased tab with the order number of a dictionary marked](../screenshots/companion-dictionaries-order-number.png)"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Tap **Download** next to it."
+msgid "Restoring a Purchase"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "A progress notification appears at the top of the screen while the file downloads. Once the download finishes, Cadmus begins [indexing](#how-indexing-works) the dictionary automatically."
+msgid "Already bought a dictionary from reader.dict? Use Restore to add it to Cadmus without paying again. This works for dictionaries you bought:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Updating a Dictionary"
+msgid "on the reader.dict website,"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "When a newer version is available the status shows **Update Available**."
+msgid "on another device,"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Tap the language row."
+msgid "before you reset Cadmus,"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Select **Update** from the menu."
+msgid "in another installation, such as a test build."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "The updated dictionary replaces the old one automatically."
+msgid "To restore a purchase:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Re-downloading a Dictionary"
+msgid "Open the **Purchased** tab and choose **Restore a purchase**."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "If a dictionary is already installed you can re-download it to get a fresh copy:"
+msgid "Open the link in your purchase email from reader.dict."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Select **Re-download** from the menu."
+msgid "Choose **Add to a device**."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Deleting a Dictionary"
+msgid "Type the reader.dict code shown on the Companion page."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Select **Delete** from the menu."
+msgid "Keep Companion on while Cadmus checks."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "The dictionary files are removed from your device."
+msgid "If reader.dict rejects the license, your purchases stay listed with the status **Needs restoring**. Restore each order with the link in its purchase email. If that does not work, contact [reader.dict support](https://www.reader-dict.com/support/index.php)."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Payment and Privacy"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Payment details are entered only on the reader.dict website. Cadmus never sees them. When you buy a dictionary, Cadmus sends reader.dict the dictionary, the page language, and the name and version of the app. Later requests also send the reader.dict license, which identifies this installation. The license stays on your device and is stored encrypted. See [Data encryption](../installation/data-encryption.md) for how Cadmus protects stored data."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Installing a Dictionary"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Closing the browser does not stop an install; open the page again to see its progress. Stopping Companion, or the device going to sleep, does stop running and queued installs. Partial files are removed, and an older installed version keeps working."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Etymologies"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "reader.dict dictionaries can include etymologies: the history and origin of words. Etymologies are off by default; a dictionary with them is a larger download. Cadmus remembers your choice for that dictionary, so updates keep it."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Updating Dictionaries"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Opening the Dictionaries page checks for updates once a day, or again if the last check failed. **Refresh** always checks every source."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "The **Wiktionary data** date says how recent a dictionary's words are. reader.dict can also improve a dictionary without changing that date; its entry in the **Installed** tab then says that an improved file is available and offers **Update**."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Adding Your Own Dictionary"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "You can add a dictionary you already have from the **Dictionaries** page in Companion. You can add:"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "one `.zip` file holding one dictionary, or"
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "one `.dict` or `.dict.dz` file with its `.index` file."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Only `.zip`, `.dict`, `.dict.dz` and `.index` files are accepted, in any letter case. Other files are refused, and a `.dict` or `.dict.dz` file needs its matching `.index` file."
+msgstr ""
+
+#: docs/src/companion/dictionaries.md
+msgid "Alternatively, copy the files by USB: put its `.index` file and its `.dict` or `.dict.dz` file into a folder of their own inside the `dictionaries/` folder on your device, outside `reader-dict/` and `reader-dict-paid/`. The two files must have the same name, such as `my-dictionary.index` and `my-dictionary.dict.dz`, then restart Cadmus."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
@@ -163,55 +230,19 @@ msgid "How Indexing Works"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "After you download, update, or re-download a dictionary, Cadmus needs to **index** it before you can look up words. Indexing reads every word in the dictionary and stores it in a database on disk so that lookups are fast without loading the entire dictionary into memory. This is especially important on devices with limited memory."
+msgid "After you install or update a dictionary, Cadmus needs to **index** it before you can look up words. Indexing reads every word and stores it in a database on disk so that lookups are fast without loading the entire dictionary into memory."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "A notification with a progress bar appears at the top of the screen while indexing is in progress."
+msgid "Keep your device on until indexing is done. You can close Companion. If your device goes to sleep, indexing pauses and continues when you wake it. After a restart, Cadmus picks up where it left off. Words that are already indexed can be looked up right away."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "[!NOTE] You can keep reading while indexing runs in the background. Words that have already been indexed are available for lookup right away, so you may get partial results until indexing finishes."
+msgid "Where Dictionaries Are Stored"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "What happens when you restart your Kobo"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "If your Kobo restarts or shuts down while indexing is still running, Cadmus picks up where it left off the next time it starts. It does not start over from the beginning."
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "When does re-indexing happen"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "Cadmus automatically re-indexes a dictionary when you:"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "**Update** it to a newer version"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "**Re-download** it"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "**Delete** it (the old index is removed)"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "You do not need to trigger indexing yourself. Cadmus handles indexing automatically when you **download**, **update**, **re-download**, or **delete** a dictionary from **Settings → Dictionaries**."
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "Where Dictionaries are Stored"
-msgstr ""
-
-#: docs/src/companion/dictionaries.md
-msgid "Cadmus stores dictionaries in different locations depending on whether your device has an SD card and whether you are using a test build:"
+msgid "Cadmus stores reader.dict dictionaries in different locations depending on whether your device has an SD card and whether you are using a test build:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
@@ -219,11 +250,11 @@ msgid "**On devices with an SD card**:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Production: `/mnt/sd/.cadmus/dictionaries/reader-dict/<lang>/`"
+msgid "Production: `/mnt/sd/.cadmus/dictionaries/`"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Test build: `/mnt/sd/.cadmus-tst/dictionaries/reader-dict/<lang>/`"
+msgid "Test build: `/mnt/sd/.cadmus-tst/dictionaries/`"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
@@ -231,17 +262,18 @@ msgid "**On devices without an SD card**:"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Production: `/mnt/onboard/.adds/cadmus/dictionaries/reader-dict/<lang>/`"
+msgid "Production: `/mnt/onboard/.adds/cadmus/dictionaries/`"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Test build: `/mnt/onboard/.adds/cadmus-tst/dictionaries/reader-dict/<lang>/`"
+msgid "Test build: `/mnt/onboard/.adds/cadmus-tst/dictionaries/`"
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "Each language gets its own subfolder containing a `.dict.dz` (or `.dict`) and a `.index` file."
+msgid "Inside the `dictionaries/` folder, free dictionaries are in `reader-dict/<lang>/` and paid dictionaries are in `reader-dict-paid/<id>/`, such as `es-fr` or `all-fr`. Each folder contains a `.dict.dz` (or `.dict`) and a `.index` file."
 msgstr ""
 
 #: docs/src/companion/dictionaries.md
-msgid "[!NOTE] If your SD card is already inserted when you upgrade Cadmus, your dictionaries are moved to the SD card automatically on the next boot. If you insert an SD card after Cadmus has already run, move the `dictionaries/` folder manually — see [Moving data to an SD card](../../installation/migration.md#moving-data-to-an-sd-card)."
+msgid "[!NOTE] If your SD card is already inserted when you upgrade Cadmus, your dictionaries are moved to the SD card automatically on the next boot. If you insert an SD card after Cadmus has already run, move the `dictionaries/` folder manually. See [Moving data to an SD card](../installation/migration.md#moving-data-to-an-sd-card)."
 msgstr ""
+

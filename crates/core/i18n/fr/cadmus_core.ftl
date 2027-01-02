@@ -26,6 +26,9 @@ notification-timezone-detection-failed = Échec de la détection du fuseau horai
 # Common
 cancel = Annuler
 delete = Supprimer
+
+# Dictionary
+
 # GitHub device authorization
 device-auth-connecting = Connexion à GitHub…
 device-auth-go-to-uri = Ouvrir : { $uri }
@@ -42,6 +45,7 @@ top-menu-sync-time = Synchroniser l'horloge
 top-menu-wifi = Wifi
 
 # Companion View
+
 
 # OTA
 
