@@ -28,6 +28,8 @@
     "test:epub": "bun test --timeout 60000 --parallel lib/epub/*.test.mts",
     "pretest-storybook": "bun run prepare:base",
     "test-storybook": "vitest run --project=storybook",
+    "pretest-storybook:firefox": "bun run prepare:base",
+    "test-storybook:firefox": "vitest run --project=storybook-firefox",
     "test-storybook:docker": "bun scripts/storybook-test-container.mjs",
     "test-storybook:update": "bun scripts/storybook-test-container.mjs --update",
     "format": "biome format .",

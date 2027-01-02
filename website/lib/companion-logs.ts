@@ -7,18 +7,27 @@ export const LOG_LEVELS: LogSeverity[] = [
   "warn",
   "error",
 ];
+/** Lines a load has to gather before it stops scanning. */
 export const LOG_PAGE_LIMIT = 200;
+
+/** Lines asked for in one read. */
+export const LOG_READ_LINES = 500;
+
 /**
- * Most lines the viewer keeps loaded. The budget counts lines, not pages: a
- * page that scanned without finding a match only moves the window's edge
- * cursor, and the lines around the edge the reader is moving toward stay.
+ * Most line text the viewer keeps loaded, so scrolling back over it needs no
+ * new read. This is about 500 MB of browser memory: a loaded line with its
+ * parsed row takes about 3 times its text. The factor is an estimate, as a
+ * page cannot reliably read its own memory use. Only kept text counts, so a
+ * scan that finds no match uses none of the budget.
  */
-export const MAX_LOADED_LINES = 8 * LOG_PAGE_LIMIT;
+export const MAX_LOADED_TEXT = Math.floor(500_000_000 / 3);
 
 export type LogWindowPage = {
   page: LogPage;
   olderCursor: number | null;
   newerCursor: number | null;
+  /** Total length of the text of `page.lines`. */
+  textSize: number;
 };
 
 export type LogWindow = {
@@ -35,6 +44,7 @@ export function backwardPage(page: LogPage): LogWindowPage {
     page,
     olderCursor: next === 0 ? null : next,
     newerCursor: page.end >= page.size ? null : page.end,
+    textSize: textSizeOf(page.lines),
   };
 }
 
@@ -48,6 +58,7 @@ export function forwardPage(page: LogPage): LogWindowPage {
     page,
     olderCursor: page.start === 0 ? null : page.start,
     newerCursor: next >= page.size ? null : next,
+    textSize: textSizeOf(page.lines),
   };
 }
 
@@ -55,26 +66,32 @@ export function startWindow(entry: LogWindowPage): LogWindow {
   return { pages: [entry] };
 }
 
-function totalLines(pages: LogWindowPage[]): number {
-  let lines = 0;
-  for (const entry of pages) lines += entry.page.lines.length;
-  return lines;
+function textSizeOf(lines: LogLine[]): number {
+  let size = 0;
+  for (const line of lines) size += line.text.length;
+  return size;
+}
+
+function windowTextSize(pages: LogWindowPage[]): number {
+  let size = 0;
+  for (const entry of pages) size += entry.textSize;
+  return size;
 }
 
 function trimTail(pages: LogWindowPage[]): LogWindowPage[] {
   const next = [...pages];
-  let lines = totalLines(next);
-  while (next.length > 1 && lines > MAX_LOADED_LINES) {
-    lines -= next.pop()?.page.lines.length ?? 0;
+  let size = windowTextSize(next);
+  while (next.length > 1 && size > MAX_LOADED_TEXT) {
+    size -= next.pop()?.textSize ?? 0;
   }
   return next;
 }
 
 function trimHead(pages: LogWindowPage[]): LogWindowPage[] {
   const next = [...pages];
-  let lines = totalLines(next);
-  while (next.length > 1 && lines > MAX_LOADED_LINES) {
-    lines -= next.shift()?.page.lines.length ?? 0;
+  let size = windowTextSize(next);
+  while (next.length > 1 && size > MAX_LOADED_TEXT) {
+    size -= next.shift()?.textSize ?? 0;
   }
   return next;
 }
@@ -92,6 +109,7 @@ function mergeBackward(
     },
     olderCursor: entry.olderCursor,
     newerCursor: edge.newerCursor,
+    textSize: edge.textSize,
   };
 }
 
@@ -108,6 +126,7 @@ function mergeForward(
     },
     olderCursor: edge.olderCursor,
     newerCursor: entry.newerCursor,
+    textSize: edge.textSize,
   };
 }
 
@@ -271,7 +290,6 @@ export type JsonRow = {
   target: string;
   message: string;
   fields: LogField[];
-  pretty: string;
 };
 
 type JsonParseContext = { source?: string };
@@ -336,6 +354,26 @@ function isJsonObject(value: unknown): value is object {
   );
 }
 
+/** A JSON log line, indented for reading. */
+export function prettyLogLine(line: string): string {
+  return JSON.stringify(parseLogJson(line), null, 2);
+}
+
+const logRows = new WeakMap<LogLine, JsonRow | null>();
+
+/**
+ * `describeLogLine` for a loaded line, parsed once for as long as the line
+ * stays loaded. Every page load and scroll reads the rows again.
+ */
+export function logRow(line: LogLine): JsonRow | null {
+  let row = logRows.get(line);
+  if (row === undefined) {
+    row = describeLogLine(line.text);
+    logRows.set(line, row);
+  }
+  return row;
+}
+
 export function describeLogLine(line: string): JsonRow | null {
   let parsed: unknown;
   try {
@@ -362,7 +400,6 @@ export function describeLogLine(line: string): JsonRow | null {
     target: "target" in parsed ? textOf(parsed.target) : "",
     message,
     fields: logFields,
-    pretty: JSON.stringify(parsed, null, 2),
   };
 }
 
@@ -375,7 +412,7 @@ export function fieldValues(
 ): Map<string, Map<string, number>> {
   const values = new Map<string, Map<string, number>>();
   for (const line of lines) {
-    const row = describeLogLine(line.text);
+    const row = logRow(line);
     if (!row) continue;
     for (const field of row.fields) {
       let counts = values.get(field.key);
@@ -397,22 +434,6 @@ export function columnChars(key: string, values: Iterable<string>): number {
     width = Math.max(width, value.length + 2);
   }
   return Math.min(width, MAX_COLUMN_CHARS);
-}
-
-/**
- * Scroll offset that keeps an anchored row's top at the same distance from the
- * viewport's top after older lines are prepended.
- *
- * `viewportOffset` is `rowStart - scrollTop` when the anchor was captured, so a
- * row whose top is above the viewport has a negative offset. The new scroll
- * position is the row's new start minus that offset, not plus it: subtracting
- * a negative offset moves the scroll down by the row's overhang.
- */
-export function anchorScrollTop(
-  anchorStart: number,
-  viewportOffset: number,
-): number {
-  return Math.max(anchorStart - viewportOffset, 0);
 }
 
 function pad2(value: number): string {

@@ -5,13 +5,15 @@ import { Badge } from "@/components/badge";
 import { ScrollArea } from "@/components/scroll-area";
 import { cn } from "@cloudflare/kumo";
 import { Empty } from "@cloudflare/kumo/components/empty";
+import { Loader } from "@cloudflare/kumo/components/loader";
 import { Table } from "@cloudflare/kumo/components/table";
 import { CaretDownIcon, CaretRightIcon, XIcon } from "@phosphor-icons/react";
-import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import { useTranslations } from "next-intl";
 import {
   type CSSProperties,
   type RefObject,
+  memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useState,
@@ -20,11 +22,11 @@ import type { LogLine } from "@/lib/companion";
 import {
   type JsonRow,
   columnChars,
-  describeLogLine,
   fieldValues,
   formatBytes,
   formatLogDatetime,
   formatLogTime,
+  logRow,
   shortTarget,
 } from "@/lib/companion-logs";
 import { matchedField } from "@/lib/log-search";
@@ -33,9 +35,15 @@ import { FieldMenu, type RowActions } from "./field-menu";
 import { Highlight } from "./highlight";
 import { LEVEL_TEXT } from "./levels";
 import { LogDetails } from "./log-details";
+import { LogPosition } from "./log-position";
 import type { useLineSelection } from "./use-line-selection";
-
-export const LOG_HEADER_HEIGHT = 25;
+import type { LoadState } from "./use-log-list";
+import {
+  LOG_EDGE_HEIGHT,
+  LOG_HEADER_HEIGHT,
+  type LogPlace,
+  useVirtualLines,
+} from "./use-virtual-lines";
 
 const NARROW_BELOW = 768;
 const MESSAGE_MAX_CHARS = 60;
@@ -126,7 +134,7 @@ function MessageText({
   );
 }
 
-function LogHeader({
+const LogHeader = memo(function LogHeader({
   selecting,
   narrow,
   tableColumns,
@@ -191,47 +199,87 @@ function LogHeader({
       </Table.Row>
     </Table.Header>
   );
+});
+
+/**
+ * The end of the loaded lines while the log goes on, with a spinner while the
+ * next page loads. It keeps its height, so a load starting moves no line.
+ */
+function EdgeRow({ loading, span }: { loading: boolean; span: number }) {
+  const t = useTranslations("companion");
+  return (
+    <tbody>
+      <tr style={{ height: LOG_EDGE_HEIGHT }}>
+        <td colSpan={span} className="!p-0">
+          <div className="sticky left-0 flex w-[100cqw] justify-center">
+            {loading ? (
+              <Loader size="sm" aria-label={t("logsLoading")} />
+            ) : null}
+          </div>
+        </td>
+      </tr>
+    </tbody>
+  );
 }
 
-function LogRow({
-  item,
+/**
+ * Stands in for the loaded lines that are not drawn. The height is on a row
+ * because Firefox ignores the height of a `tbody` without rows.
+ */
+function SpacerRow({ height, span }: { height: number; span: number }) {
+  return (
+    <tbody aria-hidden>
+      <tr style={{ height }}>
+        <td colSpan={span} className="!p-0" />
+      </tr>
+    </tbody>
+  );
+}
+
+/** Scrolling renders the table often, so a row renders only when it changes. */
+const LogRow = memo(function LogRow({
+  index,
   line,
   row,
   narrow,
   wrap,
   locked,
-  selection,
+  selecting,
+  checked,
+  onTogglePicked,
+  onExtendSelection,
   actions,
   tableColumns,
   spanAll,
   open,
   searchText,
   onToggle,
-  virtualizer,
+  measureRow,
 }: {
-  item: VirtualItem;
+  index: number;
   line: LogLine;
   row: JsonRow | null;
   narrow: boolean;
   wrap: boolean;
   locked: boolean;
-  selection: Selection;
+  selecting: boolean;
+  checked: boolean;
+  onTogglePicked: (offset: number) => void;
+  onExtendSelection: (offset: number) => void;
   actions: RowActions;
   tableColumns: ColumnWidth[];
   spanAll: number;
   open: boolean;
   searchText: string;
   onToggle: (offset: number) => void;
-  virtualizer: Virtualizer<HTMLDivElement, Element>;
+  measureRow: (node: Element | null) => void;
 }) {
   const t = useTranslations("companion");
-  const { selecting, picked } = selection;
   const level = row ? row.level.toLowerCase() : "";
   const levelText = Object.hasOwn(LEVEL_TEXT, level)
     ? LEVEL_TEXT[level]
     : undefined;
   const opened = open && !selecting;
-  const checked = picked.has(line.offset);
   const cut =
     line.cutFrom > 0
       ? t("logsLineCut", { size: formatBytes(line.cutFrom) })
@@ -247,13 +295,11 @@ function LogRow({
     matched && !actions.columns.includes(matched.key) ? matched : null;
   return (
     <Table.Body
-      data-index={item.index}
+      data-index={index}
       data-log-offset={line.offset}
-      ref={virtualizer.measureElement}
+      ref={measureRow}
       onPointerEnter={
-        selecting && !locked
-          ? () => selection.extendSelection(line.offset)
-          : undefined
+        selecting && !locked ? () => onExtendSelection(line.offset) : undefined
       }
       className={
         selecting ? "select-none [&_button]:pointer-events-none" : undefined
@@ -280,7 +326,7 @@ function LogRow({
             label={line.text.slice(0, 120)}
             checked={checked}
             disabled={locked}
-            onCheckedChange={() => selection.togglePicked(line.offset)}
+            onCheckedChange={() => onTogglePicked(line.offset)}
           />
         ) : (
           <Table.Cell>
@@ -389,11 +435,11 @@ function LogRow({
       ) : null}
     </Table.Body>
   );
-}
+});
 
 export function LogTable({
   lines,
-  virtualizer,
+  place,
   scrollRef,
   onScroll,
   selection,
@@ -401,12 +447,14 @@ export function LogTable({
   searchText,
   wrap,
   locked,
-  busy,
+  load,
+  hasOlder,
+  hasNewer,
   empty,
-  onRowLayoutChange,
+  size,
 }: {
   lines: LogLine[];
-  virtualizer: Virtualizer<HTMLDivElement, Element>;
+  place: LogPlace;
   scrollRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
   selection: Selection;
@@ -414,20 +462,30 @@ export function LogTable({
   searchText: string;
   wrap: boolean;
   locked: boolean;
-  busy: boolean;
+  load: LoadState | null;
+  /** The log goes on before the first loaded line. */
+  hasOlder: boolean;
+  /** The log goes on after the last loaded line. */
+  hasNewer: boolean;
   /** The log was read and no line matches. */
   empty: boolean;
-  /** Called when wrapping, columns or the narrow layout change row heights. */
-  onRowLayoutChange: () => void;
+  /** Size of the whole log in bytes. */
+  size: number;
 }) {
   const t = useTranslations("companion");
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const narrow = useNarrowLayout(scrollRef);
   const showColumns = !narrow && actions.columns.length > 0;
+  const { virtualizer, remeasure } = useVirtualLines({
+    lines,
+    hasOlder,
+    scrollRef,
+    place,
+  });
   const measureKey = `${narrow ? "n" : "w"}|${wrap ? "w" : "l"}|${actions.columns.join("\u0000")}`;
   useLayoutEffect(() => {
-    onRowLayoutChange();
-  }, [measureKey, onRowLayoutChange]);
+    remeasure();
+  }, [measureKey, remeasure]);
   const columnValues = useMemo(
     () => (showColumns ? fieldValues(lines) : null),
     [lines, showColumns],
@@ -436,19 +494,22 @@ export function LogTable({
     if (!showColumns) return 0;
     let longest = 0;
     for (const line of lines) {
-      const row = describeLogLine(line.text);
+      const row = logRow(line);
       const message = row ? row.message : line.text;
       longest = Math.max(longest, message.length);
     }
     return Math.min(longest, MESSAGE_MAX_CHARS);
   }, [lines, showColumns]);
-  const tableColumns: ColumnWidth[] =
-    showColumns && columnValues
-      ? actions.columns.map((key) => ({
-          key,
-          chars: columnChars(key, columnValues.get(key)?.keys() ?? []),
-        }))
-      : [];
+  const tableColumns = useMemo<ColumnWidth[]>(
+    () =>
+      columnValues
+        ? actions.columns.map((key) => ({
+            key,
+            chars: columnChars(key, columnValues.get(key)?.keys() ?? []),
+          }))
+        : [],
+    [columnValues, actions.columns],
+  );
   const spanAll =
     (narrow ? 4 : 5) + (tableColumns.length > 0 ? tableColumns.length + 1 : 0);
   const chars = tableColumns.reduce(
@@ -460,68 +521,93 @@ export function LogTable({
       ? `calc(${chars}ch + ${6.25 + tableColumns.length}rem)`
       : undefined;
   const items = virtualizer.getVirtualItems();
-  const before = (items[0]?.start ?? LOG_HEADER_HEIGHT) - LOG_HEADER_HEIGHT;
+  const margin = virtualizer.options.scrollMargin;
+  const before = (items[0]?.start ?? margin) - margin;
   const after =
-    virtualizer.getTotalSize() -
-    ((items.at(-1)?.end ?? LOG_HEADER_HEIGHT) - LOG_HEADER_HEIGHT);
+    virtualizer.getTotalSize() - ((items.at(-1)?.end ?? margin) - margin);
+  const range = virtualizer.range;
+  const firstVisible = range ? lines[range.startIndex] : undefined;
+  const lastVisible = range ? lines[range.endIndex] : undefined;
+  const bytesBefore =
+    range?.startIndex === 0 && !hasOlder ? 0 : (firstVisible?.offset ?? 0);
+  const bytesAfter =
+    range?.endIndex === lines.length - 1 && !hasNewer
+      ? 0
+      : Math.max(0, size - (lastVisible?.offset ?? size));
 
-  function toggleLine(offset: number) {
+  const toggleLine = useCallback((offset: number) => {
     setExpanded((current) => toggleOffset(current, offset));
-  }
+  }, []);
 
   return (
-    <ScrollArea
-      scrollRef={scrollRef}
-      className="flex-1"
-      headerHeight={LOG_HEADER_HEIGHT}
-      data-log-scroll
-      onScroll={onScroll}
-      onPointerDown={selection.onListPointerDown}
-      onPointerMove={selection.onListPointerMove}
-      onPointerUp={selection.onListPointerUp}
-      onPointerCancel={selection.onListPointerCancel}
-      aria-busy={busy}
-      style={{ overflowAnchor: "none" }}
-    >
-      <Table
-        layout="fixed"
-        style={{ minWidth }}
-        className="font-mono text-sm leading-5 [&_td]:px-2 [&_td]:py-px [&_th]:px-2 [&_th]:py-0.5 [&_th]:text-sm"
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ScrollArea
+        scrollRef={scrollRef}
+        className="flex-1"
+        bars="x"
+        data-log-scroll
+        onScroll={onScroll}
+        onPointerDown={selection.onListPointerDown}
+        onPointerMove={selection.onListPointerMove}
+        onPointerUp={selection.onListPointerUp}
+        onPointerCancel={selection.onListPointerCancel}
+        aria-busy={load !== null}
+        style={{
+          overflowAnchor: "none",
+          overscrollBehavior: "none",
+          scrollbarWidth: "none",
+        }}
       >
-        <LogHeader
-          selecting={selection.selecting}
-          narrow={narrow}
-          tableColumns={tableColumns}
-          messageChars={messageChars}
-          actions={actions}
-        />
-        <tbody aria-hidden style={{ height: before }} />
-        {items.map((item) => {
-          const line = lines[item.index];
-          if (!line) return null;
-          return (
-            <LogRow
-              key={item.key}
-              item={item}
-              line={line}
-              row={describeLogLine(line.text)}
-              narrow={narrow}
-              wrap={wrap}
-              locked={locked}
-              selection={selection}
-              actions={actions}
-              tableColumns={tableColumns}
-              spanAll={spanAll}
-              open={expanded.has(line.offset)}
-              searchText={searchText}
-              onToggle={toggleLine}
-              virtualizer={virtualizer}
-            />
-          );
-        })}
-        <tbody aria-hidden style={{ height: after }} />
-      </Table>
-      {empty ? <Empty size="sm" title={t("logsNoLines")} /> : null}
-    </ScrollArea>
+        <Table
+          layout="fixed"
+          style={{ minWidth }}
+          className="border-separate border-spacing-0 font-mono text-sm leading-5 [&_td]:px-2 [&_td]:py-px [&_th]:px-2 [&_th]:py-0.5 [&_th]:text-sm"
+        >
+          <LogHeader
+            selecting={selection.selecting}
+            narrow={narrow}
+            tableColumns={tableColumns}
+            messageChars={messageChars}
+            actions={actions}
+          />
+          {hasOlder && lines.length > 0 ? (
+            <EdgeRow loading={load?.mode === "older"} span={spanAll} />
+          ) : null}
+          {before > 0 ? <SpacerRow height={before} span={spanAll} /> : null}
+          {items.map((item) => {
+            const line = lines[item.index];
+            if (!line) return null;
+            return (
+              <LogRow
+                key={item.key}
+                index={item.index}
+                line={line}
+                row={logRow(line)}
+                narrow={narrow}
+                wrap={wrap}
+                locked={locked}
+                selecting={selection.selecting}
+                checked={selection.picked.has(line.offset)}
+                onTogglePicked={selection.togglePicked}
+                onExtendSelection={selection.extendSelection}
+                actions={actions}
+                tableColumns={tableColumns}
+                spanAll={spanAll}
+                open={expanded.has(line.offset)}
+                searchText={searchText}
+                onToggle={toggleLine}
+                measureRow={virtualizer.measureElement}
+              />
+            );
+          })}
+          {after > 0 ? <SpacerRow height={after} span={spanAll} /> : null}
+          {hasNewer && lines.length > 0 ? (
+            <EdgeRow loading={load?.mode === "newer"} span={spanAll} />
+          ) : null}
+        </Table>
+        {empty ? <Empty size="sm" title={t("logsNoLines")} /> : null}
+      </ScrollArea>
+      <LogPosition before={bytesBefore} after={bytesAfter} size={size} />
+    </div>
   );
 }

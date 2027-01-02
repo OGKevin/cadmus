@@ -67,8 +67,9 @@ export function LogViewer({
     scrollRef,
     touchGesture,
   });
-  const { busy, lines, virtualizer, error, snapshot } = list;
-  const locked = busy !== null;
+  const { busy, lines, error, snapshot } = list;
+  const scan = busy?.quiet ? null : busy;
+  const locked = scan !== null;
   const selection = useLineSelection({
     lines,
     scrollRef,
@@ -213,21 +214,23 @@ export function LogViewer({
           ) : null}
           <LogTable
             lines={lines}
-            virtualizer={virtualizer}
+            place={list.place}
             scrollRef={scrollRef}
             onScroll={list.loadAtEdge}
             selection={selection}
             actions={actions}
             wrap={wrap}
             locked={locked}
-            busy={busy !== null}
+            load={busy}
+            hasOlder={list.hasOlder}
+            hasNewer={list.hasNewer}
             empty={list.empty}
-            onRowLayoutChange={list.remeasure}
+            size={list.size}
             searchText={filter.text}
           />
           <StatusBar
             log={log}
-            load={busy}
+            load={scan}
             summary={summary}
             summaryError={summaryError}
             error={error}

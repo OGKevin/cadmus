@@ -3,14 +3,16 @@
 
 Website stories run as tests through
 [`@storybook/addon-vitest`](https://storybook.js.org/docs/10/writing-tests/integrations/vitest-addon)
-in Chromium. Every story must render; a story with a `play` function also runs its assertions.
+in Chromium and Firefox. Every story must render; a story with a `play` function also runs its
+assertions.
 
 ## Running the tests
 
 From `website/`:
 
 ```bash
-bun run test-storybook           # smoke + interaction, no visual
+bun run test-storybook           # smoke + interaction in Chromium, no visual
+bun run test-storybook:firefox   # the same in Playwright's own Firefox
 bun run test-storybook:docker    # everything, in the pinned Playwright container
 bun run test-storybook:update    # rewrite visual baselines, in the same container
 ```

@@ -1,8 +1,8 @@
 import type { FieldFilter, LogLine, LogSeverity } from "./companion";
 import {
   LOG_LEVELS,
-  describeLogLine,
   fieldValues,
+  logRow,
   targetTree,
   type TargetNode,
 } from "./companion-logs";
@@ -22,7 +22,7 @@ export function loadedNames(lines: LogLine[]): SearchNames {
   const levels = new Map<string, number>();
   const targets = new Map<string, number>();
   for (const line of lines) {
-    const row = describeLogLine(line.text);
+    const row = logRow(line);
     if (!row) continue;
     const level = row.level.toLowerCase();
     levels.set(level, (levels.get(level) ?? 0) + 1);

@@ -200,6 +200,9 @@ bun run test-storybook
 When Playwright's own Chromium is not installed, the config uses one found on `PATH`, or
 `CHROMIUM_PATH` / `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` when set.
 
+CI and `test-storybook:docker` also run every story in Firefox;
+`bun run test-storybook:firefox` needs Playwright's own Firefox.
+
 Visual comparisons run only in the pinned Playwright container (`mcr.microsoft.com/playwright` at
 the `playwright` version in `bun.lock`), because pixel output differs between hosts. Opt a story in by
 adding the `visual` tag to its meta or story (`tags: ["visual"]`). After render and `play`, the

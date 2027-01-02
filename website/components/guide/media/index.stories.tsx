@@ -1,5 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
+import {
+  expect,
+  fireEvent,
+  fn,
+  userEvent,
+  waitFor,
+  within,
+} from "storybook/test";
 import { inDialog, settle } from "@/lib/story-test";
 import { MermaidDiagram } from "../mermaid.tsx";
 import { DOC_MEDIA_ATTRIBUTE, DOC_MEDIA_IMAGE } from "./markers.ts";
@@ -40,6 +47,18 @@ async function imageContent(name: string) {
   return image;
 }
 
+/**
+ * The pan offset in pixels. Firefox writes `translate(0px, 0px)` without its
+ * zero second value.
+ */
+function panOffset(image: HTMLElement) {
+  const match = /translate\(([-\d.]+)px(?:, ([-\d.]+)px)?\)/.exec(
+    image.style.transform,
+  );
+  if (!match) throw new Error(`no pan in "${image.style.transform}"`);
+  return { x: Number(match[1]), y: Number(match[2] ?? 0) };
+}
+
 export const Image: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -67,6 +86,10 @@ export const Image: Story = {
   },
 };
 
+/**
+ * Pointer capture is stubbed because Firefox throws for the simulated pointer,
+ * which the browser does not know.
+ */
 export const ImageZoomAndPan: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -101,11 +124,10 @@ export const ImageZoomAndPan: Story = {
     );
 
     await userEvent.click(dialog.getByRole("button", { name: "Reset zoom" }));
-    await waitFor(() =>
-      expect(image.style.transform).toContain("translate(0px, 0px)"),
-    );
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: 0, y: 0 }));
 
     const viewport = image.parentElement ?? image;
+    viewport.setPointerCapture = fn();
     await userEvent.pointer([
       {
         keys: "[MouseLeft>]",
@@ -116,12 +138,9 @@ export const ImageZoomAndPan: Story = {
       { keys: "[/MouseLeft]", target: viewport },
     ]);
     await waitFor(() => {
-      const match = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(
-        image.style.transform,
-      );
-      expect(match).not.toBeNull();
-      expect(Number(match![1])).toBeCloseTo(60, 0);
-      expect(Number(match![2])).toBeCloseTo(30, 0);
+      const pan = panOffset(image);
+      expect(pan.x).toBeCloseTo(60, 0);
+      expect(pan.y).toBeCloseTo(30, 0);
     });
 
     await userEvent.keyboard("{Escape}");
@@ -166,22 +185,16 @@ export const ImageKeyboard: Story = {
       expect(Number.parseFloat(image.style.width)).toBeCloseTo(initialWidth, 0),
     );
     await userEvent.keyboard("0");
-    await waitFor(() =>
-      expect(image.style.transform).toContain("translate(0px, 0px)"),
-    );
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: 0, y: 0 }));
 
     await userEvent.keyboard("{ArrowLeft}");
-    await waitFor(() => expect(image.style.transform).toContain("-48px, 0px"));
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: -48, y: 0 }));
     await userEvent.keyboard("{ArrowRight}");
-    await waitFor(() =>
-      expect(image.style.transform).toContain("translate(0px, 0px)"),
-    );
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: 0, y: 0 }));
     await userEvent.keyboard("{ArrowUp}");
-    await waitFor(() => expect(image.style.transform).toContain("0px, -48px"));
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: 0, y: -48 }));
     await userEvent.keyboard("{ArrowDown}");
-    await waitFor(() =>
-      expect(image.style.transform).toContain("translate(0px, 0px)"),
-    );
+    await waitFor(() => expect(panOffset(image)).toEqual({ x: 0, y: 0 }));
     const beforeModified = {
       width: Number.parseFloat(image.style.width),
       transform: image.style.transform,

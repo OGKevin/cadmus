@@ -1,11 +1,9 @@
 "use client";
 
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type RefObject,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,7 +11,7 @@ import {
 import type { LogDirection, LogFile, LogFilter } from "@/lib/companion";
 import {
   LOG_PAGE_LIMIT,
-  anchorScrollTop,
+  LOG_READ_LINES,
   appendPage,
   backwardPage,
   forwardPage,
@@ -26,7 +24,7 @@ import {
   type LogWindow,
 } from "@/lib/companion-logs";
 import type { CompanionLogsApi } from "./api";
-import { LOG_HEADER_HEIGHT } from "./log-table";
+import { LOG_ROW_HEIGHT, type LogPlace } from "./use-virtual-lines";
 import { useFailureMessage } from "./use-failure-message";
 import type { TouchGesture } from "./use-line-selection";
 
@@ -38,19 +36,52 @@ export type LoadState = {
   direction: LogDirection;
   scanned: number;
   size: number;
+  /**
+   * The next page loads while the user scrolls. Only the list shows it; the
+   * controls around the list stay as they are.
+   */
+  quiet: boolean;
 };
 
-/**
- * Distance from either end of the loaded lines, in pixels, that triggers
- * loading the next page there.
- */
+/** Distance from an end of the loaded lines, in pixels, that counts as reached. */
 const EDGE_LOAD_THRESHOLD = 32;
 
 /**
- * The loaded window of a log, its virtual list, and the paging that fills it.
- * Keeps the viewport anchored while older or newer pages are prepended or
- * appended.
+ * Distance from an end of the loaded lines, in pixels, that loads the next
+ * page ahead of the reader.
  */
+const BUFFER_HEIGHT = 1000 * LOG_ROW_HEIGHT;
+
+/**
+ * The same distance, in screens, while the filter matches too few lines for
+ * one read to fill a page. Loading ahead would scan much of the log unasked.
+ */
+const SPARSE_SCREENS = 2;
+
+/** Time without scrolling, in milliseconds, that counts as standing still. */
+const REST_MS = 150;
+
+/**
+ * Waits until the reader stands still or comes near the first loaded line.
+ * Lines added above move the scroll position, which disturbs a scroll that is
+ * still running.
+ */
+async function waitForRest(
+  scroller: HTMLElement | null,
+  scrolledAt: RefObject<number>,
+  signal: AbortSignal,
+) {
+  while (
+    scroller &&
+    !signal.aborted &&
+    performance.now() - scrolledAt.current < REST_MS &&
+    scroller.scrollTop > 2 * scroller.clientHeight
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, REST_MS / 3));
+  }
+}
+
+/** The loaded window of a log and the paging that fills it. */
 export function useLogList({
   token,
   log,
@@ -69,9 +100,15 @@ export function useLogList({
   touchGesture: RefObject<TouchGesture | null>;
 }) {
   const handleFailure = useFailureMessage(onTokenRejected);
-  const [logWindow, setWindow] = useState<LogWindow | null>(null);
+  /** The loaded lines, which count only for the filter they were read with. */
+  const [loaded, setLoaded] = useState<{
+    filter: LogFilter;
+    window: LogWindow;
+  } | null>(null);
+  const logWindow = loaded?.filter === filter ? loaded.window : null;
   const [busy, setBusy] = useState<LoadState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** When the end of the log was last read. */
   const [snapshot, setSnapshot] = useState<string | null>(null);
   /** The load that Stop or an error ended early, as Continue resumes it. */
   const [interrupted, setInterrupted] = useState<Pick<
@@ -81,149 +118,33 @@ export function useLogList({
   const windowRef = useRef<LogWindow | null>(null);
   const loadGeneration = useRef(0);
   const loadAbort = useRef<AbortController | null>(null);
-  const scrollIntent = useRef<"end" | "start" | null>("end");
-  const settling = useRef(false);
-  const pendingAnchor = useRef<{
-    offset: number;
-    viewportOffset: number;
-  } | null>(null);
-  const cancelPlacement = useRef<() => void>(() => {});
+  /** The end of the log a jump still has to scroll to, once it has lines. */
+  const jumpTarget = useRef<"end" | "start" | null>("end");
   const lastScrollTop = useRef(0);
-  const widthRef = useRef(0);
+  const scrolledAt = useRef(0);
+  /** The last read ran out of budget before it filled its page. */
+  const sparse = useRef(false);
+  const place = useMemo<LogPlace>(() => ({ jumpTarget, lastScrollTop }), []);
 
-  const showWindow = useCallback((next: LogWindow) => {
-    windowRef.current = next;
-    setWindow(next);
-  }, []);
+  const showWindow = useCallback(
+    (next: LogWindow) => {
+      windowRef.current = next;
+      setLoaded({ filter, window: next });
+    },
+    [filter],
+  );
 
   const lines = useMemo(
     () => (logWindow ? windowLines(logWindow) : []),
     [logWindow],
   );
-  /** The lines on screen; `windowRef` can already hold the next ones. */
-  const linesRef = useRef(lines);
-  const getItemKey = useCallback(
-    (index: number) => lines[index]?.offset ?? index,
-    [lines],
+  const hasOlder = logWindow !== null && olderCursor(logWindow) !== null;
+  const hasNewer = logWindow !== null && newerCursor(logWindow) !== null;
+  /** A log that is still written grows after it was listed. */
+  const size = Math.max(
+    log.size,
+    ...(logWindow?.pages.map((entry) => entry.page.size) ?? []),
   );
-  const virtualizer = useVirtualizer({
-    count: lines.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 22,
-    overscan: 10,
-    getItemKey,
-    scrollMargin: LOG_HEADER_HEIGHT,
-    scrollPaddingStart: LOG_HEADER_HEIGHT,
-  });
-
-  /** Remembers the first visible line, to keep it in place when rows change. */
-  const anchorView = useCallback(() => {
-    const scroller = scrollRef.current;
-    if (!scroller || settling.current || pendingAnchor.current) return;
-    const first = virtualizer.getVirtualItemForOffset(scroller.scrollTop);
-    const line = first ? linesRef.current[first.index] : undefined;
-    if (!first || !line) return;
-    pendingAnchor.current = {
-      offset: line.offset,
-      viewportOffset: first.start - scroller.scrollTop,
-    };
-  }, [virtualizer, scrollRef]);
-
-  const placeAnchor = useCallback(() => {
-    cancelPlacement.current();
-    const anchor = pendingAnchor.current;
-    if (!anchor) return;
-    settling.current = true;
-    let frame = 0;
-    let attempts = 0;
-    let previousTarget = -1;
-    let previousTotal = -1;
-    let stable = 0;
-    const step = () => {
-      const element = scrollRef.current;
-      if (!element) {
-        settling.current = false;
-        return;
-      }
-      const index = linesRef.current.findIndex(
-        (line) => line.offset === anchor.offset,
-      );
-      const placement =
-        index < 0 ? undefined : virtualizer.getOffsetForIndex(index, "start");
-      if (!placement) {
-        settling.current = false;
-        pendingAnchor.current = null;
-        return;
-      }
-      const total = virtualizer.getTotalSize();
-      const max = Math.max(total + LOG_HEADER_HEIGHT - element.clientHeight, 0);
-      const target = Math.min(
-        Math.max(
-          anchorScrollTop(
-            placement[0] + LOG_HEADER_HEIGHT,
-            anchor.viewportOffset,
-          ),
-          0,
-        ),
-        max,
-      );
-      const targetChanged = Math.abs(target - previousTarget) >= 1;
-      const scrollMismatch =
-        touchGesture.current === null &&
-        Math.abs(element.scrollTop - target) >= 1;
-      if (targetChanged || scrollMismatch) {
-        element.scrollTop = target;
-      }
-      const settled =
-        !targetChanged &&
-        Math.abs(total - previousTotal) < 1 &&
-        (touchGesture.current !== null ||
-          Math.abs(element.scrollTop - target) < 1);
-      previousTarget = target;
-      previousTotal = total;
-      stable = settled ? stable + 1 : 0;
-      attempts += 1;
-      if (stable < 4 && attempts < 60) {
-        frame = requestAnimationFrame(step);
-      } else {
-        settling.current = false;
-        pendingAnchor.current = null;
-      }
-    };
-    cancelPlacement.current = () => {
-      cancelAnimationFrame(frame);
-      settling.current = false;
-      cancelPlacement.current = () => {};
-    };
-    step();
-  }, [virtualizer, scrollRef, touchGesture]);
-
-  /** Measures every row again after a change of width, wrapping or columns. */
-  const remeasure = useCallback(() => {
-    const scroller = scrollRef.current;
-    if (!scroller) return;
-    anchorView();
-    virtualizer.measure();
-    for (const node of scroller.querySelectorAll("[data-log-offset]")) {
-      virtualizer.measureElement(node);
-    }
-    placeAnchor();
-  }, [anchorView, placeAnchor, virtualizer, scrollRef]);
-
-  useLayoutEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-    const update = () => {
-      const width = element.clientWidth;
-      if (width === widthRef.current) return;
-      widthRef.current = width;
-      remeasure();
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [remeasure, scrollRef]);
 
   const abortLoad = useCallback(() => {
     loadGeneration.current += 1;
@@ -232,7 +153,7 @@ export function useLogList({
   }, []);
 
   const runLoad = useCallback(
-    async (mode: LoadMode, direction: LogDirection) => {
+    async (mode: LoadMode, direction: LogDirection, quiet = false) => {
       if (!token) return;
       abortLoad();
       const generation = loadGeneration.current;
@@ -252,10 +173,9 @@ export function useLogList({
       setError(null);
       setInterrupted(null);
       if (mode === "jump") {
-        pendingAnchor.current = null;
-        scrollIntent.current = backward ? "end" : "start";
-      } else if (linesRef.current.length > 0) {
-        scrollIntent.current = null;
+        jumpTarget.current = backward ? "end" : "start";
+      } else if (existing?.pages.some((entry) => entry.page.lines.length > 0)) {
+        jumpTarget.current = null;
       }
       let resumeMode = mode;
       setBusy({
@@ -264,6 +184,7 @@ export function useLogList({
         scanned:
           mode === "jump" ? (backward ? log.size : 0) : (startCursor ?? 0),
         size: log.size,
+        quiet,
       });
       let working = existing;
       let cursor = startCursor ?? 0;
@@ -278,15 +199,22 @@ export function useLogList({
               fromEnd,
               cursor,
               direction,
-              limit: LOG_PAGE_LIMIT,
+              limit: LOG_READ_LINES,
               filter,
             },
             abort.signal,
           );
+          if (quiet && backward) {
+            await waitForRest(scrollRef.current, scrolledAt, abort.signal);
+          }
           if (abort.signal.aborted || generation !== loadGeneration.current) {
             return;
           }
+          if (fromEnd || !backward) {
+            setSnapshot(formatSnapshotTime(new Date()));
+          }
           fromEnd = false;
+          sparse.current = page.partial;
           const entry = backward ? backwardPage(page) : forwardPage(page);
           gathered += entry.page.lines.length;
           working = working
@@ -295,20 +223,20 @@ export function useLogList({
               : appendPage(working, entry)
             : startWindow(entry);
           resumeMode = backward ? "older" : "newer";
+          const next = backward ? entry.olderCursor : entry.newerCursor;
+          const done =
+            !page.partial || gathered >= LOG_PAGE_LIMIT || next === null;
           setBusy({
             mode: resumeMode,
             direction,
             scanned: page.scannedTo,
             size: page.size,
+            quiet: quiet && done,
           });
-          if (scrollIntent.current === null) anchorView();
           showWindow(working);
-          if (!page.partial || gathered >= LOG_PAGE_LIMIT) break;
-          const next = backward ? entry.olderCursor : entry.newerCursor;
-          if (next === null) break;
+          if (done) break;
           cursor = next;
         }
-        setSnapshot(formatSnapshotTime(new Date()));
       } catch (cause) {
         if (abort.signal.aborted || generation !== loadGeneration.current) {
           return;
@@ -330,8 +258,8 @@ export function useLogList({
       handleFailure,
       api,
       abortLoad,
-      anchorView,
       showWindow,
+      scrollRef,
     ],
   );
 
@@ -343,37 +271,38 @@ export function useLogList({
     void runLoad("jump", "forward");
   }, [runLoad]);
 
-  /** Loads the next page when the user scrolls towards an end and reaches it. */
+  /**
+   * Loads the next page when the user scrolls towards an end and comes near
+   * it. After Stop or an error only reaching the end itself loads again.
+   */
   const loadAtEdge = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const above = scroller.scrollTop;
     const moved = above - lastScrollTop.current;
     lastScrollTop.current = above;
+    if (moved !== 0) scrolledAt.current = performance.now();
     const current = windowRef.current;
     if (
       !current ||
-      settling.current ||
       loadAbort.current !== null ||
       touchGesture.current !== null
     ) {
       return;
     }
+    const reach =
+      interrupted !== null
+        ? EDGE_LOAD_THRESHOLD
+        : sparse.current
+          ? SPARSE_SCREENS * scroller.clientHeight
+          : BUFFER_HEIGHT;
     const below = scroller.scrollHeight - scroller.clientHeight - above;
-    if (
-      moved < 0 &&
-      above <= EDGE_LOAD_THRESHOLD &&
-      olderCursor(current) !== null
-    ) {
-      void runLoad("older", "backward");
-    } else if (
-      moved > 0 &&
-      below <= EDGE_LOAD_THRESHOLD &&
-      newerCursor(current) !== null
-    ) {
-      void runLoad("newer", "forward");
+    if (moved < 0 && above <= reach && olderCursor(current) !== null) {
+      void runLoad("older", "backward", true);
+    } else if (moved > 0 && below <= reach && newerCursor(current) !== null) {
+      void runLoad("newer", "forward", true);
     }
-  }, [runLoad, scrollRef, touchGesture]);
+  }, [runLoad, scrollRef, touchGesture, interrupted]);
 
   function stopLoad() {
     if (busy && loadAbort.current) setInterrupted(busy);
@@ -388,8 +317,6 @@ export function useLogList({
 
   useEffect(() => {
     windowRef.current = null;
-    setWindow(null);
-    pendingAnchor.current = null;
   }, [filter]);
 
   useEffect(() => {
@@ -403,57 +330,18 @@ export function useLogList({
     [abortLoad],
   );
 
-  useEffect(() => {
-    const intent = scrollIntent.current;
-    if (!intent || lines.length === 0) return;
-    settling.current = true;
-    let frame = 0;
-    let attempts = 0;
-    let previousTarget = -1;
-    const step = () => {
-      const element = scrollRef.current;
-      if (!element) {
-        settling.current = false;
-        return;
-      }
-      const max = element.scrollHeight - element.clientHeight;
-      const target = intent === "start" ? 0 : max;
-      element.scrollTop = target;
-      const settled =
-        Math.abs(target - previousTarget) < 1 &&
-        Math.abs(element.scrollTop - target) < 1;
-      previousTarget = target;
-      attempts += 1;
-      if (!settled && attempts < 12) {
-        frame = requestAnimationFrame(step);
-      } else {
-        settling.current = false;
-        scrollIntent.current = null;
-      }
-    };
-    step();
-    return () => {
-      cancelAnimationFrame(frame);
-      settling.current = false;
-    };
-  }, [lines, scrollRef]);
-
-  useLayoutEffect(() => {
-    linesRef.current = lines;
-    placeAnchor();
-    return () => cancelPlacement.current();
-  }, [lines, placeAnchor]);
-
   return {
     lines,
-    virtualizer,
+    hasOlder,
+    hasNewer,
+    size,
+    place,
     busy,
     error,
     snapshot,
     loadEnd,
     loadStart,
     loadAtEdge,
-    remeasure,
     stopLoad,
     continueLoad: interrupted === null ? null : continueLoad,
     /** The whole log was searched and no line matches. */

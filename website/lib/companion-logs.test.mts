@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import type { LogPage } from "./companion.ts";
 import {
-  anchorScrollTop,
   appendPage,
   backwardPage,
   columnChars,
@@ -15,17 +14,18 @@ import {
   formatLogDatetime,
   formatLogTime,
   formatSnapshotTime,
-  LOG_PAGE_LIMIT,
   MAX_COLUMN_CHARS,
-  MAX_LOADED_LINES,
+  MAX_LOADED_TEXT,
   newerCursor,
   offsetRange,
   olderCursor,
   prependPage,
+  prettyLogLine,
   shortTarget,
   startWindow,
   targetTree,
   windowLines,
+  type LogWindow,
 } from "./companion-logs.ts";
 
 function page(overrides: Partial<LogPage>): LogPage {
@@ -124,78 +124,92 @@ test("window cursors come from its edge pages", () => {
   assert.equal(newerCursor(window), 250);
 });
 
-test("prepend keeps at most the loaded line budget", () => {
-  const rows = (base: number, count: number) =>
-    Array.from({ length: count }, (_, index) => ({
-      offset: base + index,
-      text: `${base + index}`,
+const longText = "x".repeat(1_000_000);
+const linesPerPage = 10;
+const pageTextSize = linesPerPage * longText.length;
+const pagesInBudget = Math.floor(MAX_LOADED_TEXT / pageTextSize);
+
+function longPage(index: number): LogPage {
+  const start = index * linesPerPage;
+  return page({
+    lines: Array.from({ length: linesPerPage }, (_, row) => ({
+      offset: start + row,
+      text: longText,
       cutFrom: 0,
-    }));
-  let window = startWindow(
-    backwardPage(
-      page({
-        lines: rows(0, LOG_PAGE_LIMIT),
-        start: 0,
-        end: LOG_PAGE_LIMIT,
-        scannedTo: 0,
-        size: 1_000_000,
-      }),
-    ),
-  );
-  for (let i = 1; i <= 20; i += 1) {
-    window = prependPage(
-      window,
-      backwardPage(
-        page({
-          lines: rows(i * LOG_PAGE_LIMIT, LOG_PAGE_LIMIT),
-          start: i * LOG_PAGE_LIMIT,
-          end: (i + 1) * LOG_PAGE_LIMIT,
-          scannedTo: i * LOG_PAGE_LIMIT,
-          size: 1_000_000,
-        }),
-      ),
-    );
+    })),
+    start,
+    end: start + linesPerPage,
+    scannedTo: start,
+    size: 1_000_000,
+  });
+}
+
+function loadedTextSize(window: LogWindow): number {
+  return windowLines(window).reduce((size, row) => size + row.text.length, 0);
+}
+
+test("prepend keeps at most the loaded text budget", () => {
+  const loads = pagesInBudget + 10;
+  let window = startWindow(backwardPage(longPage(0)));
+  for (let i = 1; i <= loads; i += 1) {
+    window = prependPage(window, backwardPage(longPage(i)));
   }
-  assert.equal(window.pages.length, 8);
-  assert.equal(windowLines(window).length, MAX_LOADED_LINES);
-  assert.equal(windowLines(window)[0]?.offset, 20 * LOG_PAGE_LIMIT);
+  const size = loadedTextSize(window);
+  assert.ok(size <= MAX_LOADED_TEXT);
+  assert.ok(size + pageTextSize > MAX_LOADED_TEXT);
+  assert.equal(windowLines(window)[0]?.offset, loads * linesPerPage);
+  assert.equal(
+    windowLines(window).at(-1)?.offset,
+    (loads - pagesInBudget + 2) * linesPerPage - 1,
+  );
 });
 
-test("append keeps at most the loaded line budget", () => {
-  const rows = (base: number, count: number) =>
-    Array.from({ length: count }, (_, index) => ({
-      offset: base + index,
-      text: `${base + index}`,
-      cutFrom: 0,
-    }));
-  let window = startWindow(
-    forwardPage(
-      page({
-        lines: rows(0, LOG_PAGE_LIMIT),
-        start: 0,
-        end: LOG_PAGE_LIMIT,
-        scannedTo: LOG_PAGE_LIMIT,
-        size: 1_000_000,
-      }),
-    ),
-  );
-  for (let i = 1; i <= 20; i += 1) {
-    window = appendPage(
-      window,
-      forwardPage(
-        page({
-          lines: rows(i * LOG_PAGE_LIMIT, LOG_PAGE_LIMIT),
-          start: i * LOG_PAGE_LIMIT,
-          end: (i + 1) * LOG_PAGE_LIMIT,
-          scannedTo: (i + 1) * LOG_PAGE_LIMIT,
-          size: 1_000_000,
-        }),
-      ),
-    );
+test("append keeps at most the loaded text budget", () => {
+  const loads = pagesInBudget + 10;
+  let window = startWindow(forwardPage(longPage(0)));
+  for (let i = 1; i <= loads; i += 1) {
+    window = appendPage(window, forwardPage(longPage(i)));
   }
-  assert.equal(window.pages.length, 8);
-  assert.equal(windowLines(window).length, MAX_LOADED_LINES);
-  assert.equal(windowLines(window).at(-1)?.offset, 21 * LOG_PAGE_LIMIT - 1);
+  const size = loadedTextSize(window);
+  assert.ok(size <= MAX_LOADED_TEXT);
+  assert.ok(size + pageTextSize > MAX_LOADED_TEXT);
+  assert.equal(
+    windowLines(window)[0]?.offset,
+    (loads - pagesInBudget + 1) * linesPerPage,
+  );
+  assert.equal(
+    windowLines(window).at(-1)?.offset,
+    (loads + 1) * linesPerPage - 1,
+  );
+});
+
+test("empty partial pages keep the window's text size", () => {
+  let window = startWindow(backwardPage(longPage(1)));
+  const empty = page({ start: 5, end: 5, size: 1_000_000, partial: true });
+  window = prependPage(window, backwardPage(empty));
+  window = appendPage(window, forwardPage(empty));
+  assert.deepEqual(
+    window.pages.map((entry) => entry.textSize),
+    [pageTextSize],
+  );
+});
+
+test("a single page over the text budget is kept", () => {
+  const lines = Array.from(
+    { length: Math.ceil(MAX_LOADED_TEXT / longText.length) + 1 },
+    (_, offset) => ({ offset, text: longText, cutFrom: 0 }),
+  );
+  const oversized = page({ lines, end: lines.length, size: 1_000_000 });
+  const older = prependPage(
+    startWindow(backwardPage(longPage(0))),
+    backwardPage(oversized),
+  );
+  const newer = appendPage(
+    startWindow(forwardPage(longPage(0))),
+    forwardPage(oversized),
+  );
+  assert.equal(windowLines(older).length, lines.length);
+  assert.equal(windowLines(newer).length, lines.length);
 });
 
 test("empty partial pages only move the older cursor", () => {
@@ -305,7 +319,6 @@ test("describe JSON log line with nested message", () => {
   assert.equal(row.level, "WARN");
   assert.equal(row.target, "cadmus::app");
   assert.equal(row.message, "battery low");
-  assert.match(row.pretty, /"battery low"/);
 });
 
 test("describe JSON log line with top-level message", () => {
@@ -316,9 +329,9 @@ test("describe JSON log line with top-level message", () => {
 });
 
 test("describe JSON log line keeps every field's shown value", () => {
-  const row = describeLogLine(
-    '{"timestamp":"2026-01-02T03:04:05Z","level":"INFO","target":"a::b","fields":{"message":"hi","text":"hello","count":3,"ratio":1.0,"big":12345678901234567890,"flag":true,"nested":{"a":1.0},"dotted.key":"v"}}',
-  );
+  const text =
+    '{"timestamp":"2026-01-02T03:04:05Z","level":"INFO","target":"a::b","fields":{"message":"hi","text":"hello","count":3,"ratio":1.0,"big":12345678901234567890,"flag":true,"nested":{"a":1.0},"dotted.key":"v"}}';
+  const row = describeLogLine(text);
   assert.ok(row);
   assert.equal(row.message, "hi");
   assert.deepEqual(row.fields, [
@@ -330,8 +343,8 @@ test("describe JSON log line keeps every field's shown value", () => {
     { key: "nested", value: '{"a":1.0}' },
     { key: "dotted.key", value: "v" },
   ]);
-  assert.match(row.pretty, /"ratio": 1\.0/);
-  assert.match(row.pretty, /"big": 12345678901234567890/);
+  assert.match(prettyLogLine(text), /"ratio": 1\.0/);
+  assert.match(prettyLogLine(text), /"big": 12345678901234567890/);
 });
 
 test("describe JSON log line without fields has none", () => {
@@ -530,13 +543,6 @@ test("offsetRange yields nothing for a line outside the window", () => {
   const lines = [{ offset: 10 }, { offset: 40 }];
   assert.deepEqual(offsetRange(lines, 10, 77), []);
   assert.deepEqual(offsetRange(lines, 77, 40), []);
-});
-
-test("anchorScrollTop keeps a row above the viewport above it", () => {
-  assert.equal(anchorScrollTop(100, -20), 120);
-  assert.equal(anchorScrollTop(100, 0), 100);
-  assert.equal(anchorScrollTop(0, -20), 20);
-  assert.equal(anchorScrollTop(10, 20), 0);
 });
 
 test("numbers keep their text in browsers without JSON.rawJSON", () => {

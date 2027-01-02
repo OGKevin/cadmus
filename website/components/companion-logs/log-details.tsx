@@ -8,7 +8,12 @@ import { ColumnsIcon, MinusIcon, PlusIcon } from "@phosphor-icons/react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { LogLine } from "@/lib/companion";
-import { type JsonRow, copyText, formatBytes } from "@/lib/companion-logs";
+import {
+  type JsonRow,
+  copyText,
+  formatBytes,
+  prettyLogLine,
+} from "@/lib/companion-logs";
 import type { FilterAction } from "@/lib/log-filter";
 import { FieldMenu, type RowActions, TargetMenu } from "./field-menu";
 import { Highlight } from "./highlight";
@@ -83,7 +88,7 @@ export function LogDetails({
       {row ? (
         json ? (
           <CodeHighlighted
-            code={row.pretty}
+            code={prettyLogLine(line.text)}
             lang="json"
             variant="plain"
             className="[&_pre]:!whitespace-pre-wrap [&_pre]:!break-all"

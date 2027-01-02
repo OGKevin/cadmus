@@ -3,6 +3,7 @@
 import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -106,19 +107,24 @@ export function useLineSelection({
     [],
   );
 
-  function togglePicked(offset: number) {
+  const togglePicked = useCallback((offset: number) => {
     selectionAnchor.current = offset;
     setPicked((current) =>
       applyOffsets(current, [offset], !current.has(offset)),
     );
-  }
+  }, []);
 
-  function extendSelection(offset: number) {
-    const anchor = selectionAnchor.current;
-    if (!dragging.current || anchor === null) return;
-    const offsets = offsetRange(lines, anchor, offset);
-    setPicked((current) => applyOffsets(current, offsets, dragSelect.current));
-  }
+  const extendSelection = useCallback(
+    (offset: number) => {
+      const anchor = selectionAnchor.current;
+      if (!dragging.current || anchor === null) return;
+      const offsets = offsetRange(lines, anchor, offset);
+      setPicked((current) =>
+        applyOffsets(current, offsets, dragSelect.current),
+      );
+    },
+    [lines],
+  );
 
   function toggleSelecting() {
     setSelecting((current) => !current);
