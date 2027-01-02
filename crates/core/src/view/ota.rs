@@ -1,3 +1,4 @@
+#[expect(deprecated)]
 use super::button::Button;
 use super::device_auth::DeviceAuthView;
 use super::dialog::Dialog;
@@ -400,6 +401,7 @@ impl OtaView {
     ///
     /// The indices of the label, progress bar, and cancel button are stored so
     /// they can be updated incrementally as progress events arrive.
+    #[expect(deprecated)]
     fn build_progress_screen(&mut self, status: &str, context: &mut AppContext) {
         let dpi = context.device.dpi();
         let (width, height) = context.device.dims();
@@ -613,6 +615,7 @@ impl OtaView {
         }
     }
 
+    #[expect(deprecated)]
     fn show_canceling(&mut self, rq: &mut RenderQueue) {
         self.cancel_download();
         if let Some(idx) = self.cancel_button_index
@@ -1480,6 +1483,9 @@ impl OtaView {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for OtaView {}
+
 #[async_trait::async_trait(?Send)]
 impl View for OtaView {
     fn stop_jobs(&self) {
@@ -1595,6 +1601,7 @@ impl View for OtaView {
 }
 
 #[cfg(test)]
+#[expect(deprecated)]
 mod tests {
     use super::*;
     use crate::context::test_helpers::{create_test_context, create_test_context_from_device};
@@ -1633,6 +1640,9 @@ mod tests {
                 .any(|c| c.downcast_ref::<Keyboard>().is_some())
         }
     }
+
+    #[expect(deprecated)]
+    impl crate::view::LegacyView for FakeParentView {}
 
     #[async_trait::async_trait(?Send)]
     impl View for FakeParentView {

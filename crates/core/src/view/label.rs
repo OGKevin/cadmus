@@ -102,6 +102,9 @@ impl Label {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Label {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Label {
     /// Handle events for this label.

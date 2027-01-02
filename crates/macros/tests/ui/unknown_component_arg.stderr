@@ -1,0 +1,5 @@
+error: `#[component]` only accepts `interactive` and `output = Type`
+ --> tests/ui/unknown_component_arg.rs:8:13
+  |
+8 | #[component(fast)]
+  |             ^^^^

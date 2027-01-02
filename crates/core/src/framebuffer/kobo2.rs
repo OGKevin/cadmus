@@ -4,7 +4,7 @@ use super::ion_sys::*;
 use super::linuxfb_sys::*;
 use super::sunxi_sys::*;
 use super::transform::*;
-use super::{Framebuffer, UpdateMode};
+use super::{Framebuffer, UpdateMode, is_clipped};
 use crate::color::Color;
 use crate::device::linux::sys::{fb_fix_screeninfo, fb_var_screeninfo};
 use crate::geom::Rectangle;
@@ -46,6 +46,7 @@ pub struct KoboFramebuffer2 {
     monochrome: bool,
     inverted: bool,
     dithered: bool,
+    clip: Option<Rectangle>,
 }
 
 unsafe impl Send for KoboFramebuffer2 {}
@@ -226,6 +227,7 @@ impl KoboFramebuffer2 {
             monochrome: false,
             inverted: false,
             dithered: false,
+            clip: None,
             transform: transform_identity,
             var_info,
             fix_info,
@@ -251,6 +253,9 @@ impl KoboFramebuffer2 {
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for KoboFramebuffer2 {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
+        if is_clipped(self.clip, x, y) {
+            return;
+        }
         let mut c = (self.transform)(x, y, color);
         if self.inverted {
             c.invert();
@@ -263,6 +268,9 @@ impl Framebuffer for KoboFramebuffer2 {
     fn set_blended_pixel(&mut self, x: u32, y: u32, color: Color, alpha: f32) {
         if alpha >= 1.0 {
             self.set_pixel(x, y, color);
+            return;
+        }
+        if is_clipped(self.clip, x, y) {
             return;
         }
         let background = self.get_pixel(x, y);
@@ -473,6 +481,14 @@ impl Framebuffer for KoboFramebuffer2 {
 
     fn height(&self) -> u32 {
         self.var_info.yres
+    }
+
+    fn clip(&self) -> Option<Rectangle> {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        self.clip = clip;
     }
 }
 

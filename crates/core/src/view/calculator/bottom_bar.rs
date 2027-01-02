@@ -87,6 +87,9 @@ impl BottomBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for BottomBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for BottomBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

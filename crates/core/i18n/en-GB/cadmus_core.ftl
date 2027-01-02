@@ -72,6 +72,14 @@ top-menu-switch-to = Switch to { $build }
 top-menu-sync-time = Sync Time
 top-menu-wifi = WiFi
 
+# Frontlight
+frontlight-guess = Guess
+frontlight-intensity = Intensity
+frontlight-preset-remove = Remove
+frontlight-save = Save
+frontlight-title = Frontlight
+frontlight-warmth = Warmth
+
 # Companion View
 
 companion-view-awake = Companion keeps this device awake

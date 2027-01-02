@@ -90,6 +90,9 @@ impl ActionLabel {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ActionLabel {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ActionLabel {
     /// Handles finger down/up events to toggle active state and update label scheme.

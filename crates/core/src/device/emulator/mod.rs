@@ -20,7 +20,7 @@ use crate::device::{
     DeviceCapabilities, DeviceIdentity, DeviceInput, DeviceLifecycle, DevicePaths, DeviceRotation,
     DeviceRuntime, EventOutcome, ExitStatus, InputSource,
 };
-use crate::framebuffer::{Framebuffer, UpdateMode};
+use crate::framebuffer::{Framebuffer, UpdateMode, is_clipped};
 use crate::frontlight::LightLevels;
 use crate::geom::{Axis, Rectangle};
 use crate::gesture::GestureEvent;
@@ -352,25 +352,34 @@ impl InputSource for EmulatorInputSource {
 /// The canvas must use SDL's software renderer: accelerated backends clear
 /// undefined regions on partial presents, so the UI goes black between
 /// updates that only redraw part of the framebuffer.
-pub struct FBCanvas(pub WindowCanvas);
+pub struct FBCanvas {
+    pub canvas: WindowCanvas,
+    clip: Option<Rectangle>,
+}
 
 unsafe impl Send for FBCanvas {}
 
 #[async_trait::async_trait(?Send)]
 impl Framebuffer for FBCanvas {
     fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
+        if is_clipped(self.clip, x, y) {
+            return;
+        }
         let [red, green, blue] = color.rgb();
-        self.0.set_draw_color(SdlColor::RGB(red, green, blue));
-        self.0
+        self.canvas.set_draw_color(SdlColor::RGB(red, green, blue));
+        self.canvas
             .draw_point(SdlPoint::new(x as i32, y as i32))
             .unwrap();
     }
 
     fn set_blended_pixel(&mut self, x: u32, y: u32, color: Color, alpha: f32) {
+        if is_clipped(self.clip, x, y) {
+            return;
+        }
         let [red, green, blue] = color.rgb();
-        self.0
+        self.canvas
             .set_draw_color(SdlColor::RGBA(red, green, blue, (alpha * 255.0) as u8));
-        self.0
+        self.canvas
             .draw_point(SdlPoint::new(x as i32, y as i32))
             .unwrap();
     }
@@ -378,7 +387,7 @@ impl Framebuffer for FBCanvas {
     fn invert_region(&mut self, rect: &Rectangle) {
         let width = rect.width();
         let s_rect = Some(SdlRect::new(rect.min.x, rect.min.y, width, rect.height()));
-        if let Ok(data) = read_rgb24_pixels(&self.0, s_rect) {
+        if let Ok(data) = read_rgb24_pixels(&self.canvas, s_rect) {
             for y in rect.min.y..rect.max.y {
                 let v = (y - rect.min.y) as u32;
                 for x in rect.min.x..rect.max.x {
@@ -398,7 +407,7 @@ impl Framebuffer for FBCanvas {
     fn shift_region(&mut self, rect: &Rectangle, drift: u8) {
         let width = rect.width();
         let s_rect = Some(SdlRect::new(rect.min.x, rect.min.y, width, rect.height()));
-        if let Ok(data) = read_rgb24_pixels(&self.0, s_rect) {
+        if let Ok(data) = read_rgb24_pixels(&self.canvas, s_rect) {
             for y in rect.min.y..rect.max.y {
                 let v = (y - rect.min.y) as u32;
                 for x in rect.min.x..rect.max.x {
@@ -416,7 +425,7 @@ impl Framebuffer for FBCanvas {
     }
 
     fn update(&mut self, _rect: &Rectangle, _mode: UpdateMode) -> Result<u32, Error> {
-        self.0.present();
+        self.canvas.present();
         Ok(crate::chrono::Local::now().timestamp_subsec_millis())
     }
 
@@ -434,7 +443,8 @@ impl Framebuffer for FBCanvas {
         let mut writer = encoder
             .write_header()
             .with_context(|| format!("can't write PNG header for {}", path))?;
-        let data = read_rgb24_pixels(&self.0, Some(self.0.viewport())).unwrap_or_default();
+        let data =
+            read_rgb24_pixels(&self.canvas, Some(self.canvas.viewport())).unwrap_or_default();
         writer
             .write_image_data(&data)
             .with_context(|| format!("can't write PNG data to {}", path))?;
@@ -462,10 +472,16 @@ impl Framebuffer for FBCanvas {
         false
     }
     fn width(&self) -> u32 {
-        self.0.window().size().0
+        self.canvas.window().size().0
     }
     fn height(&self) -> u32 {
-        self.0.window().size().1
+        self.canvas.window().size().1
+    }
+    fn clip(&self) -> Option<Rectangle> {
+        self.clip
+    }
+    fn set_clip(&mut self, clip: Option<Rectangle>) {
+        self.clip = clip;
     }
 }
 
@@ -529,7 +545,7 @@ impl EmulatorDevice {
     pub fn from_sdl_canvas(canvas: WindowCanvas, sdl_context: Sdl) -> Self {
         let mut canvas = canvas;
         canvas.set_blend_mode(BlendMode::Blend);
-        let mut device = Self::new(Box::new(FBCanvas(canvas)));
+        let mut device = Self::new(Box::new(FBCanvas { canvas, clip: None }));
         device.input = EmulatorInputSource::new_with_sdl(device.dpi, sdl_context);
         device
     }

@@ -24,6 +24,24 @@
 - Inline expressions directly into struct fields — avoid intermediate bindings
   solely to pass them into a struct literal.
 
+## Views and Components
+
+- New and touched views are written as `Component`s. Do not add a new `impl View`, except a thin one
+  that only owns a `LegacyAdapter` and handles its outputs, for a new screen. See
+  [`ui.md`](../docs/src/contributing/ui.md).
+- Children are typed fields wired to handler methods with `#[child(on = Self::on_child)]`; a child
+  that never reports an output needs no handler.
+- `layout()` only borrows the children. The default places every `#[child]` field in declaration
+  order; an override lists them again with `node(&self.child)` or `hidden(&self.child)`.
+- Declare a frame field before the fields it surrounds, because paint order is field order.
+- A new `impl View` without `impl LegacyView` fails to compile with a note that links the guide. An
+  `impl LegacyView` without `#[expect(deprecated)]` fails under `-D warnings`.
+- Migrate bottom-up. When a view migrates, delete its `impl View` and its
+  `#[expect(deprecated)] impl LegacyView` marker in the same change. A marker left on a type that
+  became a `Component` fails with `E0119`, because every `Component` is a `LegacyView` already.
+- A stale `#[expect(deprecated)]` on an item with no deprecated use fails as
+  `unfulfilled_lint_expectations`. Remove it.
+
 ## Visibility
 
 Use the most restrictive visibility that works:

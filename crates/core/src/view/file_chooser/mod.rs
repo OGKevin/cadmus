@@ -585,6 +585,9 @@ impl FileChooser {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for FileChooser {}
+
 #[async_trait::async_trait(?Send)]
 impl View for FileChooser {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

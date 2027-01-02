@@ -269,6 +269,9 @@ impl ToggleableKeyboard {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ToggleableKeyboard {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ToggleableKeyboard {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, bus, rq, context), fields(event = ?evt), ret(level=tracing::Level::TRACE)))]

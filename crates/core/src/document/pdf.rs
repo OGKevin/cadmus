@@ -594,6 +594,7 @@ impl<'a> PdfPage<'a> {
                 height,
                 samples: color_samples,
                 data,
+                clip: None,
             })
         }
     }

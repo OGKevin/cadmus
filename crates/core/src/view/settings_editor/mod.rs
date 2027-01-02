@@ -340,6 +340,9 @@ impl SettingsEditor {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SettingsEditor {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SettingsEditor {
     /// Stops work owned by this view, including the parked category editors.
@@ -514,6 +517,9 @@ mod tests {
         handed_over: Arc<AtomicUsize>,
         jobs: usize,
     }
+
+    #[expect(deprecated)]
+    impl crate::view::LegacyView for Probe {}
 
     #[async_trait::async_trait(?Send)]
     impl View for Probe {

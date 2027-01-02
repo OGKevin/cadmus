@@ -1,0 +1,5 @@
+error: `#[derive(Component)]` requires a `#[rect]` field of type `LaidOut`
+ --> tests/ui/missing_rect.rs:6:8
+  |
+6 | struct Panel {
+  |        ^^^^^

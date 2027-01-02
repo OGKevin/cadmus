@@ -154,6 +154,9 @@ impl ResultsBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ResultsBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ResultsBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

@@ -60,6 +60,9 @@ impl RotationValues {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for RotationValues {}
+
 #[async_trait::async_trait(?Send)]
 impl View for RotationValues {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, hub, _bus, rq, context), fields(event = ?evt

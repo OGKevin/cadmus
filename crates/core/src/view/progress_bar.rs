@@ -43,6 +43,9 @@ impl ProgressBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for ProgressBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for ProgressBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(

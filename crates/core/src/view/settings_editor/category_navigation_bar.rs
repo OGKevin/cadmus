@@ -175,6 +175,9 @@ impl CategoryNavigationBar {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for CategoryNavigationBar {}
+
 #[async_trait::async_trait(?Send)]
 impl View for CategoryNavigationBar {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, _bus, _rq, _context), fields(event = ?_evt), ret(level=tracing::Level::TRACE)))]

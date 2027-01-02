@@ -14,6 +14,7 @@ use crate::fl;
 use crate::font::{DISPLAY_FONT_SIZE, FONT_SIZES, NORMAL_STYLE, font_from_style};
 use crate::framebuffer::Pixmap;
 use crate::geom::Rectangle;
+#[expect(deprecated)]
 use crate::view::button::Button;
 use crate::view::image::Image;
 use crate::view::label::Label;
@@ -99,6 +100,7 @@ impl CompanionView {
     /// device stays awake, and otherwise that a low battery may let it sleep.
     /// Returns `None` when the QR code cannot be generated; the caller then
     /// simply skips the view instead of failing the start.
+    #[expect(deprecated)]
     pub(crate) fn new(
         context: &mut AppContext,
         url: &str,
@@ -306,6 +308,9 @@ impl CompanionView {
         ];
     }
 }
+
+#[expect(deprecated)]
+impl crate::view::LegacyView for CompanionView {}
 
 #[async_trait::async_trait(?Send)]
 impl View for CompanionView {

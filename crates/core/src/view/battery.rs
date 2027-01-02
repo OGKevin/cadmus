@@ -53,6 +53,9 @@ impl Battery {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for Battery {}
+
 #[async_trait::async_trait(?Send)]
 impl View for Battery {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, _hub, bus, rq, context), fields(event = ?evt

@@ -59,6 +59,9 @@ impl SettingRow {
     }
 }
 
+#[expect(deprecated)]
+impl crate::view::LegacyView for SettingRow {}
+
 #[async_trait::async_trait(?Send)]
 impl View for SettingRow {
     #[cfg_attr(feature = "tracing", tracing::instrument(

@@ -15,7 +15,7 @@
 //! [`main`] so failures surface as a coherent error chain with cargo's
 //! expected non-zero exit.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -110,6 +110,7 @@ fn try_main() -> Result<()> {
     generate_locales()?;
     generate_keyboard_layouts(&root)?;
     generate_bundled_assets()?;
+    generate_icon_names(&root)?;
     generate_cadmus_log_targets(&root)?;
 
     let host = env::var("HOST").context("HOST not set")?;
@@ -532,6 +533,108 @@ fn generate_bundled_assets() -> Result<()> {
     std::fs::write(Path::new(&out_dir).join("bundled_assets.rs"), generated)
         .context("failed to write bundled_assets.rs")?;
     Ok(())
+}
+
+/// Generates `icon_names.rs`, the `IconName` enum with one variant per
+/// `icons/*.svg` file.
+///
+/// Variant names are the PascalCase form of the file stem, so
+/// `angle-left.svg` becomes `IconName::AngleLeft`. Referencing an icon by
+/// enum variant makes a missing or misspelled icon a compile error instead of
+/// a runtime lookup failure.
+fn generate_icon_names(root: &Path) -> Result<()> {
+    let icons_dir = root.join("icons");
+    println!("cargo:rerun-if-changed={}", icons_dir.display());
+
+    if !icons_dir.is_dir() {
+        bail!(
+            "icons directory missing: {}. The bundled icons are required to generate `IconName`.",
+            icons_dir.display()
+        );
+    }
+
+    let mut variants: BTreeMap<String, String> = BTreeMap::new();
+    for entry in fs::read_dir(&icons_dir)
+        .with_context(|| format!("failed to read {}", icons_dir.display()))?
+    {
+        let path = entry
+            .with_context(|| format!("failed to read entry in {}", icons_dir.display()))?
+            .path();
+
+        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("svg") {
+            continue;
+        }
+
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .with_context(|| format!("icon file name is not valid UTF-8: {}", path.display()))?
+            .to_string();
+        let variant = icon_variant_name(&stem)?;
+
+        if let Some(existing) = variants.insert(variant.clone(), stem.clone()) {
+            bail!("icons `{existing}.svg` and `{stem}.svg` both map to `IconName::{variant}`");
+        }
+    }
+
+    let mut generated = String::from(
+        "/// A bundled icon, one variant per file in the workspace `icons/` directory.\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
+         pub enum IconName {\n",
+    );
+    for (variant, stem) in &variants {
+        generated.push_str(&format!("    /// The `{stem}.svg` icon.\n    {variant},\n"));
+    }
+    generated.push_str(
+        "}\n\nimpl IconName {\n    /// Every bundled icon, ordered by variant name.\n    pub const ALL: &'static [IconName] = &[\n",
+    );
+    for variant in variants.keys() {
+        generated.push_str(&format!("        IconName::{variant},\n"));
+    }
+    generated.push_str(
+        "    ];\n\n    /// Returns the icon file name without the `.svg` extension.\n    pub const fn file_stem(self) -> &'static str {\n        match self {\n",
+    );
+    for (variant, stem) in &variants {
+        generated.push_str(&format!("            IconName::{variant} => {stem:?},\n"));
+    }
+    generated.push_str("        }\n    }\n}\n");
+
+    let out_dir = env::var("OUT_DIR").context("OUT_DIR not set")?;
+    fs::write(Path::new(&out_dir).join("icon_names.rs"), generated)
+        .context("failed to write icon_names.rs")?;
+    Ok(())
+}
+
+/// Converts an icon file stem into a PascalCase enum variant name.
+///
+/// `-` and `_` separate words and digits are kept, so `check_mark-large`
+/// becomes `CheckMarkLarge`. Stems with other characters, or that would start
+/// with a digit, are rejected because they cannot form a valid identifier.
+fn icon_variant_name(stem: &str) -> Result<String> {
+    if let Some(invalid) = stem
+        .chars()
+        .find(|c| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
+    {
+        bail!("icon `{stem}.svg` contains unsupported character {invalid:?}");
+    }
+
+    let variant: String = stem
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map(|first| first.to_ascii_uppercase())
+                .into_iter()
+                .chain(chars)
+        })
+        .collect();
+
+    if variant.is_empty() || variant.starts_with(|c: char| c.is_ascii_digit()) {
+        bail!("icon `{stem}.svg` does not map to a valid enum variant name");
+    }
+    Ok(variant)
 }
 
 /// Writes `cadmus_log_targets.rs`, listing the tracing target of every
